@@ -6,6 +6,7 @@
 #include "core/tnc/AgwpeAutoSetup.h"
 #include "core/tnc/AgwpeFraming.h"
 #include "core/tnc/AgwpeServer.h"
+#include "core/tnc/AgwpeTxSlice.h"
 #include "core/tnc/Ax25.h"
 #include "core/tnc/Ax25Connection.h"
 
@@ -314,6 +315,73 @@ static void testDisarmDropsSessionSilently()
     CHECK(keyed == 0, "no DISC (or anything else) was keyed after the disarm");
 }
 
+// The radio-side gate (the attached slice must already be the TX slice) holds
+// on every path that keys: dial, beacon, answering an inbound call, and a live
+// session, which is dropped without keying when the gate closes.
+static void testTransmitGate()
+{
+    Rig rig;
+    QString block = QStringLiteral("slice B (7.160 MHz) is not the TX slice");
+    rig.server.setTransmitGate([&block] { return block; });
+    int keyed = 0;
+    QObject::connect(&rig.server, &AgwpeServer::transmitFrame, [&](const QByteArray&) { ++keyed; });
+    int connectRequests = 0;
+    QObject::connect(&rig.server, &AgwpeServer::connectRequested,
+                     [&](const QString&) { ++connectRequests; });
+    CHECK(rig.server.start(kPort), "server listens");
+    FakePat pat;
+    CHECK(pat.open(), "client connects");
+    if (!handshake(pat))
+        return;
+
+    pat.send({0, 'C', 0, QString::fromLatin1(kMyCall), QString::fromLatin1(kGateway), {}});
+    const auto d = pat.next('d');
+    CHECK(d && d->data.contains("slice B (7.160 MHz) is not the TX slice"),
+          "a gated connect is refused with the slice and frequency");
+    CHECK(connectRequests == 0, "a refused connect never reaches auto setup");
+    pat.send({0, 'M', 0, QString::fromLatin1(kMyCall), QStringLiteral("IDENT"), "beacon"});
+    pat.outstanding();
+    const Frame sabm = Frame::makeU(call(kMyCall), call(kGateway), ax25::FrameType::SABM,
+                                    true, true);
+    CHECK(!rig.server.claimsFrame(sabm), "gated: inbound connects are left alone");
+    CHECK(keyed == 0, "nothing is keyed while the gate is closed, beacon included");
+
+    block.clear();
+    if (!dial(pat))
+        return;
+    CHECK(connectRequests == 1, "an allowed connect reaches auto setup");
+    const int keyedBefore = keyed;
+    block = QStringLiteral("slice A (14.100 MHz) is not the TX slice");
+    pat.send({0, 'D', 0xF0, QString::fromLatin1(kMyCall), QString::fromLatin1(kGateway),
+              "data after the TX slice moved"});
+    const auto gone = pat.next('d');
+    CHECK(gone && gone->data.contains("not the TX slice"),
+          "a live session is dropped with the reason when the gate closes");
+    CHECK(waitFor([&] { return !rig.server.sessionActive(); }), "the session is gone");
+    CHECK(keyed == keyedBefore, "nothing was keyed after the gate closed, not even a DISC");
+}
+
+static void testTxSliceRule()
+{
+    AgwpeTxSlice slice;
+    CHECK(agwpe::txSliceBlockReason(slice).contains("no slice is attached"),
+          "no attached slice blocks transmit");
+    slice.attached = true;
+    slice.letter = QStringLiteral("B");
+    slice.frequencyMhz = 7.16;
+    CHECK(agwpe::txSliceBlockReason(slice) == "slice B (7.160 MHz) is not the TX slice",
+          "an attached slice that is not the TX slice blocks transmit, naming it");
+    CHECK(agwpe::txStatus(true, slice)
+              == "transmit allowed, but slice B (7.160 MHz) is not the TX slice",
+          "status says why an allowed host still cannot key");
+    slice.isTxSlice = true;
+    CHECK(agwpe::txSliceBlockReason(slice).isEmpty(), "the TX slice may key");
+    CHECK(agwpe::txStatus(true, slice) == "transmit allowed on slice B, 7.160 MHz",
+          "status names the slice and frequency that will key");
+    CHECK(agwpe::txStatus(false, slice) == "transmit NOT allowed",
+          "status when Allow transmit is off");
+}
+
 // Frames for another station are never claimed, and nothing is claimed with
 // no host client.
 static void testClaims()
@@ -369,6 +437,8 @@ int main(int argc, char** argv)
     testClaims();
     testDisarmedRefusesConnect();
     testDisarmDropsSessionSilently();
+    testTxSliceRule();
+    testTransmitGate();
     if (g_failures == 0)
         std::printf("agwpe_server_test: all checks passed\n");
     return g_failures == 0 ? 0 : 1;

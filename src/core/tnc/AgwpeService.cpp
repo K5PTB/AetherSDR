@@ -1,6 +1,7 @@
 #include "core/tnc/AgwpeService.h"
 
 #include "core/AppSettings.h"
+#include "core/LogManager.h"
 #include "core/tnc/AgwpeServer.h"
 #include "core/tnc/Ax25.h"
 #include "models/TxController.h"
@@ -48,7 +49,12 @@ AgwpeService::AgwpeService(QObject* parent)
 {
     m_armed = m_settings.transmitAllowed;
     m_server->setTransmitAllowed(m_armed);
+    m_server->setTransmitGate([this] { return transmitBlockReason(); });
 
+    // Every AGWPE event also goes to the log file, not only the modem window.
+    connect(this, &AgwpeService::activity, this, [](const QString& message) {
+        qCInfo(lcAx25Link).noquote() << message;
+    });
     connect(m_server, &AgwpeServer::transmitFrame, this, &AgwpeService::onServerTransmit);
     connect(m_server, &AgwpeServer::connectRequested, this, &AgwpeService::connectRequested);
     connect(m_server, &AgwpeServer::activity, this, &AgwpeService::activity);
@@ -155,12 +161,18 @@ std::optional<agwpe::AutoSetup> AgwpeService::setupForConnect(double frequencyMh
     return agwpe::recommendedSetup(frequencyMhz, radioModes);
 }
 
+QString AgwpeService::transmitBlockReason() const
+{
+    return agwpe::txSliceBlockReason(m_txSlice ? m_txSlice() : AgwpeTxSlice{});
+}
+
 QString AgwpeService::statusSummary() const
 {
-    QString s = m_server->statusSummary();
-    if (m_server->isListening())
-        s += m_armed ? QStringLiteral(" — transmit allowed") : QStringLiteral(" — transmit NOT allowed");
-    return s;
+    const QString s = m_server->statusSummary();
+    if (!m_server->isListening())
+        return s;
+    return s + QStringLiteral(" — ")
+        + agwpe::txStatus(m_armed, m_txSlice ? m_txSlice() : AgwpeTxSlice{});
 }
 
 void AgwpeService::onServerTransmit(const QByteArray& rawNoFcs)

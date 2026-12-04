@@ -35,7 +35,7 @@ AgwpeServer::AgwpeServer(QObject* parent)
     m_drainTimer->setInterval(kDrainTickMs);
     connect(m_drainTimer, &QTimer::timeout, this, &AgwpeServer::onDrainTick);
 
-    connect(m_link, &Ax25Connection::sendFrame, this, &AgwpeServer::transmitFrame);
+    connect(m_link, &Ax25Connection::sendFrame, this, &AgwpeServer::onLinkSendFrame);
     connect(m_link, &Ax25Connection::connected, this, &AgwpeServer::onLinkConnected);
     connect(m_link, &Ax25Connection::disconnected, this, &AgwpeServer::onLinkDisconnected);
     connect(m_link, &Ax25Connection::connectFailed, this, &AgwpeServer::onLinkConnectFailed);
@@ -156,7 +156,7 @@ bool AgwpeServer::claimsFrame(const ax25::Frame& frame) const
         return false;
     if (sessionActive())
         return frame.dest == m_local && frame.src == m_remote;
-    if (!m_transmitAllowed)
+    if (!m_transmitAllowed || !gateReason().isEmpty())
         return false; // cannot answer, so leave inbound calls to others
     // Idle: only a connect request to a callsign the host registered. SABME is
     // claimed too so the link can answer DM and make a v2.2 caller fall back.
@@ -355,6 +355,12 @@ void AgwpeServer::handleConnect(const agwpe::Frame& f, bool viaDigis)
         refuse(QStringLiteral("transmit not allowed: \"Allow transmit\" is off in AetherSDR"));
         return;
     }
+    // Before connectRequested, so a refused connect changes nothing on the
+    // radio (auto setup runs from that signal).
+    if (const QString why = gateReason(); !why.isEmpty()) {
+        refuse(QStringLiteral("transmit not allowed: %1").arg(why));
+        return;
+    }
     if (sessionActive()) {
         refuse(QStringLiteral("busy with %1").arg(m_remote.toString()));
         return;
@@ -438,6 +444,11 @@ void AgwpeServer::handleUnproto(const agwpe::Frame& f)
             .arg(f.from));
         return;
     }
+    if (const QString why = gateReason(); !why.isEmpty()) {
+        emit activity(QStringLiteral("AGWPE: UI frame from %1 dropped (transmit not allowed: %2).")
+            .arg(f.from, why));
+        return;
+    }
     const auto from = Address::parse(f.from);
     const auto to = Address::parse(f.to);
     if (!from || !to || !from->isValid() || !to->isValid())
@@ -449,6 +460,43 @@ void AgwpeServer::handleUnproto(const agwpe::Frame& f)
     emit activity(QStringLiteral("AGWPE: UI %1>%2 (%3 bytes)")
         .arg(from->toString(), to->toString()).arg(f.data.size()));
     emit transmitFrame(ui.encode());
+}
+
+void AgwpeServer::onLinkSendFrame(const QByteArray& rawNoFcs)
+{
+    const QString why = gateReason();
+    if (why.isEmpty()) {
+        emit transmitFrame(rawNoFcs);
+        return;
+    }
+    // The radio side withdrew permission mid-session (for example the TX slice
+    // moved off the attached slice). Key nothing, and drop the link from a
+    // fresh stack frame: this runs inside Ax25Connection's own emit.
+    emit activity(QStringLiteral("AGWPE: frame not keyed (transmit not allowed: %1).").arg(why));
+    if (m_abortQueued)
+        return;
+    m_abortQueued = true;
+    QTimer::singleShot(0, this, [this, why] {
+        m_abortQueued = false;
+        abortSession(why);
+    });
+}
+
+void AgwpeServer::abortSession(const QString& why)
+{
+    if (!sessionActive())
+        return;
+    m_drainTimer->stop();
+    m_disconnectPending = false;
+    emit activity(QStringLiteral("AGWPE: dropping the link to %1 without keying: %2.")
+        .arg(m_remote.toString(), why));
+    // Report the reason first; the 'd' that reset() triggers is then a no-op.
+    sendDisconnected(QStringLiteral("*** DISCONNECTED From Station %1 (transmit not allowed: %2)\r")
+        .arg(m_remote.toString(), why));
+    if (m_link->state() != Ax25Connection::State::Disconnected)
+        m_link->reset(); // silent: no DISC
+    else
+        onLinkDisconnected(m_remote, false);
 }
 
 void AgwpeServer::sendDisconnected(const QString& text)

@@ -2,6 +2,7 @@
 
 #include "core/TxCoordinator.h"
 #include "core/tnc/AgwpeAutoSetup.h"
+#include "core/tnc/AgwpeTxSlice.h"
 #include "core/tnc/Ax25LinkTiming.h"
 
 #include <QByteArray>
@@ -50,6 +51,7 @@ class AgwpeService : public QObject {
 
 public:
     using ControllerFactory = std::function<std::shared_ptr<TxController>()>;
+    using TxSliceProvider = std::function<AgwpeTxSlice()>;
 
     explicit AgwpeService(QObject* parent = nullptr);
     ~AgwpeService() override;
@@ -57,6 +59,13 @@ public:
     // Mints one transmit controller per host client (created when the client
     // connects, invalidated when it leaves).
     void setTxControllerFactory(ControllerFactory factory) { m_factory = std::move(factory); }
+
+    // Reports the attached slice. The host keys only while that slice is
+    // already the radio's TX slice: the modem's TX path would otherwise move
+    // the TX slice to it unannounced. Without a provider nothing is keyed.
+    void setTxSliceProvider(TxSliceProvider provider) { m_txSlice = std::move(provider); }
+    // Why the radio side does not allow the host to key now ("" = it does).
+    QString transmitBlockReason() const;
 
     const AgwpeSettings& settings() const { return m_settings; }
     // Each setter persists. Enable starts/stops the listener.
@@ -106,6 +115,7 @@ private:
     AgwpeServer* m_server{nullptr};
     AgwpeSettings m_settings;
     ControllerFactory m_factory;
+    TxSliceProvider m_txSlice;
     std::shared_ptr<TxController> m_controller;
     bool m_armed{false};
 };

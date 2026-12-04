@@ -359,6 +359,8 @@ private:
     QPointer<SliceModel> m_attachedSlice;
     QMetaObject::Connection m_sliceSquelchConnection;
     QMetaObject::Connection m_sliceModeConnection;
+    // Attached-slice TX flag, frequency and letter -> AGWPE status line.
+    QList<QMetaObject::Connection> m_sliceAgwpeConnections;
     int m_attachedSliceId{-1};
     int m_frameCount{0};
     QDateTime m_enabledUtc;

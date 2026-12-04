@@ -10,6 +10,8 @@
 #include <QSet>
 #include <QString>
 
+#include <functional>
+
 class QTcpServer;
 class QTcpSocket;
 class QTimer;
@@ -63,6 +65,15 @@ public:
     void setTransmitAllowed(bool allowed);
     bool transmitAllowed() const { return m_transmitAllowed; }
 
+    // A second transmit condition supplied by the owner (the radio side): it
+    // returns why the host may not key right now, or an empty string when it
+    // may. Checked on every connect, UI frame, inbound connect and outgoing
+    // link frame. While it blocks, connects are refused with the reason, UI
+    // frames are dropped, inbound connects are left alone, and a live session
+    // is dropped WITHOUT keying. No gate means no extra condition.
+    using TransmitGate = std::function<QString()>;
+    void setTransmitGate(TransmitGate gate) { m_gate = std::move(gate); }
+
     const Ax25Connection* link() const { return m_link; }
     bool sessionActive() const;
     QString statusSummary() const;
@@ -102,6 +113,10 @@ private:
     void send(const agwpe::Frame& f);
     void sendDisconnected(const QString& text);
 
+    QString gateReason() const { return m_gate ? m_gate() : QString(); }
+    void onLinkSendFrame(const QByteArray& rawNoFcs);
+    void abortSession(const QString& why); // silent: never keys
+
     void onLinkConnected(const ax25::Address& peer);
     void onLinkDisconnected(const ax25::Address& peer, bool byPeer);
     void onLinkConnectFailed(const ax25::Address& peer, const QString& reason);
@@ -132,6 +147,8 @@ private:
     int m_drainTicks{0};
     int m_paclenOverride{0};
     bool m_transmitAllowed{true};
+    TransmitGate m_gate;
+    bool m_abortQueued{false};
 };
 
 } // namespace AetherSDR

@@ -873,6 +873,18 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
         return radio ? std::make_shared<TxController>(radio, TransmitModel::PttSource::Dax)
                      : std::shared_ptr<TxController>{};
     });
+    // The host keys only while the attached slice is already the TX slice;
+    // the TX path would otherwise move the TX slice to it unannounced.
+    m_agwpe->setTxSliceProvider([this] {
+        AgwpeTxSlice s;
+        if (SliceModel* slice = m_attachedSlice) {
+            s.attached = true;
+            s.isTxSlice = slice->isTxSlice();
+            s.letter = slice->letter();
+            s.frequencyMhz = slice->frequency();
+        }
+        return s;
+    });
     configureTncAuthority(true);
     m_heard = new HeardList(this);
     m_terminal = new TncTerminal(this);
@@ -1555,6 +1567,9 @@ void Ax25HfPacketDecodeDialog::setAttachedSlice(SliceModel* slice)
         disconnect(m_sliceModeConnection);
     m_sliceSquelchConnection = {};
     m_sliceModeConnection = {};
+    for (const auto& c : std::as_const(m_sliceAgwpeConnections))
+        disconnect(c);
+    m_sliceAgwpeConnections.clear();
 
     if (m_digi) { m_digi->setEnabled(false); }
     m_attachedSlice = slice;
@@ -1575,10 +1590,16 @@ void Ax25HfPacketDecodeDialog::setAttachedSlice(SliceModel* slice)
             logAttachedSliceState(QStringLiteral("slice mode changed to %1").arg(mode));
             refreshStatus();
         });
+        auto refreshAgwpe = [this] { refreshAgwpeStatus(); };
+        m_sliceAgwpeConnections
+            << connect(slice, &SliceModel::txSliceChanged, this, refreshAgwpe)
+            << connect(slice, &SliceModel::frequencyChanged, this, refreshAgwpe)
+            << connect(slice, &SliceModel::letterChanged, this, refreshAgwpe);
     }
 
     logAttachedSliceState(slice ? QStringLiteral("attached slice") : QStringLiteral("no slice attached"));
     refreshStatus();
+    refreshAgwpeStatus();
 }
 
 void Ax25HfPacketDecodeDialog::setModemProfile(Ax25ModemProfile profile, bool persist)
