@@ -28,10 +28,14 @@ Paul's ruling 2026-12-08: a separate command, no opt-in or subscription.
   not ask, so the browser Panel page (which would take any non-`0xFFFF` binary frame for a
   screen picture), the Remote page and TCI see nothing new.
 - Stock firmware answers `err unknown command psd?`.
-- AetherSDR asks after the Panel's `hello`, keeps one question in flight, asks the next 40 ms
-  after each answer (the X6200 base sends a packet every ~35 ms), 500 ms after `err psd: ...`
-  or an answer that never came, and stops for the session on `err unknown command psd?`. It
-  does not redraw a frame whose sequence number it already drew. It uses raw frames while
+- AetherSDR asks once after the Panel's `hello` (again every 500 ms until something answers)
+  and stops for the session on `err unknown command psd?`. After the first frame, questions
+  go on a clock every 30 ms with at most three unanswered; `err psd: ...` holds them for
+  500 ms, and answers missing for 500 ms free their places. Measured 2026-12-08 over the
+  tailnet: the radio makes ~21 frames/s and answers in ~15 ms (p90 ~45 ms). Asking only
+  after each answer gave ~7 frames/s while the GUI thread painted the waterfall (~20/s with
+  the screen saver on); the clock gives ~18 FPS on screen. It does not redraw a frame whose
+  sequence number it already drew. It uses raw frames while
   they keep arriving: a gap over 1 s falls back to the `0xFFFF` frames and their span.
 
 ## Frame (firmware `src/remote_psd.h`)
