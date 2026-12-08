@@ -1748,6 +1748,13 @@ add_executable(icom_tci_unkey_settle_test
 target_include_directories(icom_tci_unkey_settle_test PRIVATE src)
 add_test(NAME icom_tci_unkey_settle_test COMMAND icom_tci_unkey_settle_test)
 
+# OpenX6X00 codecs for the Xiegu X6200 backend: pure bytes in, values out.
+add_executable(x6200_protocol_test tests/x6200_protocol_test.cpp)
+target_include_directories(x6200_protocol_test PRIVATE src tests)
+target_link_libraries(x6200_protocol_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(x6200_protocol_test PROPERTIES AUTOMOC ON)
+add_test(NAME x6200_protocol_test COMMAND x6200_protocol_test)
+
 add_executable(icom_scope_test
     tests/icom_scope_test.cpp
     src/core/backends/icom/IcomScope.cpp
@@ -8749,6 +8756,19 @@ if(Qt6WebSockets_FOUND)
         aethercore Qt6::Core Qt6::Network Qt6::WebSockets)
     add_test(NAME remote_control_loopback_test COMMAND remote_control_loopback_test)
     set_tests_properties(remote_control_loopback_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+
+    # Socket-owning test: the Xiegu X6200 backend (family "x6200", M1 view-only)
+    # against a fake Panel and a fake TCI QWebSocketServer on 127.0.0.1 and
+    # EPHEMERAL ports; nothing leaves the machine. The silent connect, the Icom
+    # publish order, state deltas, spectrum/meter/audio, setters and setKeying
+    # sending nothing, and disconnect emitting once and then nothing.
+    add_executable(x6200_backend_test tests/x6200_backend_test.cpp)
+    target_include_directories(x6200_backend_test PRIVATE src tests)
+    target_link_libraries(x6200_backend_test PRIVATE
+        aethercore Qt6::Core Qt6::Network Qt6::WebSockets Qt6::Test)
+    set_target_properties(x6200_backend_test PROPERTIES AUTOMOC ON)
+    add_test(NAME x6200_backend_test COMMAND x6200_backend_test)
+    set_tests_properties(x6200_backend_test PROPERTIES TIMEOUT 120)
 
     # Socket-owning test: the remote-engine backend (family "aetherd",
     # aetherd-remote-backend.md) against an in-process aetherd on 127.0.0.1 and

@@ -2167,7 +2167,8 @@ private:
 
     // aetherd Gap A (HL2 Phase 1c): the minimal backend-selection seam. Returns
     // the IRadioBackend for `family` ("flex" default, "hl2" for Hermes-Lite 2,
-    // "icom" for Icom networked radios, "sim" for demo mode).
+    // "icom" for Icom networked radios, "x6200" for a Xiegu X6200 on OpenX6X00,
+    // "sim" for demo mode).
     // Replaces the hard-wired make_unique<FlexBackend>; a fuller step-3 registry
     // supersedes it later. Flex-specific construction wiring (command sinks,
     // RadioConnection/PanadapterStream grabs) stays behind a dynamic_cast adapter

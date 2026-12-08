@@ -105,6 +105,9 @@ public:
     // RTL-SDR USB dongles (RTL2832U / R820T). USB-addressed (device index +
     // serial), not network. Receive-only (Principle VI).
     static constexpr const char* kFamilyRtl  = "rtl";
+    // Xiegu X6200 running OpenX6X00 firmware (docs/x6200-backend-design.md). Reached
+    // over two WebSockets on the radio's own ports, so the host is all it needs.
+    static constexpr const char* kFamilyX6200 = "x6200";
     // A remote aetherd engine (docs/aetherd-remote-backend.md); never a manual-IP choice.
     static constexpr const char* kFamilyAetherd = "aetherd";
 

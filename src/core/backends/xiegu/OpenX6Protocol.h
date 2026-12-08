@@ -1,0 +1,185 @@
+#pragma once
+
+#include <QByteArray>
+#include <QByteArrayView>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+#include <QtGlobal>
+
+#include <optional>
+#include <vector>
+
+namespace AetherSDR::xiegu {
+
+// Pure codecs for the OpenX6X00 firmware's two sockets (docs/x6200-command-table.md):
+// the Panel (text + a binary spectrum frame) and the TCI audio stream. No I/O and no
+// Qt networking, so every function here is unit-testable and is the single place
+// untrusted radio bytes are validated (Constitution VII). Each parser returns
+// std::nullopt for anything malformed: it bounds-checks, caps sizes up front and
+// never allocates from a length the peer chose before that length is checked.
+
+// dBm the preamp adds to a spectrum bin. Measured at 7.074 MHz on 2026-12-07 (one
+// point); a per-band table comes later (design note D4).
+inline constexpr double kPreampGainDb = 9.2;
+// The baseband reports nothing below this (base byte 0).
+inline constexpr double kBaseFloorDbm = -126.0;
+
+inline constexpr qsizetype kMaxStateJsonBytes = 4096;
+inline constexpr qsizetype kMaxPanelLineBytes = 64 * 1024;
+inline constexpr int kMaxSpectrumBins = 4096;
+inline constexpr quint32 kTciAudioHeaderBytes = 64;
+inline constexpr quint32 kMaxTciAudioSamples = 16384;
+inline constexpr qsizetype kMaxTciTextBytes = 64 * 1024;
+
+// ---- Panel `state` JSON (command table 1.3) ----
+
+struct PanelState {
+    qint64 freq = 0;      // dial, Hz
+    int mode = 0;         // 0..9, see the mode tables below
+    int flo = 0;          // filter edges, Hz, positive as the radio reports them
+    int fhi = 0;
+    int kt = 700;         // CW key tone, Hz
+    int agc = 3;          // 0 off, 1 slow, 2 fast, 3 auto
+    bool pre = false;     // preamp
+    bool att = false;
+    bool nb = false;
+    bool nr = false;
+    int sql = 0;
+    int rfg = 0;
+    int vol = 0;
+    double pwr = 0.0;     // RF power setting, W
+    int step = 0;         // tuning step, Hz
+    int zoom = 1;         // 1..8, span = 100 kHz / zoom
+    int vfo = 0;
+    bool atu = false;
+    int bat = -1;         // -1 when none
+    bool tx = false;
+    bool lock = false;
+    bool tune = false;
+    int tuneS = 0;        // JSON "tune_s"
+    bool ulock = false;
+    bool cwrise = false;
+    QString app;
+
+    bool operator==(const PanelState&) const = default;
+};
+
+// Required: freq, mode, flo, fhi, zoom, pre, tx. Every other field is optional and
+// defaulted, but if present it must have the right type and be in range.
+[[nodiscard]] std::optional<PanelState> parsePanelState(QByteArrayView json);
+
+// ---- Panel text lines ----
+
+enum class PanelLineKind {
+    Hello, Role, Ctl, Modes, VolMax, PwrMax, State, SMeter, TxMeters, TxState,
+    Pong, Err, Other
+};
+
+struct PanelLine {
+    PanelLineKind kind = PanelLineKind::Other;
+    QString text;                 // Role, Ctl, Err: the text after the keyword
+    QString version;              // Hello: everything between "hello " and the boot token
+    QString boot;                 // Hello: the last token
+    int number = 0;               // Modes, VolMax, PwrMax
+    double dbm = 0.0;             // SMeter
+    double watts = 0.0;           // TxMeters
+    double swr = 0.0;
+    double alc = 0.0;
+    bool tx = false;              // TxState
+    std::optional<PanelState> state;  // State
+};
+
+// A line longer than kMaxPanelLineBytes, or one that does not parse, is Other.
+[[nodiscard]] PanelLine classifyPanelLine(QByteArrayView line);
+
+// ---- Spectrum frame (command table 1.4) ----
+
+struct SpectrumFrame {
+    quint32 centreHz = 0;
+    quint32 widthHz = 0;
+    quint32 seq = 0;
+    QVector<qint8> bins;          // lowest frequency first
+};
+
+// Header is little endian {u16 0xFFFF, u16 n, u32 centre, u32 width, u32 seq}; the
+// frame is exactly 16 + n bytes, 1 <= n <= 4096, width > 0.
+[[nodiscard]] std::optional<SpectrumFrame> parseSpectrumFrame(QByteArrayView frame);
+
+// dBm = bin - 3*log2(zoom) - (preamp on ? kPreampGainDb : 0). The radio adds 3 dB
+// per zoom doubling and does not remove the preamp's gain from the bins.
+[[nodiscard]] std::vector<float> spectrumToDbm(const SpectrumFrame& frame, int zoom, bool preampOn);
+
+// ---- TCI audio frame (command table 2.2) ----
+
+struct TciAudioHeader {
+    quint32 receiver = 0;
+    quint32 sampleRate = 0;
+    quint32 format = 0;       // 0 int16, 1 int24, 2 int32, 3 float32
+    quint32 codec = 0;
+    quint32 crc = 0;
+    quint32 length = 0;       // samples, all channels
+    quint32 type = 0;         // 0 IQ, 1 RX audio, 2 TX audio, 3 TX_CHRONO
+    quint32 channels = 0;
+};
+
+inline constexpr quint32 kTciFormatFloat32 = 3;
+inline constexpr quint32 kTciTypeRxAudio = 1;
+
+struct TciAudioFrame {
+    TciAudioHeader header;
+    std::vector<float> samples;   // header.length samples
+};
+
+// M1 accepts only float32 mono: type 0..3, format 3, channels 1, length <= 16384,
+// payload exactly length * 4 bytes, every sample finite.
+[[nodiscard]] std::optional<TciAudioFrame> parseTciAudio(QByteArrayView frame);
+
+// The 64-byte header (16 x u32 little endian, the last 8 reserved and zero).
+[[nodiscard]] QByteArray encodeTciAudioHeader(const TciAudioHeader& header);
+
+// ---- TCI text ----
+
+struct TciCommand {
+    QString name;
+    QStringList args;
+};
+
+// Splits a frame on ';' into trimmed commands, `name:args` on the first ':' and the
+// args on ','. Empty commands are dropped; a frame over kMaxTciTextBytes yields none.
+[[nodiscard]] std::vector<TciCommand> parseTciText(const QString& frame);
+
+// The only commands M1 sends on the TCI socket.
+[[nodiscard]] QString tciAudioSampleRateCommand();
+[[nodiscard]] QString tciAudioSampleTypeCommand();
+[[nodiscard]] QString tciAudioChannelsCommand();
+[[nodiscard]] QString tciAudioStartCommand();
+[[nodiscard]] QString tciAudioStopCommand();
+
+// ---- Mode, AGC and filter vocabulary ----
+
+// The radio's mode index (0..9) <-> AetherSDR's neutral mode names, the strings
+// IcomModels.cpp / CivCodec.cpp use: CW-R is "CWL" and the narrow FM is "FM".
+[[nodiscard]] std::optional<QString> neutralModeForRadio(int radioMode);
+[[nodiscard]] std::optional<int> radioModeForNeutral(const QString& neutralMode);
+// The names the slice's mode list offers, in radio index order.
+[[nodiscard]] QStringList neutralModeList();
+// The radio receives WFM but cannot transmit it.
+[[nodiscard]] QStringList neutralReceiveOnlyModes();
+
+// Radio AGC 0..3 <-> the neutral "off" / "slow" / "med" / "fast". The radio's "auto"
+// has no neutral name and reads as "med" (as the Icom backend collapses its own).
+[[nodiscard]] std::optional<QString> neutralAgcForRadio(int radioAgc);
+[[nodiscard]] std::optional<int> radioAgcForNeutral(const QString& neutralAgc);
+
+struct FilterEdges {
+    int lowHz = 0;
+    int highHz = 0;
+};
+
+// The slice's filter edges, signed relative to the slice frequency like the Icom
+// backend's (CivCodec.cpp passbandForModeAndFilter): the lower sidebands (LSB, DIGL)
+// run below the dial, the upper ones above, and CW, AM, SAM, FM and WFM straddle it.
+[[nodiscard]] FilterEdges sliceFilterEdges(int radioMode, int flo, int fhi);
+
+}  // namespace AetherSDR::xiegu

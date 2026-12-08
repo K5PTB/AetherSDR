@@ -466,6 +466,8 @@ QString familyFromProfile(const QJsonObject& profile)
         return QString::fromLatin1(ConnectionPanel::kFamilyIcom);
     if (family == QLatin1String(ConnectionPanel::kFamilyRtl))
         return QString::fromLatin1(ConnectionPanel::kFamilyRtl);
+    if (family == QLatin1String(ConnectionPanel::kFamilyX6200))
+        return QString::fromLatin1(ConnectionPanel::kFamilyX6200);
     return QString::fromLatin1(ConnectionPanel::kFamilyFlex);
 }
 
@@ -1085,6 +1087,9 @@ ConnectionPanel::ConnectionPanel(QWidget* parent, RemoteDiscovery remoteDiscover
     m_manualRadioTypeCombo->addItem(tr("Hermes-Lite 2"), QString::fromLatin1(kFamilyHl2));
     m_manualRadioTypeCombo->addItem(tr("ANAN-G2"), QString::fromLatin1(kFamilyAnan));
     m_manualRadioTypeCombo->addItem(tr("Icom (network)"), QString::fromLatin1(kFamilyIcom));
+#ifdef HAVE_WEBSOCKETS
+    m_manualRadioTypeCombo->addItem(tr("Xiegu X6200 (OpenX6X00)"), QString::fromLatin1(kFamilyX6200));
+#endif
 #ifdef AETHER_BACKEND_RTL
     m_manualRadioTypeCombo->addItem(tr("RTL-SDR (USB)"), QString::fromLatin1(kFamilyRtl));
 #endif
@@ -2076,10 +2081,11 @@ bool ConnectionPanel::automationConnectByIp(const QString& hostOrIp,
         && wantedFamily != QLatin1String(kFamilyFlex)
         && wantedFamily != QLatin1String(kFamilyHl2)
         && wantedFamily != QLatin1String(kFamilyAnan)
-        && wantedFamily != QLatin1String(kFamilyIcom)) {
+        && wantedFamily != QLatin1String(kFamilyIcom)
+        && wantedFamily != QLatin1String(kFamilyX6200)) {
         setAutomationError(
             error,
-            QStringLiteral("unknown radio family '%1' (use flex, hl2, anan or icom)")
+            QStringLiteral("unknown radio family '%1' (use flex, hl2, anan, icom or x6200)")
                 .arg(family.trimmed()));
         return false;
     }
@@ -2891,6 +2897,7 @@ void ConnectionPanel::setManualFamily(const QString& family)
       : lowered == QLatin1String(kFamilyAnan) ? QString::fromLatin1(kFamilyAnan)
       : lowered == QLatin1String(kFamilyIcom) ? QString::fromLatin1(kFamilyIcom)
       : lowered == QLatin1String(kFamilyRtl)  ? QString::fromLatin1(kFamilyRtl)
+      : lowered == QLatin1String(kFamilyX6200) ? QString::fromLatin1(kFamilyX6200)
                                               : QString::fromLatin1(kFamilyFlex);
     const int index = m_manualRadioTypeCombo->findData(wanted);
     if (index < 0 || index == m_manualRadioTypeCombo->currentIndex()) {
@@ -3599,6 +3606,45 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
             m_pendingIcomConnection["username"] = m_pendingIcomUsername;
             m_pendingIcomConnection["serial"] = info.serial;
         }
+        rememberManualIp(trimmedIp);
+        resetManualConnectButton();
+        finishManualProbe(info);
+        return;
+    }
+
+    if (currentManualFamily() == QLatin1String(kFamilyX6200)) {
+        // NO PROBE. The two WebSockets are the radio's own ports and the backend
+        // confirms the radio itself (a Panel hello and state within 10 s), so
+        // the connect IS the probe, as for Icom. The host is all there is to ask
+        // for: no credentials, no ports. Resolve a name here for the same reason
+        // Icom does: RadioInfo carries an address, and a tailnet name is the
+        // usual way to reach this radio.
+        QHostAddress resolved(trimmedIp);
+        if (resolved.isNull()) {
+            const QHostInfo hostInfo = QHostInfo::fromName(trimmedIp);
+            if (hostInfo.addresses().isEmpty()) {
+                resetManualConnectButton();
+                setManualMessage(
+                    QStringLiteral("Could not resolve \"%1\". Check the name, or enter the "
+                                   "radio's IP address instead.").arg(trimmedIp),
+                    true);
+                reportStartupProbeFailure(
+                    QStringLiteral("Could not resolve \"%1\".").arg(trimmedIp));
+                return;
+            }
+            resolved = hostInfo.addresses().first();
+        }
+        RadioInfo info;
+        info.family   = QString::fromLatin1(kFamilyX6200);
+        info.address  = resolved;
+        info.port     = 50002;   // the Panel; the backend opens TCI (50001) itself
+        info.model    = QStringLiteral("X6200");
+        info.name     = info.model;
+        // No discovery, so no serial: the host is the only stable identity.
+        info.serial   = QStringLiteral("x6200:%1").arg(resolved.toString());
+        info.nickname = info.model;
+        info.isRouted           = true;
+        info.bindSettings       = bindSettings;
         rememberManualIp(trimmedIp);
         resetManualConnectButton();
         finishManualProbe(info);
