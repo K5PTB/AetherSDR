@@ -27,6 +27,8 @@ constexpr double kPanCeilingDbm = -30.0;
 
 constexpr int kSMeterIndex = 0;
 constexpr int kTxPowerIndex = 1;
+// Raw spectrum frames older than this give way to the Panel's processed ones again.
+constexpr qint64 kRawStaleMs = 1000;
 constexpr int kTxSwrIndex = 2;
 constexpr int kTxMicPeakIndex = 3;
 // TX:MICPEAK: the peak of the audio sent to the modulator, one reading per this many
@@ -80,6 +82,12 @@ X6200Backend::X6200Backend(QObject* parent)
     initTimer(m_filterWindow, kCoalesceMs, &X6200Backend::flushFilter);
     initTimer(m_keyConfirm, kKeyConfirmMs, &X6200Backend::onKeyConfirmTimeout);
     initTimer(m_powerSettle, kSettleMs, &X6200Backend::expirePower);
+    // The raw-spectrum question: single shot, restarted with the interval each use needs.
+    m_rawPoll.setSingleShot(true);
+    connect(&m_rawPoll, &QTimer::timeout, this, [this] {
+        m_rawAsked = false;                  // the answer did not come in time: ask again
+        askRawSpectrum();
+    });
 }
 
 void X6200Backend::initTimer(QTimer& timer, int intervalMs, void (X6200Backend::*slot)())
@@ -192,6 +200,7 @@ void X6200Backend::connectRadio(const RadioConnectRequest& request)
     connect(m_panel, &X6200PanelLink::sMeter, this, &X6200Backend::onSMeter);
     connect(m_panel, &X6200PanelLink::spectrum, this, &X6200Backend::onSpectrum);
     connect(m_panel, &X6200PanelLink::info, this, &X6200Backend::onPanelInfo);
+    connect(m_panel, &X6200PanelLink::rawSpectrum, this, &X6200Backend::onRawSpectrum);
     connect(m_panel, &X6200PanelLink::linkLost, this, &X6200Backend::onLinkLost);
     connect(m_tci, &X6200TciLink::rxAudio, this, &X6200Backend::onRxAudio);
     connect(m_tci, &X6200TciLink::linkLost, this, &X6200Backend::onLinkLost);
@@ -210,6 +219,12 @@ void X6200Backend::connectRadio(const RadioConnectRequest& request)
     m_control.reset();
     m_unpairing = false;
     m_revokedWarned = false;
+    m_raw = RawSpectrum::Unknown;
+    m_rawAsked = false;
+    m_rawSeq = 0;
+    m_rawPoll.stop();
+    m_lastRawMs = 0;
+    m_rawSpanHz = 0;
     X6200Credentials::load(m_credentialId, this, [this, session = m_session](std::optional<QString> token) {
         if (session != m_session || m_phase == Phase::Idle) { return; }
         m_token = std::move(token);
@@ -236,6 +251,8 @@ void X6200Backend::teardown(const QString& reason)
     m_authSent = false;
     m_role.reset();
     m_control.reset();
+    m_rawPoll.stop();
+    m_rawAsked = false;
     // Mark idle first: every handler below the seam is gated on these, so nothing
     // a link still has queued can reach a seam signal after this point (rules 5, 6).
     m_connected = false;
@@ -289,6 +306,9 @@ void X6200Backend::onHello(const QString& version, const QString& boot)
     m_boot = boot;
     m_helloSeen = true;
     sendAuthIfReady();
+    // A modified firmware answers "psd?" with a raw frame; a stock one with "err unknown
+    // command psd?", and nothing changes.
+    askRawSpectrum();
     if (m_phase == Phase::Connecting && m_pending) { completeConnect(); }
 }
 
@@ -319,7 +339,7 @@ void X6200Backend::completeConnect()
     emit capabilitiesChanged();
 
     emit panCenterBandwidthChanged(panId(), static_cast<double>(state.freq) / 1.0e6,
-                                   kBaseSpanMhz / state.zoom);
+                                   panSpanMhz(state.zoom));
     emit panRangeChanged(panId(), kPanFloorDbm, kPanCeilingDbm);
 
     MeterDef d;
@@ -371,7 +391,7 @@ void X6200Backend::publishChanges(const PanelState& state, bool full)
 
     if (panMoved) {
         emit panCenterBandwidthChanged(panId(), static_cast<double>(state.freq) / 1.0e6,
-                                       kBaseSpanMhz / state.zoom);
+                                       panSpanMhz(state.zoom));
     }
 
     SliceDelta s;
@@ -436,7 +456,73 @@ void X6200Backend::onSMeter(double dbm)
 void X6200Backend::onSpectrum(const SpectrumFrame& frame)
 {
     if (!m_connected || !m_last || m_last->tx) { return; }
+    if (rawFresh()) { return; }              // the raw frames are the spectrum while they flow
+    if (m_rawSpanHz != 0) {
+        // Raw frames stopped: back to the Panel's span before its frames are drawn.
+        m_rawSpanHz = 0;
+        qCInfo(lcX6200) << "raw spectrum stopped; using the Panel's processed spectrum";
+        emit panCenterBandwidthChanged(panId(), static_cast<double>(m_last->freq) / 1.0e6, panSpanMhz(m_last->zoom));
+    }
     emit spectrumFrameReady(0, floatBytes(spectrumToDbm(frame, m_last->zoom, m_last->pre)));
+}
+
+double X6200Backend::panSpanMhz(int zoom) const
+{
+    return m_rawSpanHz != 0 ? static_cast<double>(m_rawSpanHz) / 1.0e6 : kBaseSpanMhz / std::max(1, zoom);
+}
+
+bool X6200Backend::rawFresh() const
+{
+    return m_rawSpanHz != 0 && QDateTime::currentMSecsSinceEpoch() - m_lastRawMs < kRawStaleMs;
+}
+
+void X6200Backend::askRawSpectrum()
+{
+    if (m_raw == RawSpectrum::Unsupported || m_rawAsked || !m_panel || m_phase == Phase::Idle) { return; }
+    if (m_radioTx) {
+        m_rawPoll.start(kRawRetryMs);        // the radio keeps no receive spectrum on the air
+        return;
+    }
+    if (m_panel->request(panelPsdQueryCommand())) {
+        m_rawAsked = true;
+        m_rawPoll.start(kRawRetryMs);        // an answer that never comes is asked again
+    }
+}
+
+void X6200Backend::onRawSpectrum(const RawSpectrumFrame& frame)
+{
+    if (m_phase == Phase::Idle || m_raw == RawSpectrum::Unsupported) { return; }
+    // An answer: the next question follows shortly, whatever this frame turns out to be.
+    if (m_raw == RawSpectrum::Unknown) {
+        m_raw = RawSpectrum::On;
+        qCInfo(lcX6200) << "the firmware answers psd?: using its raw spectrum";
+    }
+    m_rawAsked = false;
+    m_rawPoll.start(kRawPollMs);
+    if (!m_connected || !m_last || m_last->tx) { return; }
+    if (frame.seq == m_rawSeq && m_rawSpanHz != 0) {
+        m_lastRawMs = QDateTime::currentMSecsSinceEpoch();   // nothing new, but the feed is alive
+        return;
+    }
+    m_rawSeq = frame.seq;
+    // The X6200 base's own PSD only (kind 1); a frame from just before a retune, or one
+    // not around the dial, is skipped as the radio's own screen skips it.
+    if (frame.kind != kRawKindBaseDbm || (frame.flags & kRawFlagSettling)) { return; }
+    const qint64 off = std::llabs(static_cast<qint64>(frame.centreHz) - m_last->freq);
+    if (off > static_cast<qint64>(frame.spanHz) / 4) { return; }
+    std::vector<float> dbm(frame.db.size());
+    const float preamp = m_last->pre ? kPreampGainDb : 0.0f;
+    for (std::size_t i = 0; i < dbm.size(); ++i) {
+        const float v = frame.db[i];
+        dbm[i] = std::isfinite(v) ? v - preamp : static_cast<float>(kPanFloorDbm);
+    }
+    m_lastRawMs = QDateTime::currentMSecsSinceEpoch();
+    if (frame.spanHz != m_rawSpanHz) {
+        if (m_rawSpanHz == 0) { qCInfo(lcX6200) << "raw spectrum in use:" << frame.db.size() << "bins over" << frame.spanHz << "Hz"; }
+        m_rawSpanHz = frame.spanHz;
+        emit panCenterBandwidthChanged(panId(), static_cast<double>(m_last->freq) / 1.0e6, panSpanMhz(m_last->zoom));
+    }
+    emit spectrumFrameReady(0, floatBytes(dbm));
 }
 
 void X6200Backend::onRxAudio(const std::vector<float>& mono)
@@ -540,7 +626,7 @@ void X6200Backend::republishFrequency()
     if (!m_connected || !m_last || m_freqReq) { return; }
     const PanelState& s = *m_last;
     emit panCenterBandwidthChanged(panId(), static_cast<double>(s.freq) / 1.0e6,
-                                   kBaseSpanMhz / s.zoom);
+                                   panSpanMhz(s.zoom));
     SliceDelta d;
     d.frequency = static_cast<double>(s.freq) / 1.0e6;
     emit sliceChanged(sliceId(), d);
@@ -1250,6 +1336,14 @@ void X6200Backend::onPanelInfo(const PanelLine& line)
                    && m_pairCompleteId != 0) {
             emit extensionError(std::exchange(m_pairCompleteId, 0),
                                 tr("The radio refused the code: it was wrong or has expired. Ask for a new one."));
+        } else if (t == QLatin1String("unknown command psd?")) {
+            m_raw = RawSpectrum::Unsupported;
+            m_rawPoll.stop();
+            m_rawAsked = false;
+            qCInfo(lcX6200) << "stock firmware (no raw spectrum): using the Panel's processed spectrum";
+        } else if (t.startsWith(QLatin1String("psd:"))) {
+            m_rawAsked = false;                // "no spectrum yet" or "busy": ask again later
+            m_rawPoll.start(kRawRetryMs);
         } else if (t.startsWith(QLatin1String("controlled by")) || t.startsWith(QLatin1String("busy"))
                    || t.startsWith(QLatin1String("view only"))) {
             qCInfo(lcX6200) << "control: the radio refused a setting:" << t.left(80);

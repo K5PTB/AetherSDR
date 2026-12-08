@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 
 namespace AetherSDR::xiegu {
 
@@ -600,6 +601,37 @@ QString x6200CredentialId(const QString& host, quint16 panelPort)
     const QString key = QStringLiteral("x6200|%1|%2").arg(host.trimmed().toLower()).arg(panelPort);
     return QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
+
+std::optional<RawSpectrumFrame> parseRawSpectrumFrame(QByteArrayView frame)
+{
+    constexpr qsizetype kHeader = 20;
+    if (frame.size() < kHeader) { return std::nullopt; }
+    const auto* p = reinterpret_cast<const uchar*>(frame.constData());
+    const auto u16 = [p](qsizetype o) { return quint16(p[o] | (p[o + 1] << 8)); };
+    const auto u32 = [p](qsizetype o) {
+        return quint32(p[o]) | (quint32(p[o + 1]) << 8) | (quint32(p[o + 2]) << 16) | (quint32(p[o + 3]) << 24);
+    };
+    if (u16(0) != kRawSpectrumMark) { return std::nullopt; }
+    const quint16 n = u16(2);
+    if (n < 1 || n > 4096 || frame.size() != kHeader + 2 * qsizetype(n)) { return std::nullopt; }
+    RawSpectrumFrame out;
+    out.centreHz = u32(4);
+    out.spanHz = u32(8);
+    out.seq = u32(12);
+    out.kind = p[16];
+    out.flags = p[17];
+    out.zoom = p[18];
+    if (out.spanHz == 0 || (out.kind != kRawKindBaseDbm && out.kind != kRawKindIqDb)) { return std::nullopt; }
+    out.db.resize(n);
+    for (quint16 i = 0; i < n; ++i) {
+        const auto v = qint16(u16(kHeader + 2 * qsizetype(i)));
+        out.db[i] = v == std::numeric_limits<qint16>::min() ? std::numeric_limits<float>::quiet_NaN()
+                                                             : float(v) / 10.0f;
+    }
+    return out;
+}
+
+QString panelPsdQueryCommand() { return QStringLiteral("psd?"); }
 
 std::optional<QString> neutralModeForRadio(int radioMode)
 {

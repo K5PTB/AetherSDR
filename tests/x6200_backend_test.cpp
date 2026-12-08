@@ -29,6 +29,7 @@
 #include <QtTest>
 
 #include <cmath>
+#include <limits>
 #include <cstring>
 
 using namespace AetherSDR;
@@ -40,6 +41,25 @@ const QByteArray kState =
     "{\"freq\":7074000,\"mode\":3,\"flo\":100,\"fhi\":2900,\"kt\":700,\"agc\":3,\"pre\":0,\"att\":0,\"nb\":0,\"nr\":0,"
     "\"sql\":0,\"rfg\":63,\"vol\":0,\"pwr\":5.0,\"step\":500,\"zoom\":4,\"vfo\":0,\"atu\":1,\"bat\":-1,\"tx\":0,"
     "\"lock\":1,\"tune\":0,\"tune_s\":15,\"ulock\":0,\"cwrise\":1,\"app\":\"FT8\"}";
+
+// A raw spectrum frame as the modified firmware sends it (0xFFFC, src/remote_psd.h there).
+QByteArray rawSpectrum(quint16 n, quint32 centre, quint32 span, quint8 kind, quint8 flags, qint16 tenths,
+                       quint32 sameSeqAs = 0)
+{
+    static quint32 seq = 0;                // every frame a new one, as the radio's are, unless asked
+    QByteArray b(20 + 2 * n, '\0');
+    auto* p = reinterpret_cast<uchar*>(b.data());
+    qToLittleEndian<quint16>(0xFFFC, p);
+    qToLittleEndian<quint16>(n, p + 2);
+    qToLittleEndian<quint32>(centre, p + 4);
+    qToLittleEndian<quint32>(span, p + 8);
+    qToLittleEndian<quint32>(sameSeqAs != 0 ? sameSeqAs : ++seq, p + 12);
+    p[16] = kind;
+    p[17] = flags;
+    p[18] = 4;
+    for (int i = 0; i < n; ++i) { qToLittleEndian<qint16>(tenths, p + 20 + 2 * i); }
+    return b;
+}
 
 QByteArray spectrumFrame(int n)
 {
@@ -228,8 +248,9 @@ QStringList panelCommands(const Session& r)
 {
     QStringList out;
     for (const QString& t : r.panel.received) {
-        // The stream's own setup is not a command.
-        if (t != QLatin1String("screen 0") && t != QLatin1String("panel 1") && !t.startsWith(QLatin1String("ping "))) {
+        // The stream's own setup (and the raw-spectrum request) are not commands.
+        if (t != QLatin1String("screen 0") && t != QLatin1String("panel 1") && !t.startsWith(QLatin1String("ping "))
+            && t != QLatin1String("psd?")) {
             out << t;
         }
     }
@@ -246,7 +267,7 @@ class X6200BackendTest : public QObject {
 
     static bool allowedPanelText(const QString& t)
     {
-        static const QRegularExpression re(QStringLiteral("^(screen 0|panel 1|ping [0-9]+)$"));
+        static const QRegularExpression re(QStringLiteral("^(screen 0|panel 1|ping [0-9]+|psd\\?)$"));
         return re.match(t).hasMatch();
     }
     static bool allowedTciText(const QString& t)
@@ -1104,6 +1125,107 @@ private slots:
     }
 
 
+    // ---- Raw spectrum (modified firmware, "psd?") vs the stock Panel spectrum ----
+
+    // Stock firmware: "psd?" is asked, answered "err unknown command psd?", never asked again,
+    // and the processed 0xFFFF spectrum is used exactly as before (100 kHz / zoom 4 = 25 kHz).
+    void stockFirmwareKeepsTheProcessedSpectrum()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QTRY_COMPARE(r.panel.received.count(QStringLiteral("psd?")), 1);
+        r.panel.socket->sendTextMessage(QStringLiteral("err unknown command psd?"));
+        QSignalSpy spec(&r.backend, &IRadioBackend::spectrumFrameReady);
+        QSignalSpy pan(&r.backend, &IRadioBackend::panCenterBandwidthChanged);
+        r.panel.socket->sendBinaryMessage(spectrumFrame(1024));
+        QTRY_COMPARE(spec.count(), 1);
+        QCOMPARE(spec.first().at(1).toByteArray().size(), qsizetype(1024 * sizeof(float)));
+        for (const auto& a : pan) { QVERIFY(std::abs(a.at(2).toDouble() - 0.025) < 1e-9); }
+        // A raw frame arriving anyway (it cannot from stock firmware) is not used.
+        r.panel.socket->sendBinaryMessage(rawSpectrum(512, 7074000, 48000, 1, 0, -1000));
+        QTest::qWait(800);                    // past the retry time: still no second question
+        QCOMPARE(spec.count(), 1);
+        QCOMPARE(r.panel.received.count(QStringLiteral("psd?")), 1);
+    }
+
+    // Modified firmware: each answer brings the next question; the raw frames are the spectrum
+    // (512 base bins in dBm, the base's own span published as the pan width); the 0xFFFF frames
+    // are ignored while they flow; a repeat, a settling frame, the X6100's kind and an off-centre
+    // frame are not drawn; the preamp is taken off; "err psd: busy" and a lost answer are asked
+    // again; when answers stop, the processed spectrum and its span come back.
+    void modifiedFirmwareUsesTheRawSpectrum()
+    {
+        Session r(unlocked(), 5000);                            // kState: 7.074 MHz, zoom 4, pre 0
+        QVERIFY(r.ready());
+        QTRY_COMPARE(r.panel.received.count(QStringLiteral("psd?")), 1);
+        QSignalSpy spec(&r.backend, &IRadioBackend::spectrumFrameReady);
+        QSignalSpy pan(&r.backend, &IRadioBackend::panCenterBandwidthChanged);
+        auto asked = [&] { return r.panel.received.count(QStringLiteral("psd?")); };
+        auto lastBins = [&] {
+            const QByteArray b = spec.last().at(1).toByteArray();
+            return std::vector<float>(reinterpret_cast<const float*>(b.constData()),
+                                      reinterpret_cast<const float*>(b.constData()) + b.size() / sizeof(float));
+        };
+
+        r.panel.socket->sendBinaryMessage(rawSpectrum(512, 7074000, 48000, 1, 0, -1000));
+        QTRY_COMPARE(spec.count(), 1);
+        QCOMPARE(lastBins().size(), std::size_t(512));
+        QCOMPARE(lastBins().front(), -100.0f);
+        QVERIFY(!pan.isEmpty() && std::abs(pan.last().at(2).toDouble() - 0.048) < 1e-9);
+        QVERIFY(std::abs(pan.last().at(1).toDouble() - 7.074) < 1e-9);
+        QTRY_COMPARE_WITH_TIMEOUT(asked(), 2, 300);   // the answer brought the next question, promptly
+        QTest::qWait(150);
+        QCOMPARE(asked(), 2);                  // and only one: one question in flight
+
+        // The same frame again (the radio had nothing newer) is not drawn twice.
+        {
+            const QByteArray f = rawSpectrum(512, 7074000, 48000, 1, 0, -900);
+            r.panel.socket->sendBinaryMessage(f);
+            QTRY_COMPARE(spec.count(), 2);
+            r.panel.socket->sendBinaryMessage(f);
+            QTest::qWait(150);
+            QCOMPARE(spec.count(), 2);
+            spec.removeLast();                 // the counts below start from one again
+        }
+        // While raw frames flow, the processed frames are not drawn.
+        r.panel.socket->sendBinaryMessage(spectrumFrame(1024));
+        QTest::qWait(100);
+        QCOMPARE(spec.count(), 1);
+        // Not drawn: settling, the X6100's kind, a centre away from the dial.
+        r.panel.socket->sendBinaryMessage(rawSpectrum(512, 7074000, 48000, 1, 0x01, -1000));
+        r.panel.socket->sendBinaryMessage(rawSpectrum(1024, 7074000, 25000, 2, 0, -1000));
+        r.panel.socket->sendBinaryMessage(rawSpectrum(512, 7200000, 48000, 1, 0, -1000));
+        QTest::qWait(150);
+        QCOMPARE(spec.count(), 1);
+        // No-data bins read as the pan floor; with the preamp on its gain comes off.
+        r.panel.socket->sendBinaryMessage(rawSpectrum(512, 7074000, 48000, 1, 0, std::numeric_limits<qint16>::min()));
+        QTRY_COMPARE(spec.count(), 2);
+        QCOMPARE(lastBins().front(), -130.0f);
+        r.sendState(QByteArray(unlocked()).replace("\"pre\":0", "\"pre\":1"));
+        QTest::qWait(100);
+        r.panel.socket->sendBinaryMessage(rawSpectrum(512, 7074000, 48000, 1, 0, -1000));
+        QTRY_COMPARE(spec.count(), 3);
+        QVERIFY(std::abs(lastBins().front() - (-100.0f - float(kPreampGainDb))) < 1e-4);
+
+        // "busy" is asked again later, not at once; a lost answer is asked again too.
+        QTRY_VERIFY(asked() >= 3);
+        QTest::qWait(150);                     // the question the last answer scheduled is out
+        const qsizetype beforeBusy = asked();
+        r.panel.socket->sendTextMessage(QStringLiteral("err psd: busy"));
+        QTest::qWait(200);
+        QCOMPARE(asked(), beforeBusy);
+        QTRY_COMPARE_WITH_TIMEOUT(asked(), beforeBusy + 1, 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(asked(), beforeBusy + 2, 1000);   // no answer: asked again
+
+        // Answers stop: after 1 s the processed spectrum and its span come back.
+        QTest::qWait(1100);
+        pan.clear();
+        r.panel.socket->sendBinaryMessage(spectrumFrame(1024));
+        QTRY_COMPARE(spec.count(), 4);
+        QCOMPARE(lastBins().size(), std::size_t(1024));
+        QVERIFY(!pan.isEmpty() && std::abs(pan.last().at(2).toDouble() - 0.025) < 1e-9);
+    }
+
     // A request pending at disconnect never speaks afterwards.
     void pendingRequestIsSilentAfterDisconnect()
     {
@@ -1242,7 +1364,7 @@ private slots:
         QCOMPARE(r.panel.received.count(QStringLiteral("auth ") + kToken), 1);
         for (const QString& t : std::as_const(r.panel.received)) {
             QVERIFY2(t == QLatin1String("screen 0") || t == QLatin1String("panel 1") || t.startsWith(QLatin1String("ping "))
-                         || t == QStringLiteral("auth ") + kToken, qPrintable(t));
+                         || t == QLatin1String("psd?") || t == QStringLiteral("auth ") + kToken, qPrintable(t));
         }
     }
 

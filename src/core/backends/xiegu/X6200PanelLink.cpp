@@ -55,6 +55,7 @@ bool X6200PanelLink::isAllowedText(const QString& text)
         "|set pwr [0-9]{1,2})\\z"));
     return text == QLatin1String("screen 0") || text == QLatin1String("panel 1")
         || text == QLatin1String("pair?") || text == QLatin1String("unpair")
+        || text == QLatin1String("psd?")
         || text == QLatin1String("control take") || allowed.match(text).hasMatch();
 }
 
@@ -163,7 +164,12 @@ void X6200PanelLink::onBinary(const QByteArray& frame)
 {
     if (m_closing) { return; }
     touch();
-    // Other marks (0xFFFE, 0xFFFD) are not asked for and not parsed.
+    // 0xFFFC comes only from a modified firmware, as the answer to "psd?"; other marks
+    // (0xFFFE, 0xFFFD) are not asked for and not parsed.
+    if (frame.size() >= 2 && quint8(frame[0]) == 0xFC && quint8(frame[1]) == 0xFF) {
+        if (const auto r = parseRawSpectrumFrame(frame)) { emit rawSpectrum(*r); }
+        return;
+    }
     if (const auto f = parseSpectrumFrame(frame)) { emit spectrum(*f); }
 }
 
