@@ -401,6 +401,140 @@ private slots:
         QVERIFY(!tciAgcCommand(4).has_value());
     }
 
+    void transmitCommandBuilders()
+    {
+        QCOMPARE(tciTrxStartCommand(), QStringLiteral("trx:0,true,tci;"));
+        QCOMPARE(tciTrxStopCommand(), QStringLiteral("trx:0,false;"));
+        QCOMPARE(tciDriveCommand(0).value(), QStringLiteral("drive:0,0;"));
+        QCOMPARE(tciDriveCommand(37).value(), QStringLiteral("drive:0,37;"));
+        QCOMPARE(tciDriveCommand(100).value(), QStringLiteral("drive:0,100;"));
+        QVERIFY(!tciDriveCommand(-1).has_value());
+        QVERIFY(!tciDriveCommand(101).has_value());
+    }
+
+    void driveWattsMap()
+    {
+        QCOMPARE(kX6200PowerMinW, 0.1);
+        QCOMPARE(kX6200PowerMaxW, 8.0);
+        QCOMPARE(driveForWatts(1.0), 11);
+        QCOMPARE(driveForWatts(0.1), 0);
+        QCOMPARE(driveForWatts(8.0), 100);
+        QCOMPARE(driveForWatts(9.0), 100);
+        QCOMPARE(driveForWatts(-3.0), 0);
+        QCOMPARE(driveForWatts(std::nan("")), 0);
+        QCOMPARE(driveForWatts(std::numeric_limits<double>::infinity()), 0);
+        QCOMPARE(driveForWatts(-std::numeric_limits<double>::infinity()), 0);
+        QCOMPARE(wattsForDrive(0), 0.1);
+        QCOMPARE(wattsForDrive(100), 8.0);
+        QCOMPARE(wattsForDrive(-5), 0.1);
+        QCOMPARE(wattsForDrive(500), 8.0);
+        QVERIFY(qAbs(wattsForDrive(50) - 4.05) < 1e-9);
+        for (int d = 0; d <= 100; ++d) { QCOMPARE(driveForWatts(wattsForDrive(d)), d); }
+    }
+
+    void chronoParses()
+    {
+        TciAudioHeader h;
+        h.sampleRate = 24000;
+        h.format = 3;
+        h.length = 512;
+        h.type = 3;
+        h.channels = 1;
+        QCOMPARE(parseTciChrono(encodeTciAudioHeader(h)).value(), quint32{512});
+        h.length = 1;
+        QCOMPARE(parseTciChrono(encodeTciAudioHeader(h)).value(), quint32{1});
+        h.length = 4096;
+        QCOMPARE(parseTciChrono(encodeTciAudioHeader(h)).value(), quint32{4096});
+    }
+
+    void chronoRejectsMalformed()
+    {
+        TciAudioHeader good;
+        good.sampleRate = 24000;
+        good.format = 3;
+        good.length = 512;
+        good.type = 3;
+        good.channels = 1;
+        const QByteArray frame = encodeTciAudioHeader(good);
+        QVERIFY(parseTciChrono(frame).has_value());
+
+        QVERIFY(!parseTciChrono(frame + QByteArray(512 * 4, '\0')).has_value());   // with a payload
+        QVERIFY(!parseTciChrono(frame.left(63)).has_value());
+        QVERIFY(!parseTciChrono(frame + QByteArray(1, '\0')).has_value());          // 65 bytes
+        QVERIFY(!parseTciChrono(QByteArray()).has_value());
+
+        auto with = [&](auto mutate) {
+            TciAudioHeader h = good;
+            mutate(h);
+            return parseTciChrono(encodeTciAudioHeader(h));
+        };
+        QVERIFY(!with([](TciAudioHeader& h) { h.type = 2; }).has_value());
+        QVERIFY(!with([](TciAudioHeader& h) { h.type = 1; }).has_value());
+        QVERIFY(!with([](TciAudioHeader& h) { h.format = 0; }).has_value());
+        QVERIFY(!with([](TciAudioHeader& h) { h.sampleRate = 48000; }).has_value());
+        QVERIFY(!with([](TciAudioHeader& h) { h.channels = 2; }).has_value());
+        QVERIFY(!with([](TciAudioHeader& h) { h.length = 0; }).has_value());
+        QVERIFY(!with([](TciAudioHeader& h) { h.length = 4097; }).has_value());
+    }
+
+    void txAudioEncodes()
+    {
+        const std::vector<float> in = {0.0f, 0.25f, -0.5f, 1.0f, -1.0f};
+        const auto frame = encodeTciTxAudio(in);
+        QVERIFY(frame.has_value());
+        QCOMPARE(frame->size(), qsizetype(64 + 5 * 4));
+        const auto parsed = parseTciAudio(*frame);
+        QVERIFY(parsed.has_value());
+        QCOMPARE(parsed->header.receiver, quint32{0});
+        QCOMPARE(parsed->header.sampleRate, quint32{24000});
+        QCOMPARE(parsed->header.format, quint32{3});
+        QCOMPARE(parsed->header.length, quint32{5});
+        QCOMPARE(parsed->header.type, quint32{2});
+        QCOMPARE(parsed->header.channels, quint32{1});
+        QCOMPARE(parsed->samples, in);
+    }
+
+    void txAudioSanitisesSamples()
+    {
+        const float inf = std::numeric_limits<float>::infinity();
+        const auto frame = encodeTciTxAudio({std::nanf(""), inf, -inf, 3.5f, -7.0f, 0.5f});
+        QVERIFY(frame.has_value());
+        const auto parsed = parseTciAudio(*frame);
+        QVERIFY(parsed.has_value());
+        QCOMPARE(parsed->samples, (std::vector<float>{0.0f, 0.0f, 0.0f, 1.0f, -1.0f, 0.5f}));
+    }
+
+    void txAudioSizeLimits()
+    {
+        QVERIFY(!encodeTciTxAudio({}).has_value());
+        QVERIFY(encodeTciTxAudio(std::vector<float>(1, 0.1f)).has_value());
+        const auto big = encodeTciTxAudio(std::vector<float>(4096, 0.1f));
+        QVERIFY(big.has_value());
+        QCOMPARE(big->size(), qsizetype(64 + 4096 * 4));
+        QVERIFY(!encodeTciTxAudio(std::vector<float>(4097, 0.1f)).has_value());
+    }
+
+    void trxReplyParsing()
+    {
+        QCOMPARE(parseTciTrxReply(QStringLiteral("trx:0,true;")), std::optional<bool>(true));
+        QCOMPARE(parseTciTrxReply(QStringLiteral("trx:0,false;")), std::optional<bool>(false));
+        QCOMPARE(parseTciTrxReply(QStringLiteral("trx:0,true,tci;")), std::optional<bool>(true));
+        QCOMPARE(parseTciTrxReply(QStringLiteral("TRX:0,TRUE;")), std::optional<bool>(true));
+        QCOMPARE(parseTciTrxReply(QStringLiteral("vfo:0,0,7000000;trx:0,true;trx:0,false;")),
+                 std::optional<bool>(false));
+        QCOMPARE(parseTciTrxReply(QStringLiteral("trx:0,false;vfo:0,0,7000000;")), std::optional<bool>(false));
+        // A later trx for another receiver or with a bad value does not replace the last good one.
+        QCOMPARE(parseTciTrxReply(QStringLiteral("trx:0,true;trx:1,false;trx:0,maybe;")),
+                 std::optional<bool>(true));
+        QVERIFY(!parseTciTrxReply(QStringLiteral("trx:1,true;")).has_value());
+        QVERIFY(!parseTciTrxReply(QStringLiteral("trx:0;")).has_value());
+        QVERIFY(!parseTciTrxReply(QStringLiteral("trx:0,1;")).has_value());
+        QVERIFY(!parseTciTrxReply(QStringLiteral("trx;")).has_value());
+        QVERIFY(!parseTciTrxReply(QStringLiteral("vfo:0,0,7000000;")).has_value());
+        QVERIFY(!parseTciTrxReply(QStringLiteral("garbage")).has_value());
+        QVERIFY(!parseTciTrxReply(QString()).has_value());
+    }
+
     // The inverse of sliceFilterEdges, for every mode, with the radio's real values.
     void reverseFilterMapping()
     {

@@ -125,6 +125,10 @@ struct TciAudioHeader {
 
 inline constexpr quint32 kTciFormatFloat32 = 3;
 inline constexpr quint32 kTciTypeRxAudio = 1;
+inline constexpr quint32 kTciTypeTxAudio = 2;
+inline constexpr quint32 kTciTypeTxChrono = 3;
+// Largest TX chunk either side may name; the radio asks for 512 at 24 kHz.
+inline constexpr quint32 kMaxTciTxSamples = 4096;
 
 struct TciAudioFrame {
     TciAudioHeader header;
@@ -166,6 +170,39 @@ struct TciCommand {
 [[nodiscard]] std::optional<QString> tciFilterCommand(int loHz, int hiHz);
 // agc_mode:0,NAME; for the radio's AGC index 0..3 (off slow fast auto).
 [[nodiscard]] std::optional<QString> tciAgcCommand(int radioAgc);
+
+// ... and the M3 transmit commands, receiver 0 only.
+// trx:0,true,tci; keys with the TX audio coming from this client; trx:0,false; unkeys.
+[[nodiscard]] QString tciTrxStartCommand();
+[[nodiscard]] QString tciTrxStopCommand();
+// drive:0,N; for an integer 0 <= percent <= 100, else std::nullopt.
+[[nodiscard]] std::optional<QString> tciDriveCommand(int percent);
+
+// The radio's drive <-> watts map (firmware BOARD_PWR_MIN/MAX): linear, watts =
+// 0.1 + drive * 7.9 / 100.
+inline constexpr double kX6200PowerMinW = 0.1;
+inline constexpr double kX6200PowerMaxW = 8.0;
+// The drive percent the firmware reports for a watt setting, lround((W - 0.1) * 100 / 7.9)
+// clamped to 0..100; a non-finite value reads as 0.
+[[nodiscard]] int driveForWatts(double watts);
+// The watts a drive percent (clamped to 0..100) stands for.
+[[nodiscard]] double wattsForDrive(int percent);
+
+// ---- TCI transmit audio ----
+
+// The radio's TX_CHRONO: exactly the 64-byte header, no payload, type 3, in OUR audio
+// format (float32, 24 kHz, one channel), 1 <= length <= kMaxTciTxSamples. Returns the
+// samples it asks for; a chrono in any other format must not be answered in ours.
+[[nodiscard]] std::optional<quint32> parseTciChrono(QByteArrayView frame);
+
+// A TX audio frame (header type 2, receiver 0, 24 kHz float32 mono, length n) followed
+// by n float32 samples. std::nullopt unless 1 <= n <= kMaxTciTxSamples. A non-finite
+// sample is sent as silence and the rest are clamped to [-1, 1].
+[[nodiscard]] std::optional<QByteArray> encodeTciTxAudio(const std::vector<float>& mono);
+
+// The LAST `trx` command of one TCI text frame whose args are exactly "0" and a bool
+// (true/false, any case; a further arg is ignored): that bool. std::nullopt when there is none.
+[[nodiscard]] std::optional<bool> parseTciTrxReply(const QString& text);
 
 // ---- Mode, AGC and filter vocabulary ----
 
