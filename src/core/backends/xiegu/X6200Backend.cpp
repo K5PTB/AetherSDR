@@ -26,6 +26,11 @@ constexpr double kPanCeilingDbm = -30.0;
 constexpr int kSMeterIndex = 0;
 constexpr int kTxPowerIndex = 1;
 constexpr int kTxSwrIndex = 2;
+constexpr int kTxMicPeakIndex = 3;
+// TX:MICPEAK: the peak of the audio sent to the modulator, one reading per this many
+// TX_CHRONOs (4 x 21.3 ms = ~85 ms, ~12/s). Silence reads as the HL2's floor.
+constexpr int kMicPeakChronos = 4;
+constexpr float kMicPeakFloorDbfs = -140.0f;
 
 // The radio's own dial ranges (board.h BOARD_HF_MIN_HZ/MAX_HZ, and VHF RX 87.5-137 MHz).
 constexpr qint64 kHfMinHz = 100000;
@@ -301,6 +306,16 @@ void X6200Backend::completeConnect()
     fwd.low = 0.0;
     fwd.high = kX6200PowerMaxW;
     emit meterDefined(fwd);
+    // TX:MICPEAK: the peak of the audio this backend sends, pre-modulation (as the
+    // HL2's): the level a mic-gain control acts on.
+    MeterDef mic;
+    mic.index = kTxMicPeakIndex;
+    mic.source = QStringLiteral("TX");
+    mic.name = QStringLiteral("MICPEAK");
+    mic.unit = QStringLiteral("dBFS");
+    mic.low = -100.0;
+    mic.high = 0.0;
+    emit meterDefined(mic);
     MeterDef swr;
     swr.index = kTxSwrIndex;
     swr.source = QStringLiteral("TX");
@@ -392,6 +407,11 @@ void X6200Backend::onSpectrum(const SpectrumFrame& frame)
 void X6200Backend::onRxAudio(const std::vector<float>& mono)
 {
     if (!m_connected) { return; }
+    // Receive is muted while this client keys and while the radio transmits: the
+    // radio keeps streaming receive audio over TCI during TX, which a Flex never
+    // sends. From the key request (the radio's `tx 1` lags the RF by ~90 ms) to the
+    // radio's own `tx 0`.
+    if (m_txIntent || m_radioTx) { return; }
     if (mono.empty() || mono.size() > static_cast<std::size_t>(PcmFrame::kMaxFrames)) { return; }
     for (const float sample : mono) {
         if (!std::isfinite(sample)) { return; }
@@ -805,6 +825,13 @@ void X6200Backend::onTxChrono(int samples)
     const std::size_t take = std::min(n, m_txBuf.size());
     std::copy_n(m_txBuf.begin(), take, out.begin());
     m_txBuf.erase(m_txBuf.begin(), m_txBuf.begin() + static_cast<std::ptrdiff_t>(take));
+    for (const float v : out) { m_micPeakWindow = std::max(m_micPeakWindow, std::abs(v)); }
+    if (++m_micPeakChronos >= kMicPeakChronos) {
+        emit meterUpdate(QStringLiteral("TX:MICPEAK"),
+                         m_micPeakWindow > 0.0f ? 20.0f * std::log10(m_micPeakWindow) : kMicPeakFloorDbfs);
+        m_micPeakWindow = 0.0f;
+        m_micPeakChronos = 0;
+    }
     ++m_txStats.chronos;
     m_txStats.samplesOut += static_cast<qint64>(n);
     m_txStats.silencePadded += static_cast<qint64>(n - take);
@@ -885,7 +912,11 @@ void X6200Backend::endTxIntent()
             << " samples, " << m_txStats.silencePadded << " silence-padded), audio in "
             << m_txStats.samplesIn << " samples peak " << m_txStats.peakIn << ", peak "
             << m_txStats.peakWatts << " W, peak SWR " << m_txStats.peakSwr;
+        // The mic meter's presentation ends with this client's transmission.
+        if (m_connected) { emit meterUpdate(QStringLiteral("TX:MICPEAK"), kMicPeakFloorDbfs); }
     }
+    m_micPeakWindow = 0.0f;
+    m_micPeakChronos = 0;
     m_txIntent = false;
     m_txConfirmed = false;
     m_keyConfirm.stop();
