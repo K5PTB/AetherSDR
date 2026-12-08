@@ -282,7 +282,7 @@ private slots:
         QVERIFY(first.inUse.value_or(false));
         QVERIFY(first.txSlice.value_or(false));
 
-        QCOMPARE(meterDefSpy.count(), 3);   // SLC:LEVEL, TX:FWDPWR, TX:SWR (no ALC yet)
+        QCOMPARE(meterDefSpy.count(), 4);   // SLC:LEVEL, TX:FWDPWR, TX:MICPEAK, TX:SWR (no ALC yet)
         const auto def = meterDefSpy.first().at(0).value<MeterDef>();
         QCOMPARE(def.source, QStringLiteral("SLC"));
         QCOMPARE(def.name, QStringLiteral("LEVEL"));
@@ -778,10 +778,22 @@ private slots:
         QVERIFY(std::abs(f->samples[299] - 0.5f) < 1e-6);
         QCOMPARE(f->samples[300], 0.0f);
         QCOMPARE(f->samples[511], 0.0f);
+        // TX:MICPEAK: one reading per 4 chronos, the peak of what was SENT (0.5 -> -6.02 dBFS).
+        QVERIFY(!meterValue(meterSpy, "TX:MICPEAK"));
+        r.tci.socket->sendBinaryMessage(chronoFrame(512));
+        r.tci.socket->sendBinaryMessage(chronoFrame(512));
+        QTRY_COMPARE(r.tci.binary.size(), 4);
+        QTRY_VERIFY(meterValue(meterSpy, "TX:MICPEAK"));
+        QVERIFY(std::abs(*meterValue(meterSpy, "TX:MICPEAK") - 20.0 * std::log10(0.5)) < 1e-3);
+        // Receive is muted while keyed: the radio's RX stream does not reach the speaker.
+        QSignalSpy rxSpy(&r.backend, &IRadioBackend::audioFrameReady);
+        r.tci.socket->sendBinaryMessage(audioFrame(1024));
+        QTest::qWait(100);
+        QCOMPARE(rxSpy.count(), 0);
         // A chrono with a payload, or in another format, is not answered.
         r.tci.socket->sendBinaryMessage(chronoFrame(512) + QByteArray(2048, '\0'));
         QTest::qWait(100);
-        QCOMPARE(r.tci.binary.size(), 2);
+        QCOMPARE(r.tci.binary.size(), 4);
 
         // Unkey: sent at once; audio and chronos after it go nowhere.
         r.backend.setKeying(false, auth.operation);
@@ -795,7 +807,11 @@ private slots:
         QVERIFY(!lastMox(txSpy));
         QCOMPARE(*meterValue(meterSpy, "TX:FWDPWR"), 0.0);    // the meter drops with the TX
         QTest::qWait(100);
-        QCOMPARE(r.tci.binary.size(), 2);
+        QCOMPARE(r.tci.binary.size(), 4);
+        QCOMPARE(*meterValue(meterSpy, "TX:MICPEAK"), -140.0);   // presentation ends at unkey
+        // Back in receive (the radio's tx 0): receive audio flows again.
+        r.tci.socket->sendBinaryMessage(audioFrame(1024));
+        QTRY_VERIFY(rxSpy.count() >= 1);
         QCOMPARE(failSpy.count(), 0);                          // an operator unkey is no failure
         QCOMPARE(r.tci.received.count(QStringLiteral("trx:0,true,tci;")), 1);
     }

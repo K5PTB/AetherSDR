@@ -179,6 +179,8 @@ private:
         double peakSwr = 0.0;
     };
     TxStats m_txStats;
+    float m_micPeakWindow = 0.0f;         // largest |sample| sent since the last TX:MICPEAK
+    int m_micPeakChronos = 0;
     std::optional<int> m_powerReq;         // drive percent asked, not yet in a state
     QTimer m_powerSettle;
 };
