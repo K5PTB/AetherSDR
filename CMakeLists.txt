@@ -1490,6 +1490,7 @@ set(GUI_SOURCES
     src/gui/HfGatewayPage.cpp
     src/gui/AprsMessagesDialog.cpp
     src/gui/Ft8PocDialog.cpp # FT8 PoC (local branch poc/ft8-jt9)
+    src/gui/Ft8WaterfallWidget.cpp # FT8 PoC
     src/gui/AprsSymbolIcons.cpp
     src/gui/FlexControlDialog.cpp
     src/gui/PropDashboardDialog.cpp

@@ -6,8 +6,12 @@
 #include "RadioModel.h"
 #include "SliceModel.h"
 #include "TransmitModel.h"
+#include "core/AppSettings.h"
 #include "core/DecoderPcmAdapter.h"
 #include "core/Resampler.h"
+#include "core/dsp/FftwPlannerLock.h"
+
+#include <fftw3.h>
 
 #include <QDateTime>
 #include <QDir>
@@ -24,7 +28,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstring>
+#include <mutex>
+#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -62,6 +69,63 @@ QString env(const char* name)
 const QRegularExpression kLine(
     QStringLiteral(R"(^(\d{4,6})\s+(-?\d+)\s+(-?\d+\.\d+)\s+(\d+)\s+~\s+(.*?)\s*(\ba\d)?$)"));
 
+// The waterfall's FFT, on the UI thread with the rest of the model. FFTW's
+// planner is process-global and not thread-safe, so planning and destruction
+// take fftwPlannerMutex(); like TuningEstimator, only with try_lock, because a
+// blocking lock here could freeze the window for seconds while another thread
+// plans (#5895). A busy lock skips the line (or, at destruction, leaks the plan).
+struct Spectrogram {
+    fftw_plan plan = nullptr;
+    std::vector<double> window, in;
+    std::vector<std::complex<double>> out;
+    std::vector<float> history;   // 12 kHz samples not yet consumed by a hop
+
+    Spectrogram()
+        : window(Ft8Jt9PocModel::kSpecFft), in(Ft8Jt9PocModel::kSpecFft),
+          out(Ft8Jt9PocModel::kSpecFft / 2 + 1)
+    {
+        const int n = Ft8Jt9PocModel::kSpecFft;
+        for (int i = 0; i < n; ++i)
+            window[size_t(i)] = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * i / n);
+    }
+    ~Spectrogram()
+    {
+        if (!plan) return;
+        std::unique_lock<std::mutex> lock(fftwPlannerMutex(), std::try_to_lock);
+        if (lock.owns_lock()) fftw_destroy_plan(plan);
+    }
+    bool ensurePlan()
+    {
+        if (plan) return true;
+        std::unique_lock<std::mutex> lock(fftwPlannerMutex(), std::try_to_lock);
+        if (!lock.owns_lock()) return false;
+        plan = fftw_plan_dft_r2c_1d(Ft8Jt9PocModel::kSpecFft, in.data(),
+                                    reinterpret_cast<fftw_complex*>(out.data()),
+                                    FFTW_ESTIMATE | FFTW_UNALIGNED);
+        return plan != nullptr;
+    }
+    // Appends samples; calls emitLine(samplesStillBuffered, dB) per hop.
+    template <typename F> void feed(const float* x, int n, F&& emitLine)
+    {
+        history.insert(history.end(), x, x + n);
+        const size_t fft = size_t(Ft8Jt9PocModel::kSpecFft);
+        size_t at = 0;
+        while (history.size() - at >= fft) {
+            if (ensurePlan()) {
+                for (size_t i = 0; i < fft; ++i) in[i] = double(history[at + i]) * window[i];
+                fftw_execute_dft_r2c(plan, in.data(), reinterpret_cast<fftw_complex*>(out.data()));
+                QVector<float> db(Ft8Jt9PocModel::kSpecBins);
+                const double scale = 4.0 / double(fft);   // full-scale sine on a bin = 0 dB
+                for (int k = 0; k < Ft8Jt9PocModel::kSpecBins; ++k)
+                    db[k] = float(20.0 * std::log10(std::max(std::abs(out[size_t(k)]) * scale, 1e-10)));
+                emitLine(int(history.size() - at - fft), db);
+            }
+            at += size_t(Ft8Jt9PocModel::kSpecHop);
+        }
+        history.erase(history.begin(), history.begin() + qsizetype(at));
+    }
+};
+
 } // namespace
 
 struct Ft8Jt9PocModel::Impl {
@@ -76,6 +140,7 @@ struct Ft8Jt9PocModel::Impl {
 
     std::unique_ptr<Resampler> resampler;   // 24 kHz -> 12 kHz
     QByteArray resampled;
+    Spectrogram spectrogram;
 
     // The slot being filled, WSJT-X Detector style: samples are appended from
     // the moment the clock enters the slot.
@@ -126,6 +191,7 @@ struct Ft8Jt9PocModel::Impl {
     void resetSlot()
     {
         resampler.reset();
+        spectrogram.history.clear();
         slotIndex = -1;
         kin = 0;
         nextStage = 0;
@@ -143,6 +209,7 @@ Ft8Jt9PocModel::Ft8Jt9PocModel(RadioModel& radio, QObject* parent)
     connect(d.audio.get(), &DecoderAudioModel::pcmReady, this, &Ft8Jt9PocModel::onPcm);
     connect(d.audio.get(), &DecoderAudioModel::sourceReset, this, [this] {
         m->resampler.reset();
+        m->spectrogram.history.clear();
         m->skipSlot = true;   // the slot in progress has a gap or another source
     });
     connect(d.audio.get(), &DecoderAudioModel::routeStatusChanged, this, [this] {
@@ -176,16 +243,31 @@ bool Ft8Jt9PocModel::isRunning() const { return m->running; }
 SliceModel* Ft8Jt9PocModel::slice() const { return m->slice; }
 QString Ft8Jt9PocModel::outputDir() const { return m->runDir; }
 
+QString Ft8Jt9PocModel::myCall() const
+{
+    if (m->running) return m->mycall;
+    QString call = env("AETHER_FT8_MYCALL");
+    if (call.isEmpty()) call = m->radio.callsign();
+    return call.toUpper();
+}
+
+QString Ft8Jt9PocModel::myGrid() const
+{
+    QString grid = env("AETHER_FT8_MYGRID");
+    auto& s = AppSettings::instance();
+    if (grid.isEmpty()) grid = s.value(QString::fromLatin1(kMyGridKey), QString()).toString().trimmed();
+    if (grid.isEmpty()) grid = m->radio.gpsGrid().trimmed();
+    if (grid.isEmpty()) grid = s.value(QStringLiteral("FreeDvMyGrid"), QString()).toString().trimmed();
+    return grid.left(6).toUpper();
+}
+
 bool Ft8Jt9PocModel::start()
 {
     Impl& d = *m;
     if (d.running) return true;
 
-    d.mycall = env("AETHER_FT8_MYCALL");
-    if (d.mycall.isEmpty()) d.mycall = d.radio.callsign();
-    d.mycall = d.mycall.toUpper();
-    d.mygrid = env("AETHER_FT8_MYGRID");
-    if (d.mygrid.isEmpty()) d.mygrid = d.radio.gpsGrid().left(6);
+    d.mycall = myCall();
+    d.mygrid = myGrid();
     const QString depthEnv = env("AETHER_FT8_DEPTH");
     d.depth = std::clamp(depthEnv.isEmpty() ? 2 : depthEnv.toInt(), 1, 3);
     QString jt9 = env("AETHER_FT8_JT9");
@@ -299,6 +381,11 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
     const float* out = reinterpret_cast<const float*>(d.resampled.constData());
 
     const qint64 now = nowMs();
+    // The waterfall sees every sample, decoded slot or not.
+    d.spectrogram.feed(out, n, [&](int buffered, const QVector<float>& db) {
+        emit spectrumLine(now - qint64(buffered) * 1000 / kRate, db);
+    });
+
     const qint64 index = now / kSlotMs;
     if (index != d.slotIndex) {
         // New slot (WSJT-X's Detector resets kin here too).
@@ -450,6 +537,7 @@ void Ft8Jt9PocModel::onStdout()
 
         Ft8PocDecode dec;
         dec.slotUtc = d.busyNutc;
+        dec.slotStartMs = d.busySlotStartMs;
         dec.stage = d.busyStage;
         dec.arrivalS = t;
         dec.band = d.busyBand;
