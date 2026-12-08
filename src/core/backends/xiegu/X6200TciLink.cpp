@@ -3,6 +3,7 @@
 #include "core/backends/xiegu/OpenX6Protocol.h"
 
 #include <QLoggingCategory>
+#include <QRegularExpression>
 #include <QWebSocket>
 
 namespace AetherSDR::xiegu {
@@ -30,9 +31,28 @@ X6200TciLink::~X6200TciLink()
 
 bool X6200TciLink::isAllowedText(const QString& text)
 {
-    return text == tciAudioSampleRateCommand() || text == tciAudioSampleTypeCommand()
+    if (text == tciAudioSampleRateCommand() || text == tciAudioSampleTypeCommand()
         || text == tciAudioChannelsCommand() || text == tciAudioStartCommand()
-        || text == tciAudioStopCommand();
+        || text == tciAudioStopCommand()) {
+        return true;
+    }
+    // \A..\z: `$` would also accept a trailing newline.
+    static const QRegularExpression controls(QStringLiteral(
+        "\\A(?:vfo:0,0,[0-9]{1,10}"
+        "|modulation:0,(?:lsb|digl|usb|digu|cw|cwr|am|nfm|sam|wfm)"
+        "|rx_filter_band:0,[0-9]{1,6},[0-9]{1,6}"
+        "|agc_mode:0,(?:off|slow|fast|auto));\\z"));
+    return controls.match(text).hasMatch();
+}
+
+bool X6200TciLink::requestFrequency(qint64 hz) { return sendRequest(tciVfoCommand(hz)); }
+bool X6200TciLink::requestMode(int radioMode) { return sendRequest(tciModulationCommand(radioMode)); }
+bool X6200TciLink::requestFilter(int loHz, int hiHz) { return sendRequest(tciFilterCommand(loHz, hiHz)); }
+bool X6200TciLink::requestAgc(int radioAgc) { return sendRequest(tciAgcCommand(radioAgc)); }
+
+bool X6200TciLink::sendRequest(const std::optional<QString>& text)
+{
+    return text && !m_closing && send(*text);
 }
 
 void X6200TciLink::open(const QUrl& url)
@@ -50,7 +70,7 @@ void X6200TciLink::open(const QUrl& url)
         send(tciAudioStartCommand());
     });
     connect(m_socket, &QWebSocket::textMessageReceived, this, [this](const QString& text) {
-        if (!m_closing) { qCDebug(lcX6200Tci) << "text ignored in M1:" << text.left(120); }
+        if (!m_closing) { qCDebug(lcX6200Tci) << "reply (not a truth path):" << text.left(120); }
     });
     connect(m_socket, &QWebSocket::binaryMessageReceived, this, &X6200TciLink::onBinary);
     connect(m_socket, &QWebSocket::disconnected, this, [this] {
@@ -73,13 +93,15 @@ void X6200TciLink::close()
     if (m_socket) { m_socket->close(); }
 }
 
-void X6200TciLink::send(const QString& text)
+bool X6200TciLink::send(const QString& text)
 {
     if (!isAllowedText(text)) {
-        qWarning() << "X6200TciLink: refusing to send" << text << "(RX audio only in M1)";
-        return;
+        qWarning() << "X6200TciLink: refusing to send" << text << "(not on the whitelist)";
+        return false;
     }
-    if (m_socket && m_socket->isValid()) { m_socket->sendTextMessage(text); }
+    if (!m_socket || !m_socket->isValid()) { return false; }
+    m_socket->sendTextMessage(text);
+    return true;
 }
 
 void X6200TciLink::lose(const QString& reason)

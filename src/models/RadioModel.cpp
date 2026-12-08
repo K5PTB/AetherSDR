@@ -802,7 +802,7 @@ std::unique_ptr<IRadioBackend> RadioModel::makeBackend(const QString& family,
     // A Xiegu X6200 running OpenX6X00 firmware (docs/x6200-backend-design.md). A pure
     // seam backend like Icom: two WebSockets on the owner's thread, no RadioConnection
     // and no PanadapterStream. Radio-authoritative, so no ClientSettingsDomains, and
-    // view-only in M1 (receive only, nothing sent to change the radio).
+    // receive-only (no TX before M3); frequency, mode, filter and AGC are requested over TCI.
     if (family.compare(QLatin1String("x6200"), Qt::CaseInsensitive) == 0) {
 #ifdef HAVE_WEBSOCKETS
         return std::make_unique<xiegu::X6200Backend>();

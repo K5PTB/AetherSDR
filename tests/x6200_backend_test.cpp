@@ -1,4 +1,4 @@
-// X6200Backend (family "x6200", M1 view-only) against two in-process fake radios:
+// X6200Backend (family "x6200", M1 view + M2 control) against two in-process fake radios:
 // a Panel and a TCI QWebSocketServer on 127.0.0.1 and ephemeral ports. Nothing
 // leaves the machine. Pins:
 //  - connected() once, after the Panel's hello AND first state, then the Icom order
@@ -7,12 +7,15 @@
 //    boot as a full refresh;
 //  - spectrum -> 1024 dBm floats (skipped while the radio transmits), S-meter,
 //    RX audio as 24 kHz stereo on both publish paths;
-//  - view-only: setters and setKeying send the radio NOTHING beyond the allowed
-//    handshake texts;
+//  - control: a setter sends exactly one TCI request (coalesced to one per 50 ms),
+//    the model moves only when the Panel's state says so, an unconfirmed request is
+//    snapped back after the settle time and never before, a locked radio or an
+//    out-of-range dial sends nothing; setKeying sends nothing and `trx` never goes out;
 //  - disconnectRadio(): disconnected() exactly once, nothing after it.
 #include "TxTestAuthority.h"
 #include "core/backends/xiegu/OpenX6Protocol.h"
 #include "core/backends/xiegu/X6200Backend.h"
+#include "core/backends/xiegu/X6200TciLink.h"
 
 #include <QHostAddress>
 #include <QRegularExpression>
@@ -87,6 +90,58 @@ struct FakeRadio {
     std::function<void(QWebSocket*)> onConnect;
 };
 
+QByteArray unlocked() { return QByteArray(kState).replace("\"lock\":1", "\"lock\":0"); }
+
+// One fake radio pair with a backend connected to it. The Panel greets with `state`.
+struct Session {
+    explicit Session(const QByteArray& state, int settleMs = 1500)
+        : panel(QStringLiteral("fake-panel")), tci(QStringLiteral("fake-tci")), connectedSpy(&backend, &IRadioBackend::connected),
+          sliceSpy(&backend, &IRadioBackend::sliceChanged), disconnectedSpy(&backend, &IRadioBackend::disconnected)
+    {
+        panel.onConnect = [state](QWebSocket* s) {
+            s->sendTextMessage(QStringLiteral("hello OpenX6X00 - v0.3.14 1560037428"));
+            s->sendTextMessage(QStringLiteral("state ") + QString::fromUtf8(state));
+        };
+        RadioConnectRequest req;
+        req.host = QStringLiteral("127.0.0.1");
+        req.params.insert(QStringLiteral("x6200.panelPort"), panel.port());
+        req.params.insert(QStringLiteral("x6200.tciPort"), tci.port());
+        req.params.insert(QStringLiteral("x6200.settleMs"), settleMs);
+        backend.connectRadio(req);
+    }
+    // Connected, and the backend's own handshake has reached the fakes.
+    bool ready()
+    {
+        if (!QTest::qWaitFor([&] { return connectedSpy.count() == 1 && panel.socket && tci.socket
+                                          && tci.received.contains(QStringLiteral("audio_start:0;")); })) {
+            return false;
+        }
+        sliceSpy.clear();
+        return true;
+    }
+    void sendState(const QByteArray& state) { panel.socket->sendTextMessage(QStringLiteral("state ") + QString::fromUtf8(state)); }
+    QStringList tciRequests() const
+    {
+        QStringList out;
+        for (const QString& t : tci.received) {
+            if (!t.startsWith(QLatin1String("audio_"))) { out << t; }
+        }
+        return out;
+    }
+    int sliceCountWith(bool (*pick)(const SliceDelta&)) const
+    {
+        int n = 0;
+        for (const auto& a : sliceSpy) { if (pick(a.at(1).value<SliceDelta>())) { ++n; } }
+        return n;
+    }
+    FakeRadio panel;
+    FakeRadio tci;
+    X6200Backend backend;
+    QSignalSpy connectedSpy;
+    QSignalSpy sliceSpy;
+    QSignalSpy disconnectedSpy;
+};
+
 }  // namespace
 
 class X6200BackendTest : public QObject {
@@ -99,8 +154,18 @@ class X6200BackendTest : public QObject {
     }
     static bool allowedTciText(const QString& t)
     {
-        return QStringList{"audio_samplerate:24000;", "audio_stream_sample_type:float32;",
-                           "audio_stream_channels:1;", "audio_start:0;", "audio_stop:0;"}.contains(t);
+        // Written out independently of the production whitelist; `trx` is not in it.
+        static const QRegularExpression re(QStringLiteral(
+            "\\A(audio_samplerate:24000|audio_stream_sample_type:float32|audio_stream_channels:1|audio_start:0|audio_stop:0"
+            "|vfo:0,0,[0-9]+|modulation:0,[a-z]+|rx_filter_band:0,[0-9]+,[0-9]+|agc_mode:0,[a-z]+);\\z"));
+        return re.match(t).hasMatch();
+    }
+    static void verifyTciClean(const QStringList& texts)
+    {
+        for (const QString& t : texts) {
+            QVERIFY2(allowedTciText(t), qPrintable(t));
+            QVERIFY2(!t.contains(QLatin1String("trx")), qPrintable(t));
+        }
     }
 
 private slots:
@@ -242,28 +307,28 @@ private slots:
         const auto refreshed = sliceSpy.first().at(1).value<SliceDelta>();
         QVERIFY(refreshed.frequency && refreshed.mode && refreshed.filterLow && refreshed.modeList);
 
-        // VIEW-ONLY: setters answer with the radio's own value and send nothing.
+        // The radio is locked (kState has lock 1): frequency and mode are refused at once,
+        // nothing is sent, and the UI is told the radio's own values.
         sliceSpy.clear();
         const QStringList panelSeen = panel.received;
         const QStringList tciSeen = tci.received;
         backend.setSliceFrequency(0, 14.074e6);
         backend.setSliceMode(0, QStringLiteral("USB"));
-        backend.setSliceFilter(0, 300, 2700);
-        backend.setSliceAgc(0, QStringLiteral("fast"), 50);
         backend.setPanCenter(QStringLiteral("0"), 14.074e6, IRadioBackend::PanCenterIntent::Drag);
         TxTestAuthority authority;
         backend.setKeying(true, authority.operation);
         backend.setKeying(false, authority.operation);
         backend.invokeExtension(QStringLiteral("x6200"), QStringLiteral("anything"), 0);
-        QVERIFY(sliceSpy.count() >= 1);
+        QVERIFY(sliceSpy.count() >= 2);
         const auto snap = sliceSpy.first().at(1).value<SliceDelta>();
         QVERIFY(snap.frequency && std::abs(*snap.frequency - 7.075) < 1e-9);   // the radio's, not 14.074
-        QCOMPARE(snap.mode.value_or(QString()), QStringLiteral("DIGU"));
+        const auto snapMode = sliceSpy.at(1).at(1).value<SliceDelta>();
+        QCOMPARE(snapMode.mode.value_or(QString()), QStringLiteral("DIGU"));
         QTest::qWait(250);
         QCOMPARE(panel.received, panelSeen);
         QCOMPARE(tci.received, tciSeen);
         for (const QString& t : panel.received) { QVERIFY2(allowedPanelText(t), qPrintable(t)); }
-        for (const QString& t : tci.received) { QVERIFY2(allowedTciText(t), qPrintable(t)); }
+        verifyTciClean(tci.received);
         QCOMPARE(panel.connections, 1);
         QCOMPARE(tci.connections, 1);
 
@@ -294,7 +359,243 @@ private slots:
         QVERIFY(errorSpy.isEmpty());
         // The stream was stopped politely, with an allowed text.
         QVERIFY(tci.received.contains(QStringLiteral("audio_stop:0;")));
-        for (const QString& t : tci.received) { QVERIFY2(allowedTciText(t), qPrintable(t)); }
+        verifyTciClean(tci.received);
+    }
+
+    void capabilitiesDeclareFrequencyControl()
+    {
+        X6200Backend backend;
+        const RadioCapabilities c = backend.capabilities();
+        QCOMPARE(c.sliceFrequencyControl.authority, SliceFrequencyControl::Authority::Radio);
+        QCOMPARE(c.sliceFrequencyControl.minimumHz, qint64(100000));
+        QCOMPARE(c.sliceFrequencyControl.maximumHz, qint64(137000000));
+        QCOMPARE(c.tuningMinHz, 100000.0);
+        QCOMPARE(c.tuningMaxHz, 137000000.0);
+        QVERIFY(!c.receiveModeControl.has_value());
+        QVERIFY(!c.receiveFilterControl.has_value());
+        QVERIFY(!c.canTransmit);
+    }
+
+    void tciWhitelist()
+    {
+        for (const char* ok : {"vfo:0,0,7080000;", "vfo:0,0,1;", "vfo:0,0,9999999999;",
+                               "modulation:0,usb;", "modulation:0,wfm;", "modulation:0,digl;",
+                               "rx_filter_band:0,300,2700;", "rx_filter_band:0,0,999999;",
+                               "agc_mode:0,off;", "agc_mode:0,auto;", "audio_start:0;", "audio_stop:0;"}) {
+            QVERIFY2(X6200TciLink::isAllowedText(QString::fromLatin1(ok)), ok);
+        }
+        for (const char* bad : {"trx:0,true,tci;", "trx:0,false;", "drive:0,10;", "tune:0,true;",
+                                "rit_enable:0,true;", "rit_offset:0,100;", "xit_offset:0,10;",
+                                "cw_macros_speed:20;", "vfo:0,0,abc;", "vfo:0,0,;", "vfo:0,0,12345678901;",
+                                "vfo:0,1,7000000;", "vfo:1,0,7000000;", "vfo:0,0,-7000000;",
+                                "vfo:0,0,7000000;trx:0,true,tci;", "vfo:0,0,7000000;\n",
+                                "modulation:0,fm;", "modulation:0,USB;", "modulation:1,usb;",
+                                "rx_filter_band:0,-100,2900;", "rx_filter_band:0,100,;",
+                                "rx_filter_band:0,1000000,2900;", "rx_filter_band:0,100,2900,5;",
+                                "agc_mode:0,med;", "agc_mode:1,fast;", "agc_mode:0,fast", ""}) {
+            QVERIFY2(!X6200TciLink::isAllowedText(QString::fromLatin1(bad)), bad);
+        }
+    }
+
+    // 1. A request goes out as exactly one vfo; the model moves only on the Panel's state.
+    void frequencyRequestMovesModelOnlyOnState()
+    {
+        Session r(unlocked(), 400);
+        QVERIFY(r.ready());
+        const QStringList panelSeen = r.panel.received;
+        r.backend.setSliceFrequency(0, 7.080e6);
+        QTest::qWait(150);
+        QCOMPARE(r.tciRequests(), QStringList{QStringLiteral("vfo:0,0,7080000;")});
+        QCOMPARE(r.panel.received, panelSeen);
+        QCOMPARE(r.sliceSpy.count(), 0);                     // no optimistic change here
+
+        r.sendState(QByteArray(unlocked()).replace("7074000", "7080000"));
+        QTRY_COMPARE(r.sliceSpy.count(), 1);
+        const auto d = r.sliceSpy.first().at(1).value<SliceDelta>();
+        QVERIFY(d.frequency && std::abs(*d.frequency - 7.080) < 1e-9);
+        // Confirmed: the settle expiry must not re-publish anything afterwards.
+        QTest::qWait(600);
+        QCOMPARE(r.sliceSpy.count(), 1);
+        verifyTciClean(r.tci.received);
+    }
+
+    // 2. A dragged tune is coalesced: the first goes at once, the rest collapse to the latest.
+    void frequencyIsCoalesced()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        for (int i = 0; i < 20; ++i) { r.backend.setSliceFrequency(0, 7.0e6 + 1000.0 * i); }
+        QTest::qWait(250);
+        const QStringList reqs = r.tciRequests();
+        QVERIFY2(reqs.size() >= 1 && reqs.size() <= 2, qPrintable(reqs.join(' ')));
+        QCOMPARE(reqs.last(), QStringLiteral("vfo:0,0,7019000;"));
+        // A later, separate request is sent too (the window really closes).
+        r.backend.setSliceFrequency(0, 7.100e6);
+        QTRY_VERIFY(r.tciRequests().contains(QStringLiteral("vfo:0,0,7100000;")));
+        verifyTciClean(r.tci.received);
+    }
+
+    // 3. A request the radio never honours: nothing before the settle time, the radio's value after.
+    void unconfirmedRequestSnapsBackAfterSettle()
+    {
+        Session r(unlocked(), 400);
+        QVERIFY(r.ready());
+        r.backend.setSliceFrequency(0, 7.080e6);
+        QTest::qWait(200);
+        QCOMPARE(r.sliceSpy.count(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(r.sliceSpy.count(), 1, 1500);
+        const auto d = r.sliceSpy.first().at(1).value<SliceDelta>();
+        QVERIFY(d.frequency && std::abs(*d.frequency - 7.074) < 1e-9);
+        // Once only.
+        QTest::qWait(500);
+        QCOMPARE(r.sliceSpy.count(), 1);
+    }
+
+    // A refused second request while the first still settles must not flicker the stale value.
+    void noStaleRepublishWhileSettling()
+    {
+        Session r(unlocked(), 600);
+        QVERIFY(r.ready());
+        r.backend.setSliceFrequency(0, 7.080e6);
+        r.backend.setSliceFrequency(0, 70.0e6);              // out of range: refused, but 7.080 is settling
+        r.backend.setPanCenter(QStringLiteral("0"), 14.0e6, IRadioBackend::PanCenterIntent::Drag);
+        QTest::qWait(300);
+        QCOMPARE(r.sliceSpy.count(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(r.sliceSpy.count(), 1, 1500);
+    }
+
+    // 4. A locked radio refuses a tune and a mode change: nothing sent, snap back at once.
+    void lockedRadioSendsNothing()
+    {
+        Session r(kState, 5000);                              // kState has lock 1
+        QVERIFY(r.ready());
+        r.backend.setSliceFrequency(0, 7.080e6);
+        QCOMPARE(r.sliceSpy.count(), 1);                      // synchronous
+        const auto d = r.sliceSpy.first().at(1).value<SliceDelta>();
+        QVERIFY(d.frequency && std::abs(*d.frequency - 7.074) < 1e-9);
+        r.backend.setSliceMode(0, QStringLiteral("USB"));
+        QCOMPARE(r.sliceSpy.count(), 2);
+        QCOMPARE(r.sliceSpy.at(1).at(1).value<SliceDelta>().mode.value_or(QString()), QStringLiteral("DIGU"));
+        QTest::qWait(150);
+        QVERIFY(r.tciRequests().isEmpty());
+    }
+
+    // 5. Outside the radio's own ranges: nothing sent, snap back.
+    void outOfRangeSendsNothing()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        int expected = 0;
+        for (const double hz : {60.0e6, 70.0e6, 50000.0, 140.0e6, 0.0, -1.0, 1.0e11}) {
+            r.backend.setSliceFrequency(0, hz);
+            QCOMPARE(r.sliceSpy.count(), ++expected);
+        }
+        r.backend.setSliceFrequency(0, std::nan(""));
+        QCOMPARE(r.sliceSpy.count(), ++expected);
+        QTest::qWait(150);
+        QVERIFY(r.tciRequests().isEmpty());
+        // The edges of both ranges are accepted.
+        for (const double hz : {100000.0, 55.0e6, 87.5e6, 137.0e6}) {
+            r.backend.setSliceFrequency(0, hz);
+            QTest::qWait(70);
+        }
+        QCOMPARE(r.tciRequests().size(), 4);
+    }
+
+    // 6. Mode, filter and AGC requests, with the filter mapped through the radio's mode.
+    void modeFilterAndAgcRequests()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        r.backend.setSliceMode(0, QStringLiteral("USB"));
+        r.backend.setSliceMode(0, QStringLiteral("RTTY"));    // unknown: refused
+        r.backend.setSliceFilter(0, 300, 2700);               // DIGU: the edges as they are
+        r.backend.setSliceAgc(0, QStringLiteral("fast"), 50);
+        r.backend.setSliceAgc(0, QStringLiteral("bogus"), 0); // unknown: refused
+        QTest::qWait(150);
+        QCOMPARE(r.tciRequests(), (QStringList{"modulation:0,usb;", "rx_filter_band:0,300,2700;",
+                                               "agc_mode:0,fast;"}));
+        // Impossible filters are refused: nothing more is sent.
+        r.backend.setSliceFilter(0, -2700, -300);             // negative edges on an upper sideband
+        r.backend.setSliceFilter(0, 2900, 100);               // inverted
+        r.backend.setSliceFilter(0, 100, 30000);              // wider than the radio goes
+        QTest::qWait(150);
+        QCOMPARE(r.tciRequests().size(), 3);
+
+        // LSB: the slice's negative edges become the radio's positive ones.
+        r.sendState(QByteArray(unlocked()).replace("\"mode\":3", "\"mode\":0"));
+        QTRY_VERIFY(r.sliceCountWith([](const SliceDelta& d) { return d.mode && *d.mode == QLatin1String("LSB"); }) >= 1);
+        r.backend.setSliceFilter(0, -2700, -300);
+        QTRY_COMPARE(r.tciRequests().size(), 4);
+        QCOMPARE(r.tciRequests().last(), QStringLiteral("rx_filter_band:0,300,2700;"));
+
+        // CW: the width about the key tone (kt 700).
+        QTest::qWait(80);
+        r.sendState(QByteArray(unlocked()).replace("\"mode\":3", "\"mode\":4"));
+        QTest::qWait(100);
+        r.backend.setSliceFilter(0, -250, 250);
+        QTRY_COMPARE(r.tciRequests().size(), 5);
+        QCOMPARE(r.tciRequests().last(), QStringLiteral("rx_filter_band:0,450,950;"));
+        verifyTciClean(r.tci.received);
+    }
+
+    // A filter sent right after a mode change, before the radio confirms the mode, is
+    // mapped for the NEW mode: DIGU -> LSB with LSB's negative edges.
+    void filterFollowsAPendingModeChange()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        r.backend.setSliceMode(0, QStringLiteral("LSB"));
+        r.backend.setSliceFilter(0, -2700, -300);
+        QTest::qWait(150);
+        QCOMPARE(r.tciRequests(), (QStringList{"modulation:0,lsb;", "rx_filter_band:0,300,2700;"}));
+        verifyTciClean(r.tci.received);
+    }
+
+    // The radio's AGC is published from its state, and a confirmed AGC request does not snap back.
+    void agcFollowsTheRadio()
+    {
+        Session r(unlocked(), 300);
+        QVERIFY(r.ready());
+        r.backend.setSliceAgc(0, QStringLiteral("fast"), 0);
+        r.sendState(QByteArray(unlocked()).replace("\"agc\":3", "\"agc\":2"));
+        QTRY_COMPARE(r.sliceSpy.count(), 1);
+        QCOMPARE(r.sliceSpy.first().at(1).value<SliceDelta>().agcMode.value_or(QString()), QStringLiteral("fast"));
+        QTest::qWait(500);
+        QCOMPARE(r.sliceSpy.count(), 1);
+    }
+
+    // 7. Keying sends nothing anywhere, in a radio that would accept control.
+    void keyingNeverReachesTheRadio()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        const QStringList panelSeen = r.panel.received;
+        TxTestAuthority authority;
+        r.backend.setKeying(true, authority.operation);
+        r.backend.setKeying(false, authority.operation);
+        r.backend.setSliceFrequency(0, 7.080e6);
+        QTest::qWait(150);
+        QCOMPARE(r.panel.received, panelSeen);
+        QCOMPARE(r.tciRequests(), QStringList{QStringLiteral("vfo:0,0,7080000;")});
+        verifyTciClean(r.tci.received);
+    }
+
+    // A request pending at disconnect never speaks afterwards.
+    void pendingRequestIsSilentAfterDisconnect()
+    {
+        Session r(unlocked(), 300);
+        QVERIFY(r.ready());
+        r.backend.setSliceFrequency(0, 7.080e6);
+        r.backend.setSliceFrequency(0, 7.081e6);              // queued behind the window
+        r.backend.disconnectRadio();
+        QCOMPARE(r.disconnectedSpy.count(), 1);
+        QTest::qWait(600);
+        QCOMPARE(r.sliceSpy.count(), 0);
+        r.backend.setSliceFrequency(0, 7.082e6);              // not connected: nothing
+        QTest::qWait(100);
+        QCOMPARE(r.sliceSpy.count(), 0);
+        QVERIFY(r.tciRequests().size() <= 1);
     }
 
     // A radio that goes away is a connection error, then silence.

@@ -149,12 +149,23 @@ struct TciCommand {
 // args on ','. Empty commands are dropped; a frame over kMaxTciTextBytes yields none.
 [[nodiscard]] std::vector<TciCommand> parseTciText(const QString& frame);
 
-// The only commands M1 sends on the TCI socket.
+// The only commands the backend sends on the TCI socket: the RX audio setup (M1) ...
 [[nodiscard]] QString tciAudioSampleRateCommand();
 [[nodiscard]] QString tciAudioSampleTypeCommand();
 [[nodiscard]] QString tciAudioChannelsCommand();
 [[nodiscard]] QString tciAudioStartCommand();
 [[nodiscard]] QString tciAudioStopCommand();
+
+// ... and the four M2 controls, receiver 0 only. Each returns std::nullopt for input
+// the radio could not take, so nothing out of range ever reaches the wire.
+// vfo:0,0,HZ; for 0 <= hz <= 9 999 999 999 (ten digits).
+[[nodiscard]] std::optional<QString> tciVfoCommand(qint64 hz);
+// modulation:0,NAME; for the radio's mode index 0..9 (lsb digl usb digu cw cwr am nfm sam wfm).
+[[nodiscard]] std::optional<QString> tciModulationCommand(int radioMode);
+// rx_filter_band:0,LO,HI; for 0 <= lo < hi <= 999 999 (the radio's own edges, never signed).
+[[nodiscard]] std::optional<QString> tciFilterCommand(int loHz, int hiHz);
+// agc_mode:0,NAME; for the radio's AGC index 0..3 (off slow fast auto).
+[[nodiscard]] std::optional<QString> tciAgcCommand(int radioAgc);
 
 // ---- Mode, AGC and filter vocabulary ----
 
@@ -181,5 +192,20 @@ struct FilterEdges {
 // backend's (CivCodec.cpp passbandForModeAndFilter): the lower sidebands (LSB, DIGL)
 // run below the dial, the upper ones above, and CW, AM, SAM, FM and WFM straddle it.
 [[nodiscard]] FilterEdges sliceFilterEdges(int radioMode, int flo, int fhi);
+
+// The radio's own filter edges (positive, flo < fhi), as the Panel reports them.
+struct RadioFilter {
+    int flo = 0;
+    int fhi = 0;
+};
+
+// The inverse of sliceFilterEdges for the slice's lowHz/highHz in the radio's CURRENT
+// mode: the lower sidebands read the edges below the dial, the upper ones above; CW
+// takes the width and places it about the key tone (keyTone is the Panel's `kt`); the
+// AM family keeps the radio's current low edge (currentFlo) and sets the high edge.
+// std::nullopt when the result would have flo >= fhi, a negative edge, or fhi > 20000.
+// The round trip is exact where the forward map is invertible (CW loses 1 Hz on an odd width).
+[[nodiscard]] std::optional<RadioFilter> radioFilterForSlice(int radioMode, int lowHz, int highHz,
+                                                              int keyTone, int currentFlo);
 
 }  // namespace AetherSDR::xiegu

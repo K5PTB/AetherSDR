@@ -23,6 +23,12 @@ constexpr double kPanCeilingDbm = -30.0;
 
 constexpr int kSMeterIndex = 0;
 
+// The radio's own dial ranges (board.h BOARD_HF_MIN_HZ/MAX_HZ, and VHF RX 87.5-137 MHz).
+constexpr qint64 kHfMinHz = 100000;
+constexpr qint64 kHfMaxHz = 55000000;
+constexpr qint64 kVhfMinHz = 87500000;
+constexpr qint64 kVhfMaxHz = 137000000;
+
 // Same packing as the Icom backend's floatBytes().
 QByteArray floatBytes(const std::vector<float>& v)
 {
@@ -55,6 +61,19 @@ X6200Backend::X6200Backend(QObject* parent)
     m_connectTimer.setSingleShot(true);
     m_connectTimer.setInterval(kConnectTimeoutMs);
     connect(&m_connectTimer, &QTimer::timeout, this, &X6200Backend::onConnectTimeout);
+    initTimer(m_freqSettle, kSettleMs, &X6200Backend::expireFrequency);
+    initTimer(m_modeSettle, kSettleMs, &X6200Backend::expireMode);
+    initTimer(m_filterSettle, kSettleMs, &X6200Backend::expireFilter);
+    initTimer(m_agcSettle, kSettleMs, &X6200Backend::expireAgc);
+    initTimer(m_freqWindow, kCoalesceMs, &X6200Backend::flushFrequency);
+    initTimer(m_filterWindow, kCoalesceMs, &X6200Backend::flushFilter);
+}
+
+void X6200Backend::initTimer(QTimer& timer, int intervalMs, void (X6200Backend::*slot)())
+{
+    timer.setSingleShot(true);
+    timer.setInterval(intervalMs);
+    connect(&timer, &QTimer::timeout, this, slot);
 }
 
 X6200Backend::~X6200Backend()
@@ -63,6 +82,7 @@ X6200Backend::~X6200Backend()
     m_connected = false;
     m_phase = Phase::Idle;
     m_connectTimer.stop();
+    clearRequests();
     for (QObject* link : {static_cast<QObject*>(m_panel.data()), static_cast<QObject*>(m_tci.data())}) {
         if (link) {
             link->disconnect(this);
@@ -82,9 +102,14 @@ RadioCapabilities X6200Backend::capabilities() const
     c.maxSlices = 1;
     c.maxPanadapters = 1;
 
-    // VIEW-ONLY (M1). No receive*Control, sliceFrequencyControl or panDisplayControl
-    // record is declared, so no headless verb can claim support for a setter that
-    // sends nothing. Control arrives in M2.
+    // Frequency is requested over TCI and confirmed by the Panel's state (radio
+    // authority). receiveModeControl / receiveFilterControl stay absent, as Icom's do:
+    // the setters work, but no headless verb is offered for them without a
+    // profile-specific contract. No panDisplayControl: the pan centre IS the dial and
+    // setPanCenter sends nothing. Receive-only: no TX until M3.
+    c.tuningMinHz = static_cast<double>(kHfMinHz);
+    c.tuningMaxHz = static_cast<double>(kVhfMaxHz);
+    c.sliceFrequencyControl = {SliceFrequencyControl::Authority::Radio, kHfMinHz, kVhfMaxHz};
     c.canTransmit = false;
     c.receiveOnlyModes = neutralReceiveOnlyModes();
     c.agcModes = {QStringLiteral("off"), QStringLiteral("slow"), QStringLiteral("med"),
@@ -122,6 +147,10 @@ void X6200Backend::connectRadio(const RadioConnectRequest& request)
     m_pending.reset();
     m_last.reset();
     m_viewOnlyLogged = false;
+    clearRequests();
+    bool settleOk = false;
+    const int settle = request.params.value(QStringLiteral("x6200.settleMs")).toInt(&settleOk);
+    m_settleMs = settleOk && settle > 0 ? settle : kSettleMs;
 
     const quint16 panelPort = portParam(request.params, "x6200.panelPort", kDefaultPanelPort);
     const quint16 tciPort = portParam(request.params, "x6200.tciPort", kDefaultTciPort);
@@ -155,6 +184,7 @@ void X6200Backend::teardown(const QString& reason)
     m_connected = false;
     m_phase = Phase::Idle;
     m_connectTimer.stop();
+    clearRequests();
     for (QObject* link : {static_cast<QObject*>(m_panel.data()), static_cast<QObject*>(m_tci.data())}) {
         if (!link) { continue; }
         link->disconnect(this);
@@ -209,6 +239,7 @@ void X6200Backend::onState(const PanelState& state)
     }
     publishChanges(state, m_refreshNext);
     m_refreshNext = false;
+    settleRequests(state);
 }
 
 void X6200Backend::completeConnect()
@@ -276,6 +307,12 @@ void X6200Backend::publishChanges(const PanelState& state, bool full)
         s.filterHigh = e.highHz;
         any = true;
     }
+    if (refresh || prev->agc != state.agc) {
+        if (const auto agc = neutralAgcForRadio(state.agc)) {
+            s.agcMode = *agc;
+            any = true;
+        }
+    }
     m_last = state;
     if (any) { emit sliceChanged(sliceId(), s); }
 }
@@ -317,54 +354,238 @@ void X6200Backend::noteViewOnly()
 {
     if (m_viewOnlyLogged) { return; }
     m_viewOnlyLogged = true;
-    qCInfo(lcX6200) << "X6200: view-only in M1, control arrives in M2";
+    qCInfo(lcX6200) << "X6200: the pan centre is the dial; setPanCenter sends nothing";
 }
 
-// Send nothing; tell the UI the radio's own values again so a control that moved
-// optimistically snaps back.
-void X6200Backend::republishCurrent()
+bool X6200Backend::tunable(qint64 hz)
 {
-    if (!m_connected || !m_last) { return; }
+    return (hz >= kHfMinHz && hz <= kHfMaxHz) || (hz >= kVhfMinHz && hz <= kVhfMaxHz);
+}
+
+void X6200Backend::clearRequests()
+{
+    for (QTimer* t : {&m_freqSettle, &m_modeSettle, &m_filterSettle, &m_agcSettle,
+                      &m_freqWindow, &m_filterWindow}) {
+        t->stop();
+    }
+    m_freqReq.reset();
+    m_freqQueued.reset();
+    m_modeReq.reset();
+    m_filterReq.reset();
+    m_filterQueued.reset();
+    m_agcReq.reset();
+}
+
+// A Panel state confirms a request when its field equals what was asked for. The
+// request is then done; nothing is re-published for it, the state already was.
+void X6200Backend::settleRequests(const PanelState& s)
+{
+    if (m_freqReq && s.freq == *m_freqReq) {
+        m_freqReq.reset();
+        m_freqSettle.stop();
+    }
+    if (m_modeReq && s.mode == *m_modeReq) {
+        m_modeReq.reset();
+        m_modeSettle.stop();
+    } else if (m_modeReq && s.mode != m_modeReqFrom) {
+        // Neither the mode asked for nor the one it had: changed at the radio, which
+        // supersedes the request (Constitution II). The state already published it.
+        qCInfo(lcX6200) << "X6200: mode request" << *m_modeReq << "superseded by the radio's"
+                        << s.mode;
+        m_modeReq.reset();
+        m_modeSettle.stop();
+    }
+    if (m_filterReq && s.flo == m_filterReq->flo && s.fhi == m_filterReq->fhi) {
+        m_filterReq.reset();
+        m_filterSettle.stop();
+    }
+    if (m_agcReq && s.agc == *m_agcReq) {
+        m_agcReq.reset();
+        m_agcSettle.stop();
+    }
+}
+
+// The snap-back: tell the UI the radio's own value again. Each control skips itself
+// while its own request is still settling, so a stale value never flickers back.
+void X6200Backend::republishFrequency()
+{
+    if (!m_connected || !m_last || m_freqReq) { return; }
     const PanelState& s = *m_last;
     emit panCenterBandwidthChanged(panId(), static_cast<double>(s.freq) / 1.0e6,
                                    kBaseSpanMhz / s.zoom);
     SliceDelta d;
     d.frequency = static_cast<double>(s.freq) / 1.0e6;
-    d.mode = neutralModeForRadio(s.mode);
-    const FilterEdges e = sliceFilterEdges(s.mode, s.flo, s.fhi);
+    emit sliceChanged(sliceId(), d);
+}
+
+void X6200Backend::republishMode()
+{
+    if (!m_connected || !m_last || m_modeReq) { return; }
+    SliceDelta d;
+    d.mode = neutralModeForRadio(m_last->mode);
+    // A mode change moves the slice's filter edges with it.
+    const FilterEdges e = sliceFilterEdges(m_last->mode, m_last->flo, m_last->fhi);
     d.filterLow = e.lowHz;
     d.filterHigh = e.highHz;
     emit sliceChanged(sliceId(), d);
 }
 
-void X6200Backend::setSliceFrequency(int, double)
+void X6200Backend::republishFilter()
 {
-    noteViewOnly();
-    republishCurrent();
+    if (!m_connected || !m_last || m_filterReq) { return; }
+    SliceDelta d;
+    const FilterEdges e = sliceFilterEdges(m_last->mode, m_last->flo, m_last->fhi);
+    d.filterLow = e.lowHz;
+    d.filterHigh = e.highHz;
+    emit sliceChanged(sliceId(), d);
 }
 
-void X6200Backend::setSliceMode(int, const QString&)
+void X6200Backend::republishAgc()
 {
-    noteViewOnly();
-    republishCurrent();
+    if (!m_connected || !m_last || m_agcReq) { return; }
+    SliceDelta d;
+    d.agcMode = neutralAgcForRadio(m_last->agc);
+    emit sliceChanged(sliceId(), d);
 }
 
-void X6200Backend::setSliceFilter(int, int, int)
+void X6200Backend::expireFrequency()
 {
-    noteViewOnly();
-    republishCurrent();
+    if (!m_freqReq) { return; }
+    qCInfo(lcX6200) << "X6200: frequency request" << *m_freqReq << "Hz not confirmed within"
+                    << m_settleMs << "ms; showing the radio's"
+                    << (m_last ? m_last->freq : 0) << "Hz";
+    m_freqReq.reset();
+    m_freqQueued.reset();
+    republishFrequency();
 }
 
-void X6200Backend::setSliceAgc(int, const QString&, int)
+void X6200Backend::expireMode()
 {
-    noteViewOnly();
-    republishCurrent();
+    if (!m_modeReq) { return; }
+    qCInfo(lcX6200) << "X6200: mode request" << *m_modeReq << "not confirmed within"
+                    << m_settleMs << "ms; showing the radio's" << (m_last ? m_last->mode : -1);
+    m_modeReq.reset();
+    republishMode();
+}
+
+void X6200Backend::expireFilter()
+{
+    if (!m_filterReq) { return; }
+    qCInfo(lcX6200) << "X6200: filter request" << m_filterReq->flo << m_filterReq->fhi
+                    << "not confirmed within" << m_settleMs << "ms; showing the radio's"
+                    << (m_last ? m_last->flo : -1) << (m_last ? m_last->fhi : -1);
+    m_filterReq.reset();
+    m_filterQueued.reset();
+    republishFilter();
+}
+
+void X6200Backend::expireAgc()
+{
+    if (!m_agcReq) { return; }
+    qCInfo(lcX6200) << "X6200: AGC request" << *m_agcReq << "not confirmed within"
+                    << m_settleMs << "ms; showing the radio's" << (m_last ? m_last->agc : -1);
+    m_agcReq.reset();
+    republishAgc();
+}
+
+void X6200Backend::flushFrequency()
+{
+    if (!m_freqQueued || !m_connected || !m_tci) { return; }
+    const qint64 hz = *m_freqQueued;
+    m_freqQueued.reset();
+    m_tci->requestFrequency(hz);
+    m_freqWindow.start();    // the next one waits out a fresh window
+}
+
+void X6200Backend::flushFilter()
+{
+    if (!m_filterQueued || !m_connected || !m_tci) { return; }
+    const RadioFilter f = *m_filterQueued;
+    m_filterQueued.reset();
+    m_tci->requestFilter(f.flo, f.fhi);
+    m_filterWindow.start();
+}
+
+void X6200Backend::setSliceFrequency(int, double hz)
+{
+    // A request, not a change: refused here when the radio would refuse it, so the
+    // UI snaps back at once instead of waiting out the settle time.
+    if (!m_connected || !m_last || !m_tci || !std::isfinite(hz) || hz < 0.0 || hz > 1.0e10
+        || m_last->lock) {
+        republishFrequency();
+        return;
+    }
+    const qint64 want = std::llround(hz);
+    if (!tunable(want)) {
+        republishFrequency();
+        return;
+    }
+    m_freqReq = want;
+    m_freqSettle.start(m_settleMs);
+    if (m_freqWindow.isActive()) {
+        m_freqQueued = want;     // only the latest survives the window
+        return;
+    }
+    m_tci->requestFrequency(want);
+    m_freqWindow.start();
+}
+
+void X6200Backend::setSliceMode(int, const QString& mode)
+{
+    const auto idx = radioModeForNeutral(mode);
+    if (!m_connected || !m_last || !m_tci || !idx || m_last->lock) {
+        republishMode();
+        return;
+    }
+    m_modeReq = *idx;
+    m_modeReqFrom = m_last->mode;
+    m_modeSettle.start(m_settleMs);
+    m_tci->requestMode(*idx);
+}
+
+void X6200Backend::setSliceFilter(int, int lowHz, int highHz)
+{
+    if (!m_connected || !m_last || !m_tci) {
+        republishFilter();
+        return;
+    }
+    // A mode change still settling is the mode these edges were chosen for: the UI
+    // sends the new mode's filter right after the mode, before the radio confirms it.
+    const int mode = m_modeReq.value_or(m_last->mode);
+    const auto f = radioFilterForSlice(mode, lowHz, highHz, m_last->kt, m_last->flo);
+    if (!f) {
+        republishFilter();
+        return;
+    }
+    m_filterReq = *f;
+    m_filterSettle.start(m_settleMs);
+    if (m_filterWindow.isActive()) {
+        m_filterQueued = *f;
+        return;
+    }
+    m_tci->requestFilter(f->flo, f->fhi);
+    m_filterWindow.start();
+}
+
+// The threshold has nowhere to go (hasAgcThreshold is false); only the mode is sent.
+void X6200Backend::setSliceAgc(int, const QString& mode, int)
+{
+    const auto idx = radioAgcForNeutral(mode);
+    if (!m_connected || !m_last || !m_tci || !idx) {
+        republishAgc();
+        return;
+    }
+    m_agcReq = *idx;
+    m_agcSettle.start(m_settleMs);
+    m_tci->requestAgc(*idx);
 }
 
 void X6200Backend::setPanCenter(const QString&, double, PanCenterIntent)
 {
+    // The pan centre is the dial on this radio; a pan drag must not retune it.
+    // Click-to-tune arrives through setSliceFrequency.
     noteViewOnly();
-    republishCurrent();
+    republishFrequency();
 }
 
 void X6200Backend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation& operation,
@@ -376,7 +597,7 @@ void X6200Backend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation
     // a key. Unkeying is harmless because nothing was ever keyed. A key-on reaching
     // here means the guard above the seam was bypassed, which is the bug to chase.
     if (key) {
-        qCWarning(lcX6200) << "setKeying(true) on the view-only X6200 backend (canTransmit=false); refused";
+        qCWarning(lcX6200) << "setKeying(true) on the receive-only X6200 backend (canTransmit=false); refused";
     }
 }
 
