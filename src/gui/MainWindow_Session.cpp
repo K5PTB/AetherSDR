@@ -6,6 +6,7 @@
 // at its original constructor position.
 
 #include "MainWindow.h"
+#include "X6200PairingPanel.h"
 #include "models/AntennaAnalyzerModel.h"
 
 #include "MeterApplet.h"
@@ -824,6 +825,25 @@ void MainWindow::wireDiscovery()
     });
     connect(m_connPanel, &ConnectionPanel::networkDiagnosticsRequested,
             this, &MainWindow::showNetworkDiagnosticsDialog);
+    // X6200 pairing, on the connected radio's card (shown only for an X6200).
+    m_x6200PairingPanel = new X6200PairingPanel(&m_radioModel, m_connPanel);
+    m_connPanel->setX6200PairingWidget(m_x6200PairingPanel);
+    connect(m_x6200PairingPanel, &X6200PairingPanel::layoutChanged, m_connPanel, [this] {
+        m_connPanel->setX6200PairingAvailable(m_radioModel.isConnected()
+            && m_radioModel.backendDeclaresExtension(QStringLiteral("x6200")));
+    });
+    connect(m_x6200PairingPanel, &X6200PairingPanel::pairingStateChanged, this,
+        [this](bool connected, bool paired) {
+            if (!connected) {
+                m_connHideAwaitsPairing = false;
+            } else if (paired && std::exchange(m_connHideAwaitsPairing, false)) {
+                hideConnectionDialog();
+            }
+            // Not paired: the window stays open on the card's Pair, and a pairing that
+            // completes later (the saved one, after a keychain prompt) still closes it.
+        });
+    connect(m_x6200PairingPanel, &X6200PairingPanel::pairingStarted, this,
+            [this] { m_connHideAwaitsPairing = false; });
 
     // ── Heartbeat indicator + disconnect detection via TCP ping ─────────
     m_heartbeatMissTimer = new QTimer(this);
@@ -865,6 +885,8 @@ void MainWindow::wireDiscovery()
         if (m_shuttingDown) { return; }
         // Resolve the tab after authentication has committed the actual saved path.
         const QString savedPath = m_connPanel->setConnected(connected, m_radioModel.serial());
+        m_connPanel->setX6200PairingAvailable(
+            connected && m_radioModel.backendDeclaresExtension(QStringLiteral("x6200")));
         if (connected) {
             // A pending choice is adopted only when the radio that connected is
             // the one chosen; the previous radio's retry must never wear its tab.
@@ -931,7 +953,7 @@ void MainWindow::wireDiscovery()
                     .arg(m_activeRadioTarget.value("name").toString(m_radioModel.model()),
                          supersededTarget.value("name").toString()), 8000);
             }
-            hideConnectionDialog();
+            if (!deferConnectionHideForPairing()) { hideConnectionDialog(); }
         } else {
             m_radioDisconnectPending = false;
             if (m_afterRadioDisconnect) {

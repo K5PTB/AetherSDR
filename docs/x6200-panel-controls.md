@@ -1,0 +1,186 @@
+# X6200 Panel controls and pairing (v2 audit)
+
+Source audited: OpenX6X00 **v0.3.14** (tag `v0.3.14`, 8b190f0f), the firmware on the test
+radio. Read-only; nothing was sent to the radio. File references are to that tree:
+`src/remote_server.c` (RS), `src/control_owner.c`, `src/tci_server.c`,
+`webserver/.../views/panel.html` and `static/js/radio_session.js` (the browser page).
+
+M1-M3 drive the radio over TCI (frequency, mode, filter, AGC, drive, keying, audio) and read
+it over the Panel. TCI cannot set RF gain, preamp, attenuator, NB, NR, squelch, zoom, ATU or
+TUNE. The Panel can, but only for a **paired** client that **holds control**.
+
+## 1. What the Panel can set
+
+`set NAME VALUE` (RS:1074-1095, applied RS:1006-1052). Silent on success; the change shows in
+the next `state` line (50 ms poll). A refusal is `err ...` followed by the state again. Values
+are parsed with `strtol`: `set nr on` is **off**; only digits count.
+
+| `set` name | Wire value | Radio effect | `state` field | Notes |
+|---|---|---|---|---|
+| `freq` | Hz | dial | `freq` | `err freq: locked`, `err freq: not a frequency this radio tunes`; stops a running TUNE |
+| `mode` | 0-9 (as TCI's list) | mode | `mode` | 8/9 only where the hardware has SAM/WFM |
+| `filter` | `LO HI` Hz | filter edges | `flo`,`fhi` | `abs()` and ordered; **no range check** in the server |
+| `agc` | 0-3 (off slow fast auto) | AGC | `agc` | clamped |
+| `pre` | 0/1 | preamp | `pre` | accepted on the X6200 although it has no PRE key |
+| `att` | 0/1 | attenuator | `att` | |
+| `nb` | 0/1 | radio noise blanker | `nb` | global, not per band |
+| `nr` | 0/1 | radio noise reduction | `nr` | global |
+| `sql` | 0-100 | squelch | `sql` | |
+| `rfg` | 0-100 | RF gain | `rfg` | |
+| `vol` | 0-100 (X6200) | speaker volume | `vol` | does not change the TCI audio stream |
+| `pwr` | **tenths of a watt**, 1-80 | TX power | `pwr` (W) | then clipped to 5 W on battery; saved |
+| `step` | Hz | tuning step | `step` | |
+| `zoom` | 1-8 | spectrum span 100 kHz/zoom | `zoom` | changes the radio's own display too |
+| `band` | `>0` up, anything else down | next band | — | `set band` with no value is **down** |
+| `vfo` | ignored | toggles A/B | `vfo` | skips the app VFO lock the front key honours |
+| `atu` | 0/1 | ATU in line | `atu` | above 1 W of tune power a TUNE switches it off |
+| `lock` | 0/1 | user LOCK | `ulock` (`lock` = effective) | |
+
+Not settable from the Panel: CW key tone (`kt`), TUNE time (`tune_s`, 5-30 s) and TUNE power
+(Settings > TX Cal).
+
+## 2. Commands that key the transmitter
+
+| Command | What it is | Lease and limits | How it ends | Feedback |
+|---|---|---|---|---|
+| `tune 1 N` | external-tuner TUNE: a carrier at the radio's TUNE power | N = press number (new each press); renew with the same `tune 1 N` every 1 s; lapses after 3 s without renewal | `tune 0`, lease lapse, time limit (5-30 s), retune/mode/VFO change, disconnect, SWR cut | `state.tune`, `tx 1`; refusals `err tune: <why>` (no TX on band, on the air, no data from the base) |
+| `key PTT 1 N` | PTT with the **radio's microphone** | renew every 1 s; lapses after 3 s; 180 s limit | `key PTT 0`, lapse, limit, disconnect, control lost | `tx 1`; a radio-side refusal is **not** reported |
+| `key ATU 1`, `key ATU 0` after ≥1 s | the radio's own tuner cycle | none: the cycle runs on its own (about 3 s) | its own end, a band change | refusals are silent; tunes at the base's power, not PWR |
+
+AetherSDR keeps keying and TX audio on TCI (`trx:0,true,tci;`, M3). The Panel PTT carries no
+audio from the client.
+
+## 3. Pairing and control
+
+**Pairing** (RS:726-820, 2382-2448):
+
+1. Client sends `pair?`. The radio shows a 6-digit code on its screen for 15 s (and speaks it);
+   the code is valid for 2 minutes. The radio's Settings > Browser remote > Pair code shows one
+   too.
+2. Client sends `pair CODE NAME`. Reply: `paired TOKEN ROLE TX`, then `role` and `ctl` lines.
+   Three wrong codes burn the code; after that new codes are refused for 30 s, doubling to 1 h.
+3. Later connections send `auth TOKEN` first. A bad token gets `err unknown session: pair
+   this browser again` and stays view-only.
+
+- Token: 32 hex characters (128 bits). The radio keeps only its SHA-256, in
+  `/mnt/remote_sessions.conf`. Tokens **never expire**. They end only by `unpair` (the client
+  itself), by an admin's `revoke N` (browser page, Sessions), or by "Forget all" in the radio's
+  Settings.
+- Roles: the first session paired into an **empty** table is admin; every later one is
+  operate. Every pairing may transmit.
+- Up to 16 sessions and 4 Panel sockets. Pairing AetherSDR does not affect the browser's
+  token. NAME is free text, up to 24 characters of letters, digits, space and ` -_./'`.
+- Pairing is refused over Tailscale Funnel. The tailnet and the LAN are allowed.
+
+**Control** (`control_owner.c`): one holder at a time: the radio's own operator (front
+panel, knob, touch), one Panel client, or one TCI client.
+
+- A paired client's `set` claims control if nobody holds it; otherwise
+  `err controlled by <holder>: take control first`. `control take` takes it from anyone
+  unless the radio is transmitting.
+- The radio's own knob or keys take control at any time.
+- **Every TCI command that sets something takes control** (`take=true`, tci_server.c:1669),
+  unless the radio is transmitting. A TCI transmit start borrows control and **gives it
+  back** to the previous holder when the transmission ends (`tx_give_back`).
+- Every change is broadcast as `ctl none|local|tci|browser NAME MINE`.
+
+## 4. Consequences for AetherSDR
+
+1. **One control path once paired.** If AetherSDR sent settings over both sockets, each TCI
+   `vfo`/`modulation`/`drive` would take control away from AetherSDR's own Panel session and its
+   next Panel `set` would be refused. So once paired, **every setting goes over the Panel**
+   (`set freq`, `set mode`, `set filter`, `set agc`, `set pwr`, ...) and TCI carries only
+   audio and `trx` keying (which hands control back after the over). Unpaired, AetherSDR keeps
+   working exactly as M3 does, over TCI.
+2. **Settings from the radio still win** (Constitution II): the knob takes control; the
+   `state` line is still the only truth path for every control.
+3. **Never on the whitelist:** `key POWER` (a hold powers the radio off), `key LOCK` (a hold
+   resets the baseband), the other front keys and knobs, `ft8`/`js8`/`wefax`, `revoke`,
+   `away`, `sessions`. The Panel whitelist grows to `auth`, `pair?`, `pair`, `unpair`,
+   `control take|release`, the `set` names AetherSDR maps, and, behind the TX gate, `tune`
+   and `key ATU`.
+4. **Validate before sending** (Constitution VII): the server does not range-check `filter`,
+   reads `nr on` as off, and treats a missing `band` value as down. AetherSDR sends only
+   numbers it has checked.
+
+## 5. AetherSDR control map (proposed)
+
+| AetherSDR control | Panel | Order |
+|---|---|---|
+| RF gain | `set rfg 0-100` | 1 |
+| Preamp | `set pre 0/1` (one step: off/on) | 1 |
+| Attenuator | `set att 0/1` | 1 |
+| Radio NB / NR | `set nb`, `set nr` (the radio's, beside AetherSDR's own NR) | 1 |
+| Squelch | `set sql 0-100` | 1 |
+| ATU in line | `set atu 0/1` | 1 |
+| Frequency, mode, filter, AGC | `set freq/mode/filter/agc` (move off TCI once paired) | 1 |
+| RF power | `set pwr` tenths (move off TCI `drive` once paired) | 1 |
+| Zoom | `set zoom 1-8` (radio span; finer bins when zoomed) | 2, Paul's call |
+| TUNE | `tune 1 N` lease, renewed every 1 s | 3, keys: dummy-load gate |
+| ATU tune | `key ATU 1`, `key ATU 0` after 1.2 s | 3, keys at base power, no stop |
+
+## 6. Open questions
+
+- Whether AetherSDR should `control take` by itself when the operator changes a control in
+  AetherSDR while someone else holds control (as the knob and TCI do), or ask first.
+- Zoom: radio span vs AetherSDR's local zoom (Paul preferred the local zoom in M2).
+- ATU tune has no stop and refuses silently. It may be better left to the radio's front panel.
+- Not verified in source: TX guards inside `cfg_band_load_next` and `main_screen_set_freq`;
+  `radio_set_ptt` refusal semantics.
+
+## 7. Pairing and control design (P1, P2)
+
+Agreed with Paul 2026-12-08: P1 pairing with the token in the keychain; P2 AetherSDR takes
+control itself for an operator action, never while the radio transmits. After the live test
+(2026-12-08) the pairing moved from a dialog onto the connection window's card for the
+connected radio (`X6200PairingPanel`): not paired, a note, a code field and Pair (empty field:
+ask the radio for a code; six digits: pair); paired, a note and Unpair (confirmed first). When
+an X6200 connects, the window's auto-hide waits for the pairing status and does not happen
+while the radio is not paired.
+Modelled on the aetherd remote-engine pairing (`RemoteEnginePairing`, `RemoteEngineStore`,
+`RemoteEngineCredentials`).
+
+**Storage (core, `X6200Credentials`).** Keychain service `AetherSDR`, key
+`x6200/<id>/token`, where `<id>` is the lowercase hex SHA-256 of `x6200|<host>|<panel
+port>` (host lowercased, as typed). It is registered in `SettingsCredentialPolicy` like
+`icom/` and `aetherd/`. A main-thread session cache holds what was read, so a reconnect
+never waits on the keychain or prompts twice. The token never goes into
+`RadioConnectRequest`, settings, `QVariant` results or the log.
+
+**Connect.** The backend starts one keychain read for its host at `connectRadio`. The Panel
+socket comes up view-only as today; when the token arrives (immediately from the cache)
+the backend sends `auth TOKEN`, then reads `role ROLE TX NAME` and `ctl ...`. Paired means
+role `operate` or `admin`. `err unknown session` or `err session revoked` leaves it
+view-only and raises one `configurationWarning` ("pair again"); the stored token is kept,
+as for Icom and aetherd, until the operator pairs again or unpairs.
+
+**Pairing (backend extension `x6200`, driven by the card's pairing panel).**
+
+| Verb | Wire | Result |
+|---|---|---|
+| `pair.request` | `pair?` | the radio's line: "pairing code shown on the radio for 2 min" or the pause it names |
+| `pair.complete` (arg: 6 digits) | `pair CODE NAME` | on `paired TOKEN ROLE TX`: the backend saves the token (keychain, cache) and answers `{role, tx, persisted}`; on `err pairing refused...`: an error |
+| `unpair` | `unpair` | forgets the token (keychain and cache); the radio closes the socket, which reconnects view-only |
+| `status` | — | `{paired, role, tx, control, mine}` |
+
+NAME is `AetherSDR <host name>` reduced to the radio's characters and 24 characters.
+Pairing changes nothing about receive or transmit; it only enables the Panel control path.
+
+**Control path (P2).** Unpaired: exactly M3 (TCI sets). Paired: frequency, mode, filter,
+AGC and power go to the Panel as `set freq|mode|filter|agc|pwr`, TCI carries audio and
+`trx` only. Every request keeps the M2 rules: requested, confirmed only by `state`,
+snapped back on a refusal or after the settle time. Before a `set`, if the last `ctl` line
+did not say we hold control, the backend sends `control take` first, unless the radio is
+transmitting (then the request is refused and snapped back at once). An
+`err controlled by ...` or `err busy ...` reply snaps the pending request back at once. When
+control moves away from AetherSDR (the knob, a browser, a TCI program), one
+`configurationWarning` names the new holder.
+
+Power over the Panel is in tenths of a watt: AetherSDR's percent maps through
+`wattsForDrive`, rounded to 0.1 W. The request is confirmed when the radio's `pwr` equals
+those tenths, and the slider then shows what the radio holds (e.g. 50 % → 4.0 W → 49 %).
+
+**Panel whitelist after P1/P2:** `screen 0`, `panel 1`, `ping N`, `auth <32 hex>`, `pair?`,
+`pair <6 digits> <name>`, `unpair`, `control take`, `set freq <Hz>`, `set mode <0-9>`,
+`set filter <lo> <hi>`, `set agc <0-3>`, `set pwr <1-80>`. A refused line is logged with
+everything after its first word redacted.

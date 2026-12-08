@@ -1,9 +1,11 @@
 #include "core/backends/xiegu/X6200Backend.h"
 
+#include "core/backends/xiegu/X6200Credentials.h"
 #include "core/backends/xiegu/X6200PanelLink.h"
 #include "core/backends/xiegu/X6200TciLink.h"
 
 #include <QDateTime>
+#include <QSysInfo>
 #include <QLoggingCategory>
 #include <QUrl>
 
@@ -131,6 +133,9 @@ RadioCapabilities X6200Backend::capabilities() const
     c.hasTuner = false;
     c.hasSelectableMicInputs = false;
     c.receiveOnlyModes = neutralReceiveOnlyModes();
+    // Pairing verbs (pair.request, pair.complete, unpair, status): the GUI's pairing
+    // dialog drives them; the token never leaves the backend.
+    c.extensionNamespaces << QStringLiteral("x6200");
     // TCI receive audio arrives in ~42.7 ms frames over the network, and over a
     // tailnet a frame was measured up to 108 ms late (p99 46 ms, 2026-12-08). The
     // engine banks this much before playing, and again after any gap, so a late frame
@@ -186,6 +191,7 @@ void X6200Backend::connectRadio(const RadioConnectRequest& request)
     connect(m_panel, &X6200PanelLink::stateReceived, this, &X6200Backend::onState);
     connect(m_panel, &X6200PanelLink::sMeter, this, &X6200Backend::onSMeter);
     connect(m_panel, &X6200PanelLink::spectrum, this, &X6200Backend::onSpectrum);
+    connect(m_panel, &X6200PanelLink::info, this, &X6200Backend::onPanelInfo);
     connect(m_panel, &X6200PanelLink::linkLost, this, &X6200Backend::onLinkLost);
     connect(m_tci, &X6200TciLink::rxAudio, this, &X6200Backend::onRxAudio);
     connect(m_tci, &X6200TciLink::linkLost, this, &X6200Backend::onLinkLost);
@@ -193,6 +199,22 @@ void X6200Backend::connectRadio(const RadioConnectRequest& request)
     connect(m_panel, &X6200PanelLink::txMeters, this, &X6200Backend::onTxMeters);
     connect(m_tci, &X6200TciLink::txChrono, this, &X6200Backend::onTxChrono);
     connect(m_tci, &X6200TciLink::trxReply, this, &X6200Backend::onTrxReply);
+
+    // The pairing token for this radio, if one was saved: read once (the cache answers a
+    // reconnect) and sent as `auth` once the Panel has greeted us.
+    ++m_session;
+    m_credentialId = x6200CredentialId(request.host, panelPort);
+    m_token.reset();
+    m_authSent = false;
+    m_role.reset();
+    m_control.reset();
+    m_unpairing = false;
+    m_revokedWarned = false;
+    X6200Credentials::load(m_credentialId, this, [this, session = m_session](std::optional<QString> token) {
+        if (session != m_session || m_phase == Phase::Idle) { return; }
+        m_token = std::move(token);
+        sendAuthIfReady();
+    });
 
     m_connectTimer.start();
     m_panel->open(socketUrl(request.host.trimmed(), panelPort));
@@ -208,6 +230,12 @@ void X6200Backend::disconnectRadio()
 void X6200Backend::teardown(const QString& reason)
 {
     const bool was = m_connected;
+    failPairingRequests(m_unpairing ? tr("Unpaired.") : tr("The X6200 connection closed."));
+    ++m_session;
+    m_token.reset();
+    m_authSent = false;
+    m_role.reset();
+    m_control.reset();
     // Mark idle first: every handler below the seam is gated on these, so nothing
     // a link still has queued can reach a seam signal after this point (rules 5, 6).
     m_connected = false;
@@ -260,6 +288,7 @@ void X6200Backend::onHello(const QString& version, const QString& boot)
     if (m_boot && *m_boot != boot) { m_refreshNext = true; }
     m_boot = boot;
     m_helloSeen = true;
+    sendAuthIfReady();
     if (m_phase == Phase::Connecting && m_pending) { completeConnect(); }
 }
 
@@ -462,6 +491,7 @@ void X6200Backend::clearRequests()
     m_agcReq.reset();
     m_powerSettle.stop();
     m_powerReq.reset();
+    m_powerReqTenths.reset();
 }
 
 // A Panel state confirms a request when its field equals what was asked for. The
@@ -491,7 +521,9 @@ void X6200Backend::settleRequests(const PanelState& s)
         m_agcReq.reset();
         m_agcSettle.stop();
     }
-    if (m_powerReq && driveForWatts(s.pwr) == *m_powerReq) {
+    if (m_powerReq && (m_powerReqTenths ? std::lround(s.pwr * 10.0) == *m_powerReqTenths
+                                        : driveForWatts(s.pwr) == *m_powerReq)) {
+        m_powerReqTenths.reset();
         // Confirmed: publish it now (publishChanges held it while the request was out).
         m_powerReq.reset();
         m_powerSettle.stop();
@@ -589,7 +621,10 @@ void X6200Backend::flushFrequency()
     if (!m_freqQueued || !m_connected || !m_tci) { return; }
     const qint64 hz = *m_freqQueued;
     m_freqQueued.reset();
-    m_tci->requestFrequency(hz);
+    if (!sendFrequency(hz)) {
+        expireFrequency();
+        return;
+    }
     m_freqWindow.start();    // the next one waits out a fresh window
 }
 
@@ -598,7 +633,10 @@ void X6200Backend::flushFilter()
     if (!m_filterQueued || !m_connected || !m_tci) { return; }
     const RadioFilter f = *m_filterQueued;
     m_filterQueued.reset();
-    m_tci->requestFilter(f.flo, f.fhi);
+    if (!sendFilter(f)) {
+        expireFilter();
+        return;
+    }
     m_filterWindow.start();
 }
 
@@ -622,7 +660,10 @@ void X6200Backend::setSliceFrequency(int, double hz)
         m_freqQueued = want;     // only the latest survives the window
         return;
     }
-    m_tci->requestFrequency(want);
+    if (!sendFrequency(want)) {
+        expireFrequency();
+        return;
+    }
     m_freqWindow.start();
 }
 
@@ -636,7 +677,7 @@ void X6200Backend::setSliceMode(int, const QString& mode)
     m_modeReq = *idx;
     m_modeReqFrom = m_last->mode;
     m_modeSettle.start(m_settleMs);
-    m_tci->requestMode(*idx);
+    if (!sendMode(*idx)) { expireMode(); }
 }
 
 void X6200Backend::setSliceFilter(int, int lowHz, int highHz)
@@ -659,7 +700,10 @@ void X6200Backend::setSliceFilter(int, int lowHz, int highHz)
         m_filterQueued = *f;
         return;
     }
-    m_tci->requestFilter(f->flo, f->fhi);
+    if (!sendFilter(*f)) {
+        expireFilter();
+        return;
+    }
     m_filterWindow.start();
 }
 
@@ -673,7 +717,7 @@ void X6200Backend::setSliceAgc(int, const QString& mode, int)
     }
     m_agcReq = *idx;
     m_agcSettle.start(m_settleMs);
-    m_tci->requestAgc(*idx);
+    if (!sendAgc(*idx)) { expireAgc(); }
 }
 
 void X6200Backend::setPanCenter(const QString&, double, PanCenterIntent)
@@ -756,13 +800,55 @@ void X6200Backend::setTxPower(int percent)
         republishPower();
         return;
     }
+    if (panelControlPath()) {
+        // The Panel takes tenths of a watt: the percent's watts, to 0.1 W. Confirmed
+        // when the radio's `pwr` holds those tenths; the slider then shows the radio's.
+        const int tenths = std::clamp(static_cast<int>(std::lround(wattsForDrive(want) * 10.0)), 1, 80);
+        if (!m_powerReq && std::lround(m_last->pwr * 10.0) == tenths) { return; }
+        if (!panelSet(panelSetPowerCommand(tenths))) {
+            m_powerReq.reset();
+            m_powerReqTenths.reset();
+            republishPower();
+            return;
+        }
+        m_powerReq = want;
+        m_powerReqTenths = tenths;
+        m_powerSettle.start(m_settleMs);
+        return;
+    }
     if (!m_powerReq && driveForWatts(m_last->pwr) == want) { return; }
     if (!m_tci->requestDrive(want)) {
         republishPower();
         return;
     }
     m_powerReq = want;
+    m_powerReqTenths.reset();
     m_powerSettle.start(m_settleMs);
+}
+
+ReceiveDispatch X6200Backend::requestSliceControl(int sliceId, const SliceControlRequest& request)
+{
+    using Field = SliceControlRequest::Field;
+    // One receiver: slice 0 is the one selected and the one that transmits. Saying
+    // so sends nothing; moving transmit off it is not something this radio can do.
+    if (sliceId == 0 && request.valid()
+        && (request.field == Field::ActiveSlice
+            || (request.field == Field::TxSlice && std::get<bool>(request.value)))) {
+        return ReceiveDispatch::LocalOnly;
+    }
+    return IRadioBackend::requestSliceControl(sliceId, request);
+}
+
+ReceiveDispatch X6200Backend::requestTransmitControl(const TransmitControlRequest& request,
+                                                     TunePowerContext context)
+{
+    Q_UNUSED(context);
+    if (!request.valid() || request.field != TransmitControlRequest::Field::RfPower) {
+        return ReceiveDispatch::Unsupported;
+    }
+    if (!m_connected) { return ReceiveDispatch::Unsupported; }
+    setTxPower(std::get<int>(request.value));
+    return ReceiveDispatch::Dispatched;
 }
 
 void X6200Backend::republishPower()
@@ -779,6 +865,7 @@ void X6200Backend::expirePower()
         qCInfo(lcX6200) << "X6200: drive request" << *m_powerReq << "% not confirmed (on battery the radio stops at 5 W)";
     }
     m_powerReq.reset();
+    m_powerReqTenths.reset();
     republishPower();
 }
 
@@ -941,9 +1028,245 @@ void X6200Backend::reportTxFailure(const QString& reason)
 void X6200Backend::invokeExtension(const QString& ns, const QString& verb,
                                    quint64 requestId, const QVariant& arg)
 {
-    Q_UNUSED(arg);
-    if (requestId != 0) {
-        emit extensionError(requestId, QStringLiteral("x6200: no extension '%1.%2'").arg(ns, verb));
+    const auto fail = [&](const QString& reason) {
+        if (requestId != 0) { emit extensionError(requestId, reason); }
+    };
+    if (ns != QLatin1String("x6200")) {
+        fail(QStringLiteral("x6200: no extension '%1.%2'").arg(ns, verb));
+        return;
+    }
+    if (verb == QLatin1String("status")) {
+        if (requestId != 0) { emit extensionResult(requestId, pairingStatus()); }
+        return;
+    }
+    if (!m_connected || !m_panel) {
+        fail(tr("Connect to the X6200 first."));
+        return;
+    }
+    if (verb == QLatin1String("pair.request")) {
+        if (m_pairRequestId != 0 || m_pairCompleteId != 0) {
+            fail(tr("A pairing step is already waiting for the radio."));
+            return;
+        }
+        if (!m_panel->request(panelPairRequestCommand())) {
+            fail(tr("The pairing request could not be sent."));
+            return;
+        }
+        m_pairRequestId = requestId != 0 ? requestId : 1;
+        qCInfo(lcX6200) << "pairing: asked the radio to show a code";
+        return;
+    }
+    if (verb == QLatin1String("pair.complete")) {
+        if (m_pairRequestId != 0 || m_pairCompleteId != 0) {
+            fail(tr("A pairing step is already waiting for the radio."));
+            return;
+        }
+        const auto cmd = panelPairCommand(arg.toString().trimmed(),
+                                          QStringLiteral("AetherSDR ") + QSysInfo::machineHostName());
+        if (!cmd) {
+            fail(tr("The code is the six digits shown on the radio."));
+            return;
+        }
+        if (!m_panel->request(cmd)) {
+            fail(tr("The code could not be sent."));
+            return;
+        }
+        m_pairCompleteId = requestId != 0 ? requestId : 1;
+        qCInfo(lcX6200) << "pairing: code sent";
+        return;
+    }
+    if (verb == QLatin1String("unpair")) {
+        // The radio forgets this session and closes the socket; AetherSDR then
+        // reconnects view-only. Forgotten here whatever the radio says.
+        X6200Credentials::forget(m_credentialId);
+        m_token.reset();
+        const bool sent = (m_role && m_role->role != PanelRole::View) && m_panel->request(panelUnpairCommand());
+        m_unpairing = sent;
+        qCInfo(lcX6200) << "pairing: unpaired" << (sent ? "(the radio was told)" : "(this machine only)");
+        if (requestId != 0) { emit extensionResult(requestId, QVariantMap{{QStringLiteral("radioTold"), sent}}); }
+        return;
+    }
+    fail(QStringLiteral("x6200: no extension '%1.%2'").arg(ns, verb));
+}
+
+bool X6200Backend::panelControlPath() const
+{
+    return m_panel && m_role && m_role->role != PanelRole::View;
+}
+
+bool X6200Backend::panelSet(const std::optional<QString>& command)
+{
+    if (!command || !m_panel) { return false; }
+    if (!(m_control && m_control->mine)) {
+        // P2: an operator action here takes control as the radio's knob would, but
+        // never from a transmission (the radio refuses that too).
+        if (m_radioTx) {
+            qCInfo(lcX6200) << "control: not taken while the radio transmits; request refused";
+            return false;
+        }
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - m_lastTakeMs > 1000 && m_panel->request(panelControlTakeCommand())) {
+            m_lastTakeMs = now;
+        }
+    }
+    return m_panel->request(command);
+}
+
+bool X6200Backend::sendFrequency(qint64 hz)
+{
+    return panelControlPath() ? panelSet(panelSetFreqCommand(hz)) : (m_tci && m_tci->requestFrequency(hz));
+}
+
+bool X6200Backend::sendMode(int radioMode)
+{
+    return panelControlPath() ? panelSet(panelSetModeCommand(radioMode)) : (m_tci && m_tci->requestMode(radioMode));
+}
+
+bool X6200Backend::sendFilter(const RadioFilter& f)
+{
+    return panelControlPath() ? panelSet(panelSetFilterCommand(f.flo, f.fhi))
+                              : (m_tci && m_tci->requestFilter(f.flo, f.fhi));
+}
+
+bool X6200Backend::sendAgc(int radioAgc)
+{
+    return panelControlPath() ? panelSet(panelSetAgcCommand(radioAgc)) : (m_tci && m_tci->requestAgc(radioAgc));
+}
+
+void X6200Backend::snapBackPending()
+{
+    // A Panel refusal: nothing it asked for will come; show the radio's values now
+    // rather than after the settle time.
+    expireFrequency();
+    expireMode();
+    expireFilter();
+    expireAgc();
+    expirePower();
+}
+
+void X6200Backend::sendAuthIfReady()
+{
+    if (m_authSent || !m_token || !m_helloSeen || !m_panel || m_phase == Phase::Idle) { return; }
+    if (m_panel->request(panelAuthCommand(*m_token))) {
+        m_authSent = true;
+        qCInfo(lcX6200) << "pairing: sent the saved token";
+    }
+}
+
+QVariantMap X6200Backend::pairingStatus() const
+{
+    QVariantMap m;
+    const bool paired = m_role && m_role->role != PanelRole::View;
+    m.insert(QStringLiteral("connected"), m_connected);
+    m.insert(QStringLiteral("paired"), paired);
+    m.insert(QStringLiteral("tokenSaved"), m_token.has_value());
+    if (m_role) {
+        m.insert(QStringLiteral("role"), m_role->role == PanelRole::Admin ? QStringLiteral("admin")
+                 : m_role->role == PanelRole::Operate ? QStringLiteral("operate") : QStringLiteral("view"));
+        m.insert(QStringLiteral("transmit"), m_role->tx);
+        m.insert(QStringLiteral("name"), m_role->name);
+    }
+    if (m_control) {
+        const PanelControl& c = *m_control;
+        m.insert(QStringLiteral("control"),
+                 c.holder == PanelControlHolder::Local ? QStringLiteral("the radio's front panel")
+                 : c.holder == PanelControlHolder::Tci ? QStringLiteral("a TCI program")
+                 : c.holder == PanelControlHolder::Browser ? c.name : QStringLiteral("nobody"));
+        m.insert(QStringLiteral("mine"), c.mine);
+    }
+    return m;
+}
+
+void X6200Backend::publishPairing()
+{
+    if (m_connected) { emit extensionStatus(QStringLiteral("x6200"), QStringLiteral("pairing"), pairingStatus()); }
+}
+
+void X6200Backend::failPairingRequests(const QString& reason)
+{
+    for (quint64* id : {&m_pairRequestId, &m_pairCompleteId}) {
+        if (*id != 0) {
+            emit extensionError(*id, reason);
+            *id = 0;
+        }
+    }
+}
+
+void X6200Backend::onPanelInfo(const PanelLine& line)
+{
+    if (m_phase == Phase::Idle) { return; }
+    switch (line.kind) {
+    case PanelLineKind::Role:
+        if (const auto role = parsePanelRole(line.text)) {
+            m_role = role;
+            qCInfo(lcX6200) << "pairing: role" << int(role->role) << "transmit" << role->tx;
+            publishPairing();
+        }
+        return;
+    case PanelLineKind::Ctl:
+        if (const auto ctl = parsePanelCtl(line.text)) {
+            const bool wasMine = m_control && m_control->mine;
+            m_control = ctl;
+            // Told once when control leaves us, except to our own keying: a TCI start
+            // borrows control and the radio gives it back when the over ends.
+            const bool ownKeying = ctl->holder == PanelControlHolder::Tci && (m_txIntent || m_radioTx);
+            if (wasMine && !ctl->mine && !ownKeying) {
+                emit configurationWarning(tr("Control of the X6200 went to %1. Changing something in "
+                                             "AetherSDR takes it back.").arg(pairingStatus()
+                                             .value(QStringLiteral("control")).toString()));
+            }
+            publishPairing();
+        }
+        return;
+    case PanelLineKind::PairingShown:
+        if (m_pairRequestId != 0) {
+            emit extensionResult(m_pairRequestId, QVariantMap{{QStringLiteral("message"),
+                tr("The radio is showing a 6-digit code for 2 minutes.")}});
+            m_pairRequestId = 0;
+        }
+        return;
+    case PanelLineKind::Paired: {
+        const auto paired = parsePanelPaired(line.text);
+        if (!paired || m_pairCompleteId == 0) { return; }
+        const quint64 id = std::exchange(m_pairCompleteId, 0);
+        m_token = paired->token;
+        m_authSent = true;                 // this socket is already the paired session
+        m_revokedWarned = false;
+        qCInfo(lcX6200) << "pairing: paired";
+        X6200Credentials::save(m_credentialId, paired->token, this,
+                               [this, id, role = paired->role, tx = paired->tx](bool persisted) {
+            emit extensionResult(id, QVariantMap{
+                {QStringLiteral("role"), role == PanelRole::Admin ? QStringLiteral("admin") : QStringLiteral("operate")},
+                {QStringLiteral("transmit"), tx},
+                {QStringLiteral("persisted"), persisted}});
+        });
+        return;
+    }
+    case PanelLineKind::Err: {
+        const QString& t = line.text;
+        if (t.startsWith(QLatin1String("pairing paused")) && m_pairRequestId != 0) {
+            emit extensionError(std::exchange(m_pairRequestId, 0), tr("The radio says: %1").arg(t));
+        } else if ((t.startsWith(QLatin1String("pairing refused")) || t.startsWith(QLatin1String("pair ")))
+                   && m_pairCompleteId != 0) {
+            emit extensionError(std::exchange(m_pairCompleteId, 0),
+                                tr("The radio refused the code: it was wrong or has expired. Ask for a new one."));
+        } else if (t.startsWith(QLatin1String("controlled by")) || t.startsWith(QLatin1String("busy"))
+                   || t.startsWith(QLatin1String("view only"))) {
+            qCInfo(lcX6200) << "control: the radio refused a setting:" << t.left(80);
+            snapBackPending();
+        } else if (t.startsWith(QLatin1String("unknown session")) || t.startsWith(QLatin1String("session revoked"))) {
+            m_role.reset();
+            publishPairing();
+            if (!m_revokedWarned) {
+                m_revokedWarned = true;
+                emit configurationWarning(tr("The X6200 no longer accepts this machine's pairing. RF gain, "
+                                             "preamp and the other Panel controls need it: pair again."));
+            }
+        }
+        return;
+    }
+    default:
+        return;
     }
 }
 

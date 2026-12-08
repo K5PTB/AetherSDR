@@ -1266,6 +1266,7 @@ ConnectionPanel::ConnectionPanel(QWidget* parent, RemoteDiscovery remoteDiscover
     manualForm->addWidget(ananHint);
     m_manualAnanHintRow = ananHint;
 
+
     // One column, set from the widest label. Rows that are hidden for a family
     // still count: the Icom rows appear and disappear as the operator changes
     // radio type, and a column that resized with them would move the Radio type
@@ -1868,6 +1869,23 @@ bool ConnectionPanel::legacyIcomCredentialUsable() const
     if (!m_activeIcomCredentialBinding.isEmpty()) { return m_activeIcomCredentialBinding == currentIcomBinding(); }
     return m_manualIpEdit && !normalizeManualIp(m_manualIpEdit->text()).isEmpty()
         && normalizeManualIp(m_manualIpEdit->text()) == normalizeManualIp(IcomSettings::lastHost());
+}
+
+void ConnectionPanel::setX6200PairingWidget(QWidget* widget)
+{
+    if (!widget || !m_workspaceDetailLayout || !m_workspaceConnect) { return; }
+    m_x6200Pairing = widget;
+    // Under the Connect / Connected button.
+    const int at = m_workspaceDetailLayout->indexOf(m_workspaceConnect);
+    m_workspaceDetailLayout->insertWidget(at + 1, widget);
+    widget->setVisible(false);
+    refreshWorkspaceDetails();
+}
+
+void ConnectionPanel::setX6200PairingAvailable(bool available)
+{
+    m_x6200PairingAvailable = available;
+    refreshWorkspaceDetails();
 }
 
 QString ConnectionPanel::setConnected(bool connected, const QString& radioSerial)
@@ -4811,6 +4829,7 @@ void ConnectionPanel::buildWorkspace(QVBoxLayout* root)
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 8px 14px; }"
         "QPushButton:disabled { background: {{color.canon.control}}; color: {{color.canon.muted}}; }");
     detailLayout->addWidget(m_workspaceConnect);
+    m_workspaceDetailLayout = detailLayout;
     auto* radioOptions = new QPushButton(tr("Radio options…"), detail);
     radioOptions->setObjectName(QStringLiteral("connectionRadioOptions"));
     applyStyle(radioOptions,
@@ -5232,6 +5251,13 @@ void ConnectionPanel::refreshWorkspaceDetails()
     m_workspaceConnect->setText(sameConnection ? tr("Connected") : m_connected ? tr("Switch to this radio…") : tr("Connect"));
     m_workspaceConnect->setAccessibleDescription(sameConnection ? tr("This saved connection is already active.") : m_connected ? tr("Confirm switching from the current connection to this radio.")
         : path.isEmpty() ? tr("Choose a radio first.") : tr("Uses the selected saved connection and operator preferences."));
+    if (m_x6200Pairing) {
+        // Refit on every pass while shown too: the panel's notes change its height.
+        const bool show = sameConnection && m_x6200PairingAvailable;
+        const bool wasShown = !m_x6200Pairing->isHidden();
+        m_x6200Pairing->setVisible(show);
+        if (show || wasShown) { refitToContent(); }
+    }
     m_workspaceSave->setEnabled(!path.isEmpty());
     m_workspaceSave->setText(path.value("nearby").toBool() ? tr("Save to location") : tr("Copy to another location…"));
 }

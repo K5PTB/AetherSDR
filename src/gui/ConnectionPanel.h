@@ -26,6 +26,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QHash>
+#include <QPointer>
 #include <QSet>
 #include <QAbstractSocket>
 #include <functional>
@@ -37,6 +38,7 @@ class QScrollArea;
 class QSpinBox;
 class QTcpSocket;
 
+class QBoxLayout;
 class QVBoxLayout;
 
 namespace AetherSDR {
@@ -84,6 +86,11 @@ public:
     // A successful manual Icom login can promote or consolidate a saved path.
     // Return its stable ID so the title bar adopts the same record.
     QString setConnected(bool connected, const QString& radioSerial = {});
+    // The X6200 pairing panel (MainWindow builds it: it talks to the radio model) sits
+    // on the selected radio's card, shown only while an X6200 is the connected radio
+    // and that card is the connected one.
+    void setX6200PairingWidget(QWidget* widget);
+    void setX6200PairingAvailable(bool available);
     void setStatusText(const QString& text);
     void probeRadio(const QString& ip, bool restoreSavedFamily = false);
 
@@ -487,6 +494,9 @@ private:
     // rows above, and held as a row container for the same reason -- it hides
     // as a unit.
     QWidget*     m_manualAnanHintRow{nullptr};
+    QPointer<QWidget> m_x6200Pairing;
+    QBoxLayout*  m_workspaceDetailLayout{nullptr};
+    bool         m_x6200PairingAvailable{false};
     // Staged by probeRadio(), committed by setConnected(true), discarded on
     // failure. A password is only worth persisting once the radio has said it
     // is the right one.

@@ -15,11 +15,14 @@
 #include "TxTestAuthority.h"
 #include "core/backends/xiegu/OpenX6Protocol.h"
 #include "core/backends/xiegu/X6200Backend.h"
+#include "core/backends/xiegu/X6200Credentials.h"
+#include "core/backends/xiegu/X6200PanelLink.h"
 #include "core/backends/xiegu/X6200TciLink.h"
 
 #include <QHostAddress>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QWebSocket>
 #include <QWebSocketServer>
 #include <QtEndian>
@@ -145,7 +148,8 @@ QByteArray unlocked() { return QByteArray(kState).replace("\"lock\":1", "\"lock\
 
 // One fake radio pair with a backend connected to it. The Panel greets with `state`.
 struct Session {
-    explicit Session(const QByteArray& state, int settleMs = 1500)
+    // token: a pairing token saved for this fake radio BEFORE the backend connects.
+    explicit Session(const QByteArray& state, int settleMs = 1500, const QString& token = {})
         : panel(QStringLiteral("fake-panel")), tci(QStringLiteral("fake-tci")), connectedSpy(&backend, &IRadioBackend::connected),
           sliceSpy(&backend, &IRadioBackend::sliceChanged), disconnectedSpy(&backend, &IRadioBackend::disconnected)
     {
@@ -158,8 +162,12 @@ struct Session {
         req.params.insert(QStringLiteral("x6200.panelPort"), panel.port());
         req.params.insert(QStringLiteral("x6200.tciPort"), tci.port());
         req.params.insert(QStringLiteral("x6200.settleMs"), settleMs);
+        credentialId = x6200CredentialId(req.host, panel.port());
+        X6200Credentials::forget(credentialId);
+        if (!token.isEmpty()) { X6200Credentials::setSession(credentialId, token); }
         backend.connectRadio(req);
     }
+    ~Session() { X6200Credentials::forget(credentialId); }
     // Connected, and the backend's own handshake has reached the fakes.
     bool ready()
     {
@@ -185,6 +193,7 @@ struct Session {
         for (const auto& a : sliceSpy) { if (pick(a.at(1).value<SliceDelta>())) { ++n; } }
         return n;
     }
+    QString credentialId;
     FakeRadio panel;
     FakeRadio tci;
     X6200Backend backend;
@@ -192,6 +201,43 @@ struct Session {
     QSignalSpy sliceSpy;
     QSignalSpy disconnectedSpy;
 };
+
+const QString kToken = QStringLiteral("0123456789abcdef0123456789abcdef");
+
+// The fake Panel says the backend is paired (role operate) and who holds control; waits
+// until the backend has published both.
+bool becomePaired(Session& r, const QString& ctl = QStringLiteral("ctl local 0"))
+{
+    QSignalSpy st(&r.backend, &IRadioBackend::extensionStatus);
+    r.panel.socket->sendTextMessage(QStringLiteral("role operate 1 AetherSDR test"));
+    r.panel.socket->sendTextMessage(ctl);
+    return QTest::qWaitFor([&] { return st.count() >= 2; });
+}
+
+// One Panel line from the fake radio, waited until the backend has processed it
+// (every valid role/ctl line publishes the pairing status).
+bool sendInfoLine(Session& r, const QString& line)
+{
+    QSignalSpy st(&r.backend, &IRadioBackend::extensionStatus);
+    r.panel.socket->sendTextMessage(line);
+    return QTest::qWaitFor([&] { return st.count() >= 1; });
+}
+
+// What the Panel received beyond the stream setup and keep-alive.
+QStringList panelCommands(const Session& r)
+{
+    QStringList out;
+    for (const QString& t : r.panel.received) {
+        // The stream's own setup is not a command.
+        if (t != QLatin1String("screen 0") && t != QLatin1String("panel 1") && !t.startsWith(QLatin1String("ping "))) {
+            out << t;
+        }
+    }
+    return out;
+}
+
+QStringList g_warnLog;
+void captureWarnings(QtMsgType, const QMessageLogContext&, const QString& msg) { g_warnLog << msg; }
 
 }  // namespace
 
@@ -220,6 +266,9 @@ class X6200BackendTest : public QObject {
     }
 
 private slots:
+    // The pairing tests save a token: keep it out of the real keychain.
+    void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+
     void viewOnlySession()
     {
         FakeRadio panel(QStringLiteral("fake-panel"));
@@ -966,6 +1015,31 @@ private slots:
         QTRY_VERIFY(r.tciRequests().count(QStringLiteral("drive:0,100;")) == 2);
     }
 
+    // The model's typed routes: the power slider reaches the backend through
+    // requestTransmitControl (not setTxPower), and the single slice is the TX slice.
+    // Both were refused before, live: power never moved and a notice flashed at start.
+    void modelRoutesReachTheRadio()
+    {
+        using TField = TransmitControlRequest::Field;
+        using SField = SliceControlRequest::Field;
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QCOMPARE(r.backend.requestTransmitControl(TransmitControlRequest{TField::RfPower, 50}),
+                 ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(r.tciRequests(), QStringList{QStringLiteral("drive:0,50;")});
+        QCOMPARE(r.backend.requestTransmitControl(TransmitControlRequest{TField::TunePower, 10}),
+                 ReceiveDispatch::Unsupported);
+        QCOMPARE(r.backend.requestSliceControl(0, SliceControlRequest{SField::TxSlice, true}),
+                 ReceiveDispatch::LocalOnly);
+        QCOMPARE(r.backend.requestSliceControl(0, SliceControlRequest{SField::ActiveSlice, true}),
+                 ReceiveDispatch::LocalOnly);
+        QCOMPARE(r.backend.requestSliceControl(0, SliceControlRequest{SField::TxSlice, false}),
+                 ReceiveDispatch::Unsupported);
+        QCOMPARE(r.backend.requestSliceControl(1, SliceControlRequest{SField::TxSlice, true}),
+                 ReceiveDispatch::Unsupported);
+        QCOMPARE(r.tciRequests().size(), 1);                  // the slice answers sent nothing
+    }
+
     // Disconnect while keyed: the unkey goes out before audio_stop, and nothing is
     // emitted after disconnected().
     void disconnectWhileKeyedUnkeysFirst()
@@ -1028,6 +1102,7 @@ private slots:
         QTest::qWait(100);
         QVERIFY(r.tciRequests().isEmpty());
     }
+
 
     // A request pending at disconnect never speaks afterwards.
     void pendingRequestIsSilentAfterDisconnect()
@@ -1097,6 +1172,345 @@ private slots:
         QCOMPARE(connectedSpy.count(), 0);
         QVERIFY(!backend.isConnected());
         backend.disconnectRadio();
+    }
+
+    // ---- Panel whitelist (v2) ----
+
+    void panelWhitelist()
+    {
+        const QString tok = kToken;
+        for (const QString& ok : {QStringLiteral("screen 0"), QStringLiteral("panel 1"), QStringLiteral("ping 5"),
+                                  QStringLiteral("auth ") + tok, QStringLiteral("pair?"),
+                                  QStringLiteral("pair 123456 AetherSDR mac"), QStringLiteral("unpair"),
+                                  QStringLiteral("control take"), QStringLiteral("set freq 7074000"),
+                                  QStringLiteral("set mode 3"), QStringLiteral("set filter 300 2700"),
+                                  QStringLiteral("set agc 2"), QStringLiteral("set pwr 10")}) {
+            QVERIFY2(X6200PanelLink::isAllowedText(ok), qPrintable(ok));
+            QVERIFY2(!X6200PanelLink::isAllowedText(ok + QLatin1Char('\n')), qPrintable(ok));
+        }
+        for (const QString& bad : {QStringLiteral("key POWER 1"), QStringLiteral("key LOCK 1"),
+                                   QStringLiteral("key PTT 1 5"), QStringLiteral("key ATU 1"),
+                                   QStringLiteral("knob main 1"), QStringLiteral("tune 1 5"),
+                                   QStringLiteral("set band 1"), QStringLiteral("set vfo 1"),
+                                   QStringLiteral("set lock 1"), QStringLiteral("set nr 1"),
+                                   QStringLiteral("set pwr 100"), QStringLiteral("control release"),
+                                   QStringLiteral("away"), QStringLiteral("revoke 0"), QStringLiteral("sessions"),
+                                   QStringLiteral("auth ") + tok.left(31), QStringLiteral("auth ") + tok.toUpper(),
+                                   QStringLiteral("pair 12345 x"), QStringLiteral("pair 123456"),
+                                   QStringLiteral("set freq 7074000; key POWER 1")}) {
+            QVERIFY2(!X6200PanelLink::isAllowedText(bad), qPrintable(bad));
+        }
+    }
+
+    // A refused line is logged by its command word only: the argument (a token, a code)
+    // never reaches the log, and nothing is sent on a link that is not open.
+    void refusedPanelTextIsLoggedRedacted()
+    {
+        X6200PanelLink link;
+        const QString secret = QStringLiteral("auth 0123456789ABCDEF0123456789ABCDEF");
+        g_warnLog.clear();
+        const QtMessageHandler previous = qInstallMessageHandler(captureWarnings);
+        const bool sent = link.request(secret);
+        qInstallMessageHandler(previous);
+        QVERIFY(!sent);
+        QVERIFY(!g_warnLog.isEmpty());
+        for (const QString& line : std::as_const(g_warnLog)) {
+            QVERIFY2(!line.contains(QLatin1String("0123456789")), qPrintable(line));
+            QVERIFY2(!line.contains(QLatin1String("ABCDEF")), qPrintable(line));
+        }
+        QVERIFY(g_warnLog.first().contains(QLatin1String("auth")));
+    }
+
+    // ---- Pairing (v2) ----
+
+    void savedTokenIsSentOnce()
+    {
+        Session r(unlocked(), 1500, kToken);
+        // The hello comes late: no auth may precede it.
+        r.panel.onConnect = [](QWebSocket* s) {
+            s->sendTextMessage(QStringLiteral("state ") + QString::fromUtf8(unlocked()));
+            QTimer::singleShot(400, s, [s] {
+                s->sendTextMessage(QStringLiteral("hello OpenX6X00 - v0.3.14 1560037428"));
+            });
+        };
+        QTRY_VERIFY(r.panel.socket && r.panel.received.contains(QStringLiteral("panel 1")));
+        QTest::qWait(150);
+        QVERIFY(!r.panel.received.contains(QStringLiteral("auth ") + kToken));
+        QVERIFY(r.ready());
+        QTRY_VERIFY(r.panel.received.contains(QStringLiteral("auth ") + kToken));
+        QTest::qWait(200);
+        QCOMPARE(r.panel.received.count(QStringLiteral("auth ") + kToken), 1);
+        for (const QString& t : std::as_const(r.panel.received)) {
+            QVERIFY2(t == QLatin1String("screen 0") || t == QLatin1String("panel 1") || t.startsWith(QLatin1String("ping "))
+                         || t == QStringLiteral("auth ") + kToken, qPrintable(t));
+        }
+    }
+
+    void noTokenNoAuth()
+    {
+        Session r(unlocked());
+        QVERIFY(r.ready());
+        QTest::qWait(250);
+        for (const QString& t : std::as_const(r.panel.received)) {
+            QVERIFY2(!t.startsWith(QLatin1String("auth")), qPrintable(t));
+        }
+    }
+
+    void pairingFlow()
+    {
+        QVERIFY(!X6200Credentials::persistentStoreAvailable());   // never touch a real keychain
+        Session r(unlocked());
+        QVERIFY(r.ready());
+        QSignalSpy resultSpy(&r.backend, &IRadioBackend::extensionResult);
+        QSignalSpy errorSpy(&r.backend, &IRadioBackend::extensionError);
+        QSignalSpy statusSpy(&r.backend, &IRadioBackend::extensionStatus);
+        const QString ns = QStringLiteral("x6200");
+
+        r.backend.invokeExtension(ns, QStringLiteral("pair.request"), 11);
+        QTRY_VERIFY(r.panel.received.contains(QStringLiteral("pair?")));
+        r.panel.socket->sendTextMessage(QStringLiteral("pairing code shown on the radio for 2 min"));
+        QTRY_COMPARE(resultSpy.count(), 1);
+        QCOMPARE(resultSpy.at(0).at(0).toULongLong(), quint64(11));
+        QVERIFY(resultSpy.at(0).at(1).toMap().contains(QStringLiteral("message")));
+
+        // A malformed code never leaves the machine.
+        const QStringList before = panelCommands(r);
+        r.backend.invokeExtension(ns, QStringLiteral("pair.complete"), 12, QStringLiteral("12a456"));
+        QCOMPARE(errorSpy.count(), 1);
+        QCOMPARE(errorSpy.at(0).at(0).toULongLong(), quint64(12));
+        QTest::qWait(100);
+        QCOMPARE(panelCommands(r), before);
+
+        r.backend.invokeExtension(ns, QStringLiteral("pair.complete"), 13, QStringLiteral("123456"));
+        QTRY_VERIFY(!panelCommands(r).filter(QRegularExpression(QStringLiteral("^pair 123456 "))).isEmpty());
+        const QString sent = panelCommands(r).filter(QRegularExpression(QStringLiteral("^pair 123456 "))).first();
+        QVERIFY2(X6200PanelLink::isAllowedText(sent), qPrintable(sent));
+        QVERIFY(sent.startsWith(QStringLiteral("pair 123456 AetherSDR")));
+        QVERIFY(!X6200Credentials::session(r.credentialId).has_value());   // not before the radio says so
+
+        r.panel.socket->sendTextMessage(QStringLiteral("paired ") + kToken + QStringLiteral(" operate 1"));
+        r.panel.socket->sendTextMessage(QStringLiteral("role operate 1 AetherSDR x"));
+        r.panel.socket->sendTextMessage(QStringLiteral("ctl none 0"));
+        QTRY_COMPARE(resultSpy.count(), 2);
+        QCOMPARE(resultSpy.at(1).at(0).toULongLong(), quint64(13));
+        const QVariantMap done = resultSpy.at(1).at(1).toMap();
+        QCOMPARE(done.value(QStringLiteral("role")).toString(), QStringLiteral("operate"));
+        QCOMPARE(done.value(QStringLiteral("transmit")).toBool(), true);
+        QCOMPARE(done.value(QStringLiteral("persisted")).toBool(), false);
+        QVERIFY(!done.contains(QStringLiteral("token")));
+        QCOMPARE(X6200Credentials::session(r.credentialId).value_or(QString()), kToken);
+        QTRY_VERIFY(!statusSpy.isEmpty()
+                    && statusSpy.last().at(2).toMap().value(QStringLiteral("paired")).toBool());
+        QCOMPARE(statusSpy.last().at(0).toString(), ns);
+        QCOMPARE(statusSpy.last().at(1).toString(), QStringLiteral("pairing"));
+        // The token never reaches a status map either.
+        for (const QVariant& v : statusSpy.last().at(2).toMap()) { QVERIFY(v.toString() != kToken); }
+
+        // One pairing step at a time.
+        r.backend.invokeExtension(ns, QStringLiteral("pair.request"), 15);
+        r.backend.invokeExtension(ns, QStringLiteral("pair.request"), 16);
+        QCOMPARE(errorSpy.count(), 2);
+        QCOMPARE(errorSpy.at(1).at(0).toULongLong(), quint64(16));
+    }
+
+    void pairingRefused()
+    {
+        Session r(unlocked());
+        QVERIFY(r.ready());
+        QSignalSpy resultSpy(&r.backend, &IRadioBackend::extensionResult);
+        QSignalSpy errorSpy(&r.backend, &IRadioBackend::extensionError);
+        r.backend.invokeExtension(QStringLiteral("x6200"), QStringLiteral("pair.complete"), 21, QStringLiteral("123456"));
+        QTRY_VERIFY(!panelCommands(r).isEmpty());
+        r.panel.socket->sendTextMessage(
+            QStringLiteral("err pairing refused: wrong or expired code (press Pair for a new one)"));
+        QTRY_COMPARE(errorSpy.count(), 1);
+        QCOMPARE(errorSpy.at(0).at(0).toULongLong(), quint64(21));
+        QCOMPARE(resultSpy.count(), 0);
+        QVERIFY(!X6200Credentials::session(r.credentialId).has_value());
+    }
+
+    void revokedTokenWarnsOnce()
+    {
+        Session r(unlocked(), 1500, kToken);
+        QVERIFY(r.ready());
+        QTRY_VERIFY(r.panel.received.contains(QStringLiteral("auth ") + kToken));
+        QVERIFY(becomePaired(r));
+        QSignalSpy warnSpy(&r.backend, &IRadioBackend::configurationWarning);
+        QSignalSpy resultSpy(&r.backend, &IRadioBackend::extensionResult);
+        r.backend.invokeExtension(QStringLiteral("x6200"), QStringLiteral("status"), 30);
+        QVERIFY(resultSpy.last().at(1).toMap().value(QStringLiteral("paired")).toBool());
+        for (int i = 0; i < 2; ++i) {
+            r.panel.socket->sendTextMessage(QStringLiteral("err unknown session: pair this browser again"));
+        }
+        QTRY_COMPARE(warnSpy.count(), 1);
+        QTest::qWait(200);
+        QCOMPARE(warnSpy.count(), 1);
+        r.backend.invokeExtension(QStringLiteral("x6200"), QStringLiteral("status"), 31);
+        QVERIFY(!resultSpy.last().at(1).toMap().value(QStringLiteral("paired")).toBool());
+    }
+
+    void pendingPairingFailsOnTeardown()
+    {
+        Session r(unlocked());
+        QVERIFY(r.ready());
+        QStringList order;
+        connect(&r.backend, &IRadioBackend::extensionError, this, [&](quint64 id) { order << QStringLiteral("error%1").arg(id); });
+        connect(&r.backend, &IRadioBackend::disconnected, this, [&] { order << QStringLiteral("disconnected"); });
+        r.backend.invokeExtension(QStringLiteral("x6200"), QStringLiteral("pair.request"), 51);
+        QTRY_VERIFY(r.panel.received.contains(QStringLiteral("pair?")));
+        r.backend.disconnectRadio();
+        QCOMPARE(order, (QStringList{QStringLiteral("error51"), QStringLiteral("disconnected")}));
+        QTest::qWait(200);
+        QCOMPARE(order.size(), 2);
+    }
+
+    void unpairWhenPaired()
+    {
+        Session r(unlocked(), 1500, kToken);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r));
+        QVERIFY(X6200Credentials::session(r.credentialId).has_value());
+        QSignalSpy resultSpy(&r.backend, &IRadioBackend::extensionResult);
+        r.backend.invokeExtension(QStringLiteral("x6200"), QStringLiteral("unpair"), 41);
+        QTRY_VERIFY(r.panel.received.contains(QStringLiteral("unpair")));
+        QVERIFY(!X6200Credentials::session(r.credentialId).has_value());
+        QCOMPARE(resultSpy.count(), 1);
+        QVERIFY(resultSpy.at(0).at(1).toMap().value(QStringLiteral("radioTold")).toBool());
+    }
+
+    void unpairWhenNotPaired()
+    {
+        Session r(unlocked(), 1500, kToken);
+        QVERIFY(r.ready());
+        QTRY_VERIFY(r.panel.received.contains(QStringLiteral("auth ") + kToken));
+        QSignalSpy resultSpy(&r.backend, &IRadioBackend::extensionResult);
+        r.backend.invokeExtension(QStringLiteral("x6200"), QStringLiteral("unpair"), 42);
+        QCOMPARE(resultSpy.count(), 1);
+        QVERIFY(!resultSpy.at(0).at(1).toMap().value(QStringLiteral("radioTold")).toBool());
+        QTest::qWait(150);
+        QVERIFY(!r.panel.received.contains(QStringLiteral("unpair")));
+        QVERIFY(!X6200Credentials::session(r.credentialId).has_value());   // forgotten here all the same
+    }
+
+    // ---- Control path (P2) ----
+
+    void unpairedControlStaysOnTci()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        r.backend.setSliceFrequency(0, 7.080e6);
+        QTRY_COMPARE(r.tciRequests(), QStringList{QStringLiteral("vfo:0,0,7080000;")});
+        QTest::qWait(100);
+        QVERIFY(panelCommands(r).isEmpty());
+    }
+
+    void pairedControlGoesOverThePanel()
+    {
+        Session r(unlocked(), 5000);
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl local 0")));
+
+        r.backend.setSliceFrequency(0, 7.080e6);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set freq 7080000")));
+        QCOMPARE(panelCommands(r), (QStringList{QStringLiteral("control take"), QStringLiteral("set freq 7080000")}));
+        // A second request inside a second does not take control again.
+        QTest::qWait(80);
+        r.backend.setSliceFrequency(0, 7.081e6);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set freq 7081000")));
+        QCOMPARE(panelCommands(r).count(QStringLiteral("control take")), 1);
+
+        r.backend.setSliceMode(0, QStringLiteral("USB"));
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set mode 2")));
+        r.backend.setSliceFilter(0, 300, 2700);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set filter 300 2700")));
+        r.backend.setSliceAgc(0, QStringLiteral("fast"), 50);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set agc 2")));
+        QVERIFY(r.tciRequests().isEmpty());                    // TCI carries no setting once paired
+
+        // Power: tenths of a watt, confirmed only by a state holding those tenths.
+        const int tenths = int(std::lround(wattsForDrive(50) * 10.0));
+        txSpy.clear();
+        r.backend.setTxPower(50);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set pwr %1").arg(tenths)));
+        QTest::qWait(100);
+        QVERIFY(!lastPower(txSpy));
+        const double watts = tenths / 10.0;
+        r.sendState(QByteArray(unlocked()).replace("\"pwr\":5.0", "\"pwr\":" + QByteArray::number(watts, 'f', 1)));
+        QTRY_COMPARE(lastPower(txSpy).value_or(-1), driveForWatts(watts));
+        QVERIFY(r.tciRequests().isEmpty());
+    }
+
+    void controlHeldByUsNeedsNoTake()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        r.backend.setSliceFrequency(0, 7.080e6);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set freq 7080000")));
+        QTest::qWait(100);
+        QCOMPARE(panelCommands(r), QStringList{QStringLiteral("set freq 7080000")});
+    }
+
+    void panelRefusalSnapsBackAtOnce()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl local 0")));
+        r.backend.setSliceFrequency(0, 7.080e6);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set freq 7080000")));
+        QCOMPARE(r.sliceSpy.count(), 0);
+        r.panel.socket->sendTextMessage(QStringLiteral("err controlled by the radio's operator: take control first"));
+        QTRY_COMPARE_WITH_TIMEOUT(r.sliceSpy.count(), 1, 500);
+        const auto d = r.sliceSpy.first().at(1).value<SliceDelta>();
+        QVERIFY(d.frequency && std::abs(*d.frequency - 7.074) < 1e-9);
+    }
+
+    void nothingIsSentWhileTheRadioTransmits()
+    {
+        Session r(unlocked(), 5000);
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl tci 0")));
+        txSpy.clear();                                         // the connect delta says mox false
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTRY_VERIFY(lastMox(txSpy));
+        r.backend.setSliceFrequency(0, 7.080e6);
+        QCOMPARE(r.sliceSpy.count(), 1);                       // snapped back at once
+        const auto d = r.sliceSpy.first().at(1).value<SliceDelta>();
+        QVERIFY(d.frequency && std::abs(*d.frequency - 7.074) < 1e-9);
+        QTest::qWait(150);
+        QVERIFY(panelCommands(r).isEmpty());                   // no control take, no set
+        QVERIFY(r.tciRequests().isEmpty());
+    }
+
+    void controlMovedIsToldOnce()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        QSignalSpy warnSpy(&r.backend, &IRadioBackend::configurationWarning);
+        QVERIFY(sendInfoLine(r, QStringLiteral("ctl local 0")));
+        QCOMPARE(warnSpy.count(), 1);
+        QVERIFY(sendInfoLine(r, QStringLiteral("ctl none 0")));   // already not ours: nothing more
+        QCOMPARE(warnSpy.count(), 1);
+    }
+
+    void controlBorrowedByOurOwnKeyingIsNotAWarning()
+    {
+        Session r(unlocked(), 5000);
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        TxTestAuthority auth;
+        r.backend.setKeying(true, auth.operation);
+        txSpy.clear();
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTRY_VERIFY(lastMox(txSpy));
+        QSignalSpy warnSpy(&r.backend, &IRadioBackend::configurationWarning);
+        QVERIFY(sendInfoLine(r, QStringLiteral("ctl tci 0")));
+        QTest::qWait(100);
+        QCOMPARE(warnSpy.count(), 0);
     }
 };
 

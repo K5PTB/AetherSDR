@@ -9,6 +9,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "MainWindow.h"
+#include "X6200PairingPanel.h"
 #include <utility>
 #include "core/AppActivity.h"
 #include "core/backends/AutoRfGainControl.h"
@@ -5174,6 +5175,20 @@ void MainWindow::showConnectionDialog()
     }
 }
 
+bool MainWindow::deferConnectionHideForPairing()
+{
+    if (!m_x6200PairingPanel || !m_radioModel.isConnected()
+        || !m_radioModel.backendDeclaresExtension(QStringLiteral("x6200"))) {
+        return false;
+    }
+    if (m_x6200PairingPanel->isPaired()) {
+        m_connHideAwaitsPairing = false;
+        return false;
+    }
+    m_connHideAwaitsPairing = true;
+    return true;
+}
+
 void MainWindow::hideConnectionDialog()
 {
     if (m_connPanel) {
@@ -7022,8 +7037,9 @@ void MainWindow::onConnectionStateChanged(bool connected)
         }
         updateNr2Availability();  // Disable NR2 if connected via SmartLink/Opus (#1597)
         // TX audio stream will start when the radio assigns a stream ID
-        // Auto-hide the connection dialog on successful connect
-        m_connPanel->hide();
+        // Auto-hide the connection dialog on successful connect (an X6200 waits
+        // for its pairing status: unpaired, the window stays for Pair).
+        if (!deferConnectionHideForPairing()) { m_connPanel->hide(); }
 
         // Close reconnect dialog if it was showing
         if (m_reconnectDlg) {

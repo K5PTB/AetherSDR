@@ -61,8 +61,11 @@ inline constexpr ScopedCredential kIcomCredential{"icom/", "/password"};
 // A remote aetherd's bearer token, keyed by the engine's certificate
 // fingerprint (docs/aetherd-remote-backend.md, *Storage*).
 inline constexpr ScopedCredential kAetherdCredential{"aetherd/", "/token"};
+// An OpenX6X00 X6200's Panel pairing token, keyed by xiegu::x6200CredentialId(host,
+// port) (docs/x6200-panel-controls.md section 7).
+inline constexpr ScopedCredential kX6200Credential{"x6200/", "/token"};
 inline constexpr ScopedCredential kScopedCredentials[] = {kSmartLinkCredential, kIcomCredential,
-                                                          kAetherdCredential};
+                                                          kAetherdCredential, kX6200Credential};
 
 inline QString scopedCredentialKey(const ScopedCredential& type, const QString& id)
 {
@@ -83,6 +86,11 @@ inline QString icomCredentialKey(const QString& id)
 inline QString aetherdCredentialKey(const QString& engineId)
 {
     return scopedCredentialKey(kAetherdCredential, engineId);
+}
+
+inline QString x6200CredentialKey(const QString& id)
+{
+    return scopedCredentialKey(kX6200Credential, id);
 }
 
 inline bool isScopedCredentialKey(const QString& key)

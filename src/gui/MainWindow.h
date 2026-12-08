@@ -196,6 +196,7 @@ class NetScheduler;
 struct NetEntry;
 struct MemoryEntry;
 class PropDashboardDialog;
+class X6200PairingPanel;
 class UpdateChecker;
 class UpdateController;
 class UpdatesWindow;
@@ -1933,6 +1934,13 @@ private:
     QPointer<SystemInfoDialog> m_systemInfoDialog;
     QPointer<AgcCalibrationDialog> m_agcCalibrationDialog;
     QPointer<PropDashboardDialog> m_propDashboardDialog;
+    QPointer<X6200PairingPanel> m_x6200PairingPanel;
+    // An X6200 connected: the connection window's auto-hide waits for the pairing
+    // status, and does not happen when the radio is not paired (the operator pairs
+    // there). Cleared by the hide, by Pair, and by a disconnect.
+    bool m_connHideAwaitsPairing{false};
+    // True when the caller should NOT hide the connection window now.
+    bool deferConnectionHideForPairing();
     QPointer<TxBandDialog> m_txBandDialog;
     // The wideband converter view (View menu). Gated on a CAPABILITY, never on
     // a family: the window asks RadioCapabilities::widebandConverterView and
