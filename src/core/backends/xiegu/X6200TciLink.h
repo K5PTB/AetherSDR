@@ -13,11 +13,14 @@ namespace AetherSDR::xiegu {
 
 // One QWebSocket to the radio's TCI server (ws://HOST:50001/), on the owner's
 // thread. It asks for RX audio (the audio format, `audio_start`, `audio_stop` on
-// close) and, from M2, carries four requests: frequency, mode, filter and AGC.
-// Those are only ever built by OpenX6Protocol and go through one send path guarded
-// by a pattern whitelist; nothing that keys or drives (trx, drive, tune, rit_*,
-// xit_*, cw_*, ...) can be sent. TCI replies are NOT a truth path: they are never
-// parsed into the model (the Panel's `state` is, Constitution II).
+// close), from M2 carries four requests (frequency, mode, filter and AGC) and, from
+// M3, key/unkey, drive and TX audio. The texts are only ever built by OpenX6Protocol
+// and go through one send path guarded by an anchored pattern whitelist: the only
+// keying text is `trx:0,true,tci;` (and `trx:0,false;`), the only drive text is
+// `drive:0,N;`; nothing else that keys (tune, rit_*, xit_*, cw_*, ...) can be sent.
+// The one binary send path is sendTxAudio, refused unless a key was requested. TCI
+// replies are NOT a truth path: they are never parsed into the model (the Panel's
+// `state` is, Constitution II).
 class X6200TciLink : public QObject {
     Q_OBJECT
 
@@ -28,7 +31,8 @@ public:
     ~X6200TciLink() override;
 
     void open(const QUrl& url);
-    // Sends audio_stop when open, then closes. Reports no link loss.
+    // Sends trx:0,false; when a key is outstanding, then audio_stop when open, then
+    // closes. Reports no link loss.
     void close();
 
     // The exact set of texts send() will put on the wire.
@@ -40,10 +44,24 @@ public:
     bool requestMode(int radioMode);
     bool requestFilter(int loHz, int hiHz);
     bool requestAgc(int radioAgc);
+    // M3. requestKey sends trx:0,true,tci; and arms sendTxAudio; requestUnkey sends
+    // trx:0,false; whenever the socket is open, keyed or not (an unkey is never
+    // gated) and disarms it. requestDrive takes the radio's drive percent 0..100.
+    bool requestKey();
+    bool requestUnkey();
+    bool requestDrive(int percent);
+    // One binary TX audio frame (mono 24 kHz float32). False, nothing sent, unless
+    // a key was requested and the socket is open.
+    bool sendTxAudio(const std::vector<float>& mono);
 
 signals:
     // Mono 24 kHz float32, one TCI RX-audio frame.
     void rxAudio(const std::vector<float>& mono);
+    // The radio asks for this many mono samples now (a TX_CHRONO in our format).
+    void txChrono(int samples);
+    // A TCI trx reply: not a truth path for the TX state (the Panel's tx is); the
+    // backend uses false only to learn a start was refused.
+    void trxReply(bool keyed);
     void linkLost(const QString& reason);
 
 private:
@@ -55,6 +73,7 @@ private:
     QWebSocket* m_socket = nullptr;
     bool m_closing = false;
     bool m_lost = false;
+    bool m_keyRequested = false;
 };
 
 }  // namespace AetherSDR::xiegu

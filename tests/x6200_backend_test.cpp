@@ -67,6 +67,54 @@ QByteArray audioFrame(int samples, float value = 0.5f)
     return b;
 }
 
+// The radio's TX_CHRONO: the 64-byte header only, asking for `samples`.
+QByteArray chronoFrame(int samples)
+{
+    TciAudioHeader h;
+    h.sampleRate = 24000;
+    h.format = 3;
+    h.length = static_cast<quint32>(samples);
+    h.type = 3;
+    h.channels = 1;
+    return encodeTciAudioHeader(h);
+}
+
+// What the engine hands a seam backend: interleaved int16 stereo.
+QByteArray int16Stereo(int frames, qint16 value)
+{
+    QByteArray b;
+    for (int i = 0; i < frames * 2; ++i) { b.append(reinterpret_cast<const char*>(&value), 2); }
+    return b;
+}
+
+int moxCount(const QSignalSpy& spy)
+{
+    int n = 0;
+    for (const auto& a : spy) { if (a.at(0).value<TransmitDelta>().mox) { ++n; } }
+    return n;
+}
+bool lastMox(const QSignalSpy& spy)
+{
+    for (auto it = spy.crbegin(); it != spy.crend(); ++it) {
+        if (const auto m = it->at(0).value<TransmitDelta>().mox) { return *m; }
+    }
+    return false;
+}
+std::optional<int> lastPower(const QSignalSpy& spy)
+{
+    for (auto it = spy.crbegin(); it != spy.crend(); ++it) {
+        if (const auto p = it->at(0).value<TransmitDelta>().rfPower) { return *p; }
+    }
+    return std::nullopt;
+}
+std::optional<double> meterValue(const QSignalSpy& spy, const char* id)
+{
+    for (auto it = spy.crbegin(); it != spy.crend(); ++it) {
+        if (it->at(0).toString() == QLatin1String(id)) { return it->at(1).toDouble(); }
+    }
+    return std::nullopt;
+}
+
 // One fake radio socket server; keeps what the backend sent.
 struct FakeRadio {
     explicit FakeRadio(const QString& name)
@@ -78,6 +126,8 @@ struct FakeRadio {
             ++connections;
             QObject::connect(socket, &QWebSocket::textMessageReceived,
                              [this](const QString& t) { received << t; });
+            QObject::connect(socket, &QWebSocket::binaryMessageReceived,
+                             [this](const QByteArray& f) { binary << f; });
             if (onConnect) { onConnect(socket); }
         });
     }
@@ -85,6 +135,7 @@ struct FakeRadio {
     QWebSocketServer server;
     QWebSocket* socket = nullptr;
     QStringList received;
+    QList<QByteArray> binary;
     int connections = 0;
     bool listening = false;
     std::function<void(QWebSocket*)> onConnect;
@@ -197,7 +248,7 @@ private slots:
         connect(&backend, &IRadioBackend::panCenterBandwidthChanged, this, [&] { order << "pan"; });
         connect(&backend, &IRadioBackend::sliceChanged, this, [&] { order << "slice"; });
 
-        QVERIFY(!backend.capabilities().canTransmit);
+        QVERIFY(backend.capabilities().canTransmit);
         QCOMPARE(backend.capabilities().family, QStringLiteral("x6200"));
         QVERIFY(backend.ownsRxAudio());
 
@@ -229,9 +280,9 @@ private slots:
         QCOMPARE(first.filterLow.value_or(-1), 100);
         QCOMPARE(first.filterHigh.value_or(-1), 2900);
         QVERIFY(first.inUse.value_or(false));
-        QVERIFY(!first.txSlice.value_or(true));
+        QVERIFY(first.txSlice.value_or(false));
 
-        QCOMPARE(meterDefSpy.count(), 1);
+        QCOMPARE(meterDefSpy.count(), 3);   // SLC:LEVEL, TX:FWDPWR, TX:SWR (no ALC yet)
         const auto def = meterDefSpy.first().at(0).value<MeterDef>();
         QCOMPARE(def.source, QStringLiteral("SLC"));
         QCOMPARE(def.name, QStringLiteral("LEVEL"));
@@ -315,9 +366,6 @@ private slots:
         backend.setSliceFrequency(0, 14.074e6);
         backend.setSliceMode(0, QStringLiteral("USB"));
         backend.setPanCenter(QStringLiteral("0"), 14.074e6, IRadioBackend::PanCenterIntent::Drag);
-        TxTestAuthority authority;
-        backend.setKeying(true, authority.operation);
-        backend.setKeying(false, authority.operation);
         backend.invokeExtension(QStringLiteral("x6200"), QStringLiteral("anything"), 0);
         QVERIFY(sliceSpy.count() >= 2);
         const auto snap = sliceSpy.first().at(1).value<SliceDelta>();
@@ -373,7 +421,14 @@ private slots:
         QCOMPARE(c.tuningMaxHz, 137000000.0);
         QVERIFY(!c.receiveModeControl.has_value());
         QVERIFY(!c.receiveFilterControl.has_value());
-        QVERIFY(!c.canTransmit);
+        QVERIFY(c.canTransmit);
+        QVERIFY(c.takesTxAudioOverSeam);
+        QVERIFY(!c.hostModulates);
+        QVERIFY(c.hasRadioPttReadback);
+        QVERIFY(c.transmitDriveControl.has_value());
+        QVERIFY(!c.transmitDriveControl->tunePowerAppliesLive);
+        QCOMPARE(c.txPowerMaxWatts, 8.0);
+        QVERIFY(!c.hasTuner);
     }
 
     void tciWhitelist()
@@ -381,10 +436,16 @@ private slots:
         for (const char* ok : {"vfo:0,0,7080000;", "vfo:0,0,1;", "vfo:0,0,9999999999;",
                                "modulation:0,usb;", "modulation:0,wfm;", "modulation:0,digl;",
                                "rx_filter_band:0,300,2700;", "rx_filter_band:0,0,999999;",
-                               "agc_mode:0,off;", "agc_mode:0,auto;", "audio_start:0;", "audio_stop:0;"}) {
+                               "agc_mode:0,off;", "agc_mode:0,auto;", "audio_start:0;", "audio_stop:0;",
+                               "trx:0,true,tci;", "trx:0,false;", "drive:0,0;", "drive:0,7;", "drive:0,10;",
+                               "drive:0,99;", "drive:0,100;"}) {
             QVERIFY2(X6200TciLink::isAllowedText(QString::fromLatin1(ok)), ok);
         }
-        for (const char* bad : {"trx:0,true,tci;", "trx:0,false;", "drive:0,10;", "tune:0,true;",
+        for (const char* bad : {"trx:0,true;", "trx:0,false,tci;", "trx:0,true,tci", "trx:1,false;",
+                                "trx:1,true,tci;", "trx:0,TRUE,tci;", "trx:0,false;\n", "trx:0,true,tci;\n",
+                                "trx:0,true,tci;trx:0,false;", "drive:0,101;", "drive:0,-1;", "drive:0,05;",
+                                "drive:0,00;", "drive:0,1000;", "drive:0,;", "drive:0,10.5;", "drive:1,10;",
+                                "drive:0,10;\n", "drive:0,10", "drive:0,10;drive:0,20;", "tune:0,true;",
                                 "rit_enable:0,true;", "rit_offset:0,100;", "xit_offset:0,10;",
                                 "cw_macros_speed:20;", "vfo:0,0,abc;", "vfo:0,0,;", "vfo:0,0,12345678901;",
                                 "vfo:0,1,7000000;", "vfo:1,0,7000000;", "vfo:0,0,-7000000;",
@@ -395,6 +456,108 @@ private slots:
                                 "agc_mode:0,med;", "agc_mode:1,fast;", "agc_mode:0,fast", ""}) {
             QVERIFY2(!X6200TciLink::isAllowedText(QString::fromLatin1(bad)), bad);
         }
+    }
+
+    // The link on its own against a fake TCI server: transmit plumbing (M3).
+    void linkTransmitPlumbing()
+    {
+        FakeRadio tci(QStringLiteral("fake-tci-link"));
+        QVERIFY(tci.listening);
+        X6200TciLink link;
+        QSignalSpy chronoSpy(&link, &X6200TciLink::txChrono);
+        QSignalSpy replySpy(&link, &X6200TciLink::trxReply);
+        const std::vector<float> samples = {0.25f, -0.25f, 0.5f};
+
+        // Not open: nothing goes anywhere.
+        QVERIFY(!link.requestUnkey());
+        QVERIFY(!link.requestKey());
+        QVERIFY(!link.sendTxAudio(samples));
+
+        link.open(QUrl(QStringLiteral("ws://127.0.0.1:%1/").arg(tci.port())));
+        QTRY_VERIFY(tci.socket && tci.received.contains(QStringLiteral("audio_start:0;")));
+
+        // An unkey is never gated on a key having been requested.
+        tci.received.clear();
+        QVERIFY(link.requestUnkey());
+        QTRY_COMPARE(tci.received, QStringList{QStringLiteral("trx:0,false;")});
+
+        // Audio is refused until a key is requested; nothing reaches the wire.
+        QVERIFY(!link.sendTxAudio(samples));
+        QTest::qWait(100);
+        QVERIFY(tci.binary.isEmpty());
+
+        QVERIFY(link.requestKey());
+        QTRY_VERIFY(tci.received.contains(QStringLiteral("trx:0,true,tci;")));
+        QVERIFY(link.sendTxAudio(samples));
+        QTRY_COMPARE(tci.binary.size(), 1);
+        const auto frame = parseTciAudio(tci.binary.first());
+        QVERIFY(frame.has_value());
+        QCOMPARE(frame->header.type, quint32{2});
+        QCOMPARE(frame->samples, samples);
+        QVERIFY(!link.sendTxAudio({}));
+        QVERIFY(link.requestDrive(40));
+        QVERIFY(!link.requestDrive(101));
+        QTRY_VERIFY(tci.received.contains(QStringLiteral("drive:0,40;")));
+        QVERIFY(!tci.received.contains(QStringLiteral("drive:0,101;")));
+
+        // After an unkey the audio path is shut again.
+        QVERIFY(link.requestUnkey());
+        QVERIFY(!link.sendTxAudio(samples));
+
+        // TX_CHRONO: only the exact header in our format is answered.
+        TciAudioHeader h;
+        h.sampleRate = 24000;
+        h.format = 3;
+        h.length = 512;
+        h.type = 3;
+        h.channels = 1;
+        tci.socket->sendBinaryMessage(encodeTciAudioHeader(h));
+        QTRY_COMPARE(chronoSpy.count(), 1);
+        QCOMPARE(chronoSpy.first().at(0).toInt(), 512);
+        tci.socket->sendBinaryMessage(encodeTciAudioHeader(h) + QByteArray(512 * 4, '\0'));
+        h.sampleRate = 48000;
+        tci.socket->sendBinaryMessage(encodeTciAudioHeader(h));
+        QTest::qWait(150);
+        QCOMPARE(chronoSpy.count(), 1);
+
+        // A trx text reply surfaces as trxReply; other text does not.
+        tci.socket->sendTextMessage(QStringLiteral("vfo:0,0,7000000;"));
+        tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));
+        QTRY_COMPARE(replySpy.count(), 1);
+        QCOMPARE(replySpy.first().at(0).toBool(), false);
+        tci.socket->sendTextMessage(QStringLiteral("trx:0,true;"));
+        QTRY_COMPARE(replySpy.count(), 2);
+        QCOMPARE(replySpy.at(1).at(0).toBool(), true);
+
+        link.close();
+    }
+
+    // close() with a key outstanding unkeys first, then stops the audio.
+    void linkCloseUnkeysBeforeAudioStop()
+    {
+        FakeRadio tci(QStringLiteral("fake-tci-close"));
+        QVERIFY(tci.listening);
+        X6200TciLink link;
+        link.open(QUrl(QStringLiteral("ws://127.0.0.1:%1/").arg(tci.port())));
+        QTRY_VERIFY(tci.socket && tci.received.contains(QStringLiteral("audio_start:0;")));
+        QVERIFY(link.requestKey());
+        QTRY_VERIFY(tci.received.contains(QStringLiteral("trx:0,true,tci;")));
+        tci.received.clear();
+        link.close();
+        QTRY_COMPARE(tci.received, (QStringList{QStringLiteral("trx:0,false;"), QStringLiteral("audio_stop:0;")}));
+    }
+
+    // Without a key outstanding, close() sends only audio_stop.
+    void linkCloseWithoutKeySendsNoTrx()
+    {
+        FakeRadio tci(QStringLiteral("fake-tci-close2"));
+        QVERIFY(tci.listening);
+        X6200TciLink link;
+        link.open(QUrl(QStringLiteral("ws://127.0.0.1:%1/").arg(tci.port())));
+        QTRY_VERIFY(tci.socket && tci.received.contains(QStringLiteral("audio_start:0;")));
+        tci.received.clear();
+        link.close();
+        QTRY_COMPARE(tci.received, QStringList{QStringLiteral("audio_stop:0;")});
     }
 
     // 1. A request goes out as exactly one vfo; the model moves only on the Panel's state.
@@ -566,19 +729,284 @@ private slots:
     }
 
     // 7. Keying sends nothing anywhere, in a radio that would accept control.
-    void keyingNeverReachesTheRadio()
+    // ---- M3: transmit ----
+
+    // A key goes out once; the radio's own `tx 1` (not the request) makes it MOX. TX
+    // audio is answered chrono by chrono, silence on underrun; the meters follow `t`;
+    // an unkey goes out at once and the meters drop with the radio's `tx 0`.
+    void keyConfirmedByTheRadio()
     {
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
-        const QStringList panelSeen = r.panel.received;
-        TxTestAuthority authority;
-        r.backend.setKeying(true, authority.operation);
-        r.backend.setKeying(false, authority.operation);
-        r.backend.setSliceFrequency(0, 7.080e6);
+        TxTestAuthority auth;
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QSignalSpy confirmSpy(&r.backend, &IRadioBackend::keyingStateConfirmed);
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        QSignalSpy meterSpy(&r.backend, &IRadioBackend::meterUpdate);
+
+        r.backend.setKeying(true, auth.operation);
+        QTRY_COMPARE(r.tci.received.count(QStringLiteral("trx:0,true,tci;")), 1);
+        QTest::qWait(100);
+        QCOMPARE(moxCount(txSpy), 0);                          // asked is not keyed
+        r.backend.setKeying(true, auth.operation);             // held: no second start
+        r.tci.socket->sendTextMessage(QStringLiteral("trx:0,true;"));
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTRY_COMPARE(moxCount(txSpy), 1);
+        QVERIFY(lastMox(txSpy));
+        QCOMPARE(confirmSpy.count(), 1);
+        QVERIFY(confirmSpy.first().at(0).toBool());
+
+        r.panel.socket->sendTextMessage(QStringLiteral("t 0.9 1.10 0.0"));
+        QTRY_VERIFY(meterValue(meterSpy, "TX:FWDPWR") && std::abs(*meterValue(meterSpy, "TX:FWDPWR") - 0.9) < 1e-9);
+        QVERIFY(meterValue(meterSpy, "TX:SWR") && std::abs(*meterValue(meterSpy, "TX:SWR") - 1.10) < 1e-9);
+        QVERIFY(!meterValue(meterSpy, "TX:ALC"));
+
+        // 512 samples of 0.5 in, one chrono out: exactly those samples.
+        r.backend.submitTxAudio(int16Stereo(512, 16384), 24000, TxAudioSource::Microphone, auth.context);
+        QCOMPARE(r.backend.finishTxAudio(auth.context), 22);   // 512 / 24 kHz, rounded up
+        r.tci.socket->sendBinaryMessage(chronoFrame(512));
+        QTRY_COMPARE(r.tci.binary.size(), 1);
+        auto f = parseTciAudio(r.tci.binary.at(0));
+        QVERIFY(f && f->header.type == 2 && f->header.length == 512 && f->samples.size() == 512);
+        QVERIFY(std::abs(f->samples.front() - 0.5f) < 1e-6 && std::abs(f->samples.back() - 0.5f) < 1e-6);
+        // Underrun: 300 buffered, 512 asked -> 300 of audio then silence, never a repeat.
+        r.backend.submitTxAudio(int16Stereo(300, 16384), 24000, TxAudioSource::Microphone, auth.context);
+        r.tci.socket->sendBinaryMessage(chronoFrame(512));
+        QTRY_COMPARE(r.tci.binary.size(), 2);
+        f = parseTciAudio(r.tci.binary.at(1));
+        QVERIFY(f && f->samples.size() == 512);
+        QVERIFY(std::abs(f->samples[299] - 0.5f) < 1e-6);
+        QCOMPARE(f->samples[300], 0.0f);
+        QCOMPARE(f->samples[511], 0.0f);
+        // A chrono with a payload, or in another format, is not answered.
+        r.tci.socket->sendBinaryMessage(chronoFrame(512) + QByteArray(2048, '\0'));
+        QTest::qWait(100);
+        QCOMPARE(r.tci.binary.size(), 2);
+
+        // Unkey: sent at once; audio and chronos after it go nowhere.
+        r.backend.setKeying(false, auth.operation);
+        QTRY_COMPARE(r.tci.received.count(QStringLiteral("trx:0,false;")), 1);
+        r.backend.submitTxAudio(int16Stereo(512, 16384), 24000, TxAudioSource::Microphone, auth.context);
+        QCOMPARE(r.backend.finishTxAudio(auth.context), 0);
+        r.tci.socket->sendBinaryMessage(chronoFrame(512));
+        r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));   // the radio's echo of our unkey
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        QTRY_COMPARE(moxCount(txSpy), 2);
+        QVERIFY(!lastMox(txSpy));
+        QCOMPARE(*meterValue(meterSpy, "TX:FWDPWR"), 0.0);    // the meter drops with the TX
+        QTest::qWait(100);
+        QCOMPARE(r.tci.binary.size(), 2);
+        QCOMPARE(failSpy.count(), 0);                          // an operator unkey is no failure
+        QCOMPARE(r.tci.received.count(QStringLiteral("trx:0,true,tci;")), 1);
+    }
+
+    // A refused start is told once and NOT retried (Constitution VI): the operator
+    // keys again. No audio is taken for it.
+    void refusedKeyIsReportedNotRetried()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        TxTestAuthority auth;
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        r.backend.setKeying(true, auth.operation);
+        QTRY_COMPARE(r.tci.received.count(QStringLiteral("trx:0,true,tci;")), 1);
+        r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));
+        QTRY_COMPARE(failSpy.count(), 1);
+        QVERIFY(failSpy.first().at(0).toString().contains(QLatin1String("refused")));
+        r.backend.submitTxAudio(int16Stereo(512, 16384), 24000, TxAudioSource::Microphone, auth.context);
+        QCOMPARE(r.backend.finishTxAudio(auth.context), 0);
+        QTest::qWait(X6200Backend::kKeyConfirmMs + 500);      // past the confirm window too
+        QCOMPARE(r.tci.received.count(QStringLiteral("trx:0,true,tci;")), 1);
+        QCOMPARE(failSpy.count(), 1);
+        QCOMPARE(moxCount(txSpy), 0);
+        // The operator keys again: one new start.
+        r.backend.setKeying(true, auth.operation);
+        QTRY_COMPARE(r.tci.received.count(QStringLiteral("trx:0,true,tci;")), 2);
+    }
+
+    // No readback within kKeyConfirmMs: told once, and an unkey goes out in case it
+    // keys late. Never a second start.
+    void unconfirmedKeyIsWithdrawn()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        TxTestAuthority auth;
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        r.backend.setKeying(true, auth.operation);
+        QTest::qWait(X6200Backend::kKeyConfirmMs - 300);
+        QCOMPARE(failSpy.count(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(failSpy.count(), 1, 1500);
+        QTRY_COMPARE(r.tci.received.count(QStringLiteral("trx:0,false;")), 1);
+        QCOMPARE(r.tci.received.count(QStringLiteral("trx:0,true,tci;")), 1);
+    }
+
+    // The radio ends our transmission itself (no audio for 0.5 s, its 3-minute
+    // limit): told once, whichever signal comes first; no restart.
+    void radioEndedTransmissionIsReported()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        TxTestAuthority auth;
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        r.backend.setKeying(true, auth.operation);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTRY_COMPARE(moxCount(txSpy), 1);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));
+        QTRY_COMPARE(moxCount(txSpy), 2);
+        QTRY_COMPARE(failSpy.count(), 1);
+        QVERIFY(failSpy.first().at(0).toString().contains(QLatin1String("ended")));
         QTest::qWait(150);
-        QCOMPARE(r.panel.received, panelSeen);
-        QCOMPARE(r.tciRequests(), QStringList{QStringLiteral("vfo:0,0,7080000;")});
-        verifyTciClean(r.tci.received);
+        QCOMPARE(failSpy.count(), 1);
+        QCOMPARE(r.tci.received.count(QStringLiteral("trx:0,true,tci;")), 1);
+        r.tci.socket->sendBinaryMessage(chronoFrame(512));
+        QTest::qWait(100);
+        QVERIFY(r.tci.binary.isEmpty());
+    }
+
+    // An unkey is never gated: with nothing keyed, in WFM, above 55 MHz. A key-on in a
+    // receive-only mode or range sends nothing.
+    void unkeyIsNeverGated()
+    {
+        {
+            Session r(QByteArray(unlocked()).replace("\"mode\":3", "\"mode\":9"), 5000);   // WFM
+            QVERIFY(r.ready());
+            TxTestAuthority auth;
+            r.backend.setKeying(true, auth.operation);
+            r.backend.setKeying(false, auth.operation);
+            QTRY_COMPARE(r.tci.received.count(QStringLiteral("trx:0,false;")), 1);
+            QCOMPARE(r.tci.received.count(QStringLiteral("trx:0,true,tci;")), 0);
+        }
+        {
+            Session r(QByteArray(unlocked()).replace("7074000", "100000000"), 5000);    // VHF, RX only
+            QVERIFY(r.ready());
+            TxTestAuthority auth;
+            QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+            r.backend.setKeying(true, auth.operation);
+            QCOMPARE(failSpy.count(), 1);
+            r.backend.setKeying(false, auth.operation);
+            QTRY_COMPARE(r.tci.received.count(QStringLiteral("trx:0,false;")), 1);
+            QCOMPARE(r.tci.received.count(QStringLiteral("trx:0,true,tci;")), 0);
+        }
+    }
+
+    // TX keyed at the radio (its PTT, its FT8 app) shows as MOX and is never answered
+    // with audio or reported as a failure.
+    void radioKeyedTransmitIsShownOnly()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        QSignalSpy meterSpy(&r.backend, &IRadioBackend::meterUpdate);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTRY_COMPARE(moxCount(txSpy), 1);
+        r.panel.socket->sendTextMessage(QStringLiteral("t 4.8 1.30 0.0"));
+        QTRY_VERIFY(meterValue(meterSpy, "TX:FWDPWR"));
+        r.tci.socket->sendBinaryMessage(chronoFrame(512));
+        r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        QTRY_COMPARE(moxCount(txSpy), 2);
+        QTest::qWait(100);
+        QVERIFY(r.tci.binary.isEmpty());
+        QCOMPARE(failSpy.count(), 0);
+        QVERIFY(r.tci.received.filter(QStringLiteral("trx")).isEmpty());
+    }
+
+    // Power: published from the Panel's `pwr` (as drive percent); a request is drive,
+    // confirmed by the state, or snapped back after the settle time.
+    void powerIsDriveConfirmedByState()
+    {
+        Session r(unlocked(), 400);                            // kState: pwr 5.0 W
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QVERIFY(r.ready());
+        QTRY_VERIFY(lastPower(txSpy) == 62);                   // (5.0 - 0.1) * 100 / 7.9
+        txSpy.clear();
+        r.backend.setTxPower(50);
+        QTRY_COMPARE(r.tciRequests(), QStringList{QStringLiteral("drive:0,50;")});
+        QTest::qWait(100);
+        QVERIFY(!lastPower(txSpy));                            // asked is not set
+        r.sendState(QByteArray(unlocked()).replace("\"pwr\":5.0", "\"pwr\":4.05"));
+        QTRY_COMPARE(lastPower(txSpy).value_or(-1), 50);
+        // Not confirmed (on battery the radio stops at 5 W): back to the radio's value.
+        txSpy.clear();
+        r.backend.setTxPower(100);
+        QTRY_VERIFY(r.tciRequests().contains(QStringLiteral("drive:0,100;")));
+        QTest::qWait(200);
+        QVERIFY(!lastPower(txSpy));
+        QTRY_COMPARE_WITH_TIMEOUT(lastPower(txSpy).value_or(-1), 50, 1500);
+        // Unchanged: nothing sent. Out of range: clamped.
+        const int before = r.tciRequests().size();
+        r.backend.setTxPower(50);
+        QTest::qWait(100);
+        QCOMPARE(r.tciRequests().size(), before);
+        r.backend.setTxPower(250);
+        QTRY_VERIFY(r.tciRequests().count(QStringLiteral("drive:0,100;")) == 2);
+    }
+
+    // Disconnect while keyed: the unkey goes out before audio_stop, and nothing is
+    // emitted after disconnected().
+    void disconnectWhileKeyedUnkeysFirst()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        TxTestAuthority auth;
+        r.backend.setKeying(true, auth.operation);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QTRY_COMPARE(moxCount(txSpy), 1);
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        r.backend.disconnectRadio();
+        QCOMPARE(r.disconnectedSpy.count(), 1);
+        txSpy.clear();
+        QTRY_VERIFY(r.tci.received.contains(QStringLiteral("audio_stop:0;")));
+        const qsizetype unkey = r.tci.received.lastIndexOf(QStringLiteral("trx:0,false;"));
+        QVERIFY(unkey >= 0 && unkey < r.tci.received.lastIndexOf(QStringLiteral("audio_stop:0;")));
+        QTest::qWait(150);
+        QCOMPARE(txSpy.count(), 0);
+        QCOMPARE(failSpy.count(), 0);
+    }
+
+    // The buffer is bounded: the oldest audio goes, so latency stays at the cap.
+    void txAudioBufferIsBounded()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        TxTestAuthority auth;
+        r.backend.setKeying(true, auth.operation);
+        QByteArray ramp;                                        // sample i = i (as int16)
+        for (int i = 0; i < 10000; ++i) {
+            const qint16 v = static_cast<qint16>(i);
+            ramp.append(reinterpret_cast<const char*>(&v), 2);
+            ramp.append(reinterpret_cast<const char*>(&v), 2);
+        }
+        r.backend.submitTxAudio(ramp, 24000, TxAudioSource::Microphone, auth.context);
+        QCOMPARE(r.backend.finishTxAudio(auth.context), 250);
+        r.tci.socket->sendBinaryMessage(chronoFrame(512));
+        QTRY_COMPARE(r.tci.binary.size(), 1);
+        const auto f = parseTciAudio(r.tci.binary.at(0));
+        QVERIFY(f && f->samples.size() == 512);
+        QVERIFY(std::abs(f->samples[0] - 4000.0f / 32768.0f) < 1e-6);   // 10000 - 6000 dropped
+        // The wrong rate is not taken (the seam is 24 kHz; no resampler here).
+        r.backend.submitTxAudio(int16Stereo(480, 16384), 48000, TxAudioSource::Microphone, auth.context);
+        QCOMPARE(r.backend.finishTxAudio(auth.context), 229);  // (6000 - 512) / 24 rounded up
+        r.backend.setKeying(false, auth.operation);
+    }
+
+    // TUNE is not offered over TCI: told, nothing sent.
+    void tuneIsRefused()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        TxTestAuthority auth;
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        r.backend.setTune(true, 10, auth.operation);
+        QCOMPARE(failSpy.count(), 1);
+        r.backend.setTune(false, 10, auth.operation);
+        QTest::qWait(100);
+        QVERIFY(r.tciRequests().isEmpty());
     }
 
     // A request pending at disconnect never speaks afterwards.

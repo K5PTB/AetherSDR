@@ -376,6 +376,81 @@ std::optional<QString> tciAgcCommand(int radioAgc)
     return QStringLiteral("agc_mode:0,%1;").arg(QLatin1String(kTciAgc[radioAgc]));
 }
 
+QString tciTrxStartCommand() { return QStringLiteral("trx:0,true,tci;"); }
+QString tciTrxStopCommand() { return QStringLiteral("trx:0,false;"); }
+
+std::optional<QString> tciDriveCommand(int percent)
+{
+    if (percent < 0 || percent > 100) { return std::nullopt; }
+    return QStringLiteral("drive:0,%1;").arg(percent);
+}
+
+int driveForWatts(double watts)
+{
+    if (!std::isfinite(watts)) { return 0; }
+    const double d = std::round((watts - kX6200PowerMinW) * 100.0 / (kX6200PowerMaxW - kX6200PowerMinW));
+    return static_cast<int>(std::clamp(d, 0.0, 100.0));
+}
+
+double wattsForDrive(int percent)
+{
+    return kX6200PowerMinW + std::clamp(percent, 0, 100) * (kX6200PowerMaxW - kX6200PowerMinW) / 100.0;
+}
+
+std::optional<quint32> parseTciChrono(QByteArrayView frame)
+{
+    if (frame.size() != static_cast<qsizetype>(kTciAudioHeaderBytes)) { return std::nullopt; }
+    const char* p = frame.constData();
+    const quint32 rate = readLe32(p + 4);
+    const quint32 format = readLe32(p + 8);
+    const quint32 length = readLe32(p + 20);
+    const quint32 type = readLe32(p + 24);
+    const quint32 channels = readLe32(p + 28);
+    if (type != kTciTypeTxChrono || format != kTciFormatFloat32 || channels != 1 || rate != 24000
+        || length < 1 || length > kMaxTciTxSamples) {
+        return std::nullopt;
+    }
+    return length;
+}
+
+std::optional<QByteArray> encodeTciTxAudio(const std::vector<float>& mono)
+{
+    if (mono.empty() || mono.size() > kMaxTciTxSamples) { return std::nullopt; }
+    TciAudioHeader h;
+    h.receiver = 0;
+    h.sampleRate = 24000;
+    h.format = kTciFormatFloat32;
+    h.length = static_cast<quint32>(mono.size());
+    h.type = kTciTypeTxAudio;
+    h.channels = 1;
+    QByteArray out = encodeTciAudioHeader(h);
+    out.resize(out.size() + static_cast<qsizetype>(mono.size()) * 4);
+    char* p = out.data() + kTciAudioHeaderBytes;
+    for (const float raw : mono) {
+        const float s = std::isfinite(raw) ? std::clamp(raw, -1.0f, 1.0f) : 0.0f;
+        std::memcpy(p, &s, 4);   // little-endian float32 on every supported host
+        p += 4;
+    }
+    return out;
+}
+
+std::optional<bool> parseTciTrxReply(const QString& text)
+{
+    std::optional<bool> out;
+    for (const TciCommand& c : parseTciText(text)) {
+        if (c.name.compare(QLatin1String("trx"), Qt::CaseInsensitive) != 0 || c.args.size() < 2
+            || c.args[0] != QLatin1String("0")) {
+            continue;
+        }
+        if (c.args[1].compare(QLatin1String("true"), Qt::CaseInsensitive) == 0) {
+            out = true;
+        } else if (c.args[1].compare(QLatin1String("false"), Qt::CaseInsensitive) == 0) {
+            out = false;
+        }
+    }
+    return out;
+}
+
 std::optional<QString> neutralModeForRadio(int radioMode)
 {
     if (radioMode < 0 || radioMode > 9) { return std::nullopt; }

@@ -3,9 +3,11 @@
 #include "core/backends/xiegu/X6200PanelLink.h"
 #include "core/backends/xiegu/X6200TciLink.h"
 
+#include <QDateTime>
 #include <QLoggingCategory>
 #include <QUrl>
 
+#include <algorithm>
 #include <cmath>
 
 namespace AetherSDR::xiegu {
@@ -22,6 +24,8 @@ constexpr double kPanFloorDbm = -130.0;
 constexpr double kPanCeilingDbm = -30.0;
 
 constexpr int kSMeterIndex = 0;
+constexpr int kTxPowerIndex = 1;
+constexpr int kTxSwrIndex = 2;
 
 // The radio's own dial ranges (board.h BOARD_HF_MIN_HZ/MAX_HZ, and VHF RX 87.5-137 MHz).
 constexpr qint64 kHfMinHz = 100000;
@@ -67,6 +71,8 @@ X6200Backend::X6200Backend(QObject* parent)
     initTimer(m_agcSettle, kSettleMs, &X6200Backend::expireAgc);
     initTimer(m_freqWindow, kCoalesceMs, &X6200Backend::flushFrequency);
     initTimer(m_filterWindow, kCoalesceMs, &X6200Backend::flushFilter);
+    initTimer(m_keyConfirm, kKeyConfirmMs, &X6200Backend::onKeyConfirmTimeout);
+    initTimer(m_powerSettle, kSettleMs, &X6200Backend::expirePower);
 }
 
 void X6200Backend::initTimer(QTimer& timer, int intervalMs, void (X6200Backend::*slot)())
@@ -106,11 +112,19 @@ RadioCapabilities X6200Backend::capabilities() const
     // authority). receiveModeControl / receiveFilterControl stay absent, as Icom's do:
     // the setters work, but no headless verb is offered for them without a
     // profile-specific contract. No panDisplayControl: the pan centre IS the dial and
-    // setPanCenter sends nothing. Receive-only: no TX until M3.
+    // setPanCenter sends nothing.
     c.tuningMinHz = static_cast<double>(kHfMinHz);
     c.tuningMaxHz = static_cast<double>(kVhfMaxHz);
     c.sliceFrequencyControl = {SliceFrequencyControl::Authority::Radio, kHfMinHz, kVhfMaxHz};
-    c.canTransmit = false;
+    // Transmit (M3): keyed over TCI, confirmed by the Panel's own `tx` readback, TX
+    // audio over the seam at 24 kHz, power as TCI `drive` (the radio stores it).
+    c.canTransmit = true;
+    c.txPowerMaxWatts = kX6200PowerMaxW;
+    c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{SliceFrequencyControl::Authority::Radio,
+                                                                     /*tunePowerAppliesLive*/ false};
+    c.hasRadioPttReadback = true;
+    c.hasTuner = false;
+    c.hasSelectableMicInputs = false;
     c.receiveOnlyModes = neutralReceiveOnlyModes();
     c.agcModes = {QStringLiteral("off"), QStringLiteral("slow"), QStringLiteral("med"),
                   QStringLiteral("fast")};
@@ -122,7 +136,7 @@ RadioCapabilities X6200Backend::capabilities() const
     c.panAmplitude = PanAmplitudeModel{/*calibratedDbm*/ false, /*binsAbsolute*/ false,
                                        /*clientPersistsDbmRange*/ false};
     c.hostModulates = false;
-    c.takesTxAudioOverSeam = false;
+    c.takesTxAudioOverSeam = true;
     c.hasDaxStreams = false;
     c.usesVita49Transport = false;
     c.boardIdentity = std::nullopt;
@@ -164,6 +178,10 @@ void X6200Backend::connectRadio(const RadioConnectRequest& request)
     connect(m_panel, &X6200PanelLink::linkLost, this, &X6200Backend::onLinkLost);
     connect(m_tci, &X6200TciLink::rxAudio, this, &X6200Backend::onRxAudio);
     connect(m_tci, &X6200TciLink::linkLost, this, &X6200Backend::onLinkLost);
+    connect(m_panel, &X6200PanelLink::txState, this, &X6200Backend::onTxState);
+    connect(m_panel, &X6200PanelLink::txMeters, this, &X6200Backend::onTxMeters);
+    connect(m_tci, &X6200TciLink::txChrono, this, &X6200Backend::onTxChrono);
+    connect(m_tci, &X6200TciLink::trxReply, this, &X6200Backend::onTrxReply);
 
     m_connectTimer.start();
     m_panel->open(socketUrl(request.host.trimmed(), panelPort));
@@ -195,6 +213,11 @@ void X6200Backend::teardown(const QString& reason)
     }
     m_panel.clear();
     m_tci.clear();
+    // The TCI link's close() already sent trx:0,false; for an outstanding key, and a
+    // closed TCI socket ends the transmission on the radio. Nothing is emitted here.
+    endTxIntent();
+    m_txFailReported = false;
+    m_radioTx = false;
     m_pending.reset();
     m_last.reset();
     m_helloSeen = false;
@@ -268,6 +291,25 @@ void X6200Backend::completeConnect()
     d.high = -10.0;
     emit meterDefined(d);
 
+    // TX meters from the Panel's `t W SWR ALC` (design note D6). ALC is not defined:
+    // its scale is unknown until measured on the air.
+    MeterDef fwd;
+    fwd.index = kTxPowerIndex;
+    fwd.source = QStringLiteral("TX");
+    fwd.name = QStringLiteral("FWDPWR");
+    fwd.unit = QStringLiteral("Watts");
+    fwd.low = 0.0;
+    fwd.high = kX6200PowerMaxW;
+    emit meterDefined(fwd);
+    MeterDef swr;
+    swr.index = kTxSwrIndex;
+    swr.source = QStringLiteral("TX");
+    swr.name = QStringLiteral("SWR");
+    swr.unit = QStringLiteral("SWR");
+    swr.low = 1.0;
+    swr.high = 10.0;
+    emit meterDefined(swr);
+
     publishChanges(state, true);
 }
 
@@ -288,7 +330,7 @@ void X6200Backend::publishChanges(const PanelState& state, bool full)
         s.panId = panId();
         s.inUse = true;
         s.active = true;
-        s.txSlice = false;
+        s.txSlice = true;   // the one slice is the transmitter
         s.modeList = neutralModeList();
         any = true;
     }
@@ -313,8 +355,26 @@ void X6200Backend::publishChanges(const PanelState& state, bool full)
             any = true;
         }
     }
+    const bool powerMoved = refresh || prev->pwr != state.pwr;
     m_last = state;
     if (any) { emit sliceChanged(sliceId(), s); }
+
+    if (refresh) {
+        // The radio's TX state as it stands, keyed by whoever: the connect edge, or a
+        // restarted radio, starts from it.
+        m_radioTx = state.tx;
+        TransmitDelta t;
+        t.mox = state.tx;
+        t.rfPower = driveForWatts(state.pwr);
+        emit transmitChanged(t);
+    } else {
+        if (powerMoved && !m_powerReq) {
+            TransmitDelta t;
+            t.rfPower = driveForWatts(state.pwr);
+            emit transmitChanged(t);
+        }
+        onTxState(state.tx);
+    }
 }
 
 void X6200Backend::onSMeter(double dbm)
@@ -374,6 +434,8 @@ void X6200Backend::clearRequests()
     m_filterReq.reset();
     m_filterQueued.reset();
     m_agcReq.reset();
+    m_powerSettle.stop();
+    m_powerReq.reset();
 }
 
 // A Panel state confirms a request when its field equals what was asked for. The
@@ -402,6 +464,14 @@ void X6200Backend::settleRequests(const PanelState& s)
     if (m_agcReq && s.agc == *m_agcReq) {
         m_agcReq.reset();
         m_agcSettle.stop();
+    }
+    if (m_powerReq && driveForWatts(s.pwr) == *m_powerReq) {
+        // Confirmed: publish it now (publishChanges held it while the request was out).
+        m_powerReq.reset();
+        m_powerSettle.stop();
+        TransmitDelta t;
+        t.rfPower = driveForWatts(s.pwr);
+        emit transmitChanged(t);
     }
 }
 
@@ -588,17 +658,247 @@ void X6200Backend::setPanCenter(const QString&, double, PanCenterIntent)
     republishFrequency();
 }
 
+// ---- Transmit (M3, Constitution VI) ----
+
 void X6200Backend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation& operation,
                              const AetherSDR::TxCoordinator::Completion& completion)
 {
+    // The coordinator's fence: a key-on needs a live operation, an unkey only its
+    // cleanup permit (a stale unkey must not end a newer transmission).
+    if (!TxCoordinator::Command{operation, key}.permitsDispatch(TxCoordinator::monotonicMs())) {
+        return;
+    }
+    if (!key) {
+        // NEVER gated by mode, band, lock or state: a guard that could swallow an
+        // unkey is a stuck transmitter. Harmless when nothing is keyed.
+        qCInfo(lcX6200) << "unkey requested (trx:0,false)";
+        endTxIntent();
+        if (m_tci) { m_tci->requestUnkey(); }
+        completion.finish();
+        return;
+    }
+    if (!m_connected || !m_last || !m_tci) { return; }
+    if (m_txIntent) {
+        completion.finish();   // already asked; one start per transmission
+        return;
+    }
+    // Backstops for what the radio cannot transmit. RadioModel refuses a
+    // receive-only mode first and tells the operator, so that one only logs.
+    if (const auto mode = neutralModeForRadio(m_last->mode);
+        mode && neutralReceiveOnlyModes().contains(*mode)) {
+        qCWarning(lcX6200) << "refusing to key: the X6200 receives only in" << *mode;
+        return;
+    }
+    if (m_last->freq > kHfMaxHz) {
+        emit transmitFailed(tr("The X6200 cannot transmit above 55 MHz."));
+        return;
+    }
+    m_txFailReported = false;
+    m_txConfirmed = false;
+    m_txBuf.clear();
+    m_txAudioContext.reset();
+    if (!m_tci->requestKey()) {
+        reportTxFailure(tr("The key request could not be sent to the X6200."));
+        return;
+    }
+    m_txIntent = true;
+    m_txStats = TxStats{};
+    m_txStats.startMs = QDateTime::currentMSecsSinceEpoch();
+    m_keyConfirm.start();
+    qCInfo(lcX6200) << "key requested (trx:0,true,tci); waiting for the radio's tx 1";
+    completion.finish();
+}
+
+void X6200Backend::setTune(bool on, int tunePowerPercent,
+                           const AetherSDR::TxCoordinator::Operation& operation,
+                           const AetherSDR::TxCoordinator::Completion& completion)
+{
+    Q_UNUSED(tunePowerPercent);
     Q_UNUSED(operation);
     Q_UNUSED(completion);
-    // Fails closed (Constitution VI): canTransmit is false and the links cannot send
-    // a key. Unkeying is harmless because nothing was ever keyed. A key-on reaching
-    // here means the guard above the seam was bypassed, which is the bug to chase.
-    if (key) {
-        qCWarning(lcX6200) << "setKeying(true) on the receive-only X6200 backend (canTransmit=false); refused";
+    // The radio's TCI has no tune command; its TUNE needs Panel control (later).
+    if (on && m_connected) {
+        emit transmitFailed(tr("TUNE from AetherSDR is not available on the X6200 yet: "
+                               "use TUNE on the radio."));
     }
+}
+
+void X6200Backend::setTxPower(int percent)
+{
+    const int want = std::clamp(percent, 0, 100);
+    if (!m_connected || !m_last || !m_tci) {
+        republishPower();
+        return;
+    }
+    if (!m_powerReq && driveForWatts(m_last->pwr) == want) { return; }
+    if (!m_tci->requestDrive(want)) {
+        republishPower();
+        return;
+    }
+    m_powerReq = want;
+    m_powerSettle.start(m_settleMs);
+}
+
+void X6200Backend::republishPower()
+{
+    if (!m_connected || !m_last || m_powerReq) { return; }
+    TransmitDelta t;
+    t.rfPower = driveForWatts(m_last->pwr);
+    emit transmitChanged(t);
+}
+
+void X6200Backend::expirePower()
+{
+    if (m_powerReq) {
+        qCInfo(lcX6200) << "X6200: drive request" << *m_powerReq << "% not confirmed (on battery the radio stops at 5 W)";
+    }
+    m_powerReq.reset();
+    republishPower();
+}
+
+void X6200Backend::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
+                                 TxAudioSource source, const TxCoordinator::Context& context)
+{
+    Q_UNUSED(source);
+    if (!context.permitsDispatch(TxCoordinator::monotonicMs())) { return; }
+    // The PTT gate is the backend's (the engine does not gate this tap): audio flows
+    // only while this client's key is requested and not ended.
+    if (!m_connected || !m_txIntent) { return; }
+    if (sampleRateHz != static_cast<int>(X6200TciLink::kSampleRateHz)) {
+        if (!m_txRateWarned) {
+            m_txRateWarned = true;
+            qCWarning(lcX6200) << "TX audio at" << sampleRateHz << "Hz dropped: the seam rate is 24 kHz";
+        }
+        return;
+    }
+    if (!m_txAudioContext || !m_txAudioContext->sameContext(context)) {
+        m_txBuf.clear();   // a new producer's audio does not follow the old one's
+        m_txAudioContext = context;
+    }
+    const qsizetype frames = int16Stereo.size() / static_cast<qsizetype>(2 * sizeof(qint16));
+    const auto* src = reinterpret_cast<const qint16*>(int16Stereo.constData());
+    for (qsizetype i = 0; i < frames; ++i) {
+        const float v = (src[2 * i] + src[2 * i + 1]) * 0.5f / 32768.0f;
+        m_txStats.peakIn = std::max(m_txStats.peakIn, std::abs(v));
+        m_txBuf.push_back(v);
+    }
+    m_txStats.samplesIn += frames;
+    // Bounded: the oldest goes first, so latency never grows past the cap.
+    while (m_txBuf.size() > kTxBufferMaxSamples) { m_txBuf.pop_front(); }
+}
+
+int X6200Backend::finishTxAudio(const TxCoordinator::Context& context)
+{
+    if (!m_txIntent || !m_txAudioContext || !m_txAudioContext->sameContext(context)) { return 0; }
+    const auto rate = static_cast<std::size_t>(X6200TciLink::kSampleRateHz);
+    return static_cast<int>((m_txBuf.size() * 1000 + rate - 1) / rate);
+}
+
+void X6200Backend::onTxChrono(int samples)
+{
+    // Asked only while this client is keyed with ,tci. Exactly what was asked for;
+    // silence for what the buffer lacks, never a repeat (Constitution VI: nothing
+    // stale on the air). Not answered once our intent ended: the radio then stops.
+    if (!m_connected || !m_txIntent || !m_tci || samples <= 0) { return; }
+    const auto n = static_cast<std::size_t>(samples);
+    std::vector<float> out(n, 0.0f);
+    const std::size_t take = std::min(n, m_txBuf.size());
+    std::copy_n(m_txBuf.begin(), take, out.begin());
+    m_txBuf.erase(m_txBuf.begin(), m_txBuf.begin() + static_cast<std::ptrdiff_t>(take));
+    ++m_txStats.chronos;
+    m_txStats.samplesOut += static_cast<qint64>(n);
+    m_txStats.silencePadded += static_cast<qint64>(n - take);
+    m_tci->sendTxAudio(out);
+}
+
+void X6200Backend::onTxState(bool tx)
+{
+    if (!m_connected || tx == m_radioTx) { return; }
+    m_radioTx = tx;
+    TransmitDelta t;
+    t.mox = tx;
+    emit transmitChanged(t);
+    emit keyingStateConfirmed(tx);
+    if (tx) {
+        if (m_txIntent && !m_txConfirmed) {
+            m_txConfirmed = true;
+            m_keyConfirm.stop();
+            qCInfo(lcX6200) << "the radio confirms TX";
+        }
+        return;
+    }
+    qCInfo(lcX6200) << "the radio reports RX (tx 0)";
+    // TX meter presentation ends with the transmission.
+    emit meterUpdate(QStringLiteral("TX:FWDPWR"), 0.0);
+    if (m_txIntent && m_txConfirmed) {
+        reportTxFailure(tr("The X6200 ended the transmission (no TX audio for 0.5 s, its "
+                           "3-minute limit, or a stop at the radio)."));
+        endTxIntent();
+    }
+}
+
+void X6200Backend::onTxMeters(double watts, double swr, double alc)
+{
+    Q_UNUSED(alc);   // scale unknown: not published until measured (design note D6)
+    if (!m_connected || !m_radioTx) { return; }
+    if (m_txIntent) {
+        m_txStats.peakWatts = std::max(m_txStats.peakWatts, watts);
+        m_txStats.peakSwr = std::max(m_txStats.peakSwr, swr);
+    }
+    emit meterUpdate(QStringLiteral("TX:FWDPWR"), watts);
+    if (swr >= 1.0) { emit meterUpdate(QStringLiteral("TX:SWR"), swr); }
+}
+
+void X6200Backend::onTrxReply(bool keyed)
+{
+    // Not a truth path for the TX state (the Panel's tx is). A false while our key
+    // is out is the radio refusing it, or ending it: either way the request is over
+    // and is NOT retried; the operator keys again.
+    if (!m_connected || keyed || !m_txIntent) { return; }
+    if (!m_txConfirmed) {
+        reportTxFailure(tr("The X6200 refused to transmit: another client or the radio is on "
+                           "the air, TCI is set to view only, or \"Ask before TX\" is waiting on "
+                           "the radio's screen (allow it there, then key again)."));
+    } else {
+        reportTxFailure(tr("The X6200 ended the transmission (no TX audio for 0.5 s, its "
+                           "3-minute limit, or a stop at the radio)."));
+    }
+    endTxIntent();
+}
+
+void X6200Backend::onKeyConfirmTimeout()
+{
+    if (!m_txIntent || m_txConfirmed) { return; }
+    reportTxFailure(tr("The X6200 did not start transmitting within %1 s; the key request "
+                       "was withdrawn.").arg(kKeyConfirmMs / 1000));
+    endTxIntent();
+    if (m_tci) { m_tci->requestUnkey(); }   // in case it keys late
+}
+
+void X6200Backend::endTxIntent()
+{
+    if (m_txIntent) {
+        const qint64 ms = QDateTime::currentMSecsSinceEpoch() - m_txStats.startMs;
+        qCInfo(lcX6200).nospace()
+            << "TX summary: " << ms << " ms from key request, confirmed " << m_txConfirmed
+            << ", " << m_txStats.chronos << " chronos answered (" << m_txStats.samplesOut
+            << " samples, " << m_txStats.silencePadded << " silence-padded), audio in "
+            << m_txStats.samplesIn << " samples peak " << m_txStats.peakIn << ", peak "
+            << m_txStats.peakWatts << " W, peak SWR " << m_txStats.peakSwr;
+    }
+    m_txIntent = false;
+    m_txConfirmed = false;
+    m_keyConfirm.stop();
+    m_txBuf.clear();
+    m_txAudioContext.reset();
+}
+
+void X6200Backend::reportTxFailure(const QString& reason)
+{
+    if (m_txFailReported || !m_connected) { return; }
+    m_txFailReported = true;
+    qCWarning(lcX6200) << "TX:" << reason;
+    emit transmitFailed(reason);
 }
 
 void X6200Backend::invokeExtension(const QString& ns, const QString& verb,

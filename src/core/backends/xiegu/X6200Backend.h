@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QTimer>
 
+#include <deque>
 #include <optional>
 #include <vector>
 
@@ -26,8 +27,16 @@ class X6200TciLink;
 // matching `state` arrives (refused, locked, out of range at the radio) the radio's
 // current value is re-published so the UI snaps back, and never before. A dragged
 // tune or filter is coalesced to one request per kCoalesceMs. setPanCenter sends
-// nothing (the pan centre IS the dial). Still receive-only: setKeying refuses a key-on
-// (canTransmit is false); TX arrives in M3.
+// nothing (the pan centre IS the dial).
+//
+// M3 adds transmit (design note section 7, Constitution VI). setKeying(true) sends ONE
+// `trx:0,true,tci;` and never retries: the transmitting state comes only from the
+// radio's own readback (Panel `tx` / state.tx), and a refusal (TCI `trx:0,false;`
+// before that readback) or no readback within kKeyConfirmMs is reported once on
+// transmitFailed and ends the request. An unkey is never gated by mode, band or
+// state. TX audio arrives over the seam (24 kHz) into a bounded buffer and leaves
+// only in answer to the radio's TX_CHRONO, silence-padded on underrun. Power is
+// TCI `drive` (percent, linear in watts), confirmed by the Panel's `pwr`.
 class X6200Backend final : public IRadioBackend {
     Q_OBJECT
 
@@ -41,6 +50,11 @@ public:
     // How long a request may wait for the Panel to confirm it. Production default;
     // the connect param "x6200.settleMs" shortens it for tests.
     static constexpr int kSettleMs = 1500;
+    // How long a key request may wait for the radio's own `tx 1` before it is
+    // reported and withdrawn. The Panel reports TX state within ~100 ms.
+    static constexpr int kKeyConfirmMs = 2000;
+    // TX audio waiting for a TX_CHRONO: 250 ms at 24 kHz, oldest dropped beyond it.
+    static constexpr std::size_t kTxBufferMaxSamples = 6000;
 
     explicit X6200Backend(QObject* parent = nullptr);
     ~X6200Backend() override;
@@ -58,6 +72,12 @@ public:
     void setPanCenter(const QString& panId, double hz, PanCenterIntent intent) override;
     void setKeying(bool key, const AetherSDR::TxCoordinator::Operation& operation,
                    const AetherSDR::TxCoordinator::Completion& completion = {}) override;
+    void setTune(bool on, int tunePowerPercent, const AetherSDR::TxCoordinator::Operation& operation,
+                 const AetherSDR::TxCoordinator::Completion& completion = {}) override;
+    void setTxPower(int percent) override;
+    void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz, TxAudioSource source,
+                       const TxCoordinator::Context& context) override;
+    int finishTxAudio(const TxCoordinator::Context& context) override;
     void invokeExtension(const QString& ns, const QString& verb,
                          quint64 requestId, const QVariant& arg = {}) override;
 
@@ -73,6 +93,18 @@ private:
     void onSpectrum(const SpectrumFrame& frame);
     void onRxAudio(const std::vector<float>& mono);
     void onLinkLost(const QString& reason);
+    void onTxState(bool tx);
+    void onTxMeters(double watts, double swr, double alc);
+    void onTxChrono(int samples);
+    void onTrxReply(bool keyed);
+    void onKeyConfirmTimeout();
+    // Ends this client's transmit request: no more TX audio, the buffer dropped.
+    // Sends nothing; the caller decides whether an unkey goes out.
+    void endTxIntent();
+    // The operator is told once per transmission.
+    void reportTxFailure(const QString& reason);
+    void republishPower();
+    void expirePower();
     void onConnectTimeout();
 
     void completeConnect();
@@ -123,6 +155,32 @@ private:
     std::optional<int> m_agcReq;
     QTimer m_freqSettle, m_modeSettle, m_filterSettle, m_agcSettle;
     QTimer m_freqWindow, m_filterWindow;
+
+    // Transmit. m_txIntent: this client sent a start and has not ended it; only then
+    // does TX audio flow. m_txConfirmed: the radio reported TX during that intent.
+    // m_radioTx: the radio's own TX state, whoever keyed it (its PTT, its FT8 app).
+    bool m_txIntent = false;
+    bool m_txConfirmed = false;
+    bool m_txFailReported = false;
+    bool m_radioTx = false;
+    QTimer m_keyConfirm;
+    std::deque<float> m_txBuf;
+    std::optional<TxCoordinator::Context> m_txAudioContext;
+    bool m_txRateWarned = false;
+    // One transmission's account, logged when the intent ends (diagnostics only).
+    struct TxStats {
+        qint64 startMs = 0;
+        int chronos = 0;
+        qint64 samplesIn = 0;
+        qint64 samplesOut = 0;
+        qint64 silencePadded = 0;
+        float peakIn = 0.0f;
+        double peakWatts = 0.0;
+        double peakSwr = 0.0;
+    };
+    TxStats m_txStats;
+    std::optional<int> m_powerReq;         // drive percent asked, not yet in a state
+    QTimer m_powerSettle;
 };
 
 }  // namespace AetherSDR::xiegu

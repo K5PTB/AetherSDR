@@ -33,7 +33,8 @@ bool X6200TciLink::isAllowedText(const QString& text)
 {
     if (text == tciAudioSampleRateCommand() || text == tciAudioSampleTypeCommand()
         || text == tciAudioChannelsCommand() || text == tciAudioStartCommand()
-        || text == tciAudioStopCommand()) {
+        || text == tciAudioStopCommand() || text == tciTrxStartCommand()
+        || text == tciTrxStopCommand()) {
         return true;
     }
     // \A..\z: `$` would also accept a trailing newline.
@@ -41,7 +42,8 @@ bool X6200TciLink::isAllowedText(const QString& text)
         "\\A(?:vfo:0,0,[0-9]{1,10}"
         "|modulation:0,(?:lsb|digl|usb|digu|cw|cwr|am|nfm|sam|wfm)"
         "|rx_filter_band:0,[0-9]{1,6},[0-9]{1,6}"
-        "|agc_mode:0,(?:off|slow|fast|auto));\\z"));
+        "|agc_mode:0,(?:off|slow|fast|auto)"
+        "|drive:0,(?:[0-9]|[1-9][0-9]|100));\\z"));
     return controls.match(text).hasMatch();
 }
 
@@ -49,6 +51,32 @@ bool X6200TciLink::requestFrequency(qint64 hz) { return sendRequest(tciVfoComman
 bool X6200TciLink::requestMode(int radioMode) { return sendRequest(tciModulationCommand(radioMode)); }
 bool X6200TciLink::requestFilter(int loHz, int hiHz) { return sendRequest(tciFilterCommand(loHz, hiHz)); }
 bool X6200TciLink::requestAgc(int radioAgc) { return sendRequest(tciAgcCommand(radioAgc)); }
+
+bool X6200TciLink::requestKey()
+{
+    if (m_closing || !send(tciTrxStartCommand())) { return false; }
+    m_keyRequested = true;
+    return true;
+}
+
+bool X6200TciLink::requestUnkey()
+{
+    // Never gated on m_keyRequested: an unkey goes out whenever it can.
+    const bool sent = send(tciTrxStopCommand());
+    m_keyRequested = false;
+    return sent;
+}
+
+bool X6200TciLink::requestDrive(int percent) { return sendRequest(tciDriveCommand(percent)); }
+
+bool X6200TciLink::sendTxAudio(const std::vector<float>& mono)
+{
+    if (!m_keyRequested || m_closing || !m_socket || !m_socket->isValid()) { return false; }
+    const auto frame = encodeTciTxAudio(mono);
+    if (!frame) { return false; }
+    m_socket->sendBinaryMessage(*frame);
+    return true;
+}
 
 bool X6200TciLink::sendRequest(const std::optional<QString>& text)
 {
@@ -70,7 +98,9 @@ void X6200TciLink::open(const QUrl& url)
         send(tciAudioStartCommand());
     });
     connect(m_socket, &QWebSocket::textMessageReceived, this, [this](const QString& text) {
-        if (!m_closing) { qCDebug(lcX6200Tci) << "reply (not a truth path):" << text.left(120); }
+        if (m_closing) { return; }
+        qCDebug(lcX6200Tci) << "reply (not a truth path):" << text.left(120);
+        if (const auto keyed = parseTciTrxReply(text)) { emit trxReply(*keyed); }
     });
     connect(m_socket, &QWebSocket::binaryMessageReceived, this, &X6200TciLink::onBinary);
     connect(m_socket, &QWebSocket::disconnected, this, [this] {
@@ -86,10 +116,12 @@ void X6200TciLink::open(const QUrl& url)
 void X6200TciLink::close()
 {
     if (m_socket && !m_closing && m_socket->isValid()) {
+        if (m_keyRequested) { send(tciTrxStopCommand()); }
         send(tciAudioStopCommand());
         m_socket->flush();
     }
     m_closing = true;
+    m_keyRequested = false;
     if (m_socket) { m_socket->close(); }
 }
 
@@ -114,6 +146,10 @@ void X6200TciLink::lose(const QString& reason)
 void X6200TciLink::onBinary(const QByteArray& frame)
 {
     if (m_closing) { return; }
+    if (const auto chrono = parseTciChrono(frame)) {
+        emit txChrono(static_cast<int>(*chrono));
+        return;
+    }
     const auto audio = parseTciAudio(frame);
     if (!audio || audio->header.type != kTciTypeRxAudio) { return; }
     // Played at the wrong rate it is an octave off; there is no resampler.
