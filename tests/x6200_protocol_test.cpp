@@ -6,6 +6,7 @@
 #include <QtEndian>
 #include <QtTest>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -368,6 +369,98 @@ private slots:
         QCOMPARE(tciAudioChannelsCommand(), QStringLiteral("audio_stream_channels:1;"));
         QCOMPARE(tciAudioStartCommand(), QStringLiteral("audio_start:0;"));
         QCOMPARE(tciAudioStopCommand(), QStringLiteral("audio_stop:0;"));
+    }
+
+    void controlCommandBuilders()
+    {
+        QCOMPARE(tciVfoCommand(7080000).value(), QStringLiteral("vfo:0,0,7080000;"));
+        QCOMPARE(tciVfoCommand(0).value(), QStringLiteral("vfo:0,0,0;"));
+        QCOMPARE(tciVfoCommand(9999999999LL).value(), QStringLiteral("vfo:0,0,9999999999;"));
+        QVERIFY(!tciVfoCommand(-1).has_value());
+        QVERIFY(!tciVfoCommand(10000000000LL).has_value());
+
+        const QStringList tciModes = {"lsb", "digl", "usb", "digu", "cw", "cwr", "am", "nfm", "sam", "wfm"};
+        for (int i = 0; i < 10; ++i) {
+            QCOMPARE(tciModulationCommand(i).value(), QStringLiteral("modulation:0,%1;").arg(tciModes[i]));
+        }
+        QVERIFY(!tciModulationCommand(-1).has_value());
+        QVERIFY(!tciModulationCommand(10).has_value());
+
+        QCOMPARE(tciFilterCommand(300, 2700).value(), QStringLiteral("rx_filter_band:0,300,2700;"));
+        QCOMPARE(tciFilterCommand(0, 999999).value(), QStringLiteral("rx_filter_band:0,0,999999;"));
+        QVERIFY(!tciFilterCommand(-1, 2700).has_value());
+        QVERIFY(!tciFilterCommand(300, 1000000).has_value());
+        QVERIFY(!tciFilterCommand(2700, 300).has_value());
+        QVERIFY(!tciFilterCommand(300, 300).has_value());
+
+        const QStringList tciAgc = {"off", "slow", "fast", "auto"};
+        for (int i = 0; i < 4; ++i) {
+            QCOMPARE(tciAgcCommand(i).value(), QStringLiteral("agc_mode:0,%1;").arg(tciAgc[i]));
+        }
+        QVERIFY(!tciAgcCommand(-1).has_value());
+        QVERIFY(!tciAgcCommand(4).has_value());
+    }
+
+    // The inverse of sliceFilterEdges, for every mode, with the radio's real values.
+    void reverseFilterMapping()
+    {
+        constexpr int kt = 700;
+        for (int mode = 0; mode < 10; ++mode) {
+            const int flo = 100, fhi = 2900;
+            const FilterEdges e = sliceFilterEdges(mode, flo, fhi);
+            const auto back = radioFilterForSlice(mode, e.lowHz, e.highHz, kt, flo);
+            QVERIFY2(back.has_value(), qPrintable(QString::number(mode)));
+            if (mode == 4 || mode == 5) {
+                // CW: the width survives, re-centred on the key tone.
+                // 2800 wide about 700 would start below 0: clamped, so not invertible.
+                QCOMPARE(back->flo, std::max(0, kt - (fhi - flo) / 2));
+                QCOMPARE(back->fhi, kt + (fhi - flo) / 2);
+                continue;
+            } else {
+                QCOMPARE(back->flo, flo);
+                QCOMPARE(back->fhi, fhi);
+            }
+            const FilterEdges again = sliceFilterEdges(mode, back->flo, back->fhi);
+            QCOMPARE(again.lowHz, e.lowHz);
+            QCOMPARE(again.highHz, e.highHz);
+        }
+        // CW as the radio really has it (tone 700, 500 Hz wide): exact.
+        {
+            const auto e = sliceFilterEdges(4, 450, 950);
+            const auto back = radioFilterForSlice(4, e.lowHz, e.highHz, 700, 450);
+            QCOMPARE(back->flo, 450);
+            QCOMPARE(back->fhi, 950);
+        }
+        // CW wider than the tone: the low edge clamps at 0.
+        {
+            const auto back = radioFilterForSlice(4, -500, 500, 300, 0);
+            QCOMPARE(back->flo, 0);
+            QCOMPARE(back->fhi, 800);
+        }
+        // AM keeps the radio's low edge.
+        {
+            const auto back = radioFilterForSlice(6, -3000, 3000, 700, 50);
+            QCOMPARE(back->flo, 50);
+            QCOMPARE(back->fhi, 3000);
+            QVERIFY(!radioFilterForSlice(6, -30, 30, 700, 50).has_value());   // fhi <= flo
+        }
+        // LSB takes the magnitudes of the negative edges.
+        {
+            const auto back = radioFilterForSlice(0, -2700, -300, 700, 100);
+            QCOMPARE(back->flo, 300);
+            QCOMPARE(back->fhi, 2700);
+        }
+        // Rejections: inverted, negative, equal, too wide, unknown mode.
+        QVERIFY(!radioFilterForSlice(2, 2900, 100, 700, 100).has_value());
+        QVERIFY(!radioFilterForSlice(2, -300, 2700, 700, 100).has_value());   // negative low on USB
+        QVERIFY(!radioFilterForSlice(2, 300, 300, 700, 100).has_value());
+        QVERIFY(!radioFilterForSlice(2, 100, 20001, 700, 100).has_value());
+        QVERIFY(radioFilterForSlice(2, 100, 20000, 700, 100).has_value());
+        QVERIFY(!radioFilterForSlice(4, 0, 0, 700, 100).has_value());
+        QVERIFY(!radioFilterForSlice(10, 100, 2900, 700, 100).has_value());
+        QVERIFY(!radioFilterForSlice(-1, 100, 2900, 700, 100).has_value());
+        QVERIFY(!radioFilterForSlice(2, std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), 700, 100)
+                     .has_value());
     }
 };
 

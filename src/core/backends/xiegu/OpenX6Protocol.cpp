@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace AetherSDR::xiegu {
@@ -345,6 +346,36 @@ QString tciAudioChannelsCommand() { return QStringLiteral("audio_stream_channels
 QString tciAudioStartCommand() { return QStringLiteral("audio_start:0;"); }
 QString tciAudioStopCommand() { return QStringLiteral("audio_stop:0;"); }
 
+namespace {
+constexpr const char* kTciModulation[10] = {
+    "lsb", "digl", "usb", "digu", "cw", "cwr", "am", "nfm", "sam", "wfm"};
+constexpr const char* kTciAgc[4] = {"off", "slow", "fast", "auto"};
+}  // namespace
+
+std::optional<QString> tciVfoCommand(qint64 hz)
+{
+    if (hz < 0 || hz > 9999999999LL) { return std::nullopt; }
+    return QStringLiteral("vfo:0,0,%1;").arg(hz);
+}
+
+std::optional<QString> tciModulationCommand(int radioMode)
+{
+    if (radioMode < 0 || radioMode > 9) { return std::nullopt; }
+    return QStringLiteral("modulation:0,%1;").arg(QLatin1String(kTciModulation[radioMode]));
+}
+
+std::optional<QString> tciFilterCommand(int loHz, int hiHz)
+{
+    if (loHz < 0 || hiHz > 999999 || loHz >= hiHz) { return std::nullopt; }
+    return QStringLiteral("rx_filter_band:0,%1,%2;").arg(loHz).arg(hiHz);
+}
+
+std::optional<QString> tciAgcCommand(int radioAgc)
+{
+    if (radioAgc < 0 || radioAgc > 3) { return std::nullopt; }
+    return QStringLiteral("agc_mode:0,%1;").arg(QLatin1String(kTciAgc[radioAgc]));
+}
+
 std::optional<QString> neutralModeForRadio(int radioMode)
 {
     if (radioMode < 0 || radioMode > 9) { return std::nullopt; }
@@ -410,6 +441,43 @@ FilterEdges sliceFilterEdges(int radioMode, int flo, int fhi)
     default:  // AM, NFM, SAM, WFM straddle the carrier; the edges are audio edges
         return {-hi, hi};
     }
+}
+
+std::optional<RadioFilter> radioFilterForSlice(int radioMode, int lowHz, int highHz,
+                                               int keyTone, int currentFlo)
+{
+    constexpr int kMaxFilterHz = 20000;
+    // Widen before any arithmetic: these come from the UI, not from a parser.
+    const qint64 lo = lowHz, hi = highHz;
+    qint64 flo = 0, fhi = 0;
+    switch (radioMode) {
+    case 0:   // LSB
+    case 1:   // DIGL: the slice edges are negative, the radio's are their magnitudes
+        flo = std::llabs(hi);
+        fhi = std::llabs(lo);
+        break;
+    case 2:   // USB
+    case 3:   // DIGU
+        flo = lo;
+        fhi = hi;
+        break;
+    case 4:   // CW
+    case 5:   // CW-R: the slice is symmetric about the dial, the radio's edges about the tone
+        flo = std::max<qint64>(0, keyTone - (hi - lo) / 2);
+        fhi = keyTone + (hi - lo) / 2;
+        break;
+    case 6:   // AM
+    case 7:   // NFM
+    case 8:   // SAM
+    case 9:   // WFM: audio edges; the low edge is the radio's, not ours to move
+        flo = currentFlo;
+        fhi = std::max(std::llabs(lo), std::llabs(hi));
+        break;
+    default:
+        return std::nullopt;
+    }
+    if (flo < 0 || fhi <= flo || fhi > kMaxFilterHz) { return std::nullopt; }
+    return RadioFilter{static_cast<int>(flo), static_cast<int>(fhi)};
 }
 
 }  // namespace AetherSDR::xiegu
