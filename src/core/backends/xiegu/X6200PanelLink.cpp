@@ -1,0 +1,135 @@
+#include "core/backends/xiegu/X6200PanelLink.h"
+
+#include <QLoggingCategory>
+#include <QRegularExpression>
+#include <QWebSocket>
+
+namespace AetherSDR::xiegu {
+
+Q_LOGGING_CATEGORY(lcX6200Panel, "aether.backend.x6200.panel")
+
+namespace {
+// The radio's own apps (ft8, wefax, spot lists) can send large text; nothing we use
+// is near this, and a peer must not be able to make us buffer without bound.
+constexpr qint64 kMaxIncomingMessageBytes = 1 << 20;
+}
+
+X6200PanelLink::X6200PanelLink(QObject* parent)
+    : QObject(parent)
+{
+    m_pingTimer.setInterval(kPingIntervalMs);
+    connect(&m_pingTimer, &QTimer::timeout, this, [this] {
+        send(QStringLiteral("ping %1").arg(++m_pingSeq));
+    });
+    m_livenessTimer.setSingleShot(true);
+    m_livenessTimer.setInterval(kLivenessMs);
+    connect(&m_livenessTimer, &QTimer::timeout, this, [this] {
+        lose(tr("The X6200 Panel went silent for %1 s.").arg(kLivenessMs / 1000));
+    });
+}
+
+X6200PanelLink::~X6200PanelLink()
+{
+    m_closing = true;
+    if (m_socket) {
+        m_socket->disconnect(this);
+        m_socket->abort();
+    }
+}
+
+bool X6200PanelLink::isAllowedText(const QString& text)
+{
+    static const QRegularExpression ping(QStringLiteral("^ping [0-9]{1,20}$"));
+    return text == QLatin1String("screen 0") || text == QLatin1String("panel 1")
+        || ping.match(text).hasMatch();
+}
+
+void X6200PanelLink::open(const QUrl& url)
+{
+    if (m_socket) { return; }
+    m_closing = false;
+    m_lost = false;
+    m_socket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
+    m_socket->setMaxAllowedIncomingMessageSize(kMaxIncomingMessageBytes);
+    connect(m_socket, &QWebSocket::connected, this, [this] {
+        send(QStringLiteral("screen 0"));
+        send(QStringLiteral("panel 1"));
+        m_pingTimer.start();
+        touch();
+    });
+    connect(m_socket, &QWebSocket::textMessageReceived, this, &X6200PanelLink::onText);
+    connect(m_socket, &QWebSocket::binaryMessageReceived, this, &X6200PanelLink::onBinary);
+    connect(m_socket, &QWebSocket::pong, this, [this] { touch(); });
+    connect(m_socket, &QWebSocket::disconnected, this, [this] {
+        lose(tr("The X6200 Panel connection closed."));
+    });
+    connect(m_socket, &QWebSocket::errorOccurred, this, [this] {
+        lose(tr("X6200 Panel connection error: %1").arg(m_socket->errorString()));
+    });
+    qCDebug(lcX6200Panel) << "opening" << url.toString();
+    m_socket->open(url);
+    m_livenessTimer.start();   // a connect that never completes is a lost link too
+}
+
+void X6200PanelLink::close()
+{
+    m_closing = true;
+    m_pingTimer.stop();
+    m_livenessTimer.stop();
+    if (m_socket) { m_socket->close(); }
+}
+
+void X6200PanelLink::send(const QString& text)
+{
+    if (!isAllowedText(text)) {
+        qWarning() << "X6200PanelLink: refusing to send" << text << "(view-only in M1)";
+        return;
+    }
+    if (m_socket && m_socket->isValid()) { m_socket->sendTextMessage(text); }
+}
+
+void X6200PanelLink::touch()
+{
+    if (!m_closing) { m_livenessTimer.start(); }
+}
+
+void X6200PanelLink::lose(const QString& reason)
+{
+    if (m_closing || m_lost) { return; }
+    m_lost = true;
+    m_pingTimer.stop();
+    m_livenessTimer.stop();
+    emit linkLost(reason);
+}
+
+void X6200PanelLink::onText(const QString& text)
+{
+    if (m_closing) { return; }
+    touch();
+    const PanelLine line = classifyPanelLine(text.toUtf8());
+    switch (line.kind) {
+    case PanelLineKind::Hello: emit hello(line.version, line.boot); break;
+    case PanelLineKind::State: emit stateReceived(*line.state); break;
+    case PanelLineKind::SMeter: emit sMeter(line.dbm); break;
+    case PanelLineKind::TxMeters: emit txMeters(line.watts, line.swr, line.alc); break;
+    case PanelLineKind::TxState: emit txState(line.tx); break;
+    case PanelLineKind::Role:
+    case PanelLineKind::Ctl:
+    case PanelLineKind::Modes:
+    case PanelLineKind::VolMax:
+    case PanelLineKind::PwrMax:
+    case PanelLineKind::Err: emit info(line); break;
+    case PanelLineKind::Pong:
+    case PanelLineKind::Other: break;
+    }
+}
+
+void X6200PanelLink::onBinary(const QByteArray& frame)
+{
+    if (m_closing) { return; }
+    touch();
+    // Other marks (0xFFFE, 0xFFFD) are not asked for and not parsed.
+    if (const auto f = parseSpectrumFrame(frame)) { emit spectrum(*f); }
+}
+
+}  // namespace AetherSDR::xiegu

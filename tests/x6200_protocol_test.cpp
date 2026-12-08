@@ -1,0 +1,375 @@
+// OpenX6X00 codecs (src/core/backends/xiegu/OpenX6Protocol.h): the Panel state
+// JSON and text lines, the spectrum frame, the TCI audio frame and text, and the
+// mode/AGC/filter vocabulary. Pure bytes in, values out; no sockets.
+#include "core/backends/xiegu/OpenX6Protocol.h"
+
+#include <QtEndian>
+#include <QtTest>
+
+#include <cmath>
+#include <cstring>
+#include <limits>
+
+using namespace AetherSDR::xiegu;
+
+namespace {
+
+// Captured from Paul's radio, 2026-12-07.
+const QByteArray kRealState =
+    "{\"freq\":7074000,\"mode\":3,\"flo\":100,\"fhi\":2900,\"kt\":700,\"agc\":3,\"pre\":0,\"att\":0,\"nb\":0,\"nr\":0,"
+    "\"sql\":0,\"rfg\":63,\"vol\":0,\"pwr\":5.0,\"step\":500,\"zoom\":4,\"vfo\":0,\"atu\":1,\"bat\":-1,\"tx\":0,"
+    "\"lock\":1,\"tune\":0,\"tune_s\":15,\"ulock\":0,\"cwrise\":1,\"app\":\"FT8\"}";
+
+QByteArray stateWith(const QByteArray& from, const QByteArray& to)
+{
+    QByteArray s = kRealState;
+    s.replace(from, to);
+    return s;
+}
+
+void le32(QByteArray& b, qsizetype at, quint32 v)
+{
+    v = qToLittleEndian(v);
+    std::memcpy(b.data() + at, &v, 4);
+}
+
+QByteArray spectrumFrame(int n, quint32 width = 25000, quint16 mark = 0xFFFF, int bodyBytes = -1)
+{
+    QByteArray b(16 + (bodyBytes < 0 ? n : bodyBytes), '\0');
+    const quint16 m = qToLittleEndian(mark);
+    const quint16 nn = qToLittleEndian(static_cast<quint16>(n));
+    std::memcpy(b.data(), &m, 2);
+    std::memcpy(b.data() + 2, &nn, 2);
+    le32(b, 4, 7074000);
+    le32(b, 8, width);
+    le32(b, 12, 42);
+    for (int i = 0; i < n && i < b.size() - 16; ++i) { b[16 + i] = static_cast<char>(i - 100); }
+    return b;
+}
+
+QByteArray tciFrame(quint32 length, quint32 format = 3, quint32 channels = 1, quint32 type = 1,
+                    int payloadFloats = -1, float fill = 0.25f)
+{
+    TciAudioHeader h;
+    h.receiver = 0;
+    h.sampleRate = 24000;
+    h.format = format;
+    h.length = length;
+    h.type = type;
+    h.channels = channels;
+    QByteArray b = encodeTciAudioHeader(h);
+    const int floats = payloadFloats < 0 ? static_cast<int>(length) : payloadFloats;
+    for (int i = 0; i < floats; ++i) { b.append(reinterpret_cast<const char*>(&fill), 4); }
+    return b;
+}
+
+}  // namespace
+
+class X6200ProtocolTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void realStateParses()
+    {
+        const auto s = parsePanelState(kRealState);
+        QVERIFY(s.has_value());
+        QCOMPARE(s->freq, qint64(7074000));
+        QCOMPARE(s->mode, 3);
+        QCOMPARE(s->flo, 100);
+        QCOMPARE(s->fhi, 2900);
+        QCOMPARE(s->kt, 700);
+        QCOMPARE(s->agc, 3);
+        QVERIFY(!s->pre);
+        QVERIFY(!s->nr);
+        QCOMPARE(s->rfg, 63);
+        QCOMPARE(s->pwr, 5.0);
+        QCOMPARE(s->step, 500);
+        QCOMPARE(s->zoom, 4);
+        QVERIFY(s->atu);
+        QCOMPARE(s->bat, -1);
+        QVERIFY(!s->tx);
+        QVERIFY(s->lock);
+        QCOMPARE(s->tuneS, 15);
+        QVERIFY(s->cwrise);
+        QCOMPARE(s->app, QStringLiteral("FT8"));
+    }
+
+    void stateRejectsMalformed()
+    {
+        QVERIFY(!parsePanelState(stateWith("\"freq\":7074000,", "")).has_value());      // missing required
+        QVERIFY(!parsePanelState(stateWith("\"zoom\":4,", "")).has_value());
+        QVERIFY(!parsePanelState(stateWith("\"tx\":0,", "")).has_value());
+        QVERIFY(!parsePanelState(stateWith("\"freq\":7074000", "\"freq\":\"7074000\"")).has_value());  // wrong type
+        QVERIFY(!parsePanelState(stateWith("\"mode\":3", "\"mode\":10")).has_value());
+        QVERIFY(!parsePanelState(stateWith("\"mode\":3", "\"mode\":-1")).has_value());
+        QVERIFY(!parsePanelState(stateWith("\"zoom\":4", "\"zoom\":0")).has_value());
+        QVERIFY(!parsePanelState(stateWith("\"zoom\":4", "\"zoom\":9")).has_value());
+        QVERIFY(!parsePanelState(stateWith("\"agc\":3", "\"agc\":4")).has_value());
+        QVERIFY(!parsePanelState(stateWith("\"mode\":3", "\"mode\":3.5")).has_value());
+        QVERIFY(!parsePanelState(stateWith("\"app\":\"FT8\"", "\"app\":7")).has_value());
+        QVERIFY(!parsePanelState(QByteArray("[1,2,3]")).has_value());                   // not an object
+        QVERIFY(!parsePanelState(QByteArray("\"state\"")).has_value());
+        QVERIFY(!parsePanelState(QByteArray("{not json")).has_value());
+        QVERIFY(!parsePanelState(QByteArray()).has_value());
+        QByteArray huge = kRealState;
+        huge.chop(1);
+        huge += ",\"pad\":\"" + QByteArray(5000, 'x') + "\"}";
+        QVERIFY(huge.size() > 4096);
+        QVERIFY(!parsePanelState(huge).has_value());                                   // oversize
+    }
+
+    void stateDefaultsOptionalFields()
+    {
+        const auto s = parsePanelState(
+            "{\"freq\":14074000,\"mode\":2,\"flo\":300,\"fhi\":2700,\"zoom\":1,\"pre\":1,\"tx\":0}");
+        QVERIFY(s.has_value());
+        QVERIFY(s->pre);
+        QCOMPARE(s->kt, 700);
+        QCOMPARE(s->bat, -1);
+        QVERIFY(s->app.isEmpty());
+    }
+
+    void spectrumParses()
+    {
+        const auto f = parseSpectrumFrame(spectrumFrame(1024));
+        QVERIFY(f.has_value());
+        QCOMPARE(f->centreHz, quint32(7074000));
+        QCOMPARE(f->widthHz, quint32(25000));
+        QCOMPARE(f->seq, quint32(42));
+        QCOMPARE(f->bins.size(), qsizetype(1024));
+        QCOMPARE(int(f->bins[0]), -100);
+        QCOMPARE(int(f->bins[100]), 0);
+    }
+
+    void spectrumRejectsMalformed()
+    {
+        QVERIFY(!parseSpectrumFrame(spectrumFrame(1024, 25000, 0xFFFE)).has_value());   // wrong mark
+        QVERIFY(!parseSpectrumFrame(spectrumFrame(1024, 25000, 0xFFFF, 1000)).has_value()); // n mismatch (short)
+        QVERIFY(!parseSpectrumFrame(spectrumFrame(1024, 25000, 0xFFFF, 1030)).has_value()); // n mismatch (long)
+        QVERIFY(!parseSpectrumFrame(spectrumFrame(0)).has_value());
+        QVERIFY(!parseSpectrumFrame(spectrumFrame(4097)).has_value());
+        QVERIFY(!parseSpectrumFrame(spectrumFrame(1024, 0)).has_value());               // width 0
+        QVERIFY(!parseSpectrumFrame(spectrumFrame(1024).left(15)).has_value());         // truncated header
+        QVERIFY(!parseSpectrumFrame(spectrumFrame(1024).left(600)).has_value());        // truncated body
+        QVERIFY(!parseSpectrumFrame(QByteArray()).has_value());
+        QVERIFY(parseSpectrumFrame(spectrumFrame(4096)).has_value());                   // the cap itself
+        QVERIFY(parseSpectrumFrame(spectrumFrame(1)).has_value());
+    }
+
+    void spectrumToDbmCorrections()
+    {
+        SpectrumFrame f;
+        f.centreHz = 7074000;
+        f.widthHz = 25000;
+        f.bins = {-120, 0, 10};
+        auto off = spectrumToDbm(f, 4, false);
+        QCOMPARE(off.size(), std::size_t(3));
+        QCOMPARE(off[0], -126.0f);                       // -120 - 3*log2(4)
+        QCOMPARE(off[1], -6.0f);
+        auto on = spectrumToDbm(f, 4, true);
+        QVERIFY(std::abs(on[0] - (-126.0f - 9.2f)) < 1e-4f);
+        auto z1 = spectrumToDbm(f, 1, false);
+        QCOMPARE(z1[0], -120.0f);                        // no lift at zoom 1
+        auto z8 = spectrumToDbm(f, 8, false);
+        QCOMPARE(z8[0], -129.0f);
+    }
+
+    void tciAudioParses()
+    {
+        const auto a = parseTciAudio(tciFrame(1024));
+        QVERIFY(a.has_value());
+        QCOMPARE(a->header.sampleRate, quint32(24000));
+        QCOMPARE(a->header.type, quint32(1));
+        QCOMPARE(a->samples.size(), std::size_t(1024));
+        QCOMPARE(a->samples[5], 0.25f);
+    }
+
+    void tciAudioRejectsMalformed()
+    {
+        QVERIFY(!parseTciAudio(tciFrame(1024, 3, 1, 1, 1000)).has_value());   // payload shorter than length
+        QVERIFY(!parseTciAudio(tciFrame(1024, 3, 1, 1, 1100)).has_value());   // payload longer than length
+        QVERIFY(!parseTciAudio(tciFrame(1024, 0)).has_value());               // int16
+        QVERIFY(!parseTciAudio(tciFrame(1024, 2)).has_value());
+        QVERIFY(!parseTciAudio(tciFrame(1024, 3, 2)).has_value());            // stereo
+        QVERIFY(!parseTciAudio(tciFrame(1024, 3, 0)).has_value());
+        QVERIFY(!parseTciAudio(tciFrame(1024, 3, 1, 4)).has_value());         // type out of range
+        QVERIFY(!parseTciAudio(tciFrame(16385)).has_value());                 // over the cap
+        QVERIFY(parseTciAudio(tciFrame(16384)).has_value());                  // the cap itself
+        QVERIFY(!parseTciAudio(tciFrame(1024, 3, 1, 1, -1,
+                                        std::numeric_limits<float>::quiet_NaN())).has_value());
+        QVERIFY(!parseTciAudio(tciFrame(1024, 3, 1, 1, -1,
+                                        std::numeric_limits<float>::infinity())).has_value());
+        QVERIFY(!parseTciAudio(tciFrame(1024).left(63)).has_value());         // truncated header
+        QVERIFY(!parseTciAudio(QByteArray()).has_value());
+        // A huge declared length must be rejected without allocating for it.
+        QByteArray lie = tciFrame(0);
+        le32(lie, 20, 0xFFFFFFFFu);
+        QVERIFY(!parseTciAudio(lie).has_value());
+    }
+
+    void tciHeaderRoundTrip()
+    {
+        TciAudioHeader h;
+        h.receiver = 1;
+        h.sampleRate = 24000;
+        h.format = 3;
+        h.codec = 0;
+        h.crc = 0xDEADBEEF;
+        h.length = 512;
+        h.type = 2;
+        h.channels = 1;
+        const QByteArray b = encodeTciAudioHeader(h);
+        QCOMPARE(b.size(), qsizetype(64));
+        for (int i = 32; i < 64; ++i) { QCOMPARE(b[i], '\0'); }               // reserved
+        QByteArray frame = b;
+        const float s = 0.5f;
+        for (int i = 0; i < 512; ++i) { frame.append(reinterpret_cast<const char*>(&s), 4); }
+        const auto p = parseTciAudio(frame);
+        QVERIFY(p.has_value());
+        QCOMPARE(p->header.receiver, h.receiver);
+        QCOMPARE(p->header.sampleRate, h.sampleRate);
+        QCOMPARE(p->header.format, h.format);
+        QCOMPARE(p->header.crc, h.crc);
+        QCOMPARE(p->header.length, h.length);
+        QCOMPARE(p->header.type, h.type);
+        QCOMPARE(p->header.channels, h.channels);
+    }
+
+    void lineClassification()
+    {
+        auto hello = classifyPanelLine("hello OpenX6X00 - v0.3.14 1560037428");
+        QCOMPARE(hello.kind, PanelLineKind::Hello);
+        QCOMPARE(hello.version, QStringLiteral("OpenX6X00 - v0.3.14"));
+        QCOMPARE(hello.boot, QStringLiteral("1560037428"));
+
+        QCOMPARE(classifyPanelLine("hello OnlyOneToken").kind, PanelLineKind::Other);
+        QCOMPARE(classifyPanelLine("role view 0 -").kind, PanelLineKind::Role);
+        QCOMPARE(classifyPanelLine("ctl none 0").kind, PanelLineKind::Ctl);
+        QCOMPARE(classifyPanelLine("ctl none 0").text, QStringLiteral("none 0"));
+
+        auto modes = classifyPanelLine("modes 10");
+        QCOMPARE(modes.kind, PanelLineKind::Modes);
+        QCOMPARE(modes.number, 10);
+        QCOMPARE(classifyPanelLine("volmax 100").number, 100);
+        QCOMPARE(classifyPanelLine("pwrmax 80").kind, PanelLineKind::PwrMax);
+        QCOMPARE(classifyPanelLine("modes ten").kind, PanelLineKind::Other);
+
+        auto m = classifyPanelLine("m -115.8");
+        QCOMPARE(m.kind, PanelLineKind::SMeter);
+        QCOMPARE(m.dbm, -115.8);
+        QCOMPARE(classifyPanelLine("m nan").kind, PanelLineKind::Other);
+        QCOMPARE(classifyPanelLine("m inf").kind, PanelLineKind::Other);
+        QCOMPARE(classifyPanelLine("m abc").kind, PanelLineKind::Other);
+
+        auto t = classifyPanelLine("t 0.6 1.00 0.0");
+        QCOMPARE(t.kind, PanelLineKind::TxMeters);
+        QCOMPARE(t.watts, 0.6);
+        QCOMPARE(t.swr, 1.0);
+        QCOMPARE(t.alc, 0.0);
+        QCOMPARE(classifyPanelLine("t 0.6 1.00").kind, PanelLineKind::Other);
+
+        QCOMPARE(classifyPanelLine("tx 1").kind, PanelLineKind::TxState);
+        QVERIFY(classifyPanelLine("tx 1").tx);
+        QVERIFY(!classifyPanelLine("tx 0").tx);
+        QCOMPARE(classifyPanelLine("tx 2").kind, PanelLineKind::Other);
+
+        QCOMPARE(classifyPanelLine("pong 7").kind, PanelLineKind::Pong);
+        auto err = classifyPanelLine("err unknown setting foo");
+        QCOMPARE(err.kind, PanelLineKind::Err);
+        QCOMPARE(err.text, QStringLiteral("unknown setting foo"));
+
+        auto st = classifyPanelLine("state " + kRealState);
+        QCOMPARE(st.kind, PanelLineKind::State);
+        QVERIFY(st.state.has_value());
+        QCOMPARE(st.state->freq, qint64(7074000));
+        QCOMPARE(classifyPanelLine("state {bad").kind, PanelLineKind::Other);
+
+        QCOMPARE(classifyPanelLine("garbage in").kind, PanelLineKind::Other);
+        QCOMPARE(classifyPanelLine("").kind, PanelLineKind::Other);
+        QCOMPARE(classifyPanelLine("spots [1,2]").kind, PanelLineKind::Other);
+        QCOMPARE(classifyPanelLine("modesx 3").kind, PanelLineKind::Other);
+        // A line over 64 KiB is ignored even when it would otherwise parse.
+        QByteArray big = "err " + QByteArray(70000, 'x');
+        QCOMPARE(classifyPanelLine(big).kind, PanelLineKind::Other);
+    }
+
+    void modeAndAgcTables()
+    {
+        const QStringList neutral = {"LSB", "DIGL", "USB", "DIGU", "CW", "CWL", "AM", "FM", "SAM", "WFM"};
+        for (int i = 0; i < 10; ++i) {
+            QCOMPARE(neutralModeForRadio(i).value(), neutral[i]);
+            QCOMPARE(radioModeForNeutral(neutral[i]).value(), i);
+        }
+        QVERIFY(!neutralModeForRadio(10).has_value());
+        QVERIFY(!neutralModeForRadio(-1).has_value());
+        QVERIFY(!radioModeForNeutral("RTTY").has_value());
+        QVERIFY(!radioModeForNeutral("").has_value());
+        QCOMPARE(radioModeForNeutral("usb").value(), 2);          // case-insensitive
+        QCOMPARE(radioModeForNeutral("NFM").value(), 7);
+        QCOMPARE(neutralModeList(), neutral);
+        QCOMPARE(neutralReceiveOnlyModes(), QStringList{"WFM"});
+
+        QCOMPARE(neutralAgcForRadio(0).value(), QStringLiteral("off"));
+        QCOMPARE(neutralAgcForRadio(1).value(), QStringLiteral("slow"));
+        QCOMPARE(neutralAgcForRadio(2).value(), QStringLiteral("fast"));
+        QCOMPARE(neutralAgcForRadio(3).value(), QStringLiteral("med"));
+        QVERIFY(!neutralAgcForRadio(4).has_value());
+        QCOMPARE(radioAgcForNeutral("off").value(), 0);
+        QCOMPARE(radioAgcForNeutral("slow").value(), 1);
+        QCOMPARE(radioAgcForNeutral("fast").value(), 2);
+        QCOMPARE(radioAgcForNeutral("med").value(), 3);
+        QVERIFY(!radioAgcForNeutral("bogus").has_value());
+    }
+
+    void filterEdges()
+    {
+        auto e = sliceFilterEdges(3, 100, 2900);     // DIGU: above the dial
+        QCOMPARE(e.lowHz, 100);
+        QCOMPARE(e.highHz, 2900);
+        e = sliceFilterEdges(0, 300, 2700);          // LSB: below the dial
+        QCOMPARE(e.lowHz, -2700);
+        QCOMPARE(e.highHz, -300);
+        e = sliceFilterEdges(1, 100, 2900);          // DIGL
+        QCOMPARE(e.lowHz, -2900);
+        QCOMPARE(e.highHz, -100);
+        e = sliceFilterEdges(4, 450, 950);           // CW: centred on the tone
+        QCOMPARE(e.lowHz, -250);
+        QCOMPARE(e.highHz, 250);
+        e = sliceFilterEdges(5, 450, 950);           // CW-R: same convention as Icom's CWL
+        QCOMPARE(e.lowHz, -250);
+        QCOMPARE(e.highHz, 250);
+        e = sliceFilterEdges(6, 0, 3000);            // AM
+        QCOMPARE(e.lowHz, -3000);
+        QCOMPARE(e.highHz, 3000);
+        e = sliceFilterEdges(2, 2900, 100);          // out-of-order edges are ordered
+        QCOMPARE(e.lowHz, 100);
+        QCOMPARE(e.highHz, 2900);
+    }
+
+    void tciTextSplitting()
+    {
+        const auto cmds = parseTciText(QStringLiteral(" vfo:0,0,7074000 ; modulation:0,digu;;ready ;"));
+        QCOMPARE(cmds.size(), std::size_t(3));
+        QCOMPARE(cmds[0].name, QStringLiteral("vfo"));
+        QCOMPARE(cmds[0].args, (QStringList{"0", "0", "7074000"}));
+        QCOMPARE(cmds[1].name, QStringLiteral("modulation"));
+        QCOMPARE(cmds[1].args, (QStringList{"0", "digu"}));
+        QCOMPARE(cmds[2].name, QStringLiteral("ready"));
+        QVERIFY(cmds[2].args.isEmpty());
+        QVERIFY(parseTciText(QString()).empty());
+        QVERIFY(parseTciText(QStringLiteral(";;; ;")).empty());
+        QVERIFY(parseTciText(QString(70000, QLatin1Char('a'))).empty());          // oversize
+        const auto colon = parseTciText(QStringLiteral("a:b:c,d;"));               // first ':' only
+        QCOMPARE(colon[0].name, QStringLiteral("a"));
+        QCOMPARE(colon[0].args, (QStringList{"b:c", "d"}));
+
+        QCOMPARE(tciAudioSampleRateCommand(), QStringLiteral("audio_samplerate:24000;"));
+        QCOMPARE(tciAudioSampleTypeCommand(), QStringLiteral("audio_stream_sample_type:float32;"));
+        QCOMPARE(tciAudioChannelsCommand(), QStringLiteral("audio_stream_channels:1;"));
+        QCOMPARE(tciAudioStartCommand(), QStringLiteral("audio_start:0;"));
+        QCOMPARE(tciAudioStopCommand(), QStringLiteral("audio_stop:0;"));
+    }
+};
+
+QTEST_APPLESS_MAIN(X6200ProtocolTest)
+#include "x6200_protocol_test.moc"
