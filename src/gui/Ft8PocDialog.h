@@ -1,56 +1,105 @@
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): Tools -> FT8/FT4. The first, minimal
-// window: Start/Stop, mode, status, and the decodes grouped by slot. The
-// OpenX6X00-style panels (waterfall, map, QSO pane, control strip) come later.
+// FT8 PoC (local branch poc/ft8-jt9): Tools -> FT8/FT4, a workspace window on
+// the style guide's CanonWindow. Four panes in resizable splitters (the audio
+// waterfall with decoded callsigns on their signals, a map of the stations
+// heard, band activity grouped by slot, and the QSO pane: messages to or from
+// the operator) above a strip with Start/Stop, the mode and the slot clock.
+// Receive only: there are no transmit controls yet.
 
-#include "PersistentDialog.h"
+#include "CanonWindow.h"
 
 #include <QHash>
 
-class QCloseEvent;
 class QComboBox;
+class QHideEvent;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QTableWidget;
+class QTimer;
+class QToolButton;
 
 namespace AetherSDR {
 
+class CtyDatParser;
 class Ft8Jt9PocModel;
+class Ft8SlotClock;
+class Ft8WaterfallWidget;
+class MapDisplayWidget;
+struct Ft8Message;
 struct Ft8PocDecode;
 
-class Ft8PocDialog : public PersistentDialog {
+class Ft8PocDialog : public CanonWindow {
     Q_OBJECT
 public:
-    explicit Ft8PocDialog(Ft8Jt9PocModel* model, QWidget* parent = nullptr);
+    Ft8PocDialog(Ft8Jt9PocModel* model, const CtyDatParser* cty, QWidget* parent = nullptr);
 
     void refreshSlice();
 
 protected:
-    void closeEvent(QCloseEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
 
 private:
+    QWidget* makeCard(const QString& title, QLabel** subtitle, QWidget* content,
+                      const QList<QWidget*>& headerRight = {});
     void onRunningChanged(bool running);
     void onSlotStarted(int slotUtc, const QString& band, double dialMhz, bool decoding);
     void onDecoded(const Ft8PocDecode& decode);
     void onStageFinished(int slotUtc, int stage, int decodes, double startS, double doneS);
+    void tick();
+    void applyMyGrid();
+    void refreshMap();
+    void setMapNear(bool near);
+
+    // Band activity: a header row per slot, decodes under their own slot.
     int endOfSlot(int slotUtc) const;
-    int addRow(int row, const QStringList& cells, bool header, bool cq);   // returns the row after trimming
-    int trimRows();                                                        // returns rows removed
+    int addRow(QTableWidget* table, int row, const QStringList& cells, const QColor& color, bool header);
+    QStringList decodeCells(const Ft8PocDecode& d, const Ft8Message& msg) const;
+    void trimActivity();
 
     Ft8Jt9PocModel* m_model{nullptr};
+    const CtyDatParser* m_cty{nullptr};
+
+    QLabel* m_info{nullptr};          // dial, band, slice, UTC
+    QLabel* m_callLabel{nullptr};
+    QLineEdit* m_gridEdit{nullptr};
+    Ft8WaterfallWidget* m_waterfall{nullptr};
+    QLabel* m_waterfallSub{nullptr};
+    MapDisplayWidget* m_map{nullptr};
+    QLabel* m_mapSub{nullptr};
+    QToolButton* m_nearBtn{nullptr};
+    QToolButton* m_worldBtn{nullptr};
+    QTableWidget* m_activity{nullptr};
+    QLabel* m_activitySub{nullptr};
+    QTableWidget* m_qso{nullptr};
+    QLabel* m_qsoSub{nullptr};
     QPushButton* m_startBtn{nullptr};
     QComboBox* m_mode{nullptr};
-    QLabel* m_sliceLabel{nullptr};
+    Ft8SlotClock* m_clock{nullptr};
     QLabel* m_status{nullptr};
     QLabel* m_output{nullptr};
-    QTableWidget* m_table{nullptr};
+    QTimer* m_timer{nullptr};
+
+    QString m_myCall;                 // base call, for "to me" / "from me"
+    double m_homeLat = 0, m_homeLon = 0;
+    bool m_haveHome = false;
 
     struct SlotHeader {
         int row = -1;
         QString base;       // "23:24:00 · FT8 · 20m"
-        QString stages;     // "41: 35 @13.0 s · 50: +5 @15.7 s"
+        QString stages;     // "41: 35 @ 13.0 s · 50: 5 @ 15.7 s"
+        int decodes = 0;
     };
     QHash<int, SlotHeader> m_headers;   // by slot hhmmss
+
+    struct Station {
+        double lat = 0, lon = 0;
+        qint64 heardMs = 0;    // slot start of the last decode
+        int category = 0;      // index into kCategories (Ft8PocDialog.cpp)
+        QString lastMessage;
+        int snr = 0;
+    };
+    QHash<QString, Station> m_stations;   // by sender call
 };
 
 } // namespace AetherSDR

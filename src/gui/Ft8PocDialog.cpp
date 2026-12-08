@@ -1,26 +1,73 @@
 #include "Ft8PocDialog.h"
 
+#include "CanonIndicators.h"
+#include "CanonScrollBarStyle.h"
+#include "CanonTableStyle.h"
+#include "FramelessResizer.h"
+#include "Ft8WaterfallWidget.h"
+#include "ModemChrome.h"
+#include "core/AppSettings.h"
+#include "core/CtyDatParser.h"
+#include "core/MaidenheadLocator.h"
 #include "core/ThemeManager.h"
+#include "map/MapDisplayWidget.h"
+#include "models/BandSettings.h"
 #include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8Message.h"
 #include "models/SliceModel.h"
 
-#include <QCloseEvent>
+#include <QButtonGroup>
 #include <QComboBox>
+#include <QDateTime>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHideEvent>
 #include <QLabel>
+#include <QLineEdit>
+#include <QPainter>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSplitter>
 #include <QStandardItemModel>
 #include <QTableWidget>
+#include <QTimeZone>
+#include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
+
+#include <cmath>
 
 namespace AetherSDR {
 
 namespace {
 
-constexpr int kMaxRows = 3000;
-enum Column { ColUtc, ColDb, ColDt, ColHz, ColMessage, ColCount };
+constexpr int kMaxActivityRows = 3000;
+constexpr int kMaxQsoRows = 500;
+constexpr qint64 kSlotMs = 15000;
+constexpr qint64 kMapWindowMs = 2 * 60 * 1000;   // stations heard in the last two minutes
+constexpr double kNearSpanDeg = 40.0;
+constexpr double kWorldSpanDeg = 120.0;           // MapView's widest
+
+enum Column { ColUtc, ColDb, ColDt, ColHz, ColMessage, ColCountry, ColKm, ColCount };
+
+// Map categories, most specific last: a station takes the highest that applies.
+struct Category {
+    const char* name;
+    const char* token;
+};
+constexpr Category kCategories[] = {
+    {"Other", "color.canon.category.blue"},
+    {"CQ", "color.accent.success"},
+    {"POTA/SOTA", "color.canon.sparkGold"},
+    {"CQ DX", "color.canon.category.violet"},
+    {"Calling me", "color.accent.danger"},
+};
+enum CategoryIndex { CatOther, CatCq, CatPota, CatCqDx, CatCallingMe };
+
+QColor token(const char* name)
+{
+    return ThemeManager::instance().color(QString::fromLatin1(name));
+}
 
 QString hhmmss(int nutc)
 {
@@ -30,141 +77,373 @@ QString hhmmss(int nutc)
         .arg(nutc % 100, 2, 10, QChar('0'));
 }
 
-// Selection is deliberately left to the palette highlight (never the accent):
-// see FavoritesPickerDialog.cpp and favorites_picker_selection_test.
-constexpr const char* kStyle = R"(
-QWidget { color: {{color.text.primary}}; background: {{color.background.0}}; }
-QLabel#ft8Status { color: {{color.text.secondary}}; }
-QLabel#ft8Output { color: {{color.text.label}}; font-size: 11px; }
-QTableWidget {
-    color: {{color.canon.inkSoft}};
-    background: {{color.canon.nested}};
-    border: 1px solid {{color.canon.line}};
-    border-radius: 6px;
-    gridline-color: {{color.canon.line}};
-    font-family: "SF Mono", "Menlo", "Consolas", monospace;
-    font-size: 13px;
+QTableWidget* makeTable(QWidget* parent)
+{
+    auto* t = new QTableWidget(0, ColCount, parent);
+    t->setObjectName(QStringLiteral("ft8Table"));
+    t->setHorizontalHeaderLabels({QObject::tr("UTC"), QObject::tr("dB"), QObject::tr("DT"), QObject::tr("Hz"),
+                                  QObject::tr("Message"), QObject::tr("Country"), QObject::tr("km")});
+    t->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    t->setSelectionBehavior(QAbstractItemView::SelectRows);
+    t->setShowGrid(false);
+    t->setWordWrap(false);
+    t->verticalHeader()->setVisible(false);
+    t->verticalHeader()->setDefaultSectionSize(20);
+    t->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    t->horizontalHeader()->setSectionResizeMode(ColMessage, QHeaderView::Stretch);
+    return t;
 }
-QHeaderView::section {
-    color: {{color.text.label}};
-    background: {{color.canon.nested}};
-    border: none;
-    border-bottom: 1px solid {{color.canon.line}};
-    padding: 4px 6px;
-    font-size: 11px;
-    font-weight: 700;
-}
-QTableCornerButton::section { background: {{color.canon.nested}}; border: none; }
-QPushButton {
-    background: {{color.canon.control}};
-    border: 1px solid {{color.canon.lineHi}};
-    border-radius: 4px;
-    padding: 4px 14px;
-}
-QPushButton:hover { border-color: {{color.canon.cyan}}; }
-QComboBox {
-    background: {{color.canon.control}};
-    border: 1px solid {{color.canon.lineHi}};
-    border-radius: 4px;
-    padding: 2px 8px;
-}
-)";
 
 } // namespace
 
-Ft8PocDialog::Ft8PocDialog(Ft8Jt9PocModel* model, QWidget* parent)
-    : PersistentDialog(QStringLiteral("FT8/FT4"), QStringLiteral("Ft8PocDialogGeometry"), parent)
+// The slot clock: where the clock is in the 15 s slot, with ticks at the three
+// decode stages (11.8, 13.5 and 14.4 s).
+class Ft8SlotClock : public QWidget {
+public:
+    explicit Ft8SlotClock(QWidget* parent) : QWidget(parent) { setMinimumSize(220, 30); }
+    void setRunning(bool running) { m_running = running; update(); }
+    QSize sizeHint() const override { return {280, 30}; }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const double s = double(now % kSlotMs) / 1000.0;
+        const QRectF bar(1, height() - 11, width() - 2, 8);
+        p.setPen(Qt::NoPen);
+        p.setBrush(token("color.canon.control"));
+        p.drawRoundedRect(bar, 4, 4);
+        QRectF fill = bar;
+        fill.setWidth(bar.width() * s / 15.0);
+        p.setBrush(m_running ? token("color.canon.cyan") : token("color.canon.muted"));
+        p.drawRoundedRect(fill, 4, 4);
+        p.setPen(QPen(token("color.canon.ink"), 1));
+        for (double stage : {11.8, 13.5, 14.4}) {
+            const double x = bar.left() + bar.width() * stage / 15.0;
+            p.drawLine(QPointF(x, bar.top() - 3), QPointF(x, bar.bottom()));
+        }
+        QFont f = font();
+        f.setPixelSize(11);
+        p.setFont(f);
+        p.setPen(token("color.canon.inkSoft"));
+        const QString slot = QDateTime::fromMSecsSinceEpoch(now - now % kSlotMs, QTimeZone::UTC)
+                                 .toString(QStringLiteral("hh:mm:ss"));
+        p.drawText(QRectF(0, 0, width(), height() - 13), Qt::AlignLeft | Qt::AlignVCenter,
+                   QObject::tr("Slot %1").arg(slot));
+        p.drawText(QRectF(0, 0, width(), height() - 13), Qt::AlignRight | Qt::AlignVCenter,
+                   QStringLiteral("%1 s").arg(s, 0, 'f', 1));
+    }
+
+private:
+    bool m_running = false;
+};
+
+Ft8PocDialog::Ft8PocDialog(Ft8Jt9PocModel* model, const CtyDatParser* cty, QWidget* parent)
+    : CanonWindow(QStringLiteral("FT8/FT4"), parent, Kind::Workspace)
     , m_model(model)
+    , m_cty(cty)
 {
-    theme::setContainer(this, QStringLiteral("dialog/ft8Poc"));
-    setMinimumSize(640, 420);
-    ThemeManager::instance().applyStyleSheet(bodyWidget(), QString::fromLatin1(kStyle));
+    setObjectName(QStringLiteral("Ft8PocDialog"));
+    theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
+    setGeometryKey(QStringLiteral("Ft8PocDialogGeometry"));
+    FramelessResizer::install(this);
+    setMinimumSize(900, 620);
+    resize(1280, 860);
+    // Selection is left to the canon table's control band (never the accent).
+    applyCanonSheet(bodyWidget(), [] {
+        return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
+               + canonTableRules() + canonScrollBarRules()
+               + QStringLiteral(R"(
+QFrame#ft8Card {
+    background: {{color.canon.raised}};
+    border: 1px solid {{color.canon.line}};
+    border-radius: 8px;
+}
+QLabel#ft8CardTitle { color: {{color.canon.ink}}; font-size: 14px; font-weight: 700; }
+QLabel#ft8CardSub, QLabel#ft8Muted { color: {{color.canon.muted}}; font-size: 12px; }
+QLabel#ft8Info { color: {{color.canon.inkSoft}}; font-size: 13px; }
+QTableWidget#ft8Table {
+    font-family: "SF Mono", "Menlo", "Consolas", monospace;
+    font-size: 13px;
+}
+QHeaderView::section { padding: 3px 6px; font-size: 11px; }
+QToolButton[chip="true"] {
+    color: {{color.canon.inkSoft}};
+    background: {{color.canon.control}};
+    border: 1px solid {{color.canon.lineHi}};
+    border-radius: 10px;
+    padding: 1px 10px;
+}
+QToolButton[chip="true"]:checked { color: {{color.canon.onAccent}}; background: {{color.canon.cyan}}; }
+QLineEdit#ft8Grid { max-width: 70px; }
+QSplitter::handle { background: transparent; }
+)");
+    });
 
     auto* root = new QVBoxLayout(bodyWidget());
-    root->setSpacing(6);
+    root->setContentsMargins(14, 12, 14, 12);
+    root->setSpacing(8);
+    root->addWidget(makeCanonHeader(QStringLiteral("FT8")));
 
-    auto* top = new QHBoxLayout;
-    m_startBtn = new QPushButton(tr("Start"), bodyWidget());
+    // Dial, band, slice and UTC on the left; who I am on the right.
+    auto* infoRow = new QHBoxLayout;
+    m_info = new QLabel(bodyWidget());
+    m_info->setObjectName(QStringLiteral("ft8Info"));
+    infoRow->addWidget(m_info);
+    infoRow->addStretch();
+    m_callLabel = new QLabel(bodyWidget());
+    m_callLabel->setObjectName(QStringLiteral("ft8Info"));
+    infoRow->addWidget(m_callLabel);
+    auto* gridLabel = new QLabel(tr("My grid"), bodyWidget());
+    gridLabel->setObjectName(QStringLiteral("ft8Muted"));
+    infoRow->addSpacing(10);
+    infoRow->addWidget(gridLabel);
+    m_gridEdit = new QLineEdit(bodyWidget());
+    m_gridEdit->setObjectName(QStringLiteral("ft8Grid"));
+    m_gridEdit->setMaxLength(6);
+    m_gridEdit->setPlaceholderText(QStringLiteral("EM13"));
+    m_gridEdit->setToolTip(tr("Your Maidenhead grid: the map's home and the distances. "
+                              "jt9 picks up a change at the next Start."));
+    infoRow->addWidget(m_gridEdit);
+    root->addLayout(infoRow);
+
+    // The four panes.
+    m_waterfall = new Ft8WaterfallWidget(bodyWidget());
+    QWidget* waterfallCard = makeCard(tr("Waterfall"), &m_waterfallSub, m_waterfall);
+
+    m_map = new MapDisplayWidget(bodyWidget());
+    m_map->setMinimumSize(280, 200);
+    {
+        QVector<QPair<QString, QColor>> legend;
+        for (const Category& c : kCategories) legend.append({QString::fromLatin1(c.name), token(c.token)});
+        m_map->setLegend(legend);
+    }
+    m_nearBtn = new QToolButton(bodyWidget());
+    m_nearBtn->setText(tr("Near"));
+    m_worldBtn = new QToolButton(bodyWidget());
+    m_worldBtn->setText(tr("World"));
+    auto* spanGroup = new QButtonGroup(this);
+    for (QToolButton* b : {m_nearBtn, m_worldBtn}) {
+        b->setProperty("chip", true);
+        b->setCheckable(true);
+        spanGroup->addButton(b);
+    }
+    m_nearBtn->setChecked(true);
+    connect(m_nearBtn, &QToolButton::clicked, this, [this] { setMapNear(true); });
+    connect(m_worldBtn, &QToolButton::clicked, this, [this] { setMapNear(false); });
+    QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_nearBtn, m_worldBtn});
+
+    m_activity = makeTable(bodyWidget());
+    auto* clearBtn = new QToolButton(bodyWidget());
+    clearBtn->setText(tr("Clear"));
+    clearBtn->setProperty("chip", true);
+    connect(clearBtn, &QToolButton::clicked, this, [this] {
+        m_activity->setRowCount(0);
+        m_headers.clear();
+        m_qso->setRowCount(0);
+        m_stations.clear();
+        m_waterfall->clear();
+        refreshMap();
+        m_activitySub->clear();
+    });
+    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {clearBtn});
+
+    m_qso = makeTable(bodyWidget());
+    QWidget* qsoCard = makeCard(tr("QSO"), &m_qsoSub, m_qso);
+    m_qsoSub->setText(tr("to me and from me"));
+
+    auto* top = new QSplitter(Qt::Horizontal, bodyWidget());
+    top->addWidget(waterfallCard);
+    top->addWidget(mapCard);
+    top->setStretchFactor(0, 3);
+    top->setStretchFactor(1, 2);
+    auto* bottom = new QSplitter(Qt::Horizontal, bodyWidget());
+    bottom->addWidget(activityCard);
+    bottom->addWidget(qsoCard);
+    bottom->setStretchFactor(0, 3);
+    bottom->setStretchFactor(1, 2);
+    auto* panes = new QSplitter(Qt::Vertical, bodyWidget());
+    panes->addWidget(top);
+    panes->addWidget(bottom);
+    panes->setStretchFactor(0, 1);
+    panes->setStretchFactor(1, 1);
+    for (QSplitter* s : {top, bottom, panes}) {
+        s->setChildrenCollapsible(false);
+        s->setHandleWidth(8);
+    }
+    root->addWidget(panes, 1);
+
+    // The strip: Start/Stop, mode, slot clock, status.
+    auto* strip = new QFrame(bodyWidget());
+    strip->setObjectName(QStringLiteral("ft8Card"));
+    auto* stripLayout = new QHBoxLayout(strip);
+    stripLayout->setContentsMargins(12, 8, 12, 8);
+    stripLayout->setSpacing(10);
+    m_startBtn = new QPushButton(tr("Start"), strip);
     m_startBtn->setToolTip(tr("Decode the active slice with WSJT-X's jt9 (receive only)"));
-    top->addWidget(m_startBtn);
-    top->addSpacing(12);
-    top->addWidget(new QLabel(tr("Mode"), bodyWidget()));
-    m_mode = new QComboBox(bodyWidget());
+    stripLayout->addWidget(m_startBtn);
+    auto* modeLabel = new QLabel(tr("Mode"), strip);
+    modeLabel->setObjectName(QStringLiteral("ft8Muted"));
+    stripLayout->addWidget(modeLabel);
+    m_mode = new QComboBox(strip);
     m_mode->addItems({QStringLiteral("FT8"), QStringLiteral("FT4")});
     if (auto* items = qobject_cast<QStandardItemModel*>(m_mode->model())) {
         items->item(1)->setEnabled(false);
         items->item(1)->setToolTip(tr("FT4 is not supported yet"));
     }
-    top->addWidget(m_mode);
-    top->addStretch();
-    m_sliceLabel = new QLabel(bodyWidget());
-    top->addWidget(m_sliceLabel);
-    root->addLayout(top);
-
-    m_status = new QLabel(tr("Stopped."), bodyWidget());
-    m_status->setObjectName(QStringLiteral("ft8Status"));
+    stripLayout->addWidget(m_mode);
+    m_clock = new Ft8SlotClock(strip);
+    stripLayout->addWidget(m_clock);
+    auto* statusCol = new QVBoxLayout;
+    statusCol->setSpacing(2);
+    m_status = new QLabel(tr("Stopped."), strip);
+    m_status->setObjectName(QStringLiteral("ft8Info"));
     m_status->setWordWrap(true);
-    root->addWidget(m_status);
-
-    m_table = new QTableWidget(0, ColCount, bodyWidget());
-    m_table->setHorizontalHeaderLabels({tr("UTC"), tr("dB"), tr("DT"), tr("Hz"), tr("Message")});
-    m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_table->setShowGrid(false);
-    m_table->verticalHeader()->setVisible(false);
-    m_table->verticalHeader()->setDefaultSectionSize(20);
-    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(ColMessage, QHeaderView::Stretch);
-    root->addWidget(m_table, 1);
-
-    auto* bottom = new QHBoxLayout;
-    m_output = new QLabel(bodyWidget());
-    m_output->setObjectName(QStringLiteral("ft8Output"));
+    m_output = new QLabel(strip);
+    m_output->setObjectName(QStringLiteral("ft8Muted"));
     m_output->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    bottom->addWidget(m_output, 1);
-    auto* clear = new QPushButton(tr("Clear"), bodyWidget());
-    bottom->addWidget(clear);
-    root->addLayout(bottom);
+    statusCol->addWidget(m_status);
+    statusCol->addWidget(m_output);
+    stripLayout->addLayout(statusCol, 1);
+    root->addWidget(strip);
 
     connect(m_startBtn, &QPushButton::clicked, this, [this] {
         if (m_model->isRunning()) m_model->stop();
         else m_model->start();
     });
-    connect(clear, &QPushButton::clicked, this, [this] {
-        m_table->setRowCount(0);
-        m_headers.clear();
+    connect(m_gridEdit, &QLineEdit::editingFinished, this, [this] {
+        AppSettings::instance().setValue(QString::fromLatin1(Ft8Jt9PocModel::kMyGridKey),
+                                         m_gridEdit->text().trimmed().toUpper());
+        applyMyGrid();
     });
     connect(m_model, &Ft8Jt9PocModel::runningChanged, this, &Ft8PocDialog::onRunningChanged);
     connect(m_model, &Ft8Jt9PocModel::statusChanged, m_status, &QLabel::setText);
     connect(m_model, &Ft8Jt9PocModel::slotStarted, this, &Ft8PocDialog::onSlotStarted);
     connect(m_model, &Ft8Jt9PocModel::decoded, this, &Ft8PocDialog::onDecoded);
     connect(m_model, &Ft8Jt9PocModel::stageFinished, this, &Ft8PocDialog::onStageFinished);
+    connect(m_model, &Ft8Jt9PocModel::spectrumLine, this, [this](qint64 utcMs, const QVector<float>& db) {
+        m_waterfall->addLine(utcMs, db, Ft8Jt9PocModel::kSpecBinHz);
+    });
 
+    m_timer = new QTimer(this);
+    m_timer->setInterval(250);
+    connect(m_timer, &QTimer::timeout, this, &Ft8PocDialog::tick);
+    m_timer->start();
+
+    m_gridEdit->setText(m_model->myGrid());
+    applyMyGrid();
+    setMapNear(true);
     onRunningChanged(m_model->isRunning());
     refreshSlice();
+    tick();
 }
 
-void Ft8PocDialog::closeEvent(QCloseEvent* event)
+QWidget* Ft8PocDialog::makeCard(const QString& title, QLabel** subtitle, QWidget* content,
+                                const QList<QWidget*>& headerRight)
 {
-    // Closing the window stops decoding: no jt9 runs unseen.
-    m_model->stop();
-    PersistentDialog::closeEvent(event);
+    auto* card = new QFrame(bodyWidget());
+    card->setObjectName(QStringLiteral("ft8Card"));
+    auto* v = new QVBoxLayout(card);
+    v->setContentsMargins(10, 8, 10, 10);
+    v->setSpacing(6);
+    auto* head = new QHBoxLayout;
+    auto* t = new QLabel(title, card);
+    t->setObjectName(QStringLiteral("ft8CardTitle"));
+    head->addWidget(t);
+    auto* sub = new QLabel(card);
+    sub->setObjectName(QStringLiteral("ft8CardSub"));
+    head->addWidget(sub);
+    head->addStretch();
+    for (QWidget* w : headerRight) head->addWidget(w);
+    v->addLayout(head);
+    v->addWidget(content, 1);
+    if (subtitle) *subtitle = sub;
+    return card;
+}
+
+void Ft8PocDialog::hideEvent(QHideEvent* event)
+{
+    CanonWindow::hideEvent(event);
+    // Closing the window (close button, Escape, Cmd/Ctrl+W) stops decoding, so
+    // no jt9 runs unseen; minimising does not.
+    if (!event->spontaneous()) m_model->stop();
 }
 
 void Ft8PocDialog::refreshSlice()
 {
+    tick();
+}
+
+void Ft8PocDialog::tick()
+{
     SliceModel* s = m_model->slice();
-    m_sliceLabel->setText(s ? tr("Slice %1 · %2 MHz · %3")
-                                  .arg(s->letter())
-                                  .arg(s->frequency(), 0, 'f', 3)
-                                  .arg(s->mode())
-                            : tr("No active slice"));
+    const QString utc = QDateTime::currentDateTimeUtc().toString(QStringLiteral("hh:mm:ss"));
+    if (s) {
+        m_info->setText(tr("%1 MHz · %2 · Slice %3 · %4   <b>%5 UTC</b>")
+                            .arg(s->frequency(), 0, 'f', 3)
+                            .arg(BandSettings::bandForFrequency(s->frequency()))
+                            .arg(s->letter(), s->mode(), utc));
+        m_waterfallSub->setText(tr("audio of Slice %1").arg(s->letter()));
+    } else {
+        m_info->setText(tr("No active slice   <b>%1 UTC</b>").arg(utc));
+        m_waterfallSub->clear();
+    }
+    const QString call = m_model->myCall();
+    m_myCall = Ft8Message::baseCall(call);
+    m_callLabel->setText(call.isEmpty() ? tr("No callsign") : QStringLiteral("<b>%1</b>").arg(call));
+    m_clock->update();
+}
+
+void Ft8PocDialog::applyMyGrid()
+{
+    const QString grid = m_model->myGrid();
+    m_haveHome = MaidenheadLocator::toLatLon(grid, m_homeLat, m_homeLon);
+    if (m_haveHome) {
+        m_map->setHomePosition(m_homeLat, m_homeLon, m_model->myCall());
+        m_map->resetToHome();
+    }
+    refreshMap();
+}
+
+void Ft8PocDialog::setMapNear(bool near)
+{
+    m_map->setHomeSpanDegrees(near ? kNearSpanDeg : kWorldSpanDeg);
+    if (m_haveHome) m_map->resetToHome();
+}
+
+void Ft8PocDialog::refreshMap()
+{
+    const qint64 since = QDateTime::currentMSecsSinceEpoch() - kMapWindowMs;
+    QVector<MapDisplayWidget::Marker> markers;
+    for (auto it = m_stations.begin(); it != m_stations.end();) {
+        if (it->heardMs < since) {
+            it = m_stations.erase(it);
+            continue;
+        }
+        MapDisplayWidget::Marker mk;
+        mk.lat = it->lat;
+        mk.lon = it->lon;
+        mk.label = it.key();
+        mk.tooltip = QStringLiteral("%1  %2 dB\n%3").arg(it.key()).arg(it->snr).arg(it->lastMessage);
+        mk.color = token(kCategories[it->category].token);
+        mk.pathEnabled = false;
+        markers.append(mk);
+        ++it;
+    }
+    m_map->setMarkers(markers);
+    const QString grid = m_model->myGrid();
+    m_mapSub->setText(tr("%1%2 station(s) with a grid, last 2 min")
+                          .arg(grid.isEmpty() ? QString() : grid + QStringLiteral(" · "))
+                          .arg(markers.size()));
 }
 
 void Ft8PocDialog::onRunningChanged(bool running)
 {
     m_startBtn->setText(running ? tr("Stop") : tr("Start"));
     m_mode->setEnabled(!running);
+    m_clock->setRunning(running);
     m_output->setText(running ? tr("Logging to %1").arg(m_model->outputDir()) : QString());
 }
 
@@ -172,43 +451,109 @@ void Ft8PocDialog::onSlotStarted(int slotUtc, const QString& band, double dialMh
 {
     Q_UNUSED(dialMhz);
     refreshSlice();
+    refreshMap();   // ages stations out
     if (!decoding) return;   // a skipped slot gets no header
     SlotHeader h;
     h.base = QStringLiteral("%1 · FT8 · %2").arg(hhmmss(slotUtc), band);
-    h.row = addRow(m_table->rowCount(), {QStringLiteral("── %1 ──").arg(h.base)}, true, false);
+    h.row = addRow(m_activity, m_activity->rowCount(), {QStringLiteral("%1").arg(h.base)},
+                   token("color.accent.warning"), true);
     m_headers.insert(slotUtc, h);
+}
+
+QStringList Ft8PocDialog::decodeCells(const Ft8PocDecode& d, const Ft8Message& msg) const
+{
+    QString country, km;
+    if (m_cty && msg.hasSender())
+        if (const DxccEntity* e = m_cty->entityForCallsign(msg.from)) country = e->name;
+    double lat = 0, lon = 0;
+    bool located = !msg.grid.isEmpty() && MaidenheadLocator::toLatLon(msg.grid, lat, lon);
+    if (!located && msg.hasSender()) {
+        const auto it = m_stations.constFind(msg.from);
+        if (it != m_stations.constEnd()) {
+            lat = it->lat;
+            lon = it->lon;
+            located = true;
+        }
+    }
+    if (located && m_haveHome)
+        km = QString::number(std::lround(MaidenheadLocator::distanceKm(m_homeLat, m_homeLon, lat, lon)));
+    const QString text = d.ap.isEmpty() ? d.message : QStringLiteral("%1  %2").arg(d.message, d.ap);
+    return {hhmmss(d.slotUtc), QStringLiteral("%1").arg(d.snr, 3, 10, QChar(' ')),
+            QString::number(d.dt, 'f', 1), QString::number(d.hz), text, country, km};
 }
 
 void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
 {
-    const QString msg = d.ap.isEmpty() ? d.message : QStringLiteral("%1  %2").arg(d.message, d.ap);
-    // Stage 50 finishes after the next slot has begun, so a decode goes
-    // under its own slot's header, not at the bottom of the table.
-    addRow(endOfSlot(d.slotUtc),
-           {hhmmss(d.slotUtc),
-            QStringLiteral("%1").arg(d.snr, 3, 10, QChar(' ')),
-            QString::number(d.dt, 'f', 1),
-            QString::number(d.hz),
-            msg},
-           false, d.message.startsWith(QStringLiteral("CQ ")));
+    const Ft8Message msg = Ft8Message::parse(d.message);
+    const bool toMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.to) == m_myCall;
+    const bool fromMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.from) == m_myCall;
+    const QStringList cells = decodeCells(d, msg);
+
+    // Band activity: under the decode's own slot (stage 50 finishes after the
+    // next slot has begun).
+    const QColor color = toMe ? token("color.accent.danger")
+                         : msg.cq ? token("color.accent.success")
+                                  : QColor();
+    addRow(m_activity, endOfSlot(d.slotUtc), cells, color, false);
+    trimActivity();
+    auto hit = m_headers.find(d.slotUtc);
+    if (hit != m_headers.end()) ++hit->decodes;
+
+    if (toMe || fromMe) {
+        addRow(m_qso, m_qso->rowCount(), cells, toMe ? token("color.accent.danger") : QColor(), false);
+        while (m_qso->rowCount() > kMaxQsoRows) m_qso->removeRow(0);
+        if (toMe) m_qsoSub->setText(tr("to me and from me · last from %1").arg(msg.from));
+    }
+
+    if (!msg.hasSender()) return;
+    const Ft8WaterfallWidget::LabelKind kind = toMe ? Ft8WaterfallWidget::LabelKind::ToMe
+                                               : msg.cq ? Ft8WaterfallWidget::LabelKind::Cq
+                                                        : Ft8WaterfallWidget::LabelKind::Other;
+    m_waterfall->addLabel(d.slotStartMs, d.hz, d.snr, msg.from, kind);
+
+    // The map: a station is placed by the grid it sent, now or earlier.
+    double lat = 0, lon = 0;
+    const bool hasGrid = !msg.grid.isEmpty() && MaidenheadLocator::toLatLon(msg.grid, lat, lon);
+    auto st = m_stations.find(msg.from);
+    if (st == m_stations.end()) {
+        if (!hasGrid) return;
+        st = m_stations.insert(msg.from, Station{});
+    } else if (st->heardMs != d.slotStartMs) {
+        st->category = CatOther;   // a new slot: what it is doing now
+    }
+    if (hasGrid) {
+        st->lat = lat;
+        st->lon = lon;
+    }
+    int cat = CatOther;
+    if (toMe) cat = CatCallingMe;
+    else if (msg.cq && msg.cqTag == QStringLiteral("DX")) cat = CatCqDx;
+    else if (msg.cq && (msg.cqTag == QStringLiteral("POTA") || msg.cqTag == QStringLiteral("SOTA"))) cat = CatPota;
+    else if (msg.cq) cat = CatCq;
+    st->category = std::max(st->category, cat);
+    st->heardMs = d.slotStartMs;
+    st->lastMessage = d.message;
+    st->snr = d.snr;
 }
 
 void Ft8PocDialog::onStageFinished(int slotUtc, int stage, int decodes, double startS, double doneS)
 {
     Q_UNUSED(startS);
+    refreshMap();
     auto it = m_headers.find(slotUtc);
-    if (it == m_headers.end() || it->row < 0 || it->row >= m_table->rowCount()) return;
+    if (it == m_headers.end() || it->row < 0 || it->row >= m_activity->rowCount()) return;
+    if (stage == 50) m_activitySub->setText(tr("%1 in the last slot").arg(it->decodes));
     if (stage == 47 && decodes == 0) return;   // the subtraction-only stage
     const QString part = QStringLiteral("%1: %2 @ %3 s").arg(stage).arg(decodes).arg(doneS, 0, 'f', 1);
     it->stages = it->stages.isEmpty() ? part : it->stages + QStringLiteral(" · ") + part;
-    if (QTableWidgetItem* item = m_table->item(it->row, 0))
-        item->setText(QStringLiteral("── %1 ── %2").arg(it->base, it->stages));
+    if (QTableWidgetItem* item = m_activity->item(it->row, 0))
+        item->setText(QStringLiteral("%1     %2").arg(it->base, it->stages));
 }
 
 int Ft8PocDialog::endOfSlot(int slotUtc) const
 {
     // The row just past the slot's group: the next header below it, or the end.
-    int end = m_table->rowCount();
+    int end = m_activity->rowCount();
     const auto it = m_headers.constFind(slotUtc);
     if (it == m_headers.constEnd()) return end;
     for (const SlotHeader& h : m_headers)
@@ -216,41 +561,41 @@ int Ft8PocDialog::endOfSlot(int slotUtc) const
     return end;
 }
 
-int Ft8PocDialog::addRow(int row, const QStringList& cells, bool header, bool cq)
+int Ft8PocDialog::addRow(QTableWidget* table, int row, const QStringList& cells, const QColor& color, bool header)
 {
-    QScrollBar* bar = m_table->verticalScrollBar();
+    QScrollBar* bar = table->verticalScrollBar();
     const bool atBottom = bar->value() >= bar->maximum() - 2;
-    m_table->insertRow(row);
-    for (SlotHeader& h : m_headers)
-        if (h.row >= row) ++h.row;
-    auto& tm = ThemeManager::instance();
+    table->insertRow(row);
+    if (table == m_activity)
+        for (SlotHeader& h : m_headers)
+            if (h.row >= row) ++h.row;
     for (int c = 0; c < cells.size(); ++c) {
         auto* item = new QTableWidgetItem(cells[c]);
+        if (color.isValid()) item->setForeground(color);
         if (header) {
-            item->setForeground(tm.color(QStringLiteral("color.canon.cyan")));
-        } else if (cq) {
-            item->setForeground(tm.color(QStringLiteral("color.accent.success")));
+            QFont f = item->font();
+            f.setBold(true);
+            item->setFont(f);
         }
-        if (c == ColDb || c == ColDt || c == ColHz) item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        m_table->setItem(row, c, item);
+        if (c == ColDb || c == ColDt || c == ColHz || c == ColKm)
+            item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        table->setItem(row, c, item);
     }
-    if (header) m_table->setSpan(row, 0, 1, ColCount);
-    const int trimmed = trimRows();
-    if (atBottom) m_table->scrollToBottom();
-    return row - trimmed;
+    if (header) table->setSpan(row, 0, 1, ColCount);
+    if (atBottom) table->scrollToBottom();
+    return row;
 }
 
-int Ft8PocDialog::trimRows()
+void Ft8PocDialog::trimActivity()
 {
-    const int excess = m_table->rowCount() - kMaxRows;
-    if (excess <= 0) return 0;
-    for (int i = 0; i < excess; ++i) m_table->removeRow(0);
+    const int excess = m_activity->rowCount() - kMaxActivityRows;
+    if (excess <= 0) return;
+    for (int i = 0; i < excess; ++i) m_activity->removeRow(0);
     for (auto it = m_headers.begin(); it != m_headers.end();) {
         it->row -= excess;
         if (it->row < 0) it = m_headers.erase(it);
         else ++it;
     }
-    return excess;
 }
 
 } // namespace AetherSDR
