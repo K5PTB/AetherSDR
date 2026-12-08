@@ -1620,6 +1620,9 @@ void MainWindow::buildMenuBar()
 
     viewMenu->removeAction(packetDecoderAction);
     toolsMenu->addAction(packetDecoderAction);
+    auto* ft8PocAction = toolsMenu->addAction("FT8/FT4...");
+    ft8PocAction->setMenuRole(QAction::NoRole);
+    connect(ft8PocAction, &QAction::triggered, this, &MainWindow::showFt8PocDialog);
     auto* kiwiAction = toolsMenu->addAction("Configure KiwiSDR...");
     kiwiAction->setMenuRole(QAction::NoRole);
     connect(kiwiAction, &QAction::triggered, this, [this] {

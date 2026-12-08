@@ -163,7 +163,8 @@ public:
         CwDecoder = 4, // selected receiver CW decoder (pre-monitor DAX)
         RttyDecoder = 5, // selected receiver RTTY decoder (pre-monitor DAX)
         Ax25Decoder = 6, // selected receiver AX.25/APRS decoder (pre-monitor DAX)
-        TuningIndicator = 7, // CW tuning indicator (pre-monitor DAX, #1494); the last bit of `holders`
+        TuningIndicator = 7, // CW tuning indicator (pre-monitor DAX, #1494)
+        Ft8Decoder = 8, // FT8 PoC (jt9); `holders` widened to 16 bits for it
     };
     static const char* daxConsumerName(DaxConsumer who);
 
@@ -509,7 +510,7 @@ private:
     struct DaxChannelState {
         quint32 streamId{0};
         bool    createPending{false};
-        quint8  holders{0};       // bitmask of DaxConsumer
+        quint16 holders{0};       // bitmask of DaxConsumer
         quint32 generation{0};
     };
     QHash<int, DaxChannelState> m_daxChannelStates;

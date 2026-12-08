@@ -20,6 +20,7 @@
 
 #include "AppletPanel.h"
 #include "Ax25HfPacketDecodeDialog.h"
+#include "Ft8PocDialog.h"
 #include "PskReporterMapDialog.h"
 #include "DaxApplet.h"
 #include "DecoderInputHint.h"
@@ -232,6 +233,22 @@ void MainWindow::showAx25HfPacketDecodeDialog()
     m_ax25HfPacketDecodeDialog->show();
     m_ax25HfPacketDecodeDialog->raise();
     m_ax25HfPacketDecodeDialog->activateWindow();
+}
+
+void MainWindow::showFt8PocDialog()
+{
+    // FT8 PoC: the model is created on first use, so nothing runs (and no jt9
+    // is looked for) until the operator opens the tool and presses Start.
+    if (!m_ft8Poc) {
+        m_ft8Poc = std::make_unique<Ft8Jt9PocModel>(m_radioModel);
+        m_ft8Poc->setSlice(activeSlice());
+    }
+    if (!m_ft8PocDialog)
+        m_ft8PocDialog = new Ft8PocDialog(m_ft8Poc.get(), this);
+    m_ft8PocDialog->refreshSlice();
+    m_ft8PocDialog->show();
+    m_ft8PocDialog->raise();
+    m_ft8PocDialog->activateWindow();
 }
 
 void MainWindow::startKissTncOnStartupIfConfigured()
