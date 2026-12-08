@@ -1148,7 +1148,8 @@ private slots:
         QCOMPARE(r.panel.received.count(QStringLiteral("psd?")), 1);
     }
 
-    // Modified firmware: each answer brings the next question; the raw frames are the spectrum
+    // Modified firmware: after the first answer the questions go on a clock, at most
+    // kRawMaxInFlight unanswered; the raw frames are the spectrum
     // (512 base bins in dBm, the base's own span published as the pan width); the 0xFFFF frames
     // are ignored while they flow; a repeat, a settling frame, the X6100's kind and an off-centre
     // frame are not drawn; the preamp is taken off; "err psd: busy" and a lost answer are asked
@@ -1173,9 +1174,16 @@ private slots:
         QCOMPARE(lastBins().front(), -100.0f);
         QVERIFY(!pan.isEmpty() && std::abs(pan.last().at(2).toDouble() - 0.048) < 1e-9);
         QVERIFY(std::abs(pan.last().at(1).toDouble() - 7.074) < 1e-9);
-        QTRY_COMPARE_WITH_TIMEOUT(asked(), 2, 300);   // the answer brought the next question, promptly
+        // The answer started the clock: three more questions, and no fourth while none is answered.
+        QTRY_COMPARE_WITH_TIMEOUT(asked(), 1 + X6200Backend::kRawMaxInFlight, 300);
         QTest::qWait(150);
-        QCOMPARE(asked(), 2);                  // and only one: one question in flight
+        QCOMPARE(asked(), 1 + X6200Backend::kRawMaxInFlight);
+        // Each answer frees one place: one more question, not a burst (a settling frame:
+        // an answer, not drawn).
+        r.panel.socket->sendBinaryMessage(rawSpectrum(512, 7074000, 48000, 1, 0x01, -1000));
+        QTRY_COMPARE_WITH_TIMEOUT(asked(), 2 + X6200Backend::kRawMaxInFlight, 300);
+        QTest::qWait(150);
+        QCOMPARE(asked(), 2 + X6200Backend::kRawMaxInFlight);
 
         // The same frame again (the radio had nothing newer) is not drawn twice.
         {
@@ -1207,15 +1215,23 @@ private slots:
         QTRY_COMPARE(spec.count(), 3);
         QVERIFY(std::abs(lastBins().front() - (-100.0f - float(kPreampGainDb))) < 1e-4);
 
-        // "busy" is asked again later, not at once; a lost answer is asked again too.
-        QTRY_VERIFY(asked() >= 3);
-        QTest::qWait(150);                     // the question the last answer scheduled is out
+        // "busy" holds the questions a while, then one goes out; answers that never come
+        // free their places after the retry time, and the clock fills them again.
+        QTest::qWait(150);                     // the places the last answers freed are filled
         const qsizetype beforeBusy = asked();
         r.panel.socket->sendTextMessage(QStringLiteral("err psd: busy"));
-        QTest::qWait(200);
+        QTest::qWait(300);
         QCOMPARE(asked(), beforeBusy);
-        QTRY_COMPARE_WITH_TIMEOUT(asked(), beforeBusy + 1, 1000);
-        QTRY_COMPARE_WITH_TIMEOUT(asked(), beforeBusy + 2, 1000);   // no answer: asked again
+        QTRY_VERIFY_WITH_TIMEOUT(asked() > beforeBusy, 1000);       // then they resume
+        // Nothing is answered from here: never more than kRawMaxInFlight in any 400 ms (lost
+        // answers free their places only kRawRetryMs after the last question)...
+        QTest::qWait(100);
+        const qsizetype window = asked();
+        QTest::qWait(400);
+        QVERIFY(asked() - window <= X6200Backend::kRawMaxInFlight);
+        // ...and then they are asked again.
+        const qsizetype later = asked();
+        QTRY_VERIFY_WITH_TIMEOUT(asked() > later, 1000);
 
         // Answers stop: after 1 s the processed spectrum and its span come back.
         QTest::qWait(1100);

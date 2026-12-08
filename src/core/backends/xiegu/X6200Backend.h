@@ -55,9 +55,17 @@ public:
     static constexpr int kKeyConfirmMs = 2000;
     // TX audio waiting for a TX_CHRONO: 250 ms at 24 kHz, oldest dropped beyond it.
     static constexpr std::size_t kTxBufferMaxSamples = 6000;
-    // Raw spectrum questions: the next one this long after an answer (the X6200 base sends
-    // a packet every ~35 ms), or after a refusal or a lost answer.
-    static constexpr int kRawPollMs = 40;
+    // Raw spectrum questions. The radio makes a new frame about every 48 ms and answers in
+    // ~15 ms (p90 ~45 ms over the tailnet, measured 2026-12-08). Asking only after each
+    // answer tied the rate to the GUI thread's latency (painting the waterfall): ~7 frames/s
+    // live against the radio's ~20. So once the firmware has answered, questions go on a
+    // clock, kRawAskEveryMs apart, with at most kRawMaxInFlight unanswered; a late answer
+    // delays a frame instead of losing one, and repeats are dropped by sequence number.
+    // Before the first answer (stock firmware may not know the question) only one is out,
+    // asked again every kRawRetryMs. "err psd: ..." holds questions for kRawRetryMs; answers
+    // missing for kRawRetryMs free their places.
+    static constexpr int kRawAskEveryMs = 30;
+    static constexpr int kRawMaxInFlight = 3;
     static constexpr int kRawRetryMs = 500;
 
     explicit X6200Backend(QObject* parent = nullptr);
@@ -104,7 +112,7 @@ private:
     // The pan's span: the raw frames' own span while they flow, else the Panel's 100 kHz / zoom.
     [[nodiscard]] double panSpanMhz(int zoom) const;
     [[nodiscard]] bool rawFresh() const;
-    // Asks "psd?" when nothing is outstanding; the answer schedules the next question.
+    // One tick of the question clock: asks "psd?" when a place is free (see kRawAskEveryMs).
     void askRawSpectrum();
     void onRxAudio(const std::vector<float>& mono);
     void onLinkLost(const QString& reason);
@@ -224,13 +232,15 @@ private:
     qint64 m_lastTakeMs = 0;               // the last `control take`, so a drag sends one
     bool m_revokedWarned = false;
 
-    // Raw spectrum (modified firmware, "psd?"): one question outstanding at a time, the
-    // next one kRawPollMs after an answer (kRawRetryMs after "err psd: ..." or no answer).
+    // Raw spectrum (modified firmware, "psd?"): see kRawAskEveryMs.
     // A stock firmware answers "err unknown command psd?": no more questions this session
     // and the 0xFFFF frames stay in use.
     enum class RawSpectrum { Unknown, On, Unsupported };
     RawSpectrum m_raw = RawSpectrum::Unknown;
-    bool m_rawAsked = false;               // a question is outstanding
+    int m_rawInFlight = 0;                 // questions not yet answered
+    qint64 m_rawLastAskMs = 0;             // when the last question went out
+    qint64 m_rawLastReplyMs = 0;           // when the last answer (frame or err) came
+    qint64 m_rawHoldUntilMs = 0;           // after "err psd: ...": no questions before this
     quint32 m_rawSeq = 0;                  // the last frame drawn, so a repeat is not
     QTimer m_rawPoll;
     qint64 m_lastRawMs = 0;
