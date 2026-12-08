@@ -429,6 +429,10 @@ private slots:
         QVERIFY(!c.transmitDriveControl->tunePowerAppliesLive);
         QCOMPARE(c.txPowerMaxWatts, 8.0);
         QVERIFY(!c.hasTuner);
+        // A network jitter cushion for TCI receive audio (measured lateness up to 108 ms).
+        QVERIFY(c.receiveAudioPlayout.has_value());
+        QCOMPARE(c.receiveAudioPlayout->prefillMs, 150);
+        QCOMPARE(c.receiveAudioPlayout->bufferCapMs, 400);
     }
 
     void tciWhitelist()

@@ -131,6 +131,12 @@ RadioCapabilities X6200Backend::capabilities() const
     c.hasTuner = false;
     c.hasSelectableMicInputs = false;
     c.receiveOnlyModes = neutralReceiveOnlyModes();
+    // TCI receive audio arrives in ~42.7 ms frames over the network, and over a
+    // tailnet a frame was measured up to 108 ms late (p99 46 ms, 2026-12-08). The
+    // engine banks this much before playing, and again after any gap, so a late frame
+    // draws the bank down instead of stuttering; the cap stops delay piling up after
+    // a catch-up burst. Costs ~150 ms of receive latency (Icom declares 200/400).
+    c.receiveAudioPlayout = ReceiveAudioPlayout{/*prefillMs*/ 150, /*bufferCapMs*/ 400};
     c.agcModes = {QStringLiteral("off"), QStringLiteral("slow"), QStringLiteral("med"),
                   QStringLiteral("fast")};
     c.hasAgcThreshold = false;
