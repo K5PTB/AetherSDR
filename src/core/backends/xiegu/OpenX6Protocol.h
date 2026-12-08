@@ -73,12 +73,12 @@ struct PanelState {
 
 enum class PanelLineKind {
     Hello, Role, Ctl, Modes, VolMax, PwrMax, State, SMeter, TxMeters, TxState,
-    Pong, Err, Other
+    Pong, Err, Paired, PairingShown, Other
 };
 
 struct PanelLine {
     PanelLineKind kind = PanelLineKind::Other;
-    QString text;                 // Role, Ctl, Err: the text after the keyword
+    QString text;                 // Role, Ctl, Err, Paired, PairingShown: the text after the keyword
     QString version;              // Hello: everything between "hello " and the boot token
     QString boot;                 // Hello: the last token
     int number = 0;               // Modes, VolMax, PwrMax
@@ -203,6 +203,63 @@ inline constexpr double kX6200PowerMaxW = 8.0;
 // The LAST `trx` command of one TCI text frame whose args are exactly "0" and a bool
 // (true/false, any case; a further arg is ignored): that bool. std::nullopt when there is none.
 [[nodiscard]] std::optional<bool> parseTciTrxReply(const QString& text);
+
+// ---- Panel pairing and control (v2, docs/x6200-panel-controls.md section 7) ----
+
+enum class PanelRole { View, Operate, Admin };
+
+// `role ROLE TX NAME`: NAME (free text, may hold spaces) is everything after TX.
+struct PanelRoleLine {
+    PanelRole role = PanelRole::View;
+    bool tx = false;
+    QString name;
+};
+[[nodiscard]] std::optional<PanelRoleLine> parsePanelRole(const QString& text);
+
+enum class PanelControlHolder { None, Local, Tci, Browser };
+
+// `ctl none|local|tci 0`, `ctl browser NAME MINE`: MINE is the last token, NAME
+// (Browser only, may hold spaces) what lies between.
+struct PanelControl {
+    PanelControlHolder holder = PanelControlHolder::None;
+    QString name;
+    bool mine = false;
+};
+[[nodiscard]] std::optional<PanelControl> parsePanelCtl(const QString& text);
+
+// `paired TOKEN ROLE TX`. The token is exactly 32 lowercase hex characters.
+struct PanelPaired {
+    QString token;
+    PanelRole role = PanelRole::View;
+    bool tx = false;
+};
+[[nodiscard]] std::optional<PanelPaired> parsePanelPaired(const QString& text);
+
+[[nodiscard]] bool validPanelToken(const QString& token);
+// What the radio keeps of a session name: letters, digits, space and ` -_./'`, trailing
+// spaces dropped, at most 24 characters (the page's limit; the radio keeps 31).
+[[nodiscard]] QString panelSessionName(const QString& wanted);
+
+// The commands AetherSDR sends on the Panel. Each returns std::nullopt for input the
+// radio could not take, so nothing unchecked reaches the wire (Constitution VII).
+[[nodiscard]] std::optional<QString> panelAuthCommand(const QString& token);
+[[nodiscard]] QString panelPairRequestCommand();                       // "pair?"
+// pair CODE NAME: CODE exactly six digits, NAME through panelSessionName.
+[[nodiscard]] std::optional<QString> panelPairCommand(const QString& code, const QString& name);
+[[nodiscard]] QString panelUnpairCommand();                             // "unpair"
+[[nodiscard]] QString panelControlTakeCommand();                        // "control take"
+// set freq HZ, 0 < hz <= 9 999 999 999 (the radio checks its own ranges too).
+[[nodiscard]] std::optional<QString> panelSetFreqCommand(qint64 hz);
+[[nodiscard]] std::optional<QString> panelSetModeCommand(int radioMode);       // 0..9
+// set filter LO HI with 0 <= lo < hi <= 999 999: the radio itself checks no range.
+[[nodiscard]] std::optional<QString> panelSetFilterCommand(int loHz, int hiHz);
+[[nodiscard]] std::optional<QString> panelSetAgcCommand(int radioAgc);         // 0..3
+// set pwr in TENTHS of a watt, 1..80 (0.1..8.0 W on the X6200).
+[[nodiscard]] std::optional<QString> panelSetPowerCommand(int tenths);
+
+// The keychain id for one radio: lowercase hex SHA-256 of "x6200|<host>|<port>", host
+// lowercased and trimmed. 64 characters, the scoped-credential guard's length.
+[[nodiscard]] QString x6200CredentialId(const QString& host, quint16 panelPort);
 
 // ---- Mode, AGC and filter vocabulary ----
 

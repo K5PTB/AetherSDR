@@ -1491,6 +1491,7 @@ set(GUI_SOURCES
     src/gui/AudioDeviceChangeDialog.cpp
     src/gui/WfmDeviceDialog.cpp
     src/gui/ConnectionPanel.cpp
+    src/gui/X6200PairingPanel.cpp
     src/gui/ClientDisconnectDialog.cpp
     src/gui/ConnectedStationsDialog.cpp
     src/gui/PanadapterMessageOverlay.cpp
@@ -2972,6 +2973,7 @@ if(Qt6WebSockets_FOUND)
         src/core/backends/xiegu/X6200PanelLink.cpp  # family "x6200": Panel socket (state, S-meter, spectrum)
         src/core/backends/xiegu/X6200TciLink.cpp    # family "x6200": TCI socket (RX audio)
         src/core/backends/xiegu/X6200Backend.cpp    # family "x6200" (x6200-backend-design.md)
+        src/core/backends/xiegu/X6200Credentials.cpp  # family "x6200": Panel pairing token (keychain)
     )
     target_sources(AetherSDR PRIVATE
         src/gui/FreeDvReporterDialog.cpp

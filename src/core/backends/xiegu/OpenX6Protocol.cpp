@@ -1,11 +1,14 @@
 #include "core/backends/xiegu/OpenX6Protocol.h"
 
+#include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QRegularExpression>
 #include <QtEndian>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -235,6 +238,16 @@ PanelLine classifyPanelLine(QByteArrayView line)
         out.text = restAfter(line, "err");
         return out;
     }
+    if (startsWith(line, "paired")) {
+        out.kind = PanelLineKind::Paired;
+        out.text = restAfter(line, "paired");
+        return out;
+    }
+    if (startsWith(line, "pairing")) {
+        out.kind = PanelLineKind::PairingShown;
+        out.text = restAfter(line, "pairing");
+        return out;
+    }
     return out;
 }
 
@@ -449,6 +462,143 @@ std::optional<bool> parseTciTrxReply(const QString& text)
         }
     }
     return out;
+}
+
+namespace {
+
+std::optional<PanelRole> roleFromWord(const QString& word)
+{
+    if (word == QLatin1String("view")) { return PanelRole::View; }
+    if (word == QLatin1String("operate")) { return PanelRole::Operate; }
+    if (word == QLatin1String("admin")) { return PanelRole::Admin; }
+    return std::nullopt;
+}
+
+std::optional<bool> bitFromWord(const QString& word)
+{
+    if (word == QLatin1String("0")) { return false; }
+    if (word == QLatin1String("1")) { return true; }
+    return std::nullopt;
+}
+
+}  // namespace
+
+std::optional<PanelRoleLine> parsePanelRole(const QString& text)
+{
+    const QStringList w = text.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (w.size() < 3) { return std::nullopt; }
+    const auto role = roleFromWord(w[0]);
+    const auto tx = bitFromWord(w[1]);
+    if (!role || !tx) { return std::nullopt; }
+    return PanelRoleLine{*role, *tx, w.mid(2).join(QLatin1Char(' '))};
+}
+
+std::optional<PanelControl> parsePanelCtl(const QString& text)
+{
+    const QStringList w = text.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (w.size() < 2) { return std::nullopt; }
+    const auto mine = bitFromWord(w.last());
+    if (!mine) { return std::nullopt; }
+    PanelControl c;
+    c.mine = *mine;
+    if (w[0] == QLatin1String("browser")) {
+        if (w.size() < 3) { return std::nullopt; }
+        c.holder = PanelControlHolder::Browser;
+        c.name = w.mid(1, w.size() - 2).join(QLatin1Char(' '));
+        return c;
+    }
+    if (w.size() != 2 || c.mine) { return std::nullopt; }   // only a browser holder can be ours
+    if (w[0] == QLatin1String("none")) { c.holder = PanelControlHolder::None; }
+    else if (w[0] == QLatin1String("local")) { c.holder = PanelControlHolder::Local; }
+    else if (w[0] == QLatin1String("tci")) { c.holder = PanelControlHolder::Tci; }
+    else { return std::nullopt; }
+    return c;
+}
+
+bool validPanelToken(const QString& token)
+{
+    static const QRegularExpression re(QStringLiteral("\\A[0-9a-f]{32}\\z"));
+    return re.match(token).hasMatch();
+}
+
+std::optional<PanelPaired> parsePanelPaired(const QString& text)
+{
+    const QStringList w = text.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (w.size() != 3 || !validPanelToken(w[0])) { return std::nullopt; }
+    const auto role = roleFromWord(w[1]);
+    const auto tx = bitFromWord(w[2]);
+    if (!role || !tx) { return std::nullopt; }
+    return PanelPaired{w[0], *role, *tx};
+}
+
+QString panelSessionName(const QString& wanted)
+{
+    QString out;
+    for (const QChar ch : wanted) {
+        const char16_t u = ch.unicode();
+        const bool ascii = u < 0x80;
+        if (ascii && (std::isalnum(static_cast<unsigned char>(u)) || QStringLiteral(" -_./'").contains(ch))) {
+            out.append(ch);
+        }
+        if (out.size() == 24) { break; }
+    }
+    while (out.endsWith(QLatin1Char(' '))) { out.chop(1); }
+    while (out.startsWith(QLatin1Char(' '))) { out.remove(0, 1); }
+    return out.isEmpty() ? QStringLiteral("AetherSDR") : out;
+}
+
+std::optional<QString> panelAuthCommand(const QString& token)
+{
+    if (!validPanelToken(token)) { return std::nullopt; }
+    return QStringLiteral("auth ") + token;
+}
+
+QString panelPairRequestCommand() { return QStringLiteral("pair?"); }
+
+std::optional<QString> panelPairCommand(const QString& code, const QString& name)
+{
+    static const QRegularExpression six(QStringLiteral("\\A[0-9]{6}\\z"));
+    if (!six.match(code).hasMatch()) { return std::nullopt; }
+    return QStringLiteral("pair %1 %2").arg(code, panelSessionName(name));
+}
+
+QString panelUnpairCommand() { return QStringLiteral("unpair"); }
+QString panelControlTakeCommand() { return QStringLiteral("control take"); }
+
+std::optional<QString> panelSetFreqCommand(qint64 hz)
+{
+    if (hz <= 0 || hz > 9999999999LL) { return std::nullopt; }
+    return QStringLiteral("set freq %1").arg(hz);
+}
+
+std::optional<QString> panelSetModeCommand(int radioMode)
+{
+    if (radioMode < 0 || radioMode > 9) { return std::nullopt; }
+    return QStringLiteral("set mode %1").arg(radioMode);
+}
+
+std::optional<QString> panelSetFilterCommand(int loHz, int hiHz)
+{
+    if (loHz < 0 || hiHz <= loHz || hiHz > 999999) { return std::nullopt; }
+    return QStringLiteral("set filter %1 %2").arg(loHz).arg(hiHz);
+}
+
+std::optional<QString> panelSetAgcCommand(int radioAgc)
+{
+    if (radioAgc < 0 || radioAgc > 3) { return std::nullopt; }
+    return QStringLiteral("set agc %1").arg(radioAgc);
+}
+
+std::optional<QString> panelSetPowerCommand(int tenths)
+{
+    if (tenths < 1 || tenths > 80) { return std::nullopt; }
+    return QStringLiteral("set pwr %1").arg(tenths);
+}
+
+QString x6200CredentialId(const QString& host, quint16 panelPort)
+{
+    const QString key = QStringLiteral("x6200|%1|%2").arg(host.trimmed().toLower()).arg(panelPort);
+    return QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256).toHex());
 }
 
 std::optional<QString> neutralModeForRadio(int radioMode)

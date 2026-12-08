@@ -3,6 +3,7 @@
 // mode/AGC/filter vocabulary. Pure bytes in, values out; no sockets.
 #include "core/backends/xiegu/OpenX6Protocol.h"
 
+#include <QRegularExpression>
 #include <QtEndian>
 #include <QtTest>
 
@@ -595,6 +596,155 @@ private slots:
         QVERIFY(!radioFilterForSlice(-1, 100, 2900, 700, 100).has_value());
         QVERIFY(!radioFilterForSlice(2, std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), 700, 100)
                      .has_value());
+    }
+
+    // ---- Panel pairing and control (v2) ----
+
+    void panelRoleParses()
+    {
+        const auto op = parsePanelRole(QStringLiteral("operate 1 AetherSDR my mac"));
+        QVERIFY(op.has_value());
+        QCOMPARE(op->role, PanelRole::Operate);
+        QVERIFY(op->tx);
+        QCOMPARE(op->name, QStringLiteral("AetherSDR my mac"));
+        const auto view = parsePanelRole(QStringLiteral("view 0 -"));
+        QVERIFY(view.has_value());
+        QCOMPARE(view->role, PanelRole::View);
+        QVERIFY(!view->tx);
+        QCOMPARE(view->name, QStringLiteral("-"));
+        QCOMPARE(parsePanelRole(QStringLiteral("admin 1 x"))->role, PanelRole::Admin);
+        QVERIFY(!parsePanelRole(QStringLiteral("root 1 x")).has_value());
+        QVERIFY(!parsePanelRole(QStringLiteral("operate 2 x")).has_value());
+        QVERIFY(!parsePanelRole(QStringLiteral("operate yes x")).has_value());
+        QVERIFY(!parsePanelRole(QStringLiteral("operate 1")).has_value());
+        QVERIFY(!parsePanelRole(QStringLiteral("operate")).has_value());
+        QVERIFY(!parsePanelRole(QString()).has_value());
+    }
+
+    void panelCtlParses()
+    {
+        QCOMPARE(parsePanelCtl(QStringLiteral("none 0"))->holder, PanelControlHolder::None);
+        QCOMPARE(parsePanelCtl(QStringLiteral("local 0"))->holder, PanelControlHolder::Local);
+        QCOMPARE(parsePanelCtl(QStringLiteral("tci 0"))->holder, PanelControlHolder::Tci);
+        QVERIFY(!parsePanelCtl(QStringLiteral("none 0"))->mine);
+        const auto b = parsePanelCtl(QStringLiteral("browser Paul iPad 1"));
+        QVERIFY(b.has_value());
+        QCOMPARE(b->holder, PanelControlHolder::Browser);
+        QCOMPARE(b->name, QStringLiteral("Paul iPad"));
+        QVERIFY(b->mine);
+        const auto other = parsePanelCtl(QStringLiteral("browser X 0"));
+        QVERIFY(other.has_value());
+        QVERIFY(!other->mine);
+        QCOMPARE(other->name, QStringLiteral("X"));
+        QVERIFY(!parsePanelCtl(QStringLiteral("local 1")).has_value());   // only a browser can be ours
+        QVERIFY(!parsePanelCtl(QStringLiteral("browser 1")).has_value());
+        QVERIFY(!parsePanelCtl(QStringLiteral("garbage")).has_value());
+        QVERIFY(!parsePanelCtl(QStringLiteral("garbage 0")).has_value());
+        QVERIFY(!parsePanelCtl(QStringLiteral("none 7")).has_value());
+        QVERIFY(!parsePanelCtl(QString()).has_value());
+    }
+
+    void panelPairedParses()
+    {
+        const QString token = QStringLiteral("0123456789abcdef0123456789abcdef");
+        const auto p = parsePanelPaired(token + QStringLiteral(" operate 1"));
+        QVERIFY(p.has_value());
+        QCOMPARE(p->token, token);
+        QCOMPARE(p->role, PanelRole::Operate);
+        QVERIFY(p->tx);
+        QVERIFY(!parsePanelPaired(token.toUpper() + QStringLiteral(" operate 1")).has_value());
+        QVERIFY(!parsePanelPaired(token.left(31) + QStringLiteral(" operate 1")).has_value());
+        QVERIFY(!parsePanelPaired(token + QLatin1Char('a') + QStringLiteral(" operate 1")).has_value());
+        QVERIFY(!parsePanelPaired(token + QStringLiteral(" boss 1")).has_value());
+        QVERIFY(!parsePanelPaired(token + QStringLiteral(" operate 3")).has_value());
+        QVERIFY(!parsePanelPaired(token + QStringLiteral(" operate 1 extra")).has_value());
+        QVERIFY(!parsePanelPaired(token + QStringLiteral(" operate")).has_value());
+    }
+
+    void panelTokenAndName()
+    {
+        QVERIFY(validPanelToken(QStringLiteral("0123456789abcdef0123456789abcdef")));
+        QVERIFY(!validPanelToken(QStringLiteral("0123456789ABCDEF0123456789ABCDEF")));
+        QVERIFY(!validPanelToken(QStringLiteral("0123456789abcdef0123456789abcdeg")));
+        QVERIFY(!validPanelToken(QStringLiteral("0123456789abcdef0123456789abcdef\n")));
+        QVERIFY(!validPanelToken(QString()));
+
+        QCOMPARE(panelSessionName(QStringLiteral("AetherSDR my-mac_1.local")), QStringLiteral("AetherSDR my-mac_1.local"));
+        QCOMPARE(panelSessionName(QStringLiteral("Pauål;<b>\"x\"")), QStringLiteral("Paulbx"));   // non-ASCII and specials go
+        QCOMPARE(panelSessionName(QStringLiteral("  padded  ")), QStringLiteral("padded"));
+        QCOMPARE(panelSessionName(QString(40, QLatin1Char('a'))).size(), 24);
+        QCOMPARE(panelSessionName(QStringLiteral("aaaaaaaaaaaaaaaaaaaaaaa   b")), QStringLiteral("aaaaaaaaaaaaaaaaaaaaaaa"));
+        QCOMPARE(panelSessionName(QString()), QStringLiteral("AetherSDR"));
+        QCOMPARE(panelSessionName(QStringLiteral("éè;;")), QStringLiteral("AetherSDR"));
+        QCOMPARE(panelSessionName(QStringLiteral("   ")), QStringLiteral("AetherSDR"));
+    }
+
+    void panelCommandBuilders()
+    {
+        const QString token = QStringLiteral("0123456789abcdef0123456789abcdef");
+        QCOMPARE(panelAuthCommand(token).value(), QStringLiteral("auth ") + token);
+        QVERIFY(!panelAuthCommand(token.toUpper()).has_value());
+        QVERIFY(!panelAuthCommand(token.left(31)).has_value());
+        QVERIFY(!panelAuthCommand(QString()).has_value());
+        QCOMPARE(panelPairRequestCommand(), QStringLiteral("pair?"));
+        QCOMPARE(panelUnpairCommand(), QStringLiteral("unpair"));
+        QCOMPARE(panelControlTakeCommand(), QStringLiteral("control take"));
+
+        QCOMPARE(panelPairCommand(QStringLiteral("123456"), QStringLiteral("AetherSDR mac")).value(),
+                 QStringLiteral("pair 123456 AetherSDR mac"));
+        for (const char* bad : {"12345", "1234567", "12a456", " 123456", "123456 ", "", "12345\n"}) {
+            QVERIFY2(!panelPairCommand(QString::fromLatin1(bad), QStringLiteral("x")).has_value(), bad);
+        }
+
+        QCOMPARE(panelSetFreqCommand(1).value(), QStringLiteral("set freq 1"));
+        QCOMPARE(panelSetFreqCommand(9999999999LL).value(), QStringLiteral("set freq 9999999999"));
+        QVERIFY(!panelSetFreqCommand(0).has_value());
+        QVERIFY(!panelSetFreqCommand(-1).has_value());
+        QVERIFY(!panelSetFreqCommand(10000000000LL).has_value());
+
+        for (int i = 0; i < 10; ++i) {
+            QCOMPARE(panelSetModeCommand(i).value(), QStringLiteral("set mode %1").arg(i));
+        }
+        QVERIFY(!panelSetModeCommand(-1).has_value());
+        QVERIFY(!panelSetModeCommand(10).has_value());
+
+        QCOMPARE(panelSetFilterCommand(300, 2700).value(), QStringLiteral("set filter 300 2700"));
+        QCOMPARE(panelSetFilterCommand(0, 999999).value(), QStringLiteral("set filter 0 999999"));
+        QVERIFY(!panelSetFilterCommand(-1, 2700).has_value());
+        QVERIFY(!panelSetFilterCommand(300, 1000000).has_value());
+        QVERIFY(!panelSetFilterCommand(2700, 300).has_value());
+        QVERIFY(!panelSetFilterCommand(300, 300).has_value());
+
+        for (int i = 0; i < 4; ++i) {
+            QCOMPARE(panelSetAgcCommand(i).value(), QStringLiteral("set agc %1").arg(i));
+        }
+        QVERIFY(!panelSetAgcCommand(-1).has_value());
+        QVERIFY(!panelSetAgcCommand(4).has_value());
+
+        QVERIFY(!panelSetPowerCommand(0).has_value());
+        QCOMPARE(panelSetPowerCommand(1).value(), QStringLiteral("set pwr 1"));
+        QCOMPARE(panelSetPowerCommand(80).value(), QStringLiteral("set pwr 80"));
+        QVERIFY(!panelSetPowerCommand(81).has_value());
+    }
+
+    void credentialId()
+    {
+        const QString id = x6200CredentialId(QStringLiteral("192.168.1.9"), 50002);
+        QCOMPARE(id.size(), 64);
+        QVERIFY(QRegularExpression(QStringLiteral("\\A[0-9a-f]{64}\\z")).match(id).hasMatch());
+        QCOMPARE(x6200CredentialId(QStringLiteral("  Radio.Local "), 50002),
+                 x6200CredentialId(QStringLiteral("radio.local"), 50002));
+        QVERIFY(x6200CredentialId(QStringLiteral("192.168.1.9"), 50003) != id);
+        QVERIFY(x6200CredentialId(QStringLiteral("192.168.1.10"), 50002) != id);
+    }
+
+
+    void pairingLineKinds()
+    {
+        const auto paired = classifyPanelLine("paired 0123456789abcdef0123456789abcdef operate 1");
+        QCOMPARE(paired.kind, PanelLineKind::Paired);
+        QCOMPARE(paired.text, QStringLiteral("0123456789abcdef0123456789abcdef operate 1"));
+        QCOMPARE(classifyPanelLine("pairing code shown on the radio for 2 min").kind, PanelLineKind::PairingShown);
     }
 };
 

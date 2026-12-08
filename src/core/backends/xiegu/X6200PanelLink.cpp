@@ -4,6 +4,8 @@
 #include <QRegularExpression>
 #include <QWebSocket>
 
+#include <algorithm>
+
 namespace AetherSDR::xiegu {
 
 Q_LOGGING_CATEGORY(lcX6200Panel, "aether.backend.x6200.panel")
@@ -39,9 +41,28 @@ X6200PanelLink::~X6200PanelLink()
 
 bool X6200PanelLink::isAllowedText(const QString& text)
 {
-    static const QRegularExpression ping(QStringLiteral("^ping [0-9]{1,20}$"));
+    // \A..\z throughout: `$` would also accept a trailing newline. Only what
+    // OpenX6Protocol builds can match; never `key`, `knob`, `set band|vfo|lock|...`,
+    // `away`, `revoke` or `sessions` (docs/x6200-panel-controls.md section 4).
+    static const QRegularExpression allowed(QStringLiteral(
+        "\\A(?:ping [0-9]{1,20}"
+        "|auth [0-9a-f]{32}"
+        "|pair [0-9]{6} [A-Za-z0-9 \\-_./']{1,24}"
+        "|set freq [0-9]{1,10}"
+        "|set mode [0-9]"
+        "|set filter [0-9]{1,6} [0-9]{1,6}"
+        "|set agc [0-3]"
+        "|set pwr [0-9]{1,2})\\z"));
     return text == QLatin1String("screen 0") || text == QLatin1String("panel 1")
-        || ping.match(text).hasMatch();
+        || text == QLatin1String("pair?") || text == QLatin1String("unpair")
+        || text == QLatin1String("control take") || allowed.match(text).hasMatch();
+}
+
+QString X6200PanelLink::redacted(const QString& text)
+{
+    // Logs keep the command word only: `auth` and `pair` carry a secret or a code.
+    const qsizetype sp = text.indexOf(QLatin1Char(' '));
+    return sp < 0 ? text.left(16) : text.left(std::min<qsizetype>(sp, 16)) + QStringLiteral(" …");
 }
 
 void X6200PanelLink::open(const QUrl& url)
@@ -79,10 +100,22 @@ void X6200PanelLink::close()
     if (m_socket) { m_socket->close(); }
 }
 
+bool X6200PanelLink::request(const std::optional<QString>& text)
+{
+    if (!text || m_closing || !m_socket || !m_socket->isValid() || !isAllowedText(*text)) {
+        if (text && !isAllowedText(*text)) {
+            qWarning() << "X6200PanelLink: refusing to send" << redacted(*text) << "(not on the whitelist)";
+        }
+        return false;
+    }
+    m_socket->sendTextMessage(*text);
+    return true;
+}
+
 void X6200PanelLink::send(const QString& text)
 {
     if (!isAllowedText(text)) {
-        qWarning() << "X6200PanelLink: refusing to send" << text << "(view-only in M1)";
+        qWarning() << "X6200PanelLink: refusing to send" << redacted(text) << "(not on the whitelist)";
         return;
     }
     if (m_socket && m_socket->isValid()) { m_socket->sendTextMessage(text); }
@@ -118,7 +151,9 @@ void X6200PanelLink::onText(const QString& text)
     case PanelLineKind::Modes:
     case PanelLineKind::VolMax:
     case PanelLineKind::PwrMax:
-    case PanelLineKind::Err: emit info(line); break;
+    case PanelLineKind::Err:
+    case PanelLineKind::Paired:
+    case PanelLineKind::PairingShown: emit info(line); break;
     case PanelLineKind::Pong:
     case PanelLineKind::Other: break;
     }

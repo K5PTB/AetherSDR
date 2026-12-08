@@ -75,6 +75,11 @@ public:
     void setTune(bool on, int tunePowerPercent, const AetherSDR::TxCoordinator::Operation& operation,
                  const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     void setTxPower(int percent) override;
+    // The model's typed routes. The power slider arrives here, not at setTxPower();
+    // the X6200 has one receiver, so it is the active and the transmit slice.
+    ReceiveDispatch requestSliceControl(int sliceId, const SliceControlRequest& request) override;
+    ReceiveDispatch requestTransmitControl(const TransmitControlRequest& request,
+        TunePowerContext context = TunePowerContext::Deferred) override;
     void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz, TxAudioSource source,
                        const TxCoordinator::Context& context) override;
     int finishTxAudio(const TxCoordinator::Context& context) override;
@@ -93,6 +98,22 @@ private:
     void onSpectrum(const SpectrumFrame& frame);
     void onRxAudio(const std::vector<float>& mono);
     void onLinkLost(const QString& reason);
+    // Pairing and control (v2, docs/x6200-panel-controls.md section 7).
+    void onPanelInfo(const PanelLine& line);
+    void sendAuthIfReady();
+    void publishPairing();
+    void failPairingRequests(const QString& reason);
+    [[nodiscard]] QVariantMap pairingStatus() const;
+    // P2: once paired every setting goes over the Panel (TCI would take control away
+    // from our own Panel session); unpaired, over TCI as in M3. False: not sent, and
+    // the caller snaps the control back at once.
+    [[nodiscard]] bool panelControlPath() const;
+    bool panelSet(const std::optional<QString>& command);
+    bool sendFrequency(qint64 hz);
+    bool sendMode(int radioMode);
+    bool sendFilter(const RadioFilter& f);
+    bool sendAgc(int radioAgc);
+    void snapBackPending();
     void onTxState(bool tx);
     void onTxMeters(double watts, double swr, double alc);
     void onTxChrono(int samples);
@@ -179,9 +200,24 @@ private:
         double peakSwr = 0.0;
     };
     TxStats m_txStats;
+
+    // Pairing. The token is held only to send `auth`; never logged.
+    QString m_credentialId;
+    std::optional<QString> m_token;
+    quint64 m_session = 0;                 // bumps on every connect and teardown
+    bool m_authSent = false;
+    std::optional<PanelRoleLine> m_role;   // the radio's last `role` line
+    std::optional<PanelControl> m_control; // its last `ctl` line
+    quint64 m_pairRequestId = 0;           // a pair.request waiting for its line
+    quint64 m_pairCompleteId = 0;          // a pair.complete waiting for `paired`
+    bool m_unpairing = false;
+    qint64 m_lastTakeMs = 0;               // the last `control take`, so a drag sends one
+    bool m_revokedWarned = false;
+
     float m_micPeakWindow = 0.0f;         // largest |sample| sent since the last TX:MICPEAK
     int m_micPeakChronos = 0;
     std::optional<int> m_powerReq;         // drive percent asked, not yet in a state
+    std::optional<int> m_powerReqTenths;   // the same request over the Panel, in 0.1 W
     QTimer m_powerSettle;
 };
 

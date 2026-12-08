@@ -12,9 +12,12 @@ class QWebSocket;
 namespace AetherSDR::xiegu {
 
 // One QWebSocket to the radio's Panel (ws://HOST:50002/), on the owner's thread
-// (no worker anywhere in this backend). It speaks only enough to start the stream:
-// `screen 0`, `panel 1` and a keep-alive `ping N`. M1 is view-only, and a send-path
-// whitelist makes that a property of the class, so a later bug cannot send `set ...`.
+// (no worker anywhere in this backend). It starts the stream (`screen 0`, `panel 1`,
+// a keep-alive `ping N`) and, from v2, carries pairing (`auth`, `pair?`, `pair`,
+// `unpair`), `control take` and the `set` names the backend maps. One send path,
+// guarded by an anchored whitelist, so a later bug cannot send `key POWER` (a hold
+// powers the radio off), `key LOCK` (a hold resets the baseband) or any other command
+// (docs/x6200-panel-controls.md section 4). Refused lines are logged redacted.
 class X6200PanelLink : public QObject {
     Q_OBJECT
 
@@ -29,8 +32,11 @@ public:
     // Closes without reporting link loss: a close the owner asked for.
     void close();
 
-    // The only three texts this link will send.
+    // The exact set of texts this link will send.
     [[nodiscard]] static bool isAllowedText(const QString& text);
+    // Sends a text the backend built through OpenX6Protocol: false when it is absent,
+    // off the whitelist, or the socket is not open.
+    bool request(const std::optional<QString>& text);
 
 signals:
     void hello(const QString& version, const QString& boot);
@@ -38,7 +44,8 @@ signals:
     void sMeter(double dbm);
     void txMeters(double watts, double swr, double alc);
     void txState(bool tx);
-    // role, ctl, modes, volmax, pwrmax, err: carried for display and diagnostics.
+    // role, ctl, modes, volmax, pwrmax, err, paired, pairing: for the backend's
+    // pairing and control state. A `paired` line carries the token: never log it.
     void info(const AetherSDR::xiegu::PanelLine& line);
     void spectrum(const AetherSDR::xiegu::SpectrumFrame& frame);
     // The socket failed or closed under us, or nothing arrived for kLivenessMs.
@@ -46,6 +53,8 @@ signals:
 
 private:
     void send(const QString& text);
+    // The command word of a refused line, for the log; never its arguments.
+    [[nodiscard]] static QString redacted(const QString& text);
     void onText(const QString& text);
     void onBinary(const QByteArray& frame);
     void touch();
