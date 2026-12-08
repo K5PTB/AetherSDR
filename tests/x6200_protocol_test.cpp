@@ -67,6 +67,26 @@ QByteArray tciFrame(quint32 length, quint32 format = 3, quint32 channels = 1, qu
 
 }  // namespace
 
+
+namespace {
+// A raw spectrum frame as the modified firmware lays it out (src/remote_psd.h there).
+QByteArray rawFrame(quint16 n, quint32 centre, quint32 span, quint8 kind, quint8 flags, qint16 value, quint16 mark = 0xFFFC)
+{
+    QByteArray b(20 + 2 * n, '\0');
+    auto* p = reinterpret_cast<uchar*>(b.data());
+    qToLittleEndian<quint16>(mark, p);
+    qToLittleEndian<quint16>(n, p + 2);
+    qToLittleEndian<quint32>(centre, p + 4);
+    qToLittleEndian<quint32>(span, p + 8);
+    qToLittleEndian<quint32>(7, p + 12);
+    p[16] = kind;
+    p[17] = flags;
+    p[18] = 4;
+    for (int i = 0; i < n; ++i) { qToLittleEndian<qint16>(value, p + 20 + 2 * i); }
+    return b;
+}
+}  // namespace
+
 class X6200ProtocolTest : public QObject {
     Q_OBJECT
 
@@ -738,6 +758,40 @@ private slots:
         QVERIFY(x6200CredentialId(QStringLiteral("192.168.1.10"), 50002) != id);
     }
 
+
+    void rawSpectrumFrames()
+    {
+        auto f = parseRawSpectrumFrame(rawFrame(512, 7074000, 48000, kRawKindBaseDbm, 0, -1005));
+        QVERIFY(f.has_value());
+        QCOMPARE(f->centreHz, quint32(7074000));
+        QCOMPARE(f->spanHz, quint32(48000));
+        QCOMPARE(f->seq, quint32(7));
+        QCOMPARE(f->kind, kRawKindBaseDbm);
+        QCOMPARE(f->zoom, quint8(4));
+        QCOMPARE(f->db.size(), std::size_t(512));
+        QCOMPARE(f->db.front(), -100.5f);
+        // No data reads as NaN; the settling flag is carried.
+        f = parseRawSpectrumFrame(rawFrame(4, 1, 1, kRawKindIqDb, kRawFlagSettling, std::numeric_limits<qint16>::min()));
+        QVERIFY(f && std::isnan(f->db[0]) && (f->flags & kRawFlagSettling));
+        // Malformed: wrong mark, size off by one, no bins, too many, zero span, unknown kind.
+        QVERIFY(!parseRawSpectrumFrame(rawFrame(4, 1, 1, 1, 0, 0, 0xFFFF)));
+        QVERIFY(!parseRawSpectrumFrame(rawFrame(4, 1, 1, 1, 0, 0).chopped(1)));
+        QVERIFY(!parseRawSpectrumFrame(rawFrame(4, 1, 1, 1, 0, 0) + QByteArray(1, '\0')));
+        QVERIFY(!parseRawSpectrumFrame(rawFrame(0, 1, 1, 1, 0, 0)));
+        QVERIFY(!parseRawSpectrumFrame(rawFrame(4097, 1, 1, 1, 0, 0)));
+        QVERIFY(!parseRawSpectrumFrame(rawFrame(4, 1, 0, 1, 0, 0)));
+        QVERIFY(!parseRawSpectrumFrame(rawFrame(4, 1, 1, 3, 0, 0)));
+        QVERIFY(!parseRawSpectrumFrame(QByteArray(19, '\0')));
+    }
+
+    void rawSpectrumQuestion()
+    {
+        QCOMPARE(panelPsdQueryCommand(), QStringLiteral("psd?"));
+        auto e = classifyPanelLine("err unknown command psd?");
+        QCOMPARE(e.kind, PanelLineKind::Err);
+        QCOMPARE(e.text, QStringLiteral("unknown command psd?"));
+        QCOMPARE(classifyPanelLine("err psd: busy").text, QStringLiteral("psd: busy"));
+    }
 
     void pairingLineKinds()
     {

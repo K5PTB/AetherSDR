@@ -55,6 +55,10 @@ public:
     static constexpr int kKeyConfirmMs = 2000;
     // TX audio waiting for a TX_CHRONO: 250 ms at 24 kHz, oldest dropped beyond it.
     static constexpr std::size_t kTxBufferMaxSamples = 6000;
+    // Raw spectrum questions: the next one this long after an answer (the X6200 base sends
+    // a packet every ~35 ms), or after a refusal or a lost answer.
+    static constexpr int kRawPollMs = 40;
+    static constexpr int kRawRetryMs = 500;
 
     explicit X6200Backend(QObject* parent = nullptr);
     ~X6200Backend() override;
@@ -96,6 +100,12 @@ private:
     void onState(const PanelState& state);
     void onSMeter(double dbm);
     void onSpectrum(const SpectrumFrame& frame);
+    void onRawSpectrum(const RawSpectrumFrame& frame);
+    // The pan's span: the raw frames' own span while they flow, else the Panel's 100 kHz / zoom.
+    [[nodiscard]] double panSpanMhz(int zoom) const;
+    [[nodiscard]] bool rawFresh() const;
+    // Asks "psd?" when nothing is outstanding; the answer schedules the next question.
+    void askRawSpectrum();
     void onRxAudio(const std::vector<float>& mono);
     void onLinkLost(const QString& reason);
     // Pairing and control (v2, docs/x6200-panel-controls.md section 7).
@@ -214,6 +224,17 @@ private:
     qint64 m_lastTakeMs = 0;               // the last `control take`, so a drag sends one
     bool m_revokedWarned = false;
 
+    // Raw spectrum (modified firmware, "psd?"): one question outstanding at a time, the
+    // next one kRawPollMs after an answer (kRawRetryMs after "err psd: ..." or no answer).
+    // A stock firmware answers "err unknown command psd?": no more questions this session
+    // and the 0xFFFF frames stay in use.
+    enum class RawSpectrum { Unknown, On, Unsupported };
+    RawSpectrum m_raw = RawSpectrum::Unknown;
+    bool m_rawAsked = false;               // a question is outstanding
+    quint32 m_rawSeq = 0;                  // the last frame drawn, so a repeat is not
+    QTimer m_rawPoll;
+    qint64 m_lastRawMs = 0;
+    quint32 m_rawSpanHz = 0;               // the span last published from raw frames, 0 none
     float m_micPeakWindow = 0.0f;         // largest |sample| sent since the last TX:MICPEAK
     int m_micPeakChronos = 0;
     std::optional<int> m_powerReq;         // drive percent asked, not yet in a state

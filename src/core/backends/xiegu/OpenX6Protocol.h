@@ -110,6 +110,35 @@ struct SpectrumFrame {
 // per zoom doubling and does not remove the preamp's gain from the bins.
 [[nodiscard]] std::vector<float> spectrumToDbm(const SpectrumFrame& frame, int zoom, bool preampOn);
 
+// ---- Raw spectrum frame ("psd?", modified firmware only) ----
+//
+// The radio's spectrum before its screen processing, one frame per "psd?" question, from a
+// firmware with the query (OpenX6X00 branch feat/panel-raw-psd, src/remote_psd.h); a stock
+// firmware answers "err unknown command psd?" and never sends one. Little endian: {u16 0xFFFC, u16 n,
+// u32 centre Hz, u32 span Hz, u32 seq, u8 kind, u8 flags, u8 zoom, u8 0}, then n int16
+// tenths of a dB (INT16_MIN: no data). Kind 1 is the X6200 base's PSD, dBm per base bin
+// over the base's own span (192/96/48 kHz), no preamp correction; kind 2 the X6100's FFT.
+
+inline constexpr quint16 kRawSpectrumMark = 0xFFFC;
+inline constexpr quint8 kRawKindBaseDbm = 1;
+inline constexpr quint8 kRawKindIqDb = 2;
+inline constexpr quint8 kRawFlagSettling = 0x01;
+
+struct RawSpectrumFrame {
+    quint32 centreHz = 0;
+    quint32 spanHz = 0;
+    quint32 seq = 0;
+    quint8 kind = 0;
+    quint8 flags = 0;
+    quint8 zoom = 0;
+    std::vector<float> db;        // NaN where the radio had no data
+};
+
+// Exactly 20 + 2n bytes, 1 <= n <= 4096, span > 0, kind 1 or 2; else std::nullopt.
+[[nodiscard]] std::optional<RawSpectrumFrame> parseRawSpectrumFrame(QByteArrayView frame);
+// "psd?": asks a modified firmware for one raw frame.
+[[nodiscard]] QString panelPsdQueryCommand();
+
 // ---- TCI audio frame (command table 2.2) ----
 
 struct TciAudioHeader {

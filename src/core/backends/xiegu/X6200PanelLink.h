@@ -48,6 +48,8 @@ signals:
     // pairing and control state. A `paired` line carries the token: never log it.
     void info(const AetherSDR::xiegu::PanelLine& line);
     void spectrum(const AetherSDR::xiegu::SpectrumFrame& frame);
+    // A modified firmware's raw spectrum (0xFFFC): its answer to "psd?".
+    void rawSpectrum(const AetherSDR::xiegu::RawSpectrumFrame& frame);
     // The socket failed or closed under us, or nothing arrived for kLivenessMs.
     void linkLost(const QString& reason);
 
