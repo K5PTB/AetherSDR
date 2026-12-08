@@ -1,0 +1,471 @@
+#include "Ft8Jt9PocModel.h"
+
+#include "BandSettings.h"
+#include "DecoderAudioModel.h"
+#include "Ft8Jt9DecData.h"
+#include "RadioModel.h"
+#include "SliceModel.h"
+#include "TransmitModel.h"
+#include "core/DecoderPcmAdapter.h"
+#include "core/Resampler.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QLoggingCategory>
+#include <QPointer>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QSharedMemory>
+#include <QTextStream>
+#include <QThread>
+#include <QTimeZone>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <utility>
+#include <vector>
+
+Q_LOGGING_CATEGORY(lcFt8Poc, "aether.ft8poc", QtInfoMsg)
+
+namespace AetherSDR {
+
+namespace {
+
+constexpr int kRate = 12000;
+constexpr int kSlotSamples = 15 * kRate;   // 180000
+constexpr int kHsym = 3456;                // one 0.288 s step (WSJT-X)
+constexpr int kStages[] = {41, 47, 50};    // 11.8 s, 13.5 s, 14.4 s
+constexpr qint64 kSlotMs = 15000;
+constexpr qint64 kLateStartMs = 1000;      // a slot first heard later than this is not decoded
+const QString kKey = QStringLiteral("aethersdr-ft8-poc");
+
+qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
+
+QString slotText(int nutc) { return QStringLiteral("%1").arg(nutc, 6, 10, QChar('0')); }
+
+template <size_t N> void pad(char (&dst)[N], const QString& s)
+{
+    const QByteArray b = s.toLatin1();
+    std::memset(dst, ' ', N);
+    std::memcpy(dst, b.constData(), std::min<size_t>(N, size_t(b.size())));
+}
+
+QString env(const char* name)
+{
+    return QString::fromLocal8Bit(qgetenv(name)).trimmed();
+}
+
+// "152500  -4  0.0  779 ~  WT1W WA8KQF EM79            a1"
+const QRegularExpression kLine(
+    QStringLiteral(R"(^(\d{4,6})\s+(-?\d+)\s+(-?\d+\.\d+)\s+(\d+)\s+~\s+(.*?)\s*(\ba\d)?$)"));
+
+} // namespace
+
+struct Ft8Jt9PocModel::Impl {
+    RadioModel& radio;
+    std::unique_ptr<DecoderAudioModel> audio;
+    QPointer<SliceModel> slice;
+
+    QSharedMemory shm{QSharedMemory::legacyNativeKey(kKey)};
+    QProcess proc;
+    bool running = false;
+    QString runDir;
+
+    std::unique_ptr<Resampler> resampler;   // 24 kHz -> 12 kHz
+    QByteArray resampled;
+
+    // The slot being filled, WSJT-X Detector style: samples are appended from
+    // the moment the clock enters the slot.
+    std::vector<qint16> slotAudio = std::vector<qint16>(kSlotSamples, 0);
+    qint64 slotIndex = -1;
+    qint64 slotStartMs = 0;
+    int nutc = 0;
+    int kin = 0;
+    int nextStage = 0;
+    bool skipSlot = false;
+    double dialMhz = 0.0;
+    QString band;
+
+    // jt9 state
+    bool busy = false;
+    int busyStage = 0;
+    int busyNutc = 0;
+    qint64 busySlotStartMs = 0;
+    QString busyBand;
+    double busyDialMhz = 0.0;
+    double busyTrigger = 0.0, busyStart = 0.0;
+    int busyDecodes = 0;
+    // Stages whose sample count arrived while jt9 was busy. They run late, in
+    // order: skipping the 13.5 s stage would leave ft8_decode's dd1 holding the
+    // 11.8 s snapshot, which the 14.4 s stage copies (11.8-13.5 s become silence).
+    // jt9 bounds a late 13.5 s stage itself (it bails at 14.3 s by the clock).
+    std::vector<std::pair<int, double>> pending;
+
+    QString mycall, mygrid;
+    int depth = 2;
+    QFile decFile, stageFile;
+    QTextStream decOut, stageOut;
+
+    explicit Impl(RadioModel& r) : radio(r) {}
+
+    dec_data_t* dd() { return static_cast<dec_data_t*>(shm.data()); }
+
+    void toJt9(int n, int istart, int idone)
+    {
+        if (!shm.isAttached()) return;
+        shm.lock();
+        dd()->ipc[0] = n;
+        if (istart >= 0) dd()->ipc[1] = istart;
+        if (idone >= 0) dd()->ipc[2] = idone;
+        shm.unlock();
+    }
+
+    void resetSlot()
+    {
+        resampler.reset();
+        slotIndex = -1;
+        kin = 0;
+        nextStage = 0;
+        pending.clear();
+        busy = false;
+    }
+};
+
+Ft8Jt9PocModel::Ft8Jt9PocModel(RadioModel& radio, QObject* parent)
+    : QObject(parent), m(std::make_unique<Impl>(radio))
+{
+    qRegisterMetaType<Ft8PocDecode>();
+    Impl& d = *m;
+    d.audio = std::make_unique<DecoderAudioModel>(radio, DecoderAudioModel::Consumer::Ft8);
+    connect(d.audio.get(), &DecoderAudioModel::pcmReady, this, &Ft8Jt9PocModel::onPcm);
+    connect(d.audio.get(), &DecoderAudioModel::sourceReset, this, [this] {
+        m->resampler.reset();
+        m->skipSlot = true;   // the slot in progress has a gap or another source
+    });
+    connect(d.audio.get(), &DecoderAudioModel::routeStatusChanged, this, [this] {
+        qCInfo(lcFt8Poc) << "audio route status" << int(m->audio->routeStatus())
+                         << "(0 inactive, 1 shared RX mix, 2 DAX unavailable, 3 DAX/native)";
+    });
+    connect(&radio, &RadioModel::sliceRemoved, this, [this](int id) {
+        if (m->slice && m->slice->sliceId() == id) setSlice(nullptr);
+    });
+
+    connect(&d.proc, &QProcess::readyReadStandardOutput, this, &Ft8Jt9PocModel::onStdout);
+    connect(&d.proc, &QProcess::readyReadStandardError, this, [this] {
+        const QByteArray err = m->proc.readAllStandardError().trimmed();
+        if (!err.isEmpty()) qCWarning(lcFt8Poc).noquote() << "jt9 stderr:" << QString::fromLocal8Bit(err);
+    });
+    connect(&d.proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        if (!m->running) return;   // stop() asked for it
+        qCWarning(lcFt8Poc) << "jt9 exited" << code << status;
+        stop();
+        emit statusChanged(tr("jt9 exited unexpectedly (code %1). Stopped.").arg(code));
+    });
+}
+
+Ft8Jt9PocModel::~Ft8Jt9PocModel()
+{
+    stop();
+    m->audio.reset();
+}
+
+bool Ft8Jt9PocModel::isRunning() const { return m->running; }
+SliceModel* Ft8Jt9PocModel::slice() const { return m->slice; }
+QString Ft8Jt9PocModel::outputDir() const { return m->runDir; }
+
+bool Ft8Jt9PocModel::start()
+{
+    Impl& d = *m;
+    if (d.running) return true;
+
+    d.mycall = env("AETHER_FT8_MYCALL");
+    if (d.mycall.isEmpty()) d.mycall = d.radio.callsign();
+    d.mycall = d.mycall.toUpper();
+    d.mygrid = env("AETHER_FT8_MYGRID");
+    if (d.mygrid.isEmpty()) d.mygrid = d.radio.gpsGrid().left(6);
+    const QString depthEnv = env("AETHER_FT8_DEPTH");
+    d.depth = std::clamp(depthEnv.isEmpty() ? 2 : depthEnv.toInt(), 1, 3);
+    QString jt9 = env("AETHER_FT8_JT9");
+    if (jt9.isEmpty()) jt9 = QStringLiteral("/Applications/wsjtx.app/Contents/MacOS/jt9");
+    if (!QFileInfo(jt9).isExecutable()) {
+        emit statusChanged(tr("jt9 not found at %1. Install WSJT-X 3.0, or set AETHER_FT8_JT9.").arg(jt9));
+        return false;
+    }
+
+    d.runDir = QDir::tempPath() + QStringLiteral("/aethersdr-ft8-poc/")
+        + QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyMMdd_hhmmss"));
+    QDir().mkpath(d.runDir + QStringLiteral("/data"));
+    QDir().mkpath(d.runDir + QStringLiteral("/temp"));
+    d.decFile.setFileName(d.runDir + QStringLiteral("/decodes.tsv"));
+    d.stageFile.setFileName(d.runDir + QStringLiteral("/stages.tsv"));
+    if (d.decFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        d.decOut.setDevice(&d.decFile);
+        d.decOut << "slot\tstage\tt_s\tline\n";
+    }
+    if (d.stageFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        d.stageOut.setDevice(&d.stageFile);
+        d.stageOut << "slot\tstage\ttrigger_s\tstart_s\tdone_s\tdecodes\tdial_mhz\n";
+    }
+
+    // Shared memory, as WSJT-X main.cpp:378-410 sets it up.
+    for (int tries = 3; tries && d.shm.attach(); --tries) {   // orphaned jt9
+        d.toJt9(0, 999, -1);
+        d.shm.detach();
+        QThread::sleep(1);
+    }
+    if (!d.shm.create(int(sizeof(dec_data_t)))) {
+        const QString why = d.shm.errorString();
+        qCWarning(lcFt8Poc).noquote() << "shared memory not created:" << why;
+        emit statusChanged(tr("Shared memory (%1 MB) not available: %2. On macOS jt9 needs "
+                              "kern.sysv.shmmax raised, as WSJT-X's installer does.")
+                           .arg(sizeof(dec_data_t) / 1000000).arg(why));
+        d.decFile.close();
+        d.stageFile.close();
+        return false;
+    }
+    d.shm.lock();
+    std::memset(d.shm.data(), 0, sizeof(dec_data_t));
+    d.shm.unlock();
+    d.toJt9(0, 0, 0);
+
+    // jt9, with WSJT-X's arguments (mainwindow.cpp:1110-1134).
+    QProcessEnvironment penv = QProcessEnvironment::systemEnvironment();
+    penv.insert(QStringLiteral("OMP_STACKSIZE"), QStringLiteral("10M"));
+    d.proc.setProcessEnvironment(penv);
+    const int fftThreads = std::min(std::max(QThread::idealThreadCount() - 1, 1), 3);
+    d.proc.start(jt9, {QStringLiteral("-s"), kKey, QStringLiteral("-w"), QStringLiteral("1"),
+                       QStringLiteral("-m"), QString::number(fftThreads),
+                       QStringLiteral("-e"), QFileInfo(jt9).absolutePath(),
+                       QStringLiteral("-a"), d.runDir + QStringLiteral("/data"),
+                       QStringLiteral("-t"), d.runDir + QStringLiteral("/temp")});
+    if (!d.proc.waitForStarted(5000)) {
+        emit statusChanged(tr("jt9 did not start: %1").arg(d.proc.errorString()));
+        d.shm.detach();
+        d.decFile.close();
+        d.stageFile.close();
+        return false;
+    }
+
+    d.resetSlot();
+    d.running = true;
+    d.audio->setSlice(d.slice);
+    d.audio->setEnabled(d.slice != nullptr);
+    qCInfo(lcFt8Poc).noquote() << QStringLiteral("jt9 running (%1), depth %2, mycall '%3', grid '%4'; output in %5")
+        .arg(jt9).arg(d.depth).arg(d.mycall, d.mygrid, d.runDir);
+    emit runningChanged(true);
+    emit statusChanged(d.slice ? tr("Listening. Decodes start with the next full slot.")
+                               : tr("Running, but there is no active slice."));
+    return true;
+}
+
+void Ft8Jt9PocModel::stop()
+{
+    Impl& d = *m;
+    if (!d.running) return;
+    d.running = false;
+    if (d.audio) d.audio->setEnabled(false);
+    if (d.proc.state() != QProcess::NotRunning) {
+        d.toJt9(0, 999, -1);
+        if (!d.proc.waitForFinished(3000)) d.proc.kill();
+    }
+    if (d.shm.isAttached()) d.shm.detach();
+    d.resetSlot();
+    d.decFile.close();
+    d.stageFile.close();
+    qCInfo(lcFt8Poc) << "stopped";
+    emit runningChanged(false);
+    emit statusChanged(tr("Stopped."));
+}
+
+void Ft8Jt9PocModel::setSlice(SliceModel* slice)
+{
+    m->slice = slice;
+    m->audio->setSlice(slice);
+    m->audio->setEnabled(m->running && slice != nullptr);
+}
+
+void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
+{
+    Impl& d = *m;
+    if (!d.running || block.samples.isEmpty()) return;
+    if (block.discontinuity) d.skipSlot = true;
+
+    if (!d.resampler)
+        d.resampler = std::make_unique<Resampler>(DecoderPcmBlock::kSampleRateHz, kRate, 16384);
+    const int n = d.resampler->process(block.samples.constData(), int(block.samples.size()), d.resampled);
+    const float* out = reinterpret_cast<const float*>(d.resampled.constData());
+
+    const qint64 now = nowMs();
+    const qint64 index = now / kSlotMs;
+    if (index != d.slotIndex) {
+        // New slot (WSJT-X's Detector resets kin here too).
+        d.slotIndex = index;
+        d.slotStartMs = index * kSlotMs;
+        const QTime t = QDateTime::fromMSecsSinceEpoch(d.slotStartMs, QTimeZone::UTC).time();
+        d.nutc = t.hour() * 10000 + t.minute() * 100 + t.second();
+        d.kin = 0;
+        d.nextStage = 0;
+        if (!d.pending.empty()) {
+            qCInfo(lcFt8Poc).noquote() << slotText(d.nutc) << d.pending.size()
+                                       << "queued stage(s) of the previous slot dropped";
+            d.pending.clear();
+        }
+        d.dialMhz = d.slice ? d.slice->frequency() : 0.0;
+        d.band = BandSettings::bandForFrequency(d.dialMhz);
+        const bool late = now - d.slotStartMs > kLateStartMs;
+        const bool tx = d.radio.transmitModel().isTransmitting();
+        d.skipSlot = late || tx;
+        if (d.skipSlot) {
+            qCInfo(lcFt8Poc).noquote() << slotText(d.nutc) << "not decoded:"
+                << (tx ? QStringLiteral("transmitting")
+                       : QStringLiteral("first audio %1 ms into the slot").arg(now - d.slotStartMs));
+        }
+        emit slotStarted(d.nutc, d.band, d.dialMhz, !d.skipSlot);
+    }
+    if (d.radio.transmitModel().isTransmitting()) d.skipSlot = true;
+
+    const int take = std::min(n, kSlotSamples - d.kin);
+    for (int i = 0; i < take; ++i) {
+        const float v = std::clamp(out[i] * 32767.0f, -32768.0f, 32767.0f);
+        d.slotAudio[size_t(d.kin + i)] = qint16(std::lrint(v));
+    }
+    d.kin += take;
+
+    // WSJT-X triggers on the sample count (dataSink's m_ihsym), not the clock.
+    while (d.nextStage < 3 && d.kin >= kStages[d.nextStage] * kHsym) {
+        const int stage = kStages[d.nextStage++];
+        if (d.skipSlot) continue;
+        const double trigger = (now - d.slotStartMs) / 1000.0;
+        if (!d.busy) {
+            startStage(stage, trigger);
+        } else {
+            d.pending.emplace_back(stage, trigger);
+            qCInfo(lcFt8Poc).noquote() << slotText(d.nutc) << "stage" << stage
+                                       << "queued: jt9 still busy with stage" << d.busyStage;
+        }
+    }
+}
+
+void Ft8Jt9PocModel::startStage(int stage, double triggerS)
+{
+    Impl& d = *m;
+    const int nsamp = std::min(stage * kHsym, kSlotSamples);
+    auto& pr = d.dd()->params;
+    d.shm.lock();
+    std::memcpy(d.dd()->d2, d.slotAudio.data(), size_t(nsamp) * sizeof(qint16));
+    std::memset(d.dd()->d2 + nsamp, 0, size_t(kSlotSamples - nsamp) * sizeof(qint16));
+    std::memset(&pr, 0, sizeof pr);
+    // jt9 file-mode defaults (jt9.f90:337-362), as in ~/ft8-jt9-probe.
+    pr.nutc = d.nutc;
+    pr.ndiskdat = false;
+    pr.ntrperiod = 15;
+    pr.nQSOProgress = 0;
+    pr.nfqso = 1500;
+    pr.nftx = 1500;
+    pr.newdat = true;
+    pr.npts8 = stage * 1920 / 16;
+    pr.nfa = 200;
+    pr.nfSplit = 2700;
+    pr.nfb = 4000;
+    pr.ntol = 20;
+    pr.kin = nsamp;
+    pr.nzhsym = stage;
+    pr.nagain = false;
+    pr.ndepth = d.depth;
+    pr.lft8apon = true;
+    pr.lapcqonly = false;
+    pr.napwid = 75;
+    pr.ntxmode = 8;
+    pr.nmode = 8;
+    pr.dttol = 3.0f;
+    pr.n2pass = 2;
+    pr.nranera = 6;
+    pr.naggressive = 0;
+    pr.nexp_decode = 0;
+    pr.b_even_seq = (d.nutc % 10) == 0;
+    pr.b_superfox = false;
+    pr.yymmdd = -1;
+    pr.lmultift8 = false;
+    pad(pr.datetime, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MMM-dd hh:mm")));
+    pad(pr.mycall, d.mycall);
+    pad(pr.mybcall, d.mycall);
+    pad(pr.hiscall, QString());
+    pad(pr.hisbcall, QString());
+    pad(pr.mygrid, d.mygrid);
+    pad(pr.hisgrid, QString());
+    d.shm.unlock();
+
+    d.busy = true;
+    d.busyStage = stage;
+    d.busyNutc = d.nutc;
+    d.busySlotStartMs = d.slotStartMs;
+    d.busyBand = d.band;
+    d.busyDialMhz = d.dialMhz;
+    d.busyTrigger = triggerS;
+    d.busyStart = (nowMs() - d.slotStartMs) / 1000.0;
+    d.busyDecodes = 0;
+    d.toJt9(stage, 1, -1);
+}
+
+void Ft8Jt9PocModel::finishStage()
+{
+    Impl& d = *m;
+    const double done = (nowMs() - d.busySlotStartMs) / 1000.0;
+    d.stageOut << d.busyNutc << '\t' << d.busyStage << '\t' << d.busyTrigger << '\t' << d.busyStart << '\t'
+               << done << '\t' << d.busyDecodes << '\t' << QString::number(d.busyDialMhz, 'f', 6) << '\n';
+    d.stageOut.flush();
+    qCInfo(lcFt8Poc).noquote() << QStringLiteral("%1 stage %2: %3 decodes, started %4 s, done %5 s")
+        .arg(slotText(d.busyNutc)).arg(d.busyStage).arg(d.busyDecodes)
+        .arg(d.busyStart, 0, 'f', 2).arg(done, 0, 'f', 2);
+    d.toJt9(d.busyStage, -1, 1);   // decodeDone(): we saw it finish
+    d.busy = false;
+    emit stageFinished(d.busyNutc, d.busyStage, d.busyDecodes, d.busyStart, done);
+    // pending is cleared at every slot boundary, so all of it is this slot's.
+    if (!d.pending.empty()) {
+        const auto [stage, trigger] = d.pending.front();
+        d.pending.erase(d.pending.begin());
+        startStage(stage, trigger);
+    }
+}
+
+void Ft8Jt9PocModel::onStdout()
+{
+    Impl& d = *m;
+    while (d.proc.canReadLine()) {
+        const QString line = QString::fromLatin1(d.proc.readLine()).trimmed();
+        if (line.isEmpty()) continue;
+        if (line.startsWith(QStringLiteral("<DecodeFinished>"))) {
+            if (d.busy) finishStage();
+            continue;
+        }
+        if (!d.busy) continue;   // a late line after stop/reset
+        ++d.busyDecodes;
+        const double t = (nowMs() - d.busySlotStartMs) / 1000.0;
+        d.decOut << d.busyNutc << '\t' << d.busyStage << '\t' << QString::number(t, 'f', 2) << '\t' << line << '\n';
+        d.decOut.flush();
+        qCInfo(lcFt8Poc).noquote() << d.busyStage << line;
+
+        Ft8PocDecode dec;
+        dec.slotUtc = d.busyNutc;
+        dec.stage = d.busyStage;
+        dec.arrivalS = t;
+        dec.band = d.busyBand;
+        dec.raw = line;
+        const auto mt = kLine.match(line);
+        if (mt.hasMatch()) {
+            dec.snr = mt.captured(2).toInt();
+            dec.dt = mt.captured(3).toDouble();
+            dec.hz = mt.captured(4).toInt();
+            dec.message = mt.captured(5);
+            dec.ap = mt.captured(6);
+        } else {
+            dec.message = line;
+        }
+        emit decoded(dec);
+    }
+}
+
+} // namespace AetherSDR

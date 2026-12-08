@@ -1350,6 +1350,7 @@ set(MODEL_SOURCES
     src/models/DecoderAudioModel.cpp
     src/models/Ax25ReceiveModel.cpp
     src/models/TuningIndicatorModel.cpp # CW tuning indicator (#1494)
+    src/models/Ft8Jt9PocModel.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Data2gReceiveModel.cpp
     src/models/Data2gSessionModel.cpp
     src/models/AprsDigipeaterModel.cpp
@@ -1515,6 +1516,7 @@ set(GUI_SOURCES
     src/gui/Data2gMonitorPage.cpp
     src/gui/HfGatewayPage.cpp
     src/gui/AprsMessagesDialog.cpp
+    src/gui/Ft8PocDialog.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/gui/AprsSymbolIcons.cpp
     src/gui/FlexControlDialog.cpp
     src/gui/PropDashboardDialog.cpp
