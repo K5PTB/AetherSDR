@@ -271,6 +271,48 @@ QString Ft8PocConfig::Highlight::ruleName(const QString& key)
     return key;
 }
 
+namespace {
+
+struct AlertCategory {
+    const char* key;
+    const char* name;   // WSJT-X's label (Configuration.ui)
+};
+
+const AlertCategory kAlertCategories[] = {
+    {"myCall", "My Call"},
+    {"wanted", "Wanted callsigns, grids, prefixes and directional calls"},
+    {"dxcc", "New DXCC"},
+    {"dxccBand", "New DXCC on Band"},
+    {"continent", "New Continent"},
+    {"continentBand", "New Continent on Band"},
+    {"cqZone", "New CQ Zone"},
+    {"cqZoneBand", "New CQ Zone on Band"},
+    {"ituZone", "New ITU Zone"},
+    {"ituZoneBand", "New ITU Zone on Band"},
+    {"grid", "New Grid"},
+    {"gridBand", "New Grid on Band"},
+    {"cq", "CQ in message"},
+};
+
+} // namespace
+
+const QStringList& Ft8PocConfig::Alerts::categoryKeys()
+{
+    static const QStringList keys = [] {
+        QStringList k;
+        for (const AlertCategory& c : kAlertCategories) k.append(QString::fromLatin1(c.key));
+        return k;
+    }();
+    return keys;
+}
+
+QString Ft8PocConfig::Alerts::categoryName(const QString& key)
+{
+    for (const AlertCategory& c : kAlertCategories)
+        if (key == QLatin1String(c.key)) return QObject::tr(c.name);
+    return key;
+}
+
 bool Ft8PocConfig::Highlight::isFilterRule(const QString& key)
 {
     static const QStringList keys = {
@@ -385,6 +427,21 @@ void Ft8PocConfig::normalize()
         if (!n.isEmpty() && !interfaces.contains(n)) interfaces.append(n);
     }
     network.udpInterfaces = interfaces;
+
+    {
+        // Known categories only, once each, in priority order; wanted entries upper-cased.
+        QStringList categories;
+        for (const QString& key : Alerts::categoryKeys())
+            if (alerts.categories.contains(key)) categories.append(key);
+        alerts.categories = categories;
+        QStringList wanted;
+        for (const QString& e : alerts.wanted) {
+            const QString entry = e.trimmed().toUpper();
+            if (!entry.isEmpty() && !wanted.contains(entry) && wanted.size() < Alerts::kMaxWanted)
+                wanted.append(entry);
+        }
+        alerts.wanted = wanted;
+    }
 
     pskReporter.host = pskReporter.host.trimmed();
     if (pskReporter.host.isEmpty()) pskReporter.host = QLatin1String(PskReporter::kDefaultHost);
@@ -534,6 +591,13 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     c.pskReporter.tcp = boolOr(pr, "tcp", c.pskReporter.tcp);
     c.pskReporter.host = stringOr(pr, "host", c.pskReporter.host);
     c.pskReporter.port = intOr(pr, "port", c.pskReporter.port);
+
+    const QJsonObject al = set.value(QStringLiteral("alerts")).toObject();
+    c.alerts.enabled = boolOr(al, "enabled", c.alerts.enabled);
+    for (const QJsonValue& v : al.value(QStringLiteral("categories")).toArray())
+        if (v.isString()) c.alerts.categories.append(v.toString());
+    for (const QJsonValue& v : al.value(QStringLiteral("wanted")).toArray())
+        if (v.isString()) c.alerts.wanted.append(v.toString());
 
     const QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();
     Waterfall& w = c.waterfall;
@@ -697,6 +761,12 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     pr.insert(QStringLiteral("host"), c.pskReporter.host);
     pr.insert(QStringLiteral("port"), c.pskReporter.port);
     set.insert(QStringLiteral("pskReporter"), pr);
+
+    QJsonObject al = set.value(QStringLiteral("alerts")).toObject();
+    al.insert(QStringLiteral("enabled"), c.alerts.enabled);
+    al.insert(QStringLiteral("categories"), QJsonArray::fromStringList(c.alerts.categories));
+    al.insert(QStringLiteral("wanted"), QJsonArray::fromStringList(c.alerts.wanted));
+    set.insert(QStringLiteral("alerts"), al);
 
     const Waterfall& w = c.waterfall;
     QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();

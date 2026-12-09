@@ -14,6 +14,7 @@
 #include "core/ThemeManager.h"
 #include "map/MapDisplayWidget.h"
 #include "models/BandSettings.h"
+#include "models/Ft8AlertPlayer.h"
 #include "models/Ft8DecodeFilter.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8Jt9PocModel.h"
@@ -391,6 +392,8 @@ QSplitter::handle { background: transparent; }
     connect(m_model, &Ft8Jt9PocModel::slotStarted, this, &Ft8PocDialog::onSlotStarted);
     connect(m_model, &Ft8Jt9PocModel::decoded, this, &Ft8PocDialog::onDecoded);
     connect(m_model, &Ft8Jt9PocModel::stageFinished, this, &Ft8PocDialog::onStageFinished);
+    m_alertPlayer = new Ft8AlertPlayer(this);
+    connect(m_model, &Ft8Jt9PocModel::stageFinished, this, [this] { playAlert(m_alertGate.finish()); });
     connect(m_model, &Ft8Jt9PocModel::spectrumLine, this, [this](qint64 utcMs, const QVector<float>& db) {
         m_waterfall->addLine(utcMs, db, Ft8Jt9PocModel::kSpecBinHz);
     });
@@ -1029,6 +1032,9 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     }
 
     if (hide) return;   // not on the waterfall or the map either
+    const Ft8PocConfig& acfg = m_model->config();
+    playAlert(m_alertGate.offer(d.slotStartMs, d.stage,
+                                Ft8Alerts::category(d.message, acfg.alerts, acfg.highlight, highlightContext(d))));
     noteDecode(d, msg, hl, toMe);
 }
 
@@ -1194,7 +1200,7 @@ void Ft8PocDialog::refreshDecodeRows(QTableWidget* table)
 
 // The one place a decode is classified (Ft8Highlighter), for the tables, the
 // map and the waterfall labels.
-Ft8Highlight Ft8PocDialog::highlightFor(const Ft8PocDecode& d) const
+Ft8HighlightContext Ft8PocDialog::highlightContext(const Ft8PocDecode& d) const
 {
     const Ft8PocConfig& cfg = m_model->config();
     Ft8HighlightContext ctx;
@@ -1208,7 +1214,22 @@ Ft8Highlight Ft8PocDialog::highlightFor(const Ft8PocDecode& d) const
     ctx.today = QDateTime::currentDateTimeUtc().date();   // the log's QSO dates are UTC
     ctx.external = &m_external;
     ctx.slotStartMs = d.slotStartMs;
-    return Ft8Highlighter::classify(d.message, cfg.highlight, ctx);
+    return ctx;
+}
+
+Ft8Highlight Ft8PocDialog::highlightFor(const Ft8PocDecode& d) const
+{
+    return Ft8Highlighter::classify(d.message, m_model->config().highlight, highlightContext(d));
+}
+
+void Ft8PocDialog::playAlert(const QString& category)
+{
+    if (category.isEmpty()) return;
+    // Never while transmitting: if the default output were routed to the radio
+    // (the hazard WSJT-X's Alerts page warns about), a tone would go on the air.
+    if (m_model->isTransmitting()) return;
+    QString error;
+    if (!m_alertPlayer->play(category, &error)) m_status->setText(error);
 }
 
 // The Filters page's verdict on one decode.

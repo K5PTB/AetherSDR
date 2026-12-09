@@ -5813,6 +5813,13 @@ target_include_directories(ft8_highlighter_test PRIVATE src)
 target_link_libraries(ft8_highlighter_test PRIVATE aethercore Qt6::Core Qt6::Gui)
 add_test(NAME ft8_highlighter_test COMMAND ft8_highlighter_test)
 
+# FT8 PoC alerts (Ft8Alerts, Ft8AlertGate, Ft8AlertTones): the category of a message, the Wanted
+# list, the Ignore List mute, priority, one alert per decode stage, and the tones. Pure: no sound.
+add_executable(ft8_alerts_test tests/ft8_alerts_test.cpp)
+target_include_directories(ft8_alerts_test PRIVATE src)
+target_link_libraries(ft8_alerts_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+add_test(NAME ft8_alerts_test COMMAND ft8_alerts_test)
+
 # FT8 PoC Filters (Ft8DecodeFilter): every hide rule, always pass, show only,
 # calling station only, territories, CQ only and the highlight facts. Pure.
 add_executable(ft8_decode_filter_test tests/ft8_decode_filter_test.cpp)
@@ -5881,6 +5888,13 @@ add_test(NAME ft8_config_dialog_test COMMAND ft8_config_dialog_test)
 set_tests_properties(ft8_config_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 60)
+
+# FT8 PoC: the decode stage schedule and the multithreaded decoder's parameter block
+# (WSJT-X 3.0.2 mainwindow.cpp). Pure header, no Qt objects.
+add_executable(ft8_stage_schedule_test tests/ft8_stage_schedule_test.cpp)
+target_include_directories(ft8_stage_schedule_test PRIVATE src)
+target_link_libraries(ft8_stage_schedule_test PRIVATE Qt6::Core)
+add_test(NAME ft8_stage_schedule_test COMMAND ft8_stage_schedule_test)
 
 # Lock view persistence blob — pure JSON parse/serialize, no AppSettings.
 add_executable(view_lock_settings_test tests/view_lock_settings_test.cpp)

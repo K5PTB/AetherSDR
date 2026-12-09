@@ -614,6 +614,44 @@ int testPskReporter()
     return 0;
 }
 
+// Item 8: the Alerts section, at WSJT-X's defaults (Configuration.cpp:2686-2701: all off).
+int testAlerts()
+{
+    using namespace AetherSDR;
+    using Alerts = Ft8PocConfig::Alerts;
+    const Ft8PocConfig d;
+    if (d.alerts.enabled || !d.alerts.categories.isEmpty() || !d.alerts.wanted.isEmpty())
+        return fail("Alerts defaults: off, no category, no wanted entries");
+    const QStringList& keys = Alerts::categoryKeys();
+    if (keys.size() != 13 || keys.first() != "myCall" || keys.at(1) != "wanted" || keys.last() != "cq"
+        || Alerts::categoryName("dxccBand") != "New DXCC on Band" || Alerts::categoryName("zzz") != "zzz")
+        return fail("the category list and WSJT-X's labels");
+
+    Ft8PocConfig c;
+    c.alerts.enabled = true;
+    c.alerts.categories = {"cq", "grid", "myCall", "bogus", "cq"};
+    c.alerts.wanted = {" k1abc", "VP8;", "", "K1ABC", "em13"};
+    c.normalize();
+    if (c.alerts.categories != QStringList({"myCall", "grid", "cq"}))
+        return fail("categories keep known keys, once each, in priority order");
+    if (c.alerts.wanted != QStringList({"K1ABC", "VP8;", "EM13"})) return fail("wanted entries are trimmed, upper-cased and unique");
+    const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c));
+    if (!(back == c)) return fail("the Alerts section round trips");
+    Ft8PocConfig many;
+    for (int i = 0; i < 300; ++i) many.alerts.wanted.append(QString("K%1ABC").arg(i));
+    many.normalize();
+    if (many.alerts.wanted.size() != Alerts::kMaxWanted) return fail("the Wanted list is bounded");
+
+    const Ft8PocConfig bad = Ft8PocConfig::fromDocument(parse(
+        R"({"sets":{"Default":{"alerts":{"enabled":"yes","categories":[5,"cq",null],"wanted":"K1ABC"}}}})"));
+    if (bad.alerts.enabled || bad.alerts.categories != QStringList({"cq"}) || !bad.alerts.wanted.isEmpty())
+        return fail("wrong types read as the defaults, bad array items are skipped");
+    const QJsonObject kept = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"alerts":{"future":1,"voice":"x"}}}})"), c);
+    const QJsonObject al = kept["sets"].toObject()["Default"].toObject()["alerts"].toObject();
+    if (al["future"].toInt() != 1 || al["voice"].toString() != "x") return fail("unknown keys in the alerts section survive");
+    return 0;
+}
+
 int main()
 {
     if (int rc = testDefaults()) return rc;
@@ -624,6 +662,7 @@ int main()
     if (int rc = testSaving()) return rc;
     if (int rc = testNetwork()) return rc;
     if (int rc = testPskReporter()) return rc;
+    if (int rc = testAlerts()) return rc;
     if (int rc = testNormalize()) return rc;
     if (int rc = testUnknownKeysSurvive()) return rc;
     if (int rc = testBadInput()) return rc;

@@ -30,6 +30,7 @@ namespace AetherSDR {
 
 class CtyDatParser;
 class DxccColorProvider;
+class Ft8AlertPlayer;
 class Ft8LotwUsers;
 
 class Ft8ConfigDialog : public CanonWindow {
@@ -58,6 +59,7 @@ private:
     QWidget* buildWaterfallPage();
     QWidget* buildColorsPage();
     QWidget* buildFiltersPage();
+    QWidget* buildAlertsPage();
     QWidget* buildFrequenciesPage();
     QWidget* buildTransmitPage();
     QWidget* buildSavingPage();
@@ -90,6 +92,7 @@ private:
     QTreeWidgetItem* m_waterfallPage{nullptr};
     QTreeWidgetItem* m_colorsPage{nullptr};
     QTreeWidgetItem* m_filtersPage{nullptr};
+    QTreeWidgetItem* m_alertsPage{nullptr};
     QTreeWidgetItem* m_frequenciesPage{nullptr};
     QTreeWidgetItem* m_savingPage{nullptr};
     QTreeWidgetItem* m_networkPage{nullptr};
@@ -155,6 +158,13 @@ private:
     std::array<QCheckBox*, 4> m_hideTerritory{};
     QHash<QString, QCheckBox*> m_hideContinents;   // by continent code
     QHash<QString, QCheckBox*> m_filterHl;         // the highlight items, by rule key
+    // Alerts
+    QCheckBox* m_alertsEnabled{nullptr};
+    QHash<QString, QCheckBox*> m_alertCategories;   // by category key
+    QLineEdit* m_alertWanted{nullptr};
+    QPushButton* m_alertsTest{nullptr};
+    QLabel* m_alertsError{nullptr};
+    Ft8AlertPlayer* m_alertPlayer{nullptr};         // made by the first Test
     // Frequencies and Transmit
     QComboBox* m_freqFilter{nullptr};
     QTableWidget* m_freqTable{nullptr};

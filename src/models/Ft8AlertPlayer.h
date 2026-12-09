@@ -1,0 +1,31 @@
+#pragma once
+// FT8 PoC (local branch poc/ft8-jt9): plays an alert's tone (Ft8AlertTones) on the
+// system's default audio output, as WSJT-X plays its alerts on the "default audio device".
+// Not for the radio's own sound path: the tones go to the speakers, never into a TX chain.
+
+#include <QObject>
+#include <QString>
+
+class QAudioSink;
+class QBuffer;
+
+namespace AetherSDR {
+
+class Ft8AlertPlayer : public QObject {
+    Q_OBJECT
+public:
+    explicit Ft8AlertPlayer(QObject* parent = nullptr);
+    ~Ft8AlertPlayer() override;
+
+    // A category key, or "test". A tone still playing is cut off. False when the key is
+    // unknown or there is no usable output (the reason is in `error`).
+    bool play(const QString& key, QString* error = nullptr);
+    void stop();
+
+private:
+    QAudioSink* m_sink{nullptr};
+    QBuffer* m_buffer{nullptr};
+    QByteArray m_data;
+};
+
+} // namespace AetherSDR

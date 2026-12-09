@@ -32,6 +32,7 @@
 
 #include <QColor>
 #include <QDate>
+#include <QSet>
 #include <QString>
 
 namespace AetherSDR {
@@ -89,6 +90,12 @@ public:
 
     static Ft8Highlight classify(const QString& message, const Ft8PocConfig::Highlight& cfg,
                                  const Ft8HighlightContext& ctx);
+
+    // Every rule key that applies to the message (Ft8PocConfig::Highlight::ruleKeys()), whether
+    // or not its rule is enabled: classify() picks among them, and the alerts (Ft8Alerts) have
+    // their own switches. A UDP HighlightCallsign request is not a key.
+    static QSet<QString> matchedKeys(const QString& message, const Ft8PocConfig::Highlight& cfg,
+                                     const Ft8HighlightContext& ctx);
 
     // WSJT-X's "Include extra WAE entities" off: those entities show under the
     // DXCC entity they belong to (displaytext.cpp, the countryName.replace calls).

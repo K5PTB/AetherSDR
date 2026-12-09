@@ -1330,6 +1330,8 @@ set(MODEL_SOURCES
     src/models/Ft8FalseDecodeFilter.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8DecodeFilter.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8Highlighter.cpp # FT8 PoC (local branch poc/ft8-jt9)
+    src/models/Ft8Alerts.cpp # FT8 PoC (local branch poc/ft8-jt9)
+    src/models/Ft8AlertPlayer.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8LotwUsers.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8Saver.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8PskReporterIpfix.cpp # FT8 PoC (local branch poc/ft8-jt9)

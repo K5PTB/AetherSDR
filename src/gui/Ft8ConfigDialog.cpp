@@ -8,6 +8,8 @@
 #include "core/CtyDatParser.h"
 #include "core/DxccColorProvider.h"
 #include "core/ThemeManager.h"
+#include "models/Ft8AlertPlayer.h"
+#include "models/Ft8Alerts.h"
 #include "models/Ft8DecodeFilter.h"
 #include "models/Ft8FrequencyList.h"
 #include "models/Ft8Highlighter.h"
@@ -376,16 +378,6 @@ struct NyPage {
 const std::vector<NyPage>& notYetPages()
 {
     static const std::vector<NyPage> pages = {
-        {"RECEIVE", "Alerts", "alert audio sound voice new dxcc wanted", {
-            {"Audio Alerts", {
-                {'c', "My Call"}, {'c', "CQ in message"}, {'c', "DX Call or DX Grid in message"},
-                {'c', "Message received"},
-                {'c', "Wanted callsigns, grids, prefixes and directional calls"},
-                {'c', "New DXCC"}, {'c', "New DXCC on Band"}, {'c', "New Grid"}, {'c', "New Grid on Band"},
-                {'c', "New Continent"}, {'c', "New Continent on Band"}, {'c', "New CQ Zone"},
-                {'c', "New CQ Zone on Band"}, {'c', "New ITU Zone"}, {'c', "New ITU Zone on Band"}}},
-            {"Controls", {
-                {'c', "Enable Audio Alerts"}, {'m', "Voices", "*Default"}, {'b', "Test"}}}}},
         {"OPERATING", "Tx Macros", "macro message free text", {
             {"Tx Macros", {{'L', ""}}}}},
         {"OPERATING", "Special Operating Activity", "special activity contest field day fox hound otp roundup", {
@@ -644,6 +636,9 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
     m_filtersPage = addPage(receive, tr("Filters"),
                             QStringLiteral("filter hide show callsign keyword band activity ignore continent territory whitelist blacklist always pass cq only worked"),
                             buildFiltersPage(), false);
+    m_alertsPage = addPage(receive, tr("Alerts"),
+                           QStringLiteral("alert audio sound tone voice test new dxcc grid continent zone wanted my call cq"),
+                           buildAlertsPage(), false);
     m_frequenciesPage = addPage(operating, tr("Frequencies"),
                                 QStringLiteral("frequency frequencies band mode antenna offset working station information transverter reset defaults"),
                                 buildFrequenciesPage(), false);
@@ -1387,6 +1382,67 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
     return scrollPage({lists, territories, show, hide, highlight, ignore, ignoreNy});
 }
 
+// RECEIVE > Alerts. The categories are WSJT-X's (Configuration.ui), and the checks and the Wanted
+// list are stored as `alerts`. The alert is a short tone on the default audio output, one per
+// category (Ft8AlertTones), instead of WSJT-X's recorded voices; so "Voices" stays unbuilt.
+QWidget* Ft8ConfigDialog::buildAlertsPage()
+{
+    const Ft8PocConfig::Alerts& al = m_result.alerts;
+    QVBoxLayout* v = nullptr;
+    QGroupBox* box = makeGroup(tr("Audio Alerts"), &v);
+    const auto addCategory = [&](const QString& key) {
+        auto* c = new QCheckBox(Ft8PocConfig::Alerts::categoryName(key));
+        c->setObjectName(QStringLiteral("ft8CfgAlert_") + key);
+        c->setChecked(al.categories.contains(key));
+        m_alertCategories.insert(key, c);
+        v->addWidget(c);
+    };
+    addCategory(QStringLiteral("myCall"));
+    addCategory(QStringLiteral("cq"));
+    v->addWidget(notYetControl({'c', "DX Call or DX Grid in message"}));
+    v->addWidget(notYetControl({'c', "Message received"}));
+    addCategory(QStringLiteral("wanted"));
+    m_alertWanted = new QLineEdit(al.wanted.join(QStringLiteral(", ")));
+    m_alertWanted->setObjectName(QStringLiteral("ft8CfgAlertWanted"));
+    m_alertWanted->setPlaceholderText(tr("K1ABC, VP8;, EM13, DX"));
+    m_alertWanted->setToolTip(tr("Separated by commas. An entry is a callsign, a grid, a prefix of two or three "
+                                 "letters ending in ; (VP8;), or the word after CQ in a directional call (DX)."));
+    v->addWidget(m_alertWanted);
+    for (const char* key : {"dxcc", "dxccBand", "grid", "gridBand", "continent", "continentBand", "cqZone",
+                            "cqZoneBand", "ituZone", "ituZoneBand"})
+        addCategory(QString::fromLatin1(key));
+    v->addWidget(hint(tr("The categories from New DXCC to New ITU Zone on Band need \"Show DXCC entity and worked "
+                         "before status\" on the Decode Lists page, and look at the same worked-before facts as "
+                         "the Colors page. One alert at most is played per decode stage: the most important "
+                         "category that applies (My Call, Wanted, then DXCC, continent, CQ zone, ITU zone, "
+                         "grid and CQ). A station on the Ignore List is silent, except for My Call.")));
+
+    QVBoxLayout* cv = nullptr;
+    QGroupBox* controls = makeGroup(tr("Controls"), &cv);
+    m_alertsEnabled = new QCheckBox(tr("Enable Audio Alerts"));
+    m_alertsEnabled->setObjectName(QStringLiteral("ft8CfgAlertsEnabled"));
+    m_alertsEnabled->setChecked(al.enabled);
+    cv->addWidget(m_alertsEnabled);
+    cv->addWidget(notYetControl({'m', "Voices", "*Default"}));
+    m_alertsTest = plainButton(tr("Test"));
+    m_alertsTest->setObjectName(QStringLiteral("ft8CfgAlertsTest"));
+    m_alertsTest->setToolTip(tr("Play a test tone on the default audio output"));
+    m_alertsError = errorLabel("ft8CfgAlertsError");
+    connect(m_alertsTest, &QPushButton::clicked, this, [this] {
+        if (!m_alertPlayer) m_alertPlayer = new Ft8AlertPlayer(this);
+        QString error;
+        m_alertsError->setText(m_alertPlayer->play(QStringLiteral("test"), &error) ? QString() : error);
+    });
+    auto* testRow = new QHBoxLayout;
+    testRow->addWidget(m_alertsTest);
+    testRow->addWidget(m_alertsError, 1);
+    cv->addLayout(testRow);
+    cv->addWidget(hint(tr("Alerts are short tones on the default audio output (the loudspeaker of this "
+                          "computer), not WSJT-X's spoken words. Do not enable them when your rig is "
+                          "connected through the default output.")));
+    return scrollPage({box, controls});
+}
+
 QWidget* Ft8ConfigDialog::buildWaterfallPage()
 {
     QVBoxLayout* v = nullptr;
@@ -2040,6 +2096,11 @@ void Ft8ConfigDialog::onOk()
     c.network.acceptRequests = m_acceptUdp->isChecked();
     c.network.notify = m_notifyUdp->isChecked();
     c.network.restoreWindow = m_restoreUdp->isChecked();
+    c.alerts.enabled = m_alertsEnabled->isChecked();
+    c.alerts.categories.clear();
+    for (auto it = m_alertCategories.cbegin(); it != m_alertCategories.cend(); ++it)
+        if (it.value()->isChecked()) c.alerts.categories.append(it.key());
+    c.alerts.wanted = Ft8Alerts::parseWanted(m_alertWanted->text());
     c.pskReporter.enabled = m_pskEnabled->isChecked();
     c.pskReporter.tcp = m_pskTcp->isChecked();
     c.pskReporter.host = m_pskHost;
