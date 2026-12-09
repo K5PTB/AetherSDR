@@ -146,7 +146,7 @@ void testEveryRule(const Fixture& fx)
         const QString name2 = QStringLiteral("rule %1 does not apply").arg(key);
         check(miss(fx, key, c.doesNot), qPrintable(name2));
     }
-    check(Ft8PocConfig::Highlight::ruleKeys().size() == 16, "there are 16 rules");
+    check(Ft8PocConfig::Highlight::ruleKeys().size() == 24, "there are 16 WSJT-X rules and 8 Filters menu rules");
 }
 
 void testPriority(const Fixture& fx)
@@ -155,7 +155,9 @@ void testPriority(const Fixture& fx)
     for (auto& r : h.rules) r.enabled = true;
     // DL1ABC: new DXCC, a new continent on the band (EU was worked on 40m), etc.
     Ft8Highlight r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), h, fx.ctx());
-    check(r.matched && r.key == QLatin1String("continentBand") && r.priority == 2,
+    // Without filters the 8 Filters menu rules (first in the list) never apply, so the
+    // winner is WSJT-X's third rule, at index 8 + 2.
+    check(r.matched && r.key == QLatin1String("continentBand") && r.priority == 10,
           "priority: the first enabled match in list order wins");
     for (auto& x : h.rules)
         if (x.key == QLatin1String("continentBand")) x.enabled = false;
@@ -172,9 +174,70 @@ void testPriority(const Fixture& fx)
     r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), h2, fx.ctx());
     check(r.key == QLatin1String("lotw") && r.color == QLatin1String("#000000"),
           "scheme 2: LoTW first, and its colour alone is the result");
-    // My call beats them all, in either scheme.
+    // A message to me takes My Call when no rule above it applies (LoTW is for CQs only).
     r = Ft8Highlighter::classify(QStringLiteral("K5PTB DL1ABC JO62"), h2, fx.ctx());
-    check(r.key == QLatin1String("myCall") && r.color == QLatin1String("#00ffff"), "my call overlays the other rules");
+    check(r.key == QLatin1String("myCall") && r.color == QLatin1String("#00ffff"),
+          "a message to me is My Call when nothing above it applies");
+}
+
+// The Filters menu's highlight items are rules before WSJT-X's 16 by default: they apply to any
+// message by its sender, beat an enabled WSJT-X rule that applies (My Call included: no
+// exceptions), and are decided by ONE colour.
+void testFilterRules(const Fixture& fx)
+{
+    Ft8PocConfig::Filters f;
+    f.ignoreList = {QStringLiteral("K1ABC")};
+    f.territory[0] = QStringLiteral("Germany");
+    f.territory[2] = QStringLiteral("Is.");
+    f.showOnly = {QStringLiteral("JA")};
+    Ft8HighlightContext c = fx.ctx();
+    c.filters = &f;
+    const auto result = [&](const QString& key, const char* message) {
+        return Ft8Highlighter::classify(QString::fromLatin1(message), only(key), c);
+    };
+    check(result("workedBand", "K5PTB K1ABC FN42").key == QLatin1String("workedBand"),
+          "workedBand: a worked call on this band, in a message that is no CQ");
+    check(!result("workedBand", "CQ G3ABC IO91").matched, "workedBand: a call worked on another band only does not apply");
+    check(result("ignored", "CQ K1ABC FN42").matched && !result("ignored", "CQ K2ABC FN20").matched,
+          "ignored: the sender is on the Ignore List (exact call)");
+    check(result("territory1", "CQ DL1ABC JO62").matched && !result("territory1", "CQ K2ABC FN20").matched
+              && !result("territory2", "CQ DL1ABC JO62").matched,
+          "territory1: found in the country name; an empty territory never matches");
+    check(result("whitelist", "CQ JA1XYZ PM95").matched && !result("whitelist", "CQ K2ABC FN20").matched,
+          "whitelist: the sender's call contains an entry");
+    check(!result("whitelist", "CQ AB FN20").matched, "whitelist: calls of up to two characters are skipped");
+
+    Ft8PocConfig::Highlight h;
+    for (auto& r : h.rules) r.enabled = false;
+    for (auto& r : h.rules) {
+        if (r.key == QLatin1String("ignored") || r.key == QLatin1String("cq")) r.enabled = true;
+        if (r.key == QLatin1String("ignored")) r.color = QStringLiteral("#010203");
+    }
+    // Default order: the Filters menu rules come first, so they win, as in WSJT-X
+    // (it applies its menu highlights after decode highlighting).
+    Ft8Highlight r = Ft8Highlighter::classify(QStringLiteral("CQ K1ABC FN42"), h, c);
+    check(r.key == QLatin1String("ignored") && r.color == QLatin1String("#010203"),
+          "a Filters menu rule that applies wins over a WSJT-X rule, with its one colour");
+    for (int i = 0; i < h.rules.size(); ++i)
+        if (h.rules[i].key == QLatin1String("cq")) { h.rules.move(i, 0); break; }
+    r = Ft8Highlighter::classify(QStringLiteral("CQ K1ABC FN42"), h, c);
+    check(r.key == QLatin1String("cq") && r.priority == 0, "reordered, the WSJT-X rule wins");
+    {   // Paul, 2026-12-09: "worked before" overrides everything when the user turns it on, a
+        // message to me included (he may not want to answer, a Fox for instance). No My Call
+        // exception: the rule order alone decides.
+        Ft8PocConfig::Highlight both;
+        for (auto& x : both.rules)
+            x.enabled = x.key == QLatin1String("workedBand") || x.key == QLatin1String("myCall");
+        check(Ft8Highlighter::classify(QStringLiteral("K5PTB K1ABC FN42"), both, c).key == QLatin1String("workedBand"),
+              "worked before on band beats My Call on a message to me");
+        for (int i = 0; i < both.rules.size(); ++i)
+            if (both.rules[i].key == QLatin1String("myCall")) { both.rules.move(i, 0); break; }
+        check(Ft8Highlighter::classify(QStringLiteral("K5PTB K1ABC FN42"), both, c).key == QLatin1String("myCall"),
+              "My Call wins only when the user puts it above");
+    }
+    c.filters = nullptr;
+    check(!Ft8Highlighter::classify(QStringLiteral("K5PTB K1ABC FN42"), only(QStringLiteral("workedBand")), c).matched,
+          "without filters the Filters menu rules do not apply");
 }
 
 void testWinnerOnly(const Fixture& fx)
@@ -331,6 +394,7 @@ int main(int argc, char** argv)
     Fixture fx;
     testEveryRule(fx);
     testPriority(fx);
+    testFilterRules(fx);
     testWinnerOnly(fx);
     testSchemes();
     testReadable();

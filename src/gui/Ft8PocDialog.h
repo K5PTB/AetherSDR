@@ -8,6 +8,7 @@
 
 #include "CanonWindow.h"
 #include "models/Ft8FalseDecodeFilter.h"
+#include "models/Ft8Jt9PocModel.h"
 #include "models/Ft8PocConfig.h"
 
 #include <QHash>
@@ -27,7 +28,6 @@ namespace AetherSDR {
 
 class CtyDatParser;
 class DxccColorProvider;
-class Ft8Jt9PocModel;
 class Ft8LotwUsers;
 class Ft8SlotClock;
 class Ft8WaterfallWidget;
@@ -35,7 +35,6 @@ class MapDisplayWidget;
 struct Ft8Highlight;
 struct Ft8Message;
 struct Ft8PocConfig;
-struct Ft8PocDecode;
 
 class Ft8PocDialog : public CanonWindow {
     Q_OBJECT
@@ -92,6 +91,12 @@ private:
     void applyHighlight(QTableWidget* table, int row, const Ft8Highlight& hl);
     void recolorRows();
     void trimActivity();
+    // The Filters page: a hidden decode stays out of Band activity, the map and
+    // the waterfall labels (not the Rx Frequency pane). The last ~30 minutes of
+    // decodes are kept so a change of filters redraws all three.
+    bool filteredOut(const Ft8PocDecode& d) const;
+    void noteDecode(const Ft8PocDecode& d, const Ft8Message& msg, const Ft8Highlight& hl, bool toMe);
+    void rerenderFromKept();
 
     Ft8Jt9PocModel* m_model{nullptr};
     DxccColorProvider* m_dxcc{nullptr};   // the cty.dat parser and the worked-before indexes
@@ -132,6 +137,9 @@ private:
     int m_qsoHeaderSlot = -1;         // the slot of the pane's newest separator row
     QString m_qsoLastFrom;            // the last station to call me, for the subtitle
     QToolButton* m_clearChip{nullptr};
+    QToolButton* m_cqChip{nullptr};   // "CQ only" (WSJT-X's cbCQonly)
+    QVector<Ft8PocDecode> m_kept;     // every shown-or-hidden decode of the last ~30 min, in arrival order
+    int m_subSlot = -1;               // the slot the Band activity subtitle counts
     Ft8FalseDecodeFilter m_fdr;       // "Reduce false decodes"
     QString m_lastBand;               // for "Erase decodes after band change"
     qint64 m_msErase = 0;             // the last Clear click, for the double-click

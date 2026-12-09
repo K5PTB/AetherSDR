@@ -137,6 +137,12 @@ bool Ft8WaterfallWidget::labelShown(LabelKind kind) const
     return true;
 }
 
+void Ft8WaterfallWidget::clearLabels()
+{
+    m_labels.clear();
+    update();
+}
+
 void Ft8WaterfallWidget::clear()
 {
     m_image.fill(0);

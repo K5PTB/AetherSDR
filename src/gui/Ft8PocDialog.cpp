@@ -14,6 +14,7 @@
 #include "core/ThemeManager.h"
 #include "map/MapDisplayWidget.h"
 #include "models/BandSettings.h"
+#include "models/Ft8DecodeFilter.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8Jt9PocModel.h"
 #include "models/Ft8LotwUsers.h"
@@ -55,6 +56,7 @@ namespace {
 
 constexpr int kMaxActivityRows = 3000;
 constexpr int kMaxQsoRows = 500;
+constexpr qint64 kKeptMs = 30 * 60 * 1000;      // decodes kept to redraw from when the filters change
 constexpr qint64 kSlotMs = 15000;
 constexpr qint64 kMapWindowMs = 2 * 60 * 1000;   // stations heard in the last two minutes
 constexpr double kNearSpanDeg = 40.0;
@@ -280,7 +282,21 @@ QSplitter::handle { background: transparent; }
     m_clearChip->setContextMenuPolicy(Qt::CustomContextMenu);   // right-click erases the Rx Frequency pane
     connect(m_clearChip, &QToolButton::clicked, this, [this] { onEraseClicked(false); });
     connect(m_clearChip, &QToolButton::customContextMenuRequested, this, [this] { onEraseClicked(true); });
-    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_clearChip});
+    m_cqChip = new QToolButton(bodyWidget());
+    m_cqChip->setObjectName(QStringLiteral("ft8CqOnlyChip"));
+    m_cqChip->setText(tr("CQ only"));
+    m_cqChip->setProperty("chip", true);
+    m_cqChip->setCheckable(true);
+    m_cqChip->setToolTip(tr("Show only CQ, CQDX and QRZ messages in Band activity, on the map and on the waterfall"));
+    m_cqChip->setChecked(m_model->config().filters.cqOnly);
+    connect(m_cqChip, &QToolButton::toggled, this, [this](bool on) {
+        if (m_syncing) return;
+        Ft8PocConfig cfg = m_model->config();
+        cfg.filters.cqOnly = on;
+        applyWaterfallConfig(cfg);
+        rerenderFromKept();
+    });
+    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_cqChip, m_clearChip});
 
     m_qso = makeTable(bodyWidget());
     QWidget* qsoCard = makeCard(tr("Rx Frequency"), &m_qsoSub, m_qso);
@@ -475,6 +491,7 @@ void Ft8PocDialog::openSettings()
     cfg.save();                              // 1
     applyWaterfallConfig(cfg);               // 2, 3 (and the panel)
     applyDisplayConfig();                    // the Decode Lists and Display settings
+    rerenderFromKept();                      // the Filters
     m_saveTimer->stop();                     // the whole config is on disk now
     m_myCall = Ft8Message::baseCall(m_model->myCall());   // 5
     applyMyGrid();                           // 4: the map home and the call/grid row
@@ -606,6 +623,7 @@ void Ft8PocDialog::syncDisplayControls()
     m_labelKinds->setCurrentIndex(std::max(0, m_labelKinds->findData(w.labelKinds)));
     m_labelFont->setValue(w.labelFontPx);
     m_callsChip->setChecked(w.showLabels);
+    m_cqChip->setChecked(m_model->config().filters.cqOnly);
     // Only the fields of the mode in force are live.
     const bool autoLevels = w.levelMode == QLatin1String("auto");
     for (QWidget* f : {static_cast<QWidget*>(m_autoOffset), static_cast<QWidget*>(m_autoRange),
@@ -834,17 +852,23 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     const bool fromMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.from) == m_myCall;
     const QStringList cells = decodeCells(d, msg);
 
+    const Ft8Highlight hl = highlightFor(d);
+    m_kept.append(d);
+    while (!m_kept.isEmpty() && m_kept.first().slotStartMs < d.slotStartMs - kKeptMs) m_kept.removeFirst();
+    const bool hide = filteredOut(d);
+
     // Band activity: under the decode's own slot (stage 50 finishes after the
     // next slot has begun).
-    const Ft8Highlight hl = highlightFor(d);
-    const bool fromTop = m_model->config().display.decodesFromTop;
-    const int row = addRow(m_activity, endOfSlot(d.slotUtc), cells, QColor(), false, !fromTop);
-    applyHighlight(m_activity, row, hl);
-    m_activity->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
-    trimActivity();
-    keepTopSlotInView();
-    auto hit = m_headers.find(d.slotUtc);
-    if (hit != m_headers.end()) ++hit->decodes;
+    if (!hide) {
+        const bool fromTop = m_model->config().display.decodesFromTop;
+        const int row = addRow(m_activity, endOfSlot(d.slotUtc), cells, QColor(), false, !fromTop);
+        applyHighlight(m_activity, row, hl);
+        m_activity->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
+        trimActivity();
+        keepTopSlotInView();
+        auto hit = m_headers.find(d.slotUtc);
+        if (hit != m_headers.end()) ++hit->decodes;
+    }
 
     // The Rx Frequency pane: WSJT-X's rule (for us, or within 10 Hz of the Rx
     // offset), and also what I sent, as before.
@@ -860,6 +884,13 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
         }
     }
 
+    if (hide) return;   // not on the waterfall or the map either
+    noteDecode(d, msg, hl, toMe);
+}
+
+// A decode that is shown: its waterfall label and its station on the map.
+void Ft8PocDialog::noteDecode(const Ft8PocDecode& d, const Ft8Message& msg, const Ft8Highlight& hl, bool toMe)
+{
     if (!msg.hasSender()) return;
     const Ft8WaterfallWidget::LabelKind kind = toMe ? Ft8WaterfallWidget::LabelKind::ToMe
                                                : msg.cq ? Ft8WaterfallWidget::LabelKind::Cq
@@ -900,7 +931,10 @@ void Ft8PocDialog::onStageFinished(int slotUtc, int stage, int decodes, double s
     refreshMap();
     auto it = m_headers.find(slotUtc);
     if (it == m_headers.end() || it->row < 0 || it->row >= m_activity->rowCount()) return;
-    if (stage == 50) m_activitySub->setText(tr("%1 in the last slot").arg(it->decodes));
+    if (stage == 50) {
+        m_subSlot = slotUtc;
+        m_activitySub->setText(tr("%1 in the last slot").arg(it->decodes));
+    }
     if (stage == 47 && decodes == 0) return;   // the subtraction-only stage
     const QString part = QStringLiteral("%1: %2 @ %3 s").arg(stage).arg(decodes).arg(doneS, 0, 'f', 1);
     it->stages = it->stages.isEmpty() ? part : it->stages + QStringLiteral(" · ") + part;
@@ -1026,7 +1060,74 @@ Ft8Highlight Ft8PocDialog::highlightFor(const Ft8PocDecode& d) const
     ctx.cty = m_cty;
     ctx.lotw = m_lotw;
     ctx.workedBeforeRules = cfg.display.showDxcc;
+    ctx.filters = &cfg.filters;
+    ctx.today = QDateTime::currentDateTimeUtc().date();   // the log's QSO dates are UTC
     return Ft8Highlighter::classify(d.message, cfg.highlight, ctx);
+}
+
+// The Filters page's verdict on one decode.
+bool Ft8PocDialog::filteredOut(const Ft8PocDecode& d) const
+{
+    const Ft8PocConfig& cfg = m_model->config();
+    Ft8FilterContext ctx;
+    ctx.band = d.band;
+    ctx.mode = cfg.highlight.byMode ? QStringLiteral("DATA") : QString();   // what FT8 is in the log's terms
+    ctx.worked = m_dxcc ? &m_dxcc->workedStatus() : nullptr;
+    ctx.cty = m_cty;
+    ctx.also73 = cfg.highlight.also73;
+    ctx.today = QDateTime::currentDateTimeUtc().date();
+    return Ft8DecodeFilter::hidden(d.message, cfg.filters, ctx);
+}
+
+// Band activity, the waterfall labels and the map again from the kept decodes,
+// for changed filters (or a changed log): hidden decodes leave, shown ones come
+// back. The slot separators stay; the Rx Frequency pane is only recoloured.
+void Ft8PocDialog::rerenderFromKept()
+{
+    struct Slot {
+        int slotUtc;
+        SlotHeader header;
+    };
+    QList<Slot> ordered;
+    for (auto it = m_headers.cbegin(); it != m_headers.cend(); ++it) ordered.append({it.key(), it.value()});
+    std::sort(ordered.begin(), ordered.end(), [](const Slot& a, const Slot& b) { return a.header.row < b.header.row; });
+
+    m_activity->setRowCount(0);
+    m_headers.clear();
+    m_topSlot = -1;
+    m_stations.clear();
+    m_waterfall->clearLabels();
+    const bool fromTop = m_model->config().display.decodesFromTop;
+    for (const Slot& s : ordered) {
+        SlotHeader h = s.header;
+        h.decodes = 0;
+        h.row = addRow(m_activity, m_activity->rowCount(), {h.base}, token("color.accent.warning"), true, false);
+        m_headers.insert(s.slotUtc, h);
+        m_topSlot = s.slotUtc;
+        for (const Ft8PocDecode& d : m_kept) {
+            if (d.slotUtc != s.slotUtc || filteredOut(d)) continue;
+            const Ft8Message msg = Ft8Message::parse(d.message);
+            const Ft8Highlight hl = highlightFor(d);
+            const int row = addRow(m_activity, endOfSlot(d.slotUtc), decodeCells(d, msg), QColor(), false, false);
+            applyHighlight(m_activity, row, hl);
+            m_activity->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
+            ++m_headers[s.slotUtc].decodes;
+        }
+        presentHeader(s.slotUtc);
+    }
+    // Waterfall labels and map stations, oldest first (a station keeps its best rule per slot).
+    for (const Ft8PocDecode& d : m_kept) {
+        if (filteredOut(d)) continue;
+        const Ft8Message msg = Ft8Message::parse(d.message);
+        const bool toMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.to) == m_myCall;
+        noteDecode(d, msg, highlightFor(d), toMe);
+    }
+    const auto sub = m_headers.constFind(m_subSlot);
+    if (sub != m_headers.constEnd()) m_activitySub->setText(tr("%1 in the last slot").arg(sub->decodes));
+    if (!fromTop) m_activity->scrollToBottom();
+    keepTopSlotInView();
+    refreshDecodeRows(m_qso);
+    refreshMap();
 }
 
 // A row's text in the rule's colour, made readable on the table's surface; no
@@ -1051,8 +1152,7 @@ void Ft8PocDialog::applyHighlight(QTableWidget* table, int row, const Ft8Highlig
 // The log or the LoTW list changed: colour the shown decodes again.
 void Ft8PocDialog::recolorRows()
 {
-    refreshDecodeRows(m_activity);
-    refreshDecodeRows(m_qso);
+    rerenderFromKept();   // the log also decides "worked before" hiding
 }
 
 // "Start new period decodes at top": the newest period's separator (or its
@@ -1074,6 +1174,8 @@ void Ft8PocDialog::eraseActivityTable()
     m_activity->setRowCount(0);
     m_headers.clear();
     m_topSlot = -1;
+    m_subSlot = -1;
+    m_kept.clear();
     m_activitySub->clear();
 }
 

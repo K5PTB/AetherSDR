@@ -13,8 +13,15 @@
 //  - unlike WSJT-X there is no composition of a foreground and a background:
 //    each rule has ONE colour and the first enabled matching rule, in priority
 //    order, decides alone (a waterfall label and a map marker can show only one);
-//  - a message to my call then takes the "My Call" rule, one that mentions my
-//    call elsewhere the "Transmitted message" rule, over that winner.
+//  - the Filters page's highlight items (worked before on band, worked today,
+//    the Ignore List, Territory 1-4, Whitelist entries) are rules BEFORE those
+//    16 by default and apply to any message, by its sender
+//    (Ft8DecodeFilter::highlightKeys); WSJT-X applies its menu highlights after
+//    decode highlighting, so they win;
+//  - a message to my call matches the "My Call" rule, one that mentions my call
+//    elsewhere the "Transmitted message" rule, judged by the rule order like
+//    the rest: no exception, so an enabled "worked before" beats My Call (Paul,
+//    2026-12-09).
 
 #include "models/Ft8PocConfig.h"
 
@@ -35,6 +42,7 @@ struct Ft8HighlightContext {
     const DxccWorkedStatus* worked = nullptr;     // null: an empty log, everything is new
     const CtyDatParser* cty = nullptr;       // null: no entity is known, so none is new
     const Ft8LotwUsers* lotw = nullptr;
+    const Ft8PocConfig::Filters* filters = nullptr;   // the Filters menu's highlight rules; null: none apply
     bool workedBeforeRules = true;           // Decode Lists "Show DXCC entity and worked before status"
     QDate today = QDate::currentDate();
 };

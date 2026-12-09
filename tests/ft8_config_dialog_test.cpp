@@ -11,6 +11,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QLabel>
+#include <QListWidget>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
@@ -222,10 +223,15 @@ void notYetControlsAreDisabled()
     check(find<QCheckBox>(d, "ft8CfgEnableAp")->isEnabled() && find<QLineEdit>(d, "ft8CfgMyCall")->isEnabled(),
           "the wired controls are enabled");
     bool pageMarked = false;
-    for (auto* it : d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Filters (not yet)"),
+    for (auto* it : d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Alerts (not yet)"),
                                                                        Qt::MatchRecursive))
         pageMarked |= it != nullptr;
     check(pageMarked, "an unbuilt page is listed as \"(not yet)\"");
+    check(d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Filters (not yet)"),
+                                                              Qt::MatchRecursive).isEmpty()
+              && !d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Filters"),
+                                                                     Qt::MatchRecursive).isEmpty(),
+          "the Filters page is built: listed without \"(not yet)\"");
     check(d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Decode Lists (not yet)"),
                                                               Qt::MatchRecursive).isEmpty(),
           "the Decode Lists page is no longer marked not yet");
@@ -248,14 +254,14 @@ void colorsPageRoundTrip()
 {
     // Two rules start with a colour of their own; "Default" restores only the selected one.
     Ft8PocConfig start = configured();
-    start.highlight.rules[7].color = QStringLiteral("#123456");   // New DXCC
-    start.highlight.rules[8].color = QStringLiteral("#654321");   // New DXCC on Band
+    start.highlight.rules[15].color = QStringLiteral("#123456");   // New DXCC
+    start.highlight.rules[16].color = QStringLiteral("#654321");   // New DXCC on Band
     Ft8ConfigDialog d(start, QString(), QString());
     auto* table = find<QTableWidget>(d, "ft8CfgRules");
-    check(table && table->rowCount() == 16, "the Colors page lists the 16 rules");
-    check(table->item(0, 0)->text() == QLatin1String("My Call in message")
-              && table->item(15, 0)->text() == QLatin1String("Transmitted message"),
-          "the rules are in WSJT-X's Default 1 order");
+    check(table && table->rowCount() == 24, "the Colors page lists the 16 WSJT-X rules and the 8 Filters menu rules");
+    check(table->item(8, 0)->text() == QLatin1String("My Call in message")
+              && table->item(23, 0)->text() == QLatin1String("Transmitted message"),
+          "WSJT-X's rules follow the Filters menu rules, in its Default 1 order");
     check(find<QCheckBox>(d, "ft8CfgHlByMode")->isEnabled() && find<QCheckBox>(d, "ft8CfgHl73")->isEnabled()
               && find<QPushButton>(d, "ft8CfgReset1")->isEnabled() && find<QLineEdit>(d, "ft8CfgLotwUrl")->isEnabled()
               && find<QSpinBox>(d, "ft8CfgLotwDays")->isEnabled() && table->isEnabled(),
@@ -267,16 +273,16 @@ void colorsPageRoundTrip()
               && find<QSpinBox>(d, "ft8CfgLotwDays")->value() == 365,
           "the options show WSJT-X's defaults");
 
-    check(table->columnCount() == 2 && table->item(7, 1)->background().color() == QColor(0x12, 0x34, 0x56),
+    check(table->columnCount() == 2 && table->item(15, 1)->background().color() == QColor(0x12, 0x34, 0x56),
           "each rule row has one colour swatch");
     check(find<QPushButton>(d, "ft8CfgRuleColor")->isEnabled() && find<QPushButton>(d, "ft8CfgRuleDefault")->isEnabled(),
           "the Color and Default buttons are enabled");
 
     // Disable the first rule, move the third up, restore a colour, set an option.
-    table->item(0, 0)->setCheckState(Qt::Unchecked);
-    table->selectRow(2);   // "New Continent on Band"
+    table->item(8, 0)->setCheckState(Qt::Unchecked);
+    table->selectRow(10);   // "New Continent on Band"
     find<QPushButton>(d, "ft8CfgRuleUp")->click();
-    table->selectRow(7);   // "New DXCC"
+    table->selectRow(15);   // "New DXCC"
     find<QPushButton>(d, "ft8CfgRuleDefault")->click();
     find<QCheckBox>(d, "ft8CfgHlByMode")->setChecked(true);
     find<QCheckBox>(d, "ft8CfgHlOnlyFields")->setChecked(true);
@@ -285,12 +291,12 @@ void colorsPageRoundTrip()
     find<QSpinBox>(d, "ft8CfgLotwDays")->setValue(30);
     find<QPushButton>(d, "ft8CfgOk")->click();
     const Ft8PocConfig::Highlight& h = d.config().highlight;
-    check(!h.rules[0].enabled && h.rules[0].key == QLatin1String("myCall"), "OK returns a disabled rule");
-    check(h.rules[1].key == QLatin1String("continentBand") && h.rules[2].key == QLatin1String("continent"),
+    check(!h.rules[8].enabled && h.rules[8].key == QLatin1String("myCall"), "OK returns a disabled rule");
+    check(h.rules[9].key == QLatin1String("continentBand") && h.rules[10].key == QLatin1String("continent"),
           "OK returns the moved rule order");
-    check(h.rules[7].key == QLatin1String("dxcc") && h.rules[7].color == QLatin1String("#ff00ff"),
+    check(h.rules[15].key == QLatin1String("dxcc") && h.rules[15].color == QLatin1String("#ff00ff"),
           "OK returns the rule's Default 1 colour after Default");
-    check(h.rules[8].key == QLatin1String("dxccBand") && h.rules[8].color == QLatin1String("#654321"),
+    check(h.rules[16].key == QLatin1String("dxccBand") && h.rules[16].color == QLatin1String("#654321"),
           "Default leaves the other rules' colours alone");
     check(h.byMode && h.onlyFields && !h.also73 && h.lotwUrl == QLatin1String("http://example.invalid/lotw.csv")
               && h.lotwDays == 30,
@@ -301,12 +307,96 @@ void colorsPageRoundTrip()
     find<QPushButton>(d2, "ft8CfgReset2")->click();
     find<QPushButton>(d2, "ft8CfgOk")->click();
     check(d2.config().highlight.rules == Ft8PocConfig::Highlight::scheme2()
-              && d2.config().highlight.rules[0].key == QLatin1String("lotw"),
+              && d2.config().highlight.rules[8].key == QLatin1String("lotw"),
           "Reset Highlighting to Default 2");
     Ft8ConfigDialog d3(d2.config(), QString(), QString());
     find<QPushButton>(d3, "ft8CfgReset1")->click();
     find<QPushButton>(d3, "ft8CfgOk")->click();
     check(d3.config().highlight.rules == Ft8PocConfig::Highlight::scheme1(), "Reset Highlighting to Default 1");
+}
+
+void filtersPageRoundTrip()
+{
+    {   // WSJT-X's defaults are shown, enabled, and come back unchanged.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        bool off = true, enabled = true;
+        for (const char* n : {"ft8CfgHideListOn", "ft8CfgShowOnlyOn", "ft8CfgAlwaysPassOn", "ft8CfgCallingOnly",
+                              "ft8CfgTwoDays", "ft8CfgCqOnly", "ft8CfgHideWorkedBand", "ft8CfgHideWorkedToday",
+                              "ft8CfgHideIgnored", "ft8CfgHideContinentEU", "ft8CfgHideContinentAN",
+                              "ft8CfgHideTerritory1", "ft8CfgHideTerritory4", "ft8CfgHl_workedBand",
+                              "ft8CfgHl_whitelist", "ft8CfgHl_territory3"}) {
+            auto* c = find<QCheckBox>(d, n);
+            off &= c && !c->isChecked();
+            enabled &= c && c->isEnabled();
+        }
+        check(off, "the Filters defaults are WSJT-X's (everything off)");
+        check(enabled, "the Filters controls are enabled");
+        bool notYet = false;
+        for (auto* c : d.findChildren<QCheckBox*>())
+            notYet |= !c->isEnabled() && c->text() == QLatin1String("Use filters for Wait and Pounce, CQ: First, etc. only")
+                      && c->toolTip().contains(QLatin1String("Not yet"));
+        check(notYet, "\"Use filters for Wait and Pounce ...\" and the Ignore items stay not yet");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config() == configured(), "the Filters defaults round trip");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QCheckBox>(d, "ft8CfgHideListOn")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgHideListAdd")->click();
+        find<QListWidget>(d, "ft8CfgHideList")->item(0)->setText(QStringLiteral("k1abc"));   // upper-cased on edit
+        find<QPushButton>(d, "ft8CfgHideListAdd")->click();
+        find<QListWidget>(d, "ft8CfgHideList")->item(1)->setText(QStringLiteral("test"));
+        find<QPushButton>(d, "ft8CfgHideListDelete")->click();   // the new row is selected: "test" goes
+        find<QCheckBox>(d, "ft8CfgShowOnlyOn")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgShowOnlyListAdd")->click();
+        find<QListWidget>(d, "ft8CfgShowOnlyList")->item(0)->setText(QStringLiteral("DL"));
+        find<QCheckBox>(d, "ft8CfgAlwaysPassOn")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgAlwaysPassListAdd")->click();
+        find<QListWidget>(d, "ft8CfgAlwaysPassList")->item(0)->setText(QStringLiteral("VK"));
+        find<QCheckBox>(d, "ft8CfgCallingOnly")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgTwoDays")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgTerritory1")->setText(QStringLiteral("Fr."));
+        find<QLineEdit>(d, "ft8CfgTerritory4")->setText(QStringLiteral("U.S.A."));
+        find<QCheckBox>(d, "ft8CfgHideTerritory1")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgHideTerritory4")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgCqOnly")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgHideWorkedBand")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgHideWorkedToday")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgHideIgnored")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgHideContinentEU")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgHideContinentAN")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgIgnoreListAdd")->click();
+        find<QListWidget>(d, "ft8CfgIgnoreList")->item(0)->setText(QStringLiteral("w1aw"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8PocConfig::Filters& f = d.config().filters;
+        check(d.result() == QDialog::Accepted && f.hideListOn && f.hideList == QStringList{QStringLiteral("K1ABC")},
+              "OK returns the hide list (entries upper case, Delete works)");
+        check(f.showOnlyOn && f.showOnly == QStringList{QStringLiteral("DL")} && f.alwaysPassOn
+                  && f.alwaysPass == QStringList{QStringLiteral("VK")},
+              "OK returns the show-only and always-pass lists");
+        check(f.callingOnly && f.twoDays && f.cqOnly && f.hideWorkedBand && f.hideWorkedToday && f.hideIgnored,
+              "OK returns the check boxes");
+        check(f.territory[0] == QLatin1String("Fr.") && f.territory[3] == QLatin1String("U.S.A.")
+                  && f.hideTerritory[0] && !f.hideTerritory[1] && f.hideTerritory[3],
+              "OK returns the territories and their Hide boxes");
+        check(f.hideContinents == QStringList({QStringLiteral("EU"), QStringLiteral("AN")}), "OK returns the continents");
+        check(f.ignoreList == QStringList{QStringLiteral("W1AW")}, "OK returns the Ignore List");
+    }
+    {   // The highlight items are the Colors rules: one flag, two places.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* table = find<QTableWidget>(d, "ft8CfgRules");
+        find<QCheckBox>(d, "ft8CfgHl_ignored")->setChecked(true);
+        check(table->item(2, 0)->text() == QLatin1String("Callsign on the Ignore List")
+                  && table->item(2, 0)->checkState() == Qt::Checked,
+              "ticking a Filters highlight item ticks its Colors rule");
+        table->item(7, 0)->setCheckState(Qt::Checked);
+        check(find<QCheckBox>(d, "ft8CfgHl_whitelist")->isChecked(), "ticking the Colors rule ticks the Filters item");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const auto& rules = d.config().highlight.rules;
+        check(rules[2].key == QLatin1String("ignored") && rules[2].enabled && rules[7].key == QLatin1String("whitelist")
+                  && rules[7].enabled && !rules[1].enabled,
+              "OK returns the highlight rules enabled");
+    }
 }
 
 void prefillRules()
@@ -344,6 +434,7 @@ int main(int argc, char** argv)
     badInputBlocksOk();
     notYetControlsAreDisabled();
     colorsPageRoundTrip();
+    filtersPageRoundTrip();
     prefillRules();
 
     return g_failures ? 1 : 0;

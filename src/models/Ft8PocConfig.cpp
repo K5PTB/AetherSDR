@@ -57,6 +57,33 @@ double doubleOr(const QJsonObject& o, const char* key, double fallback)
     return v.isDouble() ? v.toDouble() : fallback;
 }
 
+QStringList stringListOr(const QJsonObject& o, const char* key)
+{
+    QStringList out;
+    for (const QJsonValue& v : o.value(QLatin1String(key)).toArray())
+        if (v.isString()) out.append(v.toString());
+    return out;
+}
+
+QJsonArray toJson(const QStringList& list)
+{
+    QJsonArray a;
+    for (const QString& s : list) a.append(s);
+    return a;
+}
+
+// A filter list as WSJT-X keeps its entries: trimmed, upper case, no empty or repeated entry.
+QStringList cleanList(const QStringList& raw)
+{
+    QStringList out;
+    for (const QString& e : raw) {
+        const QString t = e.trimmed().toUpper();
+        if (!t.isEmpty() && !out.contains(t)) out.append(t);
+        if (out.size() >= Ft8PocConfig::Filters::kMaxEntries) break;
+    }
+    return out;
+}
+
 // "#rrggbb" in lower case, or empty for anything else.
 QString colourOrEmpty(const QString& raw)
 {
@@ -87,6 +114,16 @@ constexpr RuleName kRuleNames[] = {
     {"lotw", "LoTW User"},
     {"cq", "CQ in message"},
     {"tx", "Transmitted message"},
+    // The Filters menu's highlight items (mainwindow.ui: "Highlight callsigns worked before
+    // on band", ...). The default schemes put them before WSJT-X's 16, so they win.
+    {"workedBand", "Worked before on band"},
+    {"workedToday", "Worked today or yesterday"},
+    {"ignored", "Callsign on the Ignore List"},
+    {"territory1", "Territory 1"},
+    {"territory2", "Territory 2"},
+    {"territory3", "Territory 3"},
+    {"territory4", "Territory 4"},
+    {"whitelist", "Whitelist entry"},
 };
 
 using Rule = Ft8PocConfig::Highlight::Rule;
@@ -137,6 +174,17 @@ QString activeName(const QJsonObject& doc)
 QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme1()
 {
     return {
+        // The Filters menu's highlight items first: WSJT-X applies them after its
+        // decode highlighting, so they win (Paul, 2026-12-09). Off by default, each
+        // in the background WSJT-X draws it with (mainwindow.cpp highlight_callsign).
+        rule("workedBand", false, "#c3c3c3"),
+        rule("workedToday", false, "#646464"),
+        rule("ignored", false, "#550000"),
+        rule("territory1", false, "#732bf5"),
+        rule("territory2", false, "#732bf5"),
+        rule("territory3", false, "#732bf5"),
+        rule("territory4", false, "#732bf5"),
+        rule("whitelist", false, "#aa007f"),
         rule("myCall", true, "#ff6666"),
         rule("continent", true, "#ff0063"),
         rule("continentBand", true, "#ff99c2"),
@@ -159,6 +207,17 @@ QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme1()
 QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme2()
 {
     return {
+        // The Filters menu's highlight items first: WSJT-X applies them after its
+        // decode highlighting, so they win (Paul, 2026-12-09). Off by default, each
+        // in the background WSJT-X draws it with (mainwindow.cpp highlight_callsign).
+        rule("workedBand", false, "#c3c3c3"),
+        rule("workedToday", false, "#646464"),
+        rule("ignored", false, "#550000"),
+        rule("territory1", false, "#732bf5"),
+        rule("territory2", false, "#732bf5"),
+        rule("territory3", false, "#732bf5"),
+        rule("territory4", false, "#732bf5"),
+        rule("whitelist", false, "#aa007f"),
         rule("lotw", true, "#000000"),
         rule("myCall", true, "#00ffff"),
         rule("continent", true, "#ff50ff"),
@@ -195,11 +254,28 @@ QString Ft8PocConfig::Highlight::ruleName(const QString& key)
     return key;
 }
 
+bool Ft8PocConfig::Highlight::isFilterRule(const QString& key)
+{
+    static const QStringList keys = {
+        QStringLiteral("workedBand"), QStringLiteral("workedToday"), QStringLiteral("ignored"),
+        QStringLiteral("territory1"), QStringLiteral("territory2"), QStringLiteral("territory3"),
+        QStringLiteral("territory4"), QStringLiteral("whitelist")};
+    return keys.contains(key);
+}
+
 QString Ft8PocConfig::Highlight::defaultColor(const QString& key)
 {
     for (const Rule& r : scheme1())
         if (r.key == key) return r.color;
     return QString();
+}
+
+const QStringList& Ft8PocConfig::Filters::continents()
+{
+    static const QStringList c = {QStringLiteral("EU"), QStringLiteral("NA"), QStringLiteral("SA"),
+                                  QStringLiteral("AS"), QStringLiteral("AF"), QStringLiteral("OC"),
+                                  QStringLiteral("AN")};
+    return c;
 }
 
 void Ft8PocConfig::normalize()
@@ -226,12 +302,30 @@ void Ft8PocConfig::normalize()
             if (r.color.isEmpty()) r.color = Highlight::defaultColor(r.key);
             fixed.append(r);
         }
-        for (const Rule& r : Highlight::scheme1())
-            if (!seen.contains(r.key)) fixed.append(r);
+        // A missing Filters-menu rule goes to the front (they outrank decode
+        // highlighting, as in WSJT-X); any other missing rule to the end.
+        int front = 0;
+        for (const Rule& r : Highlight::scheme1()) {
+            if (seen.contains(r.key)) continue;
+            if (Highlight::isFilterRule(r.key)) fixed.insert(front++, r);
+            else fixed.append(r);
+        }
         highlight.rules = fixed;
         highlight.lotwUrl = highlight.lotwUrl.trimmed();
         if (highlight.lotwUrl.isEmpty()) highlight.lotwUrl = Highlight().lotwUrl;
         highlight.lotwDays = std::clamp(highlight.lotwDays, 0, 9999);
+    }
+
+    {
+        Filters& f = filters;
+        f.hideList = cleanList(f.hideList);
+        f.showOnly = cleanList(f.showOnly);
+        f.alwaysPass = cleanList(f.alwaysPass);
+        f.ignoreList = cleanList(f.ignoreList);
+        QStringList continents;
+        for (const QString& c : Filters::continents())
+            if (f.hideContinents.contains(c.toUpper())) continents.append(c);
+        f.hideContinents = continents;
     }
 
     Waterfall& w = waterfall;
@@ -298,6 +392,29 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     h.also73 = boolOr(hl, "also73", h.also73);
     h.lotwUrl = stringOr(hl, "lotwUrl", h.lotwUrl);
     h.lotwDays = intOr(hl, "lotwDays", h.lotwDays);
+
+    const QJsonObject fl = set.value(QStringLiteral("filters")).toObject();
+    Filters& f = c.filters;
+    f.hideListOn = boolOr(fl, "hideListOn", f.hideListOn);
+    f.hideList = stringListOr(fl, "hideList");
+    f.showOnlyOn = boolOr(fl, "showOnlyOn", f.showOnlyOn);
+    f.showOnly = stringListOr(fl, "showOnly");
+    f.alwaysPassOn = boolOr(fl, "alwaysPassOn", f.alwaysPassOn);
+    f.alwaysPass = stringListOr(fl, "alwaysPass");
+    f.callingOnly = boolOr(fl, "callingOnly", f.callingOnly);
+    f.twoDays = boolOr(fl, "twoDays", f.twoDays);
+    const QJsonArray terr = fl.value(QStringLiteral("territory")).toArray();
+    const QJsonArray hideTerr = fl.value(QStringLiteral("hideTerritory")).toArray();
+    for (int i = 0; i < 4; ++i) {
+        f.territory[size_t(i)] = terr.at(i).isString() ? terr.at(i).toString() : QString();
+        f.hideTerritory[size_t(i)] = hideTerr.at(i).isBool() && hideTerr.at(i).toBool();
+    }
+    f.hideWorkedBand = boolOr(fl, "hideWorkedBand", f.hideWorkedBand);
+    f.hideWorkedToday = boolOr(fl, "hideWorkedToday", f.hideWorkedToday);
+    f.hideIgnored = boolOr(fl, "hideIgnored", f.hideIgnored);
+    f.hideContinents = stringListOr(fl, "hideContinents");
+    f.ignoreList = stringListOr(fl, "ignoreList");
+    f.cqOnly = boolOr(fl, "cqOnly", f.cqOnly);
 
     const QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();
     Waterfall& w = c.waterfall;
@@ -376,6 +493,31 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     hl.insert(QStringLiteral("lotwUrl"), h.lotwUrl);
     hl.insert(QStringLiteral("lotwDays"), h.lotwDays);
     set.insert(QStringLiteral("highlight"), hl);
+
+    const Filters& f = c.filters;
+    QJsonObject fl = set.value(QStringLiteral("filters")).toObject();
+    fl.insert(QStringLiteral("hideListOn"), f.hideListOn);
+    fl.insert(QStringLiteral("hideList"), toJson(f.hideList));
+    fl.insert(QStringLiteral("showOnlyOn"), f.showOnlyOn);
+    fl.insert(QStringLiteral("showOnly"), toJson(f.showOnly));
+    fl.insert(QStringLiteral("alwaysPassOn"), f.alwaysPassOn);
+    fl.insert(QStringLiteral("alwaysPass"), toJson(f.alwaysPass));
+    fl.insert(QStringLiteral("callingOnly"), f.callingOnly);
+    fl.insert(QStringLiteral("twoDays"), f.twoDays);
+    QJsonArray terr, hideTerr;
+    for (size_t i = 0; i < 4; ++i) {
+        terr.append(f.territory[i]);
+        hideTerr.append(f.hideTerritory[i]);
+    }
+    fl.insert(QStringLiteral("territory"), terr);
+    fl.insert(QStringLiteral("hideTerritory"), hideTerr);
+    fl.insert(QStringLiteral("hideWorkedBand"), f.hideWorkedBand);
+    fl.insert(QStringLiteral("hideWorkedToday"), f.hideWorkedToday);
+    fl.insert(QStringLiteral("hideIgnored"), f.hideIgnored);
+    fl.insert(QStringLiteral("hideContinents"), toJson(f.hideContinents));
+    fl.insert(QStringLiteral("ignoreList"), toJson(f.ignoreList));
+    fl.insert(QStringLiteral("cqOnly"), f.cqOnly);
+    set.insert(QStringLiteral("filters"), fl);
 
     const Waterfall& w = c.waterfall;
     QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();

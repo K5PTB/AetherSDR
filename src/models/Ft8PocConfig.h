@@ -8,6 +8,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <array>
+
 namespace AetherSDR {
 
 // Named Ft8PocConfig because core/Ft8Agent.h already owns AetherSDR::Ft8Config.
@@ -102,12 +104,47 @@ struct Ft8PocConfig {
         // WSJT-X's two schemes, "Default 1" and "Default 2", in their own order.
         static QList<Rule> scheme1();
         static QList<Rule> scheme2();
-        // The 16 stable ids ("myCall", "continent", "continentBand", "cqZone", ...) and WSJT-X's names.
+        // Every stable id: WSJT-X's 16 ("myCall", "continent", "continentBand", "cqZone", ...)
+        // and then the Filters menu's highlight items ("workedBand", "workedToday", "ignored",
+        // "territory1".."territory4", "whitelist"), which are rules like the others, FIRST in the
+        // default order (they outrank decode highlighting, as in WSJT-X); each id with WSJT-X's name (the extras with its menu's wording).
+        static constexpr int kWsjtxRules = 16;
         static const QStringList& ruleKeys();
         static QString ruleName(const QString& key);
+        // One of the Filters menu's highlight rules (worked before, ignore list,
+        // territories, whitelist), which outrank WSJT-X's decode highlighting.
+        static bool isFilterRule(const QString& key);
         // A rule's "Default 1" colour; empty for an unknown key.
         static QString defaultColor(const QString& key);
     } highlight;
+
+    // The Filters page (WSJT-X's Settings > Filters and its Filters menu). Stored
+    // defaults are WSJT-X v3.0.2's (Configuration.cpp, mainwindow.cpp): everything off, the
+    // lists empty. WSJT-X keeps twelve fixed entries per list; these are open lists. The
+    // highlight half of the Filters menu is in `highlight` (extra rules).
+    struct Filters {
+        static constexpr int kMaxEntries = 100;      // per list
+        bool hideListOn = false;                     // "Blacklisted": hide messages containing an entry
+        QStringList hideList;                        // "Blacklist1-12"
+        bool showOnlyOn = false;                     // "Whitelisted": show only messages containing an entry
+        QStringList showOnly;                        // "Whitelist1-12"
+        bool alwaysPassOn = false;                   // "AlwaysPass"
+        QStringList alwaysPass;                      // "Pass1-12"
+        bool callingOnly = false;                    // "FiltersForWord2": match the calling station's call only
+        bool twoDays = false;                        // "TwoDays": "worked today" also means yesterday (UTC)
+        std::array<QString, 4> territory;            // "Territory1-4": text found in the country name
+        bool hideWorkedBand = false;                 // "HideB4": worked before on this band
+        bool hideWorkedToday = false;                // "HideToday"
+        bool hideIgnored = false;                    // "HideIgnored"
+        QStringList hideContinents;                  // "HideEU" ... "HideAN", as "EU", "NA", ...
+        std::array<bool, 4> hideTerritory{};         // "HideTerritory1-4"
+        QStringList ignoreList;                      // WSJT-X's ignore.list file
+        bool cqOnly = false;                         // "CQonly" (the Band Activity chip)
+        bool operator==(const Filters&) const = default;
+
+        // The seven continents WSJT-X can hide, in its menu's order.
+        static const QStringList& continents();
+    } filters;
 
     // Clamps every field to its documented range and cases call and grid.
     void normalize();
