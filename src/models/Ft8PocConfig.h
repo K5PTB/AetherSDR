@@ -4,7 +4,9 @@
 // written whole, so a later version's named sets and fields survive this one.
 
 #include <QJsonObject>
+#include <QList>
 #include <QString>
+#include <QStringList>
 
 namespace AetherSDR {
 
@@ -73,6 +75,35 @@ struct Ft8PocConfig {
         int fontPt = 0;                    // 0: the default size
         bool operator==(const Display&) const = default;
     } display;
+
+    // The Colors page (WSJT-X's Settings > Colors): the 16 highlight rules in
+    // priority order, the options that change what a rule means, and the
+    // Logbook of the World users list. Stored defaults are WSJT-X v3.0.2's
+    // (models/DecodeHighlightingModel.cpp "Default 1", Configuration.cpp).
+    struct Highlight {
+        struct Rule {
+            QString key;          // stable id, one of ruleKeys()
+            bool enabled = false;
+            QString foreground;   // "#rrggbb"; empty: unset (the row keeps its own text colour)
+            QString background;   // "#rrggbb"; empty: unset
+            bool operator==(const Rule&) const = default;
+        };
+        QList<Rule> rules = scheme1();   // first enabled match wins, in this order
+        bool byMode = false;             // "HighlightByMode": worked means worked in this mode
+        bool includeWae = false;         // "IncludeWAEEntities"
+        bool onlyFields = false;         // "OnlyFieldsSought": a new grid is a new grid field
+        bool also73 = true;              // "Highlight73": 73 and RR73 messages are highlighted too
+        QString lotwUrl = QStringLiteral("http://lotw.arrl.org/lotw-user-activity.csv");
+        int lotwDays = 365;              // "LotWDaysSinceLastUpload"
+        bool operator==(const Highlight&) const = default;
+
+        // WSJT-X's two schemes, "Default 1" and "Default 2", in their own order.
+        static QList<Rule> scheme1();
+        static QList<Rule> scheme2();
+        // The 16 stable ids ("myCall", "continent", "continentBand", "cqZone", ...) and WSJT-X's names.
+        static const QStringList& ruleKeys();
+        static QString ruleName(const QString& key);
+    } highlight;
 
     // Clamps every field to its documented range and cases call and grid.
     void normalize();

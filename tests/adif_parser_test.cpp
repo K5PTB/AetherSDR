@@ -71,6 +71,23 @@ int main(int argc, char** argv)
               "normal log: second record fields intact");
     }
 
+    // The FT8 tool's worked-before rules read the grid square (first four
+    // characters, upper case) and the QSO date.
+    {
+        const auto recs = parse(dir,
+            "<EOH>\n"
+            "<CALL:5>G3ABC<BAND:3>20m<MODE:3>FT8<GRIDSQUARE:6>io91wm<QSO_DATE:8>20261207<EOR>\n"
+            "<CALL:5>K1ABC<BAND:3>40m<MODE:3>SSB<EOR>\n"
+            "<CALL:5>K2ABC<BAND:3>40m<MODE:3>SSB<GRIDSQUARE:2>FN<QSO_DATE:4>2026<EOR>\n");
+        check(recs.size() == 3, "grid and date: all records parse");
+        check(recs.size() == 3 && recs[0].gridsquare == "IO91", "grid: first four characters, upper case");
+        check(recs.size() == 3 && recs[0].qsoDate == QDate(2026, 12, 7), "date: QSO_DATE read");
+        check(recs.size() == 3 && recs[1].gridsquare.isEmpty() && !recs[1].qsoDate.isValid(),
+              "grid and date: absent fields stay empty");
+        check(recs.size() == 3 && recs[2].gridsquare.isEmpty() && !recs[2].qsoDate.isValid(),
+              "grid and date: a field too short is ignored");
+    }
+
     // ADIF IV.A.1 permits an optional type indicator after the length.
     {
         const auto recs = parse(dir,

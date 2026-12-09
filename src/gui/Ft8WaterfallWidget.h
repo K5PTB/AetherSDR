@@ -32,8 +32,11 @@ public:
     // One spectrum line from Ft8Jt9PocModel::spectrumLine (bins at binHz).
     void addLine(qint64 utcMs, const QVector<float>& db, double binHz);
     // A decoded sender, drawn on its signal: the slot it was sent in and its
-    // audio offset (the lowest tone; an FT8 signal is 50 Hz wide).
-    void addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind);
+    // audio offset (the lowest tone; an FT8 signal is 50 Hz wide). `kind` only
+    // decides which labels the filter keeps and their order; the label is drawn
+    // in `color` (the highlight classifier's), or in the plain colour if invalid.
+    void addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind,
+                  const QColor& color = QColor());
     void clear();
     // Range, time span, palette, levels and label options. A change of range
     // or span clears the image (the labels stay). A palette recolours the whole
@@ -97,6 +100,7 @@ private:
         int snr;
         QString call;
         LabelKind kind;
+        QColor color;
     };
     std::deque<Label> m_labels;
 };

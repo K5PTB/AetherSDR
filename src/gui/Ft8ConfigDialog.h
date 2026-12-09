@@ -12,6 +12,7 @@
 
 class QButtonGroup;
 class QCheckBox;
+class QTableWidget;
 class QLabel;
 class QPushButton;
 class QLineEdit;
@@ -22,13 +23,19 @@ class QTreeWidgetItem;
 
 namespace AetherSDR {
 
+class DxccColorProvider;
+class Ft8LotwUsers;
+
 class Ft8ConfigDialog : public CanonWindow {
     Q_OBJECT
 public:
     // An empty call or grid in `current` is prefilled from the radio (radioCall,
     // gpsGrid) and saved only if the operator presses OK.
+    // `dxcc` and `lotw` (both optional) give the Colors page its Rescan ADIF Log
+    // and Fetch Now buttons; without them those two stay disabled.
     Ft8ConfigDialog(const Ft8PocConfig& current, const QString& radioCall,
-                    const QString& gpsGrid, QWidget* parent = nullptr);
+                    const QString& gpsGrid, QWidget* parent = nullptr,
+                    DxccColorProvider* dxcc = nullptr, Ft8LotwUsers* lotw = nullptr);
 
     // The input until OK has been accepted, then the edited, normalized result.
     Ft8PocConfig config() const { return m_result; }
@@ -40,6 +47,11 @@ private:
     QWidget* buildDecoderPage();
     QWidget* buildDecodeListsPage();
     QWidget* buildWaterfallPage();
+    QWidget* buildColorsPage();
+    void refreshRuleTable(int select);
+    void chooseRuleColor(bool foreground);
+    void clearRuleColor(bool foreground);
+    void moveRule(int delta);
     QTreeWidgetItem* addPage(QTreeWidgetItem* category, const QString& name,
                              const QString& keywords, QWidget* content, bool notYet);
 
@@ -52,6 +64,7 @@ private:
     QTreeWidgetItem* m_decoderPage{nullptr};
     QTreeWidgetItem* m_decodeListsPage{nullptr};
     QTreeWidgetItem* m_waterfallPage{nullptr};
+    QTreeWidgetItem* m_colorsPage{nullptr};
 
     QLineEdit* m_myCall{nullptr};
     QLineEdit* m_myGrid{nullptr};
@@ -82,6 +95,17 @@ private:
     QCheckBox* m_alternateErase{nullptr};
     QPushButton* m_fontButton{nullptr};
     QLabel* m_fontLabel{nullptr};
+    // Colors
+    DxccColorProvider* m_dxcc{nullptr};
+    Ft8LotwUsers* m_lotw{nullptr};
+    QList<Ft8PocConfig::Highlight::Rule> m_rules;   // the list being edited
+    QTableWidget* m_ruleTable{nullptr};
+    QCheckBox* m_hlByMode{nullptr};
+    QCheckBox* m_hlWae{nullptr};
+    QCheckBox* m_hlOnlyFields{nullptr};
+    QCheckBox* m_hl73{nullptr};
+    QLineEdit* m_lotwUrl{nullptr};
+    QSpinBox* m_lotwDays{nullptr};
     QFont m_font;
     QString m_fontFamily;
     int m_fontPt = 0;

@@ -3,6 +3,8 @@
 #include "core/AppSettings.h"
 
 #include <QJsonDocument>
+#include <QJsonArray>
+#include <QRegularExpression>
 #include <QStringList>
 
 #include <algorithm>
@@ -55,6 +57,73 @@ double doubleOr(const QJsonObject& o, const char* key, double fallback)
     return v.isDouble() ? v.toDouble() : fallback;
 }
 
+// "#rrggbb" in lower case, or empty for anything else.
+QString colourOrEmpty(const QString& raw)
+{
+    static const QRegularExpression re(QStringLiteral("^#[0-9a-fA-F]{6}$"));
+    const QString t = raw.trimmed();
+    return re.match(t).hasMatch() ? t.toLower() : QString();
+}
+
+struct RuleName {
+    const char* key;
+    const char* name;
+};
+// WSJT-X's highlight_name() strings, in "Default 1" order.
+constexpr RuleName kRuleNames[] = {
+    {"myCall", "My Call in message"},
+    {"continent", "New Continent"},
+    {"continentBand", "New Continent on Band"},
+    {"cqZone", "New CQ Zone"},
+    {"cqZoneBand", "New CQ Zone on Band"},
+    {"ituZone", "New ITU Zone"},
+    {"ituZoneBand", "New ITU Zone on Band"},
+    {"dxcc", "New DXCC"},
+    {"dxccBand", "New DXCC on Band"},
+    {"grid", "New Grid"},
+    {"gridBand", "New Grid on Band"},
+    {"call", "New Call"},
+    {"callBand", "New Call on Band"},
+    {"lotw", "LoTW User"},
+    {"cq", "CQ in message"},
+    {"tx", "Transmitted message"},
+};
+
+using Rule = Ft8PocConfig::Highlight::Rule;
+
+Rule rule(const char* key, bool enabled, const char* fg, const char* bg)
+{
+    return {QString::fromLatin1(key), enabled, QString::fromLatin1(fg), QString::fromLatin1(bg)};
+}
+
+QJsonArray rulesToJson(const QList<Rule>& rules)
+{
+    QJsonArray a;
+    for (const Rule& r : rules)
+        a.append(QJsonObject{{QStringLiteral("key"), r.key},
+                             {QStringLiteral("enabled"), r.enabled},
+                             {QStringLiteral("foreground"), r.foreground},
+                             {QStringLiteral("background"), r.background}});
+    return a;
+}
+
+// The stored list as it is, in its order; normalize() repairs it.
+QList<Rule> rulesFromJson(const QJsonArray& a, const QList<Rule>& fallback)
+{
+    if (a.isEmpty()) return fallback;
+    QList<Rule> out;
+    for (const QJsonValue& v : a) {
+        const QJsonObject o = v.toObject();
+        Rule r;
+        r.key = stringOr(o, "key", QString());
+        r.enabled = boolOr(o, "enabled", false);
+        r.foreground = stringOr(o, "foreground", QString());
+        r.background = stringOr(o, "background", QString());
+        out.append(r);
+    }
+    return out;
+}
+
 QString activeName(const QJsonObject& doc)
 {
     const QString a = doc.value(QStringLiteral("active")).toString();
@@ -62,6 +131,67 @@ QString activeName(const QJsonObject& doc)
 }
 
 } // namespace
+
+QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme1()
+{
+    return {
+        rule("myCall", true, "", "#ff6666"),
+        rule("continent", true, "", "#ff0063"),
+        rule("continentBand", true, "", "#ff99c2"),
+        rule("cqZone", true, "", "#ffbf00"),
+        rule("cqZoneBand", true, "", "#ffe499"),
+        rule("ituZone", false, "", "#a6ff00"),
+        rule("ituZoneBand", false, "", "#ddff99"),
+        rule("dxcc", true, "", "#ff00ff"),
+        rule("dxccBand", true, "", "#ffaaff"),
+        rule("grid", false, "", "#ff8000"),
+        rule("gridBand", false, "", "#ffcc99"),
+        rule("call", false, "", "#00ffff"),
+        rule("callBand", false, "", "#99ffff"),
+        rule("lotw", false, "#990000", ""),
+        rule("cq", true, "", "#66ff66"),
+        rule("tx", true, "", "#ffff00"),
+    };
+}
+
+QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme2()
+{
+    return {
+        rule("lotw", true, "#000000", ""),
+        rule("myCall", true, "#aa0000", "#00ffff"),
+        rule("continent", true, "#aa0000", "#ff50ff"),
+        rule("continentBand", true, "#aa0000", "#ff82ff"),
+        rule("dxcc", true, "#aa0000", "#ffff00"),
+        rule("dxccBand", true, "#aa0000", "#ffff9b"),
+        rule("cqZone", true, "#aa0000", "#aaaa00"),
+        rule("cqZoneBand", true, "#aa0000", "#aaaa7f"),
+        rule("ituZone", true, "#aa0000", "#37bdff"),
+        rule("ituZoneBand", true, "#aa0000", "#91deff"),
+        rule("grid", true, "#aa0000", "#ffa880"),
+        rule("gridBand", true, "#aa0000", "#ffcd9b"),
+        rule("call", true, "#aa0000", "#64ff64"),
+        rule("callBand", true, "#aa0000", "#b4ffb4"),
+        rule("cq", true, "#aa0000", "#c3c3c3"),
+        rule("tx", true, "#000000", "#ffa5c6"),
+    };
+}
+
+const QStringList& Ft8PocConfig::Highlight::ruleKeys()
+{
+    static const QStringList keys = [] {
+        QStringList k;
+        for (const RuleName& r : kRuleNames) k.append(QString::fromLatin1(r.key));
+        return k;
+    }();
+    return keys;
+}
+
+QString Ft8PocConfig::Highlight::ruleName(const QString& key)
+{
+    for (const RuleName& r : kRuleNames)
+        if (key == QLatin1String(r.key)) return QObject::tr(r.name);
+    return key;
+}
 
 void Ft8PocConfig::normalize()
 {
@@ -73,6 +203,27 @@ void Ft8PocConfig::normalize()
 
     display.fontFamily = display.fontFamily.trimmed();
     display.fontPt = display.fontPt == 0 ? 0 : std::clamp(display.fontPt, 6, 48);
+
+    // The rule list: known ids only, each once, in the stored order; a rule the
+    // list lacks (a newer build's, or a damaged document) is appended at its
+    // "Default 1" setting.
+    {
+        QList<Rule> fixed;
+        QStringList seen;
+        for (Rule r : highlight.rules) {
+            if (!Highlight::ruleKeys().contains(r.key) || seen.contains(r.key)) continue;
+            seen.append(r.key);
+            r.foreground = colourOrEmpty(r.foreground);
+            r.background = colourOrEmpty(r.background);
+            fixed.append(r);
+        }
+        for (const Rule& r : Highlight::scheme1())
+            if (!seen.contains(r.key)) fixed.append(r);
+        highlight.rules = fixed;
+        highlight.lotwUrl = highlight.lotwUrl.trimmed();
+        if (highlight.lotwUrl.isEmpty()) highlight.lotwUrl = Highlight().lotwUrl;
+        highlight.lotwDays = std::clamp(highlight.lotwDays, 0, 9999);
+    }
 
     Waterfall& w = waterfall;
     // endHz must clear startHz by 500 and stay at or below 3200, so the
@@ -128,6 +279,16 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     d.alternateErase = boolOr(dp, "alternateErase", d.alternateErase);
     d.fontFamily = stringOr(dp, "fontFamily", d.fontFamily);
     d.fontPt = intOr(dp, "fontPt", d.fontPt);
+
+    const QJsonObject hl = set.value(QStringLiteral("highlight")).toObject();
+    Highlight& h = c.highlight;
+    h.rules = rulesFromJson(hl.value(QStringLiteral("rules")).toArray(), h.rules);
+    h.byMode = boolOr(hl, "byMode", h.byMode);
+    h.includeWae = boolOr(hl, "includeWae", h.includeWae);
+    h.onlyFields = boolOr(hl, "onlyFields", h.onlyFields);
+    h.also73 = boolOr(hl, "also73", h.also73);
+    h.lotwUrl = stringOr(hl, "lotwUrl", h.lotwUrl);
+    h.lotwDays = intOr(hl, "lotwDays", h.lotwDays);
 
     const QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();
     Waterfall& w = c.waterfall;
@@ -195,6 +356,17 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     dp.insert(QStringLiteral("fontFamily"), d.fontFamily);
     dp.insert(QStringLiteral("fontPt"), d.fontPt);
     set.insert(QStringLiteral("display"), dp);
+
+    const Highlight& h = c.highlight;
+    QJsonObject hl = set.value(QStringLiteral("highlight")).toObject();
+    hl.insert(QStringLiteral("rules"), rulesToJson(h.rules));
+    hl.insert(QStringLiteral("byMode"), h.byMode);
+    hl.insert(QStringLiteral("includeWae"), h.includeWae);
+    hl.insert(QStringLiteral("onlyFields"), h.onlyFields);
+    hl.insert(QStringLiteral("also73"), h.also73);
+    hl.insert(QStringLiteral("lotwUrl"), h.lotwUrl);
+    hl.insert(QStringLiteral("lotwDays"), h.lotwDays);
+    set.insert(QStringLiteral("highlight"), hl);
 
     const Waterfall& w = c.waterfall;
     QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();

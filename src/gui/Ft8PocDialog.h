@@ -26,10 +26,13 @@ class QToolButton;
 namespace AetherSDR {
 
 class CtyDatParser;
+class DxccColorProvider;
 class Ft8Jt9PocModel;
+class Ft8LotwUsers;
 class Ft8SlotClock;
 class Ft8WaterfallWidget;
 class MapDisplayWidget;
+struct Ft8Highlight;
 struct Ft8Message;
 struct Ft8PocConfig;
 struct Ft8PocDecode;
@@ -37,7 +40,7 @@ struct Ft8PocDecode;
 class Ft8PocDialog : public CanonWindow {
     Q_OBJECT
 public:
-    Ft8PocDialog(Ft8Jt9PocModel* model, const CtyDatParser* cty, QWidget* parent = nullptr);
+    Ft8PocDialog(Ft8Jt9PocModel* model, DxccColorProvider* dxcc, QWidget* parent = nullptr);
     ~Ft8PocDialog() override;
 
     void refreshSlice();
@@ -84,10 +87,17 @@ private:
     int addRow(QTableWidget* table, int row, const QStringList& cells, const QColor& color, bool header,
                bool follow = true);
     QStringList decodeCells(const Ft8PocDecode& d, const Ft8Message& msg) const;
+    // The Colors page: one classifier for the tables, the map and the waterfall labels.
+    Ft8Highlight highlightFor(const Ft8PocDecode& d) const;
+    void applyHighlight(QTableWidget* table, int row, const Ft8Highlight& hl);
+    void recolorRows();
     void trimActivity();
 
     Ft8Jt9PocModel* m_model{nullptr};
+    DxccColorProvider* m_dxcc{nullptr};   // the cty.dat parser and the worked-before indexes
     const CtyDatParser* m_cty{nullptr};
+    Ft8LotwUsers* m_lotw{nullptr};
+    QVector<QPair<QString, QColor>> m_legend;   // what the map's legend shows now
 
     QLabel* m_info{nullptr};          // dial, band, slice, UTC
     QLabel* m_callLabel{nullptr};
@@ -148,7 +158,9 @@ private:
     struct Station {
         double lat = 0, lon = 0;
         qint64 heardMs = 0;    // slot start of the last decode
-        int category = 0;      // index into kCategories (Ft8PocDialog.cpp)
+        int priority = -1;     // the best highlight rule's index in the list; -1: none applies
+        QString rule;          // its key
+        QColor color;          // its marker colour (invalid: the plain marker)
         QString lastMessage;
         int snr = 0;
     };
