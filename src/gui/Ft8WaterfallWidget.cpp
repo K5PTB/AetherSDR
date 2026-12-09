@@ -35,12 +35,13 @@ QColor token(const char* name)
 
 Ft8WaterfallWidget::Ft8WaterfallWidget(QWidget* parent)
     : QWidget(parent)
-    , m_image(kColumns, kRows, QImage::Format_RGB32)
+    , m_image(m_columns, m_rows, QImage::Format_Indexed8)
 {
+    m_floorAlpha = 1.0 - std::exp(-double(kRowMs) / 1000.0 / m_cfg.floorTrackS);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMinimumSize(320, 160);
     rebuildLut();
-    m_image.fill(m_lut[0]);
+    m_image.fill(0);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
         rebuildLut();
         update();
@@ -49,7 +50,8 @@ Ft8WaterfallWidget::Ft8WaterfallWidget(QWidget* parent)
 
 void Ft8WaterfallWidget::rebuildLut()
 {
-    ThemeGradient g = ThemeManager::instance().gradient(this, QStringLiteral("color.waterfall.colormap.glacier"));
+    ThemeGradient g = ThemeManager::instance().gradient(
+        this, QStringLiteral("color.waterfall.colormap.") + m_cfg.palette);
     if (g.stops.size() < 2)
         g.stops = {{0.0, QColor(0x05, 0x18, 0x3c)}, {0.55, QColor(0x3c, 0xa0, 0xff)}, {1.0, Qt::white}};
     std::sort(g.stops.begin(), g.stops.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
@@ -64,11 +66,48 @@ void Ft8WaterfallWidget::rebuildLut()
                                 int(a.color.green() + f * (b.color.green() - a.color.green())),
                                 int(a.color.blue() + f * (b.color.blue() - a.color.blue())));
     }
+    // The image holds colormap indices, so this recolours the whole history.
+    m_image.setColorTable(QList<QRgb>(m_lut.begin(), m_lut.end()));
+}
+
+void Ft8WaterfallWidget::setConfig(const Ft8PocConfig::Waterfall& config)
+{
+    Ft8PocConfig c;
+    c.waterfall = config;
+    c.normalize();
+    const Ft8PocConfig::Waterfall& w = c.waterfall;
+
+    const bool paletteChanged = w.palette != m_cfg.palette;
+    const bool geometryChanged = w.startHz != m_lowHz || w.endHz != m_highHz
+        || w.timeSpanS != m_cfg.timeSpanS;
+    m_cfg = w;
+    m_floorAlpha = 1.0 - std::exp(-double(kRowMs) / 1000.0 / m_cfg.floorTrackS);
+    if (paletteChanged) rebuildLut();
+    if (geometryChanged) {
+        m_lowHz = w.startHz;
+        m_highHz = w.endHz;
+        m_columns = std::max(1, int(std::lround((m_highHz - m_lowHz) / kColumnHz)));
+        m_rows = std::max(1, int(w.timeSpanS * 1000 / kRowMs));
+        m_image = QImage(m_columns, m_rows, QImage::Format_Indexed8);
+        m_image.setColorTable(QList<QRgb>(m_lut.begin(), m_lut.end()));
+        m_image.fill(0);
+        m_newestMs = 0;
+        m_haveFloor = false;
+    }
+    update();
+}
+
+bool Ft8WaterfallWidget::labelShown(LabelKind kind) const
+{
+    if (!m_cfg.showLabels) return false;
+    if (m_cfg.labelKinds == QLatin1String("meOnly")) return kind == LabelKind::ToMe;
+    if (m_cfg.labelKinds == QLatin1String("cqAndMe")) return kind != LabelKind::Other;
+    return true;
 }
 
 void Ft8WaterfallWidget::clear()
 {
-    m_image.fill(m_lut[0]);
+    m_image.fill(0);
     m_labels.clear();
     m_newestMs = 0;
     m_haveFloor = false;
@@ -84,7 +123,7 @@ void Ft8WaterfallWidget::addLine(qint64 utcMs, const QVector<float>& db, double 
             // Audio stopped for a while (a gap, a slice change): blank rows keep
             // row time and wall time in step, so the slot lines stay true.
             const qint64 missing = (utcMs - m_newestMs) / kRowMs - 1;
-            if (missing >= kRows) m_image.fill(m_lut[0]);   // the whole view is gap
+            if (missing >= m_rows) m_image.fill(0);   // the whole view is gap
             else
                 for (qint64 i = 0; i < missing; ++i) pushRow(nullptr, binHz);
         }
@@ -97,28 +136,37 @@ void Ft8WaterfallWidget::addLine(qint64 utcMs, const QVector<float>& db, double 
 void Ft8WaterfallWidget::pushRow(const QVector<float>* db, double binHz)
 {
     const qsizetype bpl = m_image.bytesPerLine();
-    std::memmove(m_image.scanLine(1), m_image.scanLine(0), size_t(bpl) * (kRows - 1));
-    auto* row = reinterpret_cast<QRgb*>(m_image.scanLine(0));
+    std::memmove(m_image.scanLine(1), m_image.scanLine(0), size_t(bpl) * (m_rows - 1));
+    uchar* row = m_image.scanLine(0);   // one colormap index per pixel
     if (!db || db->isEmpty() || binHz <= 0) {
-        std::fill(row, row + kColumns, m_lut[0]);
+        std::fill(row, row + m_columns, uchar(0));
         return;
     }
-    std::vector<float> v(kColumns);
-    const double colHz = double(kHighHz - kLowHz) / kColumns;
-    for (int c = 0; c < kColumns; ++c) {
-        const int bin = std::clamp(int(std::lround((kLowHz + (c + 0.5) * colHz) / binHz)), 0, int(db->size()) - 1);
+    std::vector<float> v(static_cast<size_t>(m_columns));
+    const double colHz = double(m_highHz - m_lowHz) / m_columns;
+    for (int c = 0; c < m_columns; ++c) {
+        const int bin = std::clamp(int(std::lround((m_lowHz + (c + 0.5) * colHz) / binHz)), 0, int(db->size()) - 1);
         v[size_t(c)] = (*db)[bin];
     }
-    // Noise floor: the line's 25th percentile, smoothed, so a band full of
-    // signals does not drag the floor up and a quiet one does not wash out.
-    std::vector<float> sorted = v;
-    std::nth_element(sorted.begin(), sorted.begin() + kColumns / 4, sorted.end());
-    const double p25 = sorted[size_t(kColumns / 4)];
-    m_floorDb = m_haveFloor ? 0.95 * m_floorDb + 0.05 * p25 : p25;
-    m_haveFloor = true;
-    for (int c = 0; c < kColumns; ++c) {
-        const double x = (v[size_t(c)] - m_floorDb + 3.0) / 30.0;   // floor - 3 dB .. floor + 27 dB
-        row[c] = m_lut[size_t(std::clamp(int(x * 255.0), 0, 255))];
+    // The index is fixed at the levels in force now: a later levels change
+    // does not rescale rows already drawn (WSJT-X behaves the same).
+    // Auto levels: the colormap follows a noise floor, the line's 25th
+    // percentile, smoothed, so a band full of signals does not drag the floor
+    // up and a quiet one does not wash out. Manual levels are fixed.
+    double bottomDb = m_cfg.manualBottomDb;
+    double rangeDb = m_cfg.manualRangeDb;
+    if (m_cfg.levelMode == QLatin1String("auto")) {
+        std::vector<float> sorted = v;
+        std::nth_element(sorted.begin(), sorted.begin() + m_columns / 4, sorted.end());
+        const double p25 = sorted[size_t(m_columns / 4)];
+        m_floorDb = m_haveFloor ? (1.0 - m_floorAlpha) * m_floorDb + m_floorAlpha * p25 : p25;
+        m_haveFloor = true;
+        bottomDb = m_floorDb - m_cfg.autoOffsetDb;
+        rangeDb = m_cfg.autoRangeDb;
+    }
+    for (int c = 0; c < m_columns; ++c) {
+        const double x = (v[size_t(c)] - bottomDb) / rangeDb;
+        row[c] = uchar(std::clamp(int(x * 255.0), 0, 255));
     }
 }
 
@@ -132,7 +180,7 @@ void Ft8WaterfallWidget::addLabel(qint64 slotStartMs, int hz, int snr, const QSt
         }
     }
     m_labels.push_back({slotStartMs, hz, snr, call, kind});
-    const qint64 oldest = m_newestMs - qint64(kRows) * kRowMs - kSlotMs;
+    const qint64 oldest = m_newestMs - qint64(m_rows) * kRowMs - kSlotMs;
     while (!m_labels.empty() && m_labels.front().slotStartMs < oldest) m_labels.pop_front();
     update();
 }
@@ -145,13 +193,13 @@ QRect Ft8WaterfallWidget::plotRect() const
 double Ft8WaterfallWidget::xForHz(double hz) const
 {
     const QRect p = plotRect();
-    return p.left() + (hz - kLowHz) / double(kHighHz - kLowHz) * p.width();
+    return p.left() + (hz - m_lowHz) / double(m_highHz - m_lowHz) * p.width();
 }
 
 double Ft8WaterfallWidget::yForMs(qint64 utcMs) const
 {
     const QRect p = plotRect();
-    return p.top() + double(m_newestMs - utcMs) / double(kRowMs) * (double(p.height()) / kRows);
+    return p.top() + double(m_newestMs - utcMs) / double(kRowMs) * (double(p.height()) / m_rows);
 }
 
 void Ft8WaterfallWidget::resizeEvent(QResizeEvent* event)
@@ -173,7 +221,8 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     QFont small = font();
     small.setPixelSize(10);
     p.setFont(small);
-    for (int hz = 500; hz < kHighHz; hz += 500) {
+    const int tickHz = m_highHz - m_lowHz > 1500 ? 500 : 100;
+    for (int hz = (m_lowHz / tickHz + 1) * tickHz; hz < m_highHz; hz += tickHz) {
         const int x = int(std::lround(xForHz(hz)));
         p.setPen(muted);
         p.drawLine(x, kAxisH - 4, x, kAxisH - 1);
@@ -192,7 +241,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     // Slot boundaries: a dashed line, the slot's start time just above it.
     p.setClipRect(plot);
     QPen dash(line, 1, Qt::DashLine);
-    for (qint64 t = (m_newestMs / kSlotMs) * kSlotMs; t > m_newestMs - qint64(kRows) * kRowMs; t -= kSlotMs) {
+    for (qint64 t = (m_newestMs / kSlotMs) * kSlotMs; t > m_newestMs - qint64(m_rows) * kRowMs; t -= kSlotMs) {
         const int y = int(std::lround(yForMs(t)));
         p.setPen(dash);
         p.drawLine(plot.left(), y, plot.right(), y);
@@ -206,7 +255,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     // most important first, each in the first row where it fits centred on
     // its signal or slid to either side (still over its own trace).
     QFont callFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    callFont.setPixelSize(11);
+    callFont.setPixelSize(m_cfg.labelFontPx);
     callFont.setBold(true);
     p.setFont(callFont);
     const QFontMetrics fm(callFont);
@@ -219,7 +268,8 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     };
 
     std::map<qint64, std::vector<const Label*>> bySlot;
-    for (const Label& l : m_labels) bySlot[l.slotStartMs].push_back(&l);
+    for (const Label& l : m_labels)
+        if (labelShown(l.kind)) bySlot[l.slotStartMs].push_back(&l);
     for (auto& [start, slot] : bySlot) {
         const double yTop = yForMs(start + kSignalEndMs);
         const double yBottom = yForMs(start + 500);
@@ -269,12 +319,12 @@ bool Ft8WaterfallWidget::event(QEvent* event)
         QToolTip::hideText();
         return true;
     }
-    const double hz = kLowHz + double(help->pos().x() - plot.left()) / plot.width() * (kHighHz - kLowHz);
-    const qint64 t = m_newestMs - qint64((help->pos().y() - plot.top()) * (double(kRows) / plot.height()) * kRowMs);
+    const double hz = m_lowHz + double(help->pos().x() - plot.left()) / plot.width() * (m_highHz - m_lowHz);
+    const qint64 t = m_newestMs - qint64((help->pos().y() - plot.top()) * (double(m_rows) / plot.height()) * kRowMs);
     const qint64 slotStart = t - ((t % kSlotMs) + kSlotMs) % kSlotMs;
     QStringList lines;
     for (const Label& l : m_labels)
-        if (l.slotStartMs == slotStart && hz >= l.hz - 4 && hz <= l.hz + kSignalHz + 4)
+        if (labelShown(l.kind) && l.slotStartMs == slotStart && hz >= l.hz - 4 && hz <= l.hz + kSignalHz + 4)
             lines << QStringLiteral("%1  %2 dB  %3 Hz").arg(l.call).arg(l.snr).arg(l.hz);
     if (lines.isEmpty()) QToolTip::hideText();
     else QToolTip::showText(help->globalPos(), lines.join(QLatin1Char('\n')), this);

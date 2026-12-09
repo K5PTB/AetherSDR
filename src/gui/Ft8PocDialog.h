@@ -7,14 +7,17 @@
 // Receive only: there are no transmit controls yet.
 
 #include "CanonWindow.h"
+#include "models/Ft8PocConfig.h"
 
 #include <QHash>
 
 class QComboBox;
 class QHideEvent;
 class QLabel;
-class QLineEdit;
+class QDoubleSpinBox;
+class QFrame;
 class QPushButton;
+class QSpinBox;
 class QTableWidget;
 class QTimer;
 class QToolButton;
@@ -27,12 +30,14 @@ class Ft8SlotClock;
 class Ft8WaterfallWidget;
 class MapDisplayWidget;
 struct Ft8Message;
+struct Ft8PocConfig;
 struct Ft8PocDecode;
 
 class Ft8PocDialog : public CanonWindow {
     Q_OBJECT
 public:
     Ft8PocDialog(Ft8Jt9PocModel* model, const CtyDatParser* cty, QWidget* parent = nullptr);
+    ~Ft8PocDialog() override;
 
     void refreshSlice();
 
@@ -48,6 +53,14 @@ private:
     void onStageFinished(int slotUtc, int stage, int decodes, double startS, double doneS);
     void tick();
     void applyMyGrid();
+    void openSettings();
+    // The waterfall's live look controls: the Display panel and the Calls chip.
+    QFrame* buildDisplayPanel();
+    void showDisplayPanel();
+    void syncDisplayControls();
+    void onDisplayChanged();
+    void applyWaterfallConfig(const Ft8PocConfig& cfg);
+    void flushSave();
     void refreshMap();
     void setMapNear(bool near);
 
@@ -62,9 +75,26 @@ private:
 
     QLabel* m_info{nullptr};          // dial, band, slice, UTC
     QLabel* m_callLabel{nullptr};
-    QLineEdit* m_gridEdit{nullptr};
     Ft8WaterfallWidget* m_waterfall{nullptr};
     QLabel* m_waterfallSub{nullptr};
+    QToolButton* m_callsChip{nullptr};
+    QToolButton* m_displayBtn{nullptr};
+    QFrame* m_displayPanel{nullptr};
+    QTimer* m_saveTimer{nullptr};     // debounces saving the look controls
+    // What the pending save writes: a copy, so a save at destruction never
+    // touches the model, which MainWindow may already have destroyed.
+    Ft8PocConfig m_pendingSave;
+    bool m_syncing = false;           // the panel is being filled from the config
+    QComboBox* m_palette{nullptr};
+    QComboBox* m_levelMode{nullptr};
+    QSpinBox* m_autoOffset{nullptr};
+    QSpinBox* m_autoRange{nullptr};
+    QDoubleSpinBox* m_floorTrack{nullptr};
+    QSpinBox* m_manualBottom{nullptr};
+    QSpinBox* m_manualRange{nullptr};
+    QSpinBox* m_timeSpan{nullptr};
+    QComboBox* m_labelKinds{nullptr};
+    QSpinBox* m_labelFont{nullptr};
     MapDisplayWidget* m_map{nullptr};
     QLabel* m_mapSub{nullptr};
     QToolButton* m_nearBtn{nullptr};

@@ -1,0 +1,755 @@
+#include "Ft8ConfigDialog.h"
+
+#include "CanonIndicators.h"
+#include "CanonScrollBarStyle.h"
+#include "FramelessResizer.h"
+#include "ModemChrome.h"
+#include "core/ThemeManager.h"
+#include "models/Ft8Message.h"
+
+#include <QAbstractButton>
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFileDialog>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QRegularExpression>
+#include <QScrollArea>
+#include <QSpinBox>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QTableWidget>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+#include <vector>
+
+namespace AetherSDR {
+
+namespace {
+
+constexpr const char* kDefaultJt9 = "/Applications/wsjtx.app/Contents/MacOS/jt9";
+
+// The sheet: the canon base from ModemChrome plus this window's roles, all
+// tokens. The navigation's selection sits on the control band, never the accent.
+QString ft8ConfigRules()
+{
+    return QStringLiteral(R"(
+QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled { color: {{color.control.unavailable}}; }
+QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
+QLabel#ft8CfgTitle { color: {{color.canon.ink}}; font-size: 20px; font-weight: 700; }
+QLabel#ft8CfgHint { color: {{color.canon.muted}}; font-size: 11px; }
+QLabel#ft8CfgError { color: {{color.accent.danger}}; font-size: 11px; }
+QLineEdit#ft8CfgSearch { padding: 8px 11px; font-size: 13px; }
+QTreeWidget#ft8CfgNav {
+    color: {{color.canon.inkSoft}};
+    background: {{color.canon.nested}};
+    border: 1px solid {{color.canon.line}};
+    border-radius: 12px;
+    padding: 6px;
+    outline: none;
+}
+QTreeWidget#ft8CfgNav::item { min-height: 28px; padding: 2px 9px; border-radius: 6px; }
+QTreeWidget#ft8CfgNav::item:selected { color: {{color.canon.ink}}; background: {{color.canon.control}}; }
+QTreeWidget#ft8CfgNav::item:hover:!selected { color: {{color.canon.ink}}; background: {{color.canon.control}}; }
+QGroupBox {
+    color: {{color.canon.cyan}};
+    background: {{color.canon.raised}};
+    border: 1px solid {{color.canon.line}};
+    border-radius: 8px;
+    margin-top: 24px;
+    font-weight: 700;
+}
+QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 1px; padding: 0; }
+QTableWidget, QListWidget {
+    color: {{color.canon.inkSoft}};
+    background: {{color.canon.nested}};
+    border: 1px solid {{color.canon.line}};
+    border-radius: 6px;
+}
+QHeaderView::section { color: {{color.canon.muted}}; background: {{color.canon.control}}; border: none; padding: 3px 6px; }
+QSplitter::handle { background: transparent; }
+)");
+}
+
+// One uniform "not yet" convention: disabled, with the same tooltip.
+void markNotYet(QWidget* w)
+{
+    w->setEnabled(false);
+    w->setToolTip(QObject::tr("Not yet in AetherSDR's FT8 tool"));
+}
+
+QLabel* hint(const QString& text)
+{
+    auto* l = new QLabel(text);
+    l->setObjectName(QStringLiteral("ft8CfgHint"));
+    l->setWordWrap(true);
+    return l;
+}
+
+QLabel* errorLabel(const char* name)
+{
+    auto* l = new QLabel;
+    l->setObjectName(QLatin1String(name));
+    l->setWordWrap(true);
+    return l;
+}
+
+// "Label  [field]  [error]" on one line.
+QWidget* formRow(const QString& label, QWidget* field, QLabel* error = nullptr)
+{
+    auto* w = new QWidget;
+    auto* h = new QHBoxLayout(w);
+    h->setContentsMargins(0, 0, 0, 0);
+    auto* l = new QLabel(label);
+    l->setMinimumWidth(150);
+    h->addWidget(l);
+    h->addWidget(field);
+    if (error) h->addWidget(error, 1);
+    else h->addStretch(1);
+    return w;
+}
+
+QGroupBox* makeGroup(const QString& title, QVBoxLayout** layout)
+{
+    auto* g = new QGroupBox(title);
+    *layout = new QVBoxLayout(g);
+    (*layout)->setContentsMargins(12, 10, 12, 12);
+    (*layout)->setSpacing(8);
+    return g;
+}
+
+QPushButton* plainButton(const QString& text)
+{
+    auto* b = new QPushButton(text);
+    b->setAutoDefault(false);
+    return b;
+}
+
+QComboBox* makeCombo(const QStringList& options, int current = 0)
+{
+    auto* c = new QComboBox;
+    c->addItems(options);
+    c->setCurrentIndex(current);
+    return c;
+}
+
+// A page: groups stacked in a scroll area.
+QWidget* scrollPage(const QList<QWidget*>& parts)
+{
+    auto* content = new QWidget;
+    auto* v = new QVBoxLayout(content);
+    v->setContentsMargins(0, 0, 8, 0);
+    v->setSpacing(10);
+    for (QWidget* p : parts) v->addWidget(p);
+    v->addStretch(1);
+    auto* area = new QScrollArea;
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setWidget(content);
+    return area;
+}
+
+// ---- the unbuilt controls, at WSJT-X's defaults -------------------------------
+// kind: c check (opts "1" = on), m combo ('*' marks the default), n spin
+// ("min|max|default"), t text, b button, r radio row ('*' default), N note,
+// L list with Add/Delete, T table (opts = headers, rows = first-column names,
+// each checkable and on).
+struct NyItem {
+    char kind;
+    const char* label;
+    const char* opts = "";
+    const char* rows = nullptr;
+};
+struct NyGroup {
+    const char* title;       // " — not yet" is appended
+    std::vector<NyItem> items;
+};
+
+QWidget* nyWidget(const NyItem& it)
+{
+    const QString label = QString::fromUtf8(it.label);
+    const QString opts = QString::fromUtf8(it.opts);
+    switch (it.kind) {
+    case 'c': {
+        auto* c = new QCheckBox(label);
+        c->setChecked(opts == QLatin1String("1"));
+        return c;
+    }
+    case 'b': return plainButton(label);
+    case 'N': return hint(label);
+    case 'm': case 'r': {
+        QStringList names = opts.split(QLatin1Char('|'));
+        int def = 0;
+        for (int i = 0; i < names.size(); ++i)
+            if (names[i].startsWith(QLatin1Char('*'))) { names[i].remove(0, 1); def = i; }
+        if (it.kind == 'm') return formRow(label, makeCombo(names, def));
+        auto* w = new QWidget;
+        auto* h = new QHBoxLayout(w);
+        h->setContentsMargins(0, 0, 0, 0);
+        auto* l = new QLabel(label);
+        l->setMinimumWidth(150);
+        h->addWidget(l);
+        auto* group = new QButtonGroup(w);
+        for (int i = 0; i < names.size(); ++i) {
+            auto* r = new QRadioButton(names[i]);
+            r->setChecked(i == def);
+            group->addButton(r);
+            h->addWidget(r);
+        }
+        h->addStretch(1);
+        return w;
+    }
+    case 'n': {
+        const QStringList r = opts.split(QLatin1Char('|'));
+        auto* s = new QSpinBox;
+        s->setRange(r.value(0).toInt(), r.value(1).toInt());
+        s->setValue(r.value(2).toInt());
+        return formRow(label, s);
+    }
+    case 't': {
+        auto* e = new QLineEdit(opts);
+        e->setMinimumWidth(260);
+        return formRow(label, e);
+    }
+    case 'L': {
+        auto* w = new QWidget;
+        auto* v = new QVBoxLayout(w);
+        v->setContentsMargins(0, 0, 0, 0);
+        v->addWidget(new QLabel(label));
+        auto* list = new QListWidget;
+        list->setMaximumHeight(80);
+        v->addWidget(list);
+        auto* h = new QHBoxLayout;
+        h->addWidget(plainButton(QObject::tr("Add")));
+        h->addWidget(plainButton(QObject::tr("Delete")));
+        h->addStretch(1);
+        v->addLayout(h);
+        return w;
+    }
+    default: {   // 'T'
+        const QStringList heads = opts.split(QLatin1Char('|'));
+        const QStringList rows = it.rows ? QString::fromUtf8(it.rows).split(QLatin1Char('|')) : QStringList();
+        auto* t = new QTableWidget(int(rows.size()), int(heads.size()));
+        t->setHorizontalHeaderLabels(heads);
+        t->horizontalHeader()->setStretchLastSection(true);
+        t->verticalHeader()->setVisible(false);
+        t->setMinimumHeight(110);
+        for (int r = 0; r < rows.size(); ++r) {
+            auto* item = new QTableWidgetItem(rows[r]);
+            item->setCheckState(Qt::Checked);
+            t->setItem(r, 0, item);
+        }
+        auto* w = new QWidget;
+        auto* v = new QVBoxLayout(w);
+        v->setContentsMargins(0, 0, 0, 0);
+        if (!label.isEmpty()) v->addWidget(new QLabel(label));
+        v->addWidget(t);
+        return w;
+    }
+    }
+}
+
+QGroupBox* notYetGroup(const NyGroup& g)
+{
+    QVBoxLayout* v = nullptr;
+    auto* box = makeGroup(QString::fromUtf8(g.title) + QString::fromUtf8(" \xe2\x80\x94 not yet"), &v);
+    for (const NyItem& it : g.items) {
+        QWidget* w = nyWidget(it);
+        if (it.kind != 'N') markNotYet(w);
+        v->addWidget(w);
+    }
+    return box;
+}
+
+QWidget* notYetPage(const std::vector<NyGroup>& groups)
+{
+    QList<QWidget*> parts;
+    for (const NyGroup& g : groups) parts.append(notYetGroup(g));
+    return scrollPage(parts);
+}
+
+// The Decoder page's unbuilt groups, appended below the wired ones.
+const std::vector<NyGroup>& decoderNotYet()
+{
+    static const std::vector<NyGroup> g = {
+        {"Multithreaded FT8 decoder", {
+            {'c', "Use multithreaded FT8 decoder"},
+            {'m', "Number of threads", "*Auto|1|2|3|4|5|6|7|8|9|10|11|12"},
+            {'m', "Decoding cycles", "1|2|*3"},
+            {'m', "Decoder sensitivity", "Minimum|Use low thresholds|*Use subpass"},
+            {'m', "Decoder start", "2-Stage|3-Stage|Early|*Normal|Late"},
+            {'m', "QSO RX freq sensitivity", "Low|Medium|*High"},
+            {'c', "Wideband DX Call search", "1"},
+            {'c', "Hide FT8 dupe messages", "1"},
+            {'N', "WSJT-X uses these only with the multithreaded decoder."}}},
+        {"Display", {
+            {'c', "Reduce false decodes"},
+            {'c', "Hide AP information"}}},
+    };
+    return g;
+}
+
+const char* const kHighlightRules =
+    "CQ in message|My Call in message|Transmitted message|New DXCC|New DXCC on Band|New Grid|"
+    "New Grid on Band|New Call|New Call on Band|New Continent|New Continent on Band|New CQ Zone|"
+    "New CQ Zone on Band|New ITU Zone|New ITU Zone on Band|LoTW User";
+
+struct NyPage {
+    const char* category;
+    const char* name;
+    const char* keywords;
+    std::vector<NyGroup> groups;
+};
+
+// Every page that has nothing working yet, in navigation order.
+const std::vector<NyPage>& notYetPages()
+{
+    static const std::vector<NyPage> pages = {
+        {"RECEIVE", "Decode Lists", "decode list display dxcc grid worked before blank line font distance miles azimuth state", {
+            {"Display", {
+                {'c', "Show DXCC, grid, and worked-before status"},
+                {'c', "Blank line between decoding periods"},
+                {'c', "Show blank line with time stamp"},
+                {'c', "Start new period decodes at top"},
+                {'c', "Show principal prefix instead of country name"},
+                {'c', "Tx messages to Rx frequency window"},
+                {'c', "Highlight DX Call in message"},
+                {'c', "Highlight DX Grid in message"},
+                {'c', "Show DXCC for all messages"},
+                {'c', "Display distance in miles"},
+                {'b', "Decoded Text Font..."}}},
+            {"Additional features", {
+                {'c', "Show distance in messages with grid"},
+                {'c', "Show azimuth in messages with grid"},
+                {'c', "Show U.S. States in messages with grid"},
+                {'c', "Map Grid locator to U.S. State"},
+                {'c', "Align DXCC/distance/azimuth"},
+                {'c', "Erase decodes after band change"},
+                {'c', "Alternate Erase button behavior"}}}}},
+        {"RECEIVE", "Colors", "colors highlight lotw rescan adif dxcc", {
+            {"Highlighting", {
+                {'T', "", "Rule|Foreground|Background", kHighlightRules},
+                {'c', "Highlight by Mode"},
+                {'c', "Include extra WAE entities"},
+                {'c', "Only grid Fields sought"},
+                {'c', "Highlight also messages with 73 or RR73"},
+                {'b', "Reset Highlighting to Default 1"},
+                {'b', "Reset Highlighting to Default 2"},
+                {'b', "Rescan ADIF Log"}}},
+            {"Logbook of the World User Validation", {
+                {'t', "Users CSV file URL"},
+                {'n', "Age of last upload less than (days)", "0|9999|365"},
+                {'b', "Fetch Now"}}},
+            {"Colouring", {{'N', "Will build on AetherSDR's DXCC colouring."}}}}},
+        {"RECEIVE", "Filters", "filter hide show callsign keyword band activity ignore continent", {
+            {"Band Activity filters", {
+                {'L', "Hide messages containing the following callsigns or keywords"},
+                {'L', "Show only messages containing the following callsigns or keywords"},
+                {'L', "Always pass messages with the following keywords"},
+                {'c', "Apply filters only to the callsigns of the calling stations"}}},
+            {"Hide", {
+                {'c', "CQ only"},
+                {'c', "stations worked before on band"},
+                {'c', "stations worked today or yesterday"},
+                {'c', "stations from Ignore List"},
+                {'c', "Europe"}, {'c', "North America"}, {'c', "South America"}, {'c', "Asia"},
+                {'c', "Africa"}, {'c', "Oceania"}, {'c', "Antarctica"},
+                {'c', "Territory 1"}, {'c', "Territory 2"}, {'c', "Territory 3"}, {'c', "Territory 4"}}}}},
+        {"RECEIVE", "Alerts", "alert audio sound voice new dxcc wanted", {
+            {"Audio Alerts", {
+                {'c', "My Call"}, {'c', "CQ in message"}, {'c', "DX Call or DX Grid in message"},
+                {'c', "Message received"},
+                {'c', "Wanted callsigns, grids, prefixes and directional calls"},
+                {'c', "New DXCC"}, {'c', "New DXCC on Band"}, {'c', "New Grid"}, {'c', "New Grid on Band"},
+                {'c', "New Continent"}, {'c', "New Continent on Band"}, {'c', "New CQ Zone"},
+                {'c', "New CQ Zone on Band"}, {'c', "New ITU Zone"}, {'c', "New ITU Zone on Band"}}},
+            {"Controls", {
+                {'c', "Enable Audio Alerts"}, {'m', "Voices", "*Default"}, {'b', "Test"}}}}},
+        {"OPERATING", "Frequencies", "frequency band mode antenna offset working", {
+            {"Working Frequencies", {{'T', "", "Band|Mode|Frequency (MHz)"}}},
+            {"Station Information", {{'T', "", "Band|Offset|Antenna description"}}}}},
+        {"OPERATING", "Transmit", "transmit tx watchdog tune cw id sequencing delay power", {
+            {"Behavior", {
+                {'n', "Tx watchdog (min)", "1|99|6"}, {'c', "Tune watchdog"},
+                {'c', "Disable Tx after sending 73", "1"},
+                {'c', "Double-click on call sets Tx enable", "1"},
+                {'c', "Calling CQ forces Call 1st", "1"},
+                {'c', "Allow Tx frequency changes while transmitting"},
+                {'c', "CW ID after 73"}, {'n', "ID Interval (min)", "0|99|0"},
+                {'c', "Monitor off at startup"}, {'c', "Monitor returns to last used frequency", "1"},
+                {'c', "Set Rx frequency to Tx frequency after QSO"},
+                {'c', "Clear DX Call after QSO"}, {'c', "Clear DX Grid after QSO"},
+                {'c', "Enable Wait features"}, {'c', "Single decode"},
+                {'c', "Turn progress bar red while transmitting"},
+                {'c', "Alternate F1-F6 bindings"}}},
+            {"Sequencing", {
+                {'c', "Auto Seq", "1"}, {'c', "Call 1st", "1"}, {'c', "Hold Tx Freq"},
+                {'c', "Tx even/1st", "1"}}},
+            {"Tx delay", {{'t', "Tx delay (s)", "0.2"}}},
+            {"Remember power settings by band", {{'c', "Transmit"}, {'c', "Tune"}}}}},
+        {"OPERATING", "Tx Macros", "macro message free text", {
+            {"Tx Macros", {{'L', ""}}}}},
+        {"OPERATING", "Special Operating Activity", "special activity contest field day fox hound otp roundup", {
+            {"Activity", {
+                {'r', "Activity", "*None|NA VHF|EU VHF Contest|ARRL Field Day|FT Roundup messages|WW Digi Contest|ARRL Digi Contest|Q65 Pileup|Fox|Hound"}}},
+            {"Exchanges", {{'t', "FD Exch"}, {'t', "FT RU Exch"}}},
+            {"Fox/Hound", {{'c', "SuperFox mode"}}},
+            {"OTP", {
+                {'c', "OTP"}, {'t', "Key"}, {'n', "Interval", "1|99|10"},
+                {'c', "Show OTP messages"}, {'t', "OTP URL"}}},
+            {"Contest name", {{'c', "CQ with individual contest name"}, {'t', "Contest name"}}}}},
+        {"REPORTING", "Saving", "save wav all.txt directory files", {
+            {"Save", {
+                {'r', "Save", "*None|Save decoded|Save all"},
+                {'c', "Remove saved files after 30 days"}}},
+            {"ALL.TXT", {
+                {'r', "ALL.TXT", "*Don't split|Split yearly|Split monthly|Disable writing"}}},
+            {"Save Directory", {{'t', "Location"}, {'b', "Select"}}}}},
+        {"REPORTING", "Logging", "log qso adif cloudlog wavelog eqsl udp", {
+            {"Logging", {
+                {'c', "Prompt me to log QSO", "1"}, {'c', "Log automatically"}, {'c', "Contesting only"},
+                {'t', "Op Call"}, {'c', "Convert mode to RTTY"}, {'c', "dB reports to comments"},
+                {'c', "Special operating activity to comments"}, {'c', "Log 4-digit grids"},
+                {'c', "Fill missing grids with 'ZZ00'"}}},
+            {"Upload QSOs to Cloudlog or Wavelog", {
+                {'t', "API URL"}, {'t', "API Key"}, {'t', "Station ID"}, {'b', "Test API Key"}}},
+            {"Upload QSOs to eQSL.cc", {{'t', "Username"}, {'t', "Password"}, {'t', "QTH"}}},
+            {"Secondary UDP Server (deprecated)", {
+                {'c', "Enable logged contact ADIF broadcast"}, {'t', "Server name or IP address", "127.0.0.1"},
+                {'n', "Server port number", "1|65535|2333"}}}}},
+        {"REPORTING", "Network Services", "psk reporter udp server multicast network", {
+            {"PSK Reporter", {{'c', "Enable PSK Reporter Spotting"}, {'c', "Use TCP/IP connection"}}},
+            {"UDP Server", {
+                {'t', "UDP Server", "127.0.0.1"}, {'n', "UDP Server port number", "1|65535|2237"},
+                {'t', "Outgoing interfaces"}, {'n', "Multicast TTL", "0|255|1"},
+                {'c', "Accept UDP requests"}, {'c', "Notify on accepted UDP request"},
+                {'c', "Accepted UDP request restores window"}}}}},
+    };
+    return pages;
+}
+
+bool gridOk(const QString& g)
+{
+    if (g.isEmpty()) return true;
+    if (g.size() != 4 && g.size() != 6) return false;
+    if (!Ft8Message::isGrid(g.left(4))) return false;
+    static const QRegularExpression sub(QStringLiteral("^[A-X]{2}$"));
+    return g.size() == 4 || sub.match(g.mid(4)).hasMatch();
+}
+
+} // namespace
+
+Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& radioCall,
+                                 const QString& gpsGrid, QWidget* parent)
+    : CanonWindow(QStringLiteral("FT8 Settings"), parent)
+    , m_result(current)
+{
+    setObjectName(QStringLiteral("Ft8ConfigDialog"));
+    theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
+    setGeometryKey(QStringLiteral("Ft8ConfigDialogGeometry"));
+    setReturnClicksDefault(false);   // Return in the search box must not press OK
+    FramelessResizer::install(this);
+    setMinimumSize(720, 520);
+    resize(920, 660);
+    applyCanonSheet(bodyWidget(), [] {
+        return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
+               + ft8ConfigRules() + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules();
+    });
+
+    auto* layout = new QVBoxLayout(bodyWidget());
+    layout->setContentsMargins(22, 18, 22, 20);
+    layout->setSpacing(10);
+    layout->addWidget(makeCanonHeader(tr("FT8 Settings")));
+
+    // The planned named-sets menu.
+    auto* configCombo = makeCombo({QString::fromLatin1(Ft8PocConfig::kDefaultSet)});
+    configCombo->setObjectName(QStringLiteral("ft8CfgConfiguration"));
+    markNotYet(configCombo);
+    auto* configRow = formRow(tr("Configuration:"), configCombo);
+    layout->addWidget(configRow);
+
+    auto* search = new QLineEdit;
+    search->setObjectName(QStringLiteral("ft8CfgSearch"));
+    search->setPlaceholderText(tr("Search settings"));
+    search->setClearButtonEnabled(true);
+    search->setMinimumHeight(38);
+    layout->addWidget(search);
+
+    auto* content = new QSplitter(Qt::Horizontal);
+    content->setChildrenCollapsible(false);
+    m_nav = new QTreeWidget;
+    m_nav->setObjectName(QStringLiteral("ft8CfgNav"));
+    m_nav->setHeaderHidden(true);
+    m_nav->setRootIsDecorated(false);
+    m_nav->setMinimumWidth(220);
+    m_nav->setMaximumWidth(320);
+    content->addWidget(m_nav);
+
+    auto* pageHost = new QWidget;
+    auto* pageLayout = new QVBoxLayout(pageHost);
+    pageLayout->setContentsMargins(16, 4, 4, 4);
+    pageLayout->setSpacing(10);
+    m_pageTitle = new QLabel;
+    m_pageTitle->setObjectName(QStringLiteral("ft8CfgTitle"));
+    pageLayout->addWidget(m_pageTitle);
+    m_pages = new QStackedWidget;
+    m_pages->setObjectName(QStringLiteral("ft8CfgPages"));
+    pageLayout->addWidget(m_pages, 1);
+    content->addWidget(pageHost);
+    content->setStretchFactor(1, 1);
+    content->setSizes({240, 660});
+    layout->addWidget(content, 1);
+
+    auto addCategory = [this](const char* name) {
+        auto* item = new QTreeWidgetItem(m_nav, {QString::fromLatin1(name)});
+        item->setFlags(Qt::ItemIsEnabled);
+        QFont f = item->font(0);
+        f.setBold(true);
+        item->setFont(0, f);
+        return item;
+    };
+    QTreeWidgetItem* station = addCategory("STATION");
+    QTreeWidgetItem* receive = addCategory("RECEIVE");
+    QTreeWidgetItem* operating = addCategory("OPERATING");
+    QTreeWidgetItem* reporting = addCategory("REPORTING");
+
+    m_stationPage = addPage(station, tr("Station"), QStringLiteral("call grid autogrid iaru region compound"),
+                            buildStationPage(radioCall, gpsGrid), false);
+    m_decoderPage = addPage(receive, tr("Decoder"), QStringLiteral("decode depth fast normal deep ap jt9 program thread"),
+                            buildDecoderPage(), false);
+    // Waterfall sits among the unbuilt receive pages, after Decoder and Decode Lists.
+    bool waterfallAdded = false;
+    for (const NyPage& p : notYetPages()) {
+        QTreeWidgetItem* cat = QLatin1String(p.category) == QLatin1String("RECEIVE") ? receive
+                             : QLatin1String(p.category) == QLatin1String("OPERATING") ? operating
+                                                                                       : reporting;
+        if (!waterfallAdded && QLatin1String(p.name) == QLatin1String("Colors")) {
+            m_waterfallPage = addPage(receive, tr("Waterfall"),
+                                      QStringLiteral("waterfall frequency start end range decode"),
+                                      buildWaterfallPage(), false);
+            waterfallAdded = true;
+        }
+        addPage(cat, tr(p.name), QString::fromLatin1(p.keywords), notYetPage(p.groups), true);
+    }
+
+    connect(m_nav, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
+        if (!item || item->data(0, Qt::UserRole).isNull()) return;
+        m_pages->setCurrentIndex(item->data(0, Qt::UserRole).toInt());
+        m_pageTitle->setText(item->data(0, Qt::UserRole + 2).toString());
+    });
+    connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {
+        const QString needle = text.trimmed().toLower();
+        QTreeWidgetItem* first = nullptr;
+        for (int c = 0; c < m_nav->topLevelItemCount(); ++c) {
+            QTreeWidgetItem* cat = m_nav->topLevelItem(c);
+            bool any = false;
+            for (int i = 0; i < cat->childCount(); ++i) {
+                QTreeWidgetItem* page = cat->child(i);
+                const bool match = needle.isEmpty()
+                    || page->data(0, Qt::UserRole + 2).toString().toLower().contains(needle)
+                    || page->data(0, Qt::UserRole + 1).toString().contains(needle);
+                page->setHidden(!match);
+                if (match && !first) first = page;
+                any |= match;
+            }
+            cat->setHidden(!any);
+        }
+        m_firstMatch = needle.isEmpty() ? nullptr : first;
+    });
+    connect(search, &QLineEdit::returnPressed, this, [this] {
+        if (m_firstMatch) m_nav->setCurrentItem(m_firstMatch);
+    });
+    m_nav->expandAll();
+    m_nav->setCurrentItem(m_stationPage);
+
+    auto* buttons = new QHBoxLayout;
+    buttons->addStretch(1);
+    auto* cancel = plainButton(tr("Cancel"));
+    cancel->setObjectName(QStringLiteral("ft8CfgCancel"));
+    auto* ok = new QPushButton(tr("OK"));
+    ok->setObjectName(QStringLiteral("ft8CfgOk"));
+    ok->setDefault(true);
+    buttons->addWidget(cancel);
+    buttons->addWidget(ok);
+    layout->addLayout(buttons);
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);   // Escape does the same
+    connect(ok, &QPushButton::clicked, this, &Ft8ConfigDialog::onOk);
+}
+
+QTreeWidgetItem* Ft8ConfigDialog::addPage(QTreeWidgetItem* category, const QString& name,
+                                          const QString& keywords, QWidget* content, bool notYet)
+{
+    const int index = m_pages->addWidget(content);
+    // A page with nothing working is greyed and says so after its name.
+    auto* item = new QTreeWidgetItem(category, {notYet ? tr("%1 (not yet)").arg(name) : name});
+    item->setData(0, Qt::UserRole, index);
+    item->setData(0, Qt::UserRole + 1, keywords);
+    item->setData(0, Qt::UserRole + 2, name);
+    item->setToolTip(0, keywords);
+    if (notYet)
+        item->setForeground(0, ThemeManager::instance().color(QStringLiteral("color.control.unavailable")));
+    return item;
+}
+
+QWidget* Ft8ConfigDialog::buildStationPage(const QString& radioCall, const QString& gpsGrid)
+{
+    QVBoxLayout* v = nullptr;
+    QGroupBox* details = makeGroup(tr("Station Details"), &v);
+
+    const Ft8PocConfig::Station& s = m_result.station;
+    const QString suggested = tr("Suggested from the radio. Saved when you press OK; "
+                                 "after that, the radio never changes it.");
+    m_myCall = new QLineEdit(s.myCall.isEmpty() ? radioCall.trimmed().toUpper() : s.myCall);
+    m_myCall->setObjectName(QStringLiteral("ft8CfgMyCall"));
+    m_myCall->setMaxLength(11);
+    m_callError = errorLabel("ft8CfgCallError");
+    v->addWidget(formRow(tr("My Call:"), m_myCall, m_callError));
+    if (s.myCall.isEmpty() && !radioCall.isEmpty()) v->addWidget(hint(suggested));
+
+    m_myGrid = new QLineEdit(s.myGrid.isEmpty() ? gpsGrid.trimmed().toUpper().left(6) : s.myGrid);
+    m_myGrid->setObjectName(QStringLiteral("ft8CfgMyGrid"));
+    m_myGrid->setMaxLength(6);
+    m_gridError = errorLabel("ft8CfgGridError");
+    v->addWidget(formRow(tr("My Grid:"), m_myGrid, m_gridError));
+    if (s.myGrid.isEmpty() && !gpsGrid.isEmpty()) v->addWidget(hint(suggested));
+
+    m_autoGrid = new QCheckBox(tr("AutoGrid"));
+    m_autoGrid->setObjectName(QStringLiteral("ft8CfgAutoGrid"));
+    m_autoGrid->setToolTip(tr("Use the radio's GPS grid when it has one"));
+    m_autoGrid->setChecked(s.autoGrid);
+    v->addWidget(m_autoGrid);
+
+    NyGroup region{"Region and message generation", {
+        {'m', "IARU Region", "*All|Region 1|Region 2|Region 3"},
+        {'m', "Message generation for type 2 compound callsign holders",
+         "*Full call in Tx1|Full call in Tx3|Full call in Tx5 only"}}};
+    return scrollPage({details, notYetGroup(region)});
+}
+
+QWidget* Ft8ConfigDialog::buildDecoderPage()
+{
+    QVBoxLayout* v = nullptr;
+    QGroupBox* decode = makeGroup(tr("Decode"), &v);
+    auto* row = new QHBoxLayout;
+    m_depth = new QButtonGroup(this);
+    const char* names[] = {"Fast", "Normal", "Deep"};
+    for (int i = 0; i < 3; ++i) {
+        auto* r = new QRadioButton(tr(names[i]));
+        r->setObjectName(QStringLiteral("ft8CfgDepth%1").arg(QLatin1String(names[i])));
+        r->setChecked(m_result.decoder.depth == i + 1);
+        m_depth->addButton(r, i + 1);
+        row->addWidget(r);
+    }
+    row->addStretch(1);
+    v->addLayout(row);
+    m_enableAp = new QCheckBox(tr("Enable AP"));
+    m_enableAp->setObjectName(QStringLiteral("ft8CfgEnableAp"));
+    m_enableAp->setChecked(m_result.decoder.enableAp);
+    v->addWidget(m_enableAp);
+    v->addWidget(hint(tr("WSJT-X: Decode menu")));
+
+    QVBoxLayout* pv = nullptr;
+    QGroupBox* program = makeGroup(tr("Decoder program"), &pv);
+    m_jt9Path = new QLineEdit(m_result.decoder.jt9Path);
+    m_jt9Path->setObjectName(QStringLiteral("ft8CfgJt9Path"));
+    m_jt9Path->setPlaceholderText(QString::fromLatin1(kDefaultJt9));
+    auto* browse = plainButton(tr("Browse..."));
+    browse->setObjectName(QStringLiteral("ft8CfgJt9Browse"));
+    connect(browse, &QPushButton::clicked, this, [this] {
+        const QString f = QFileDialog::getOpenFileName(this, tr("jt9 program"), m_jt9Path->text());
+        if (!f.isEmpty()) m_jt9Path->setText(f);
+    });
+    auto* pathRow = new QHBoxLayout;
+    pathRow->addWidget(m_jt9Path, 1);
+    pathRow->addWidget(browse);
+    pv->addLayout(pathRow);
+    pv->addWidget(hint(tr("Takes effect at the next Start")));
+
+    QVBoxLayout* fv = nullptr;
+    QGroupBox* freq = makeGroup(tr("Frequency"), &fv);
+    fv->addWidget(hint(tr("jt9 decodes the range the Waterfall page sets (Start to End), as WSJT-X "
+                          "decodes the span its Wide Graph shows.")));
+
+    QList<QWidget*> parts = {decode, program, freq};
+    for (const NyGroup& g : decoderNotYet()) parts.append(notYetGroup(g));
+    return scrollPage(parts);
+}
+
+QWidget* Ft8ConfigDialog::buildWaterfallPage()
+{
+    QVBoxLayout* v = nullptr;
+    QGroupBox* freq = makeGroup(tr("Frequency"), &v);
+    const Ft8PocConfig::Waterfall& w = m_result.waterfall;
+    m_startHz = new QSpinBox;
+    m_startHz->setObjectName(QStringLiteral("ft8CfgStartHz"));
+    m_startHz->setRange(0, 3000);
+    m_startHz->setSingleStep(50);
+    m_startHz->setSuffix(tr(" Hz"));
+    m_startHz->setValue(w.startHz);
+    m_endHz = new QSpinBox;
+    m_endHz->setObjectName(QStringLiteral("ft8CfgEndHz"));
+    m_endHz->setRange(500, 3200);
+    m_endHz->setSingleStep(50);
+    m_endHz->setSuffix(tr(" Hz"));
+    m_endHz->setValue(w.endHz);
+    m_rangeError = errorLabel("ft8CfgRangeError");
+    v->addWidget(formRow(tr("Start"), m_startHz));
+    v->addWidget(formRow(tr("End"), m_endHz, m_rangeError));
+    v->addWidget(hint(tr("Also the decode range")));
+
+    auto* note = hint(tr("Palette, levels, time span and callsign labels are on the waterfall card's "
+                         "Display panel, and change at once."));
+    return scrollPage({freq, note});
+}
+
+// Selects the page, shows the reason next to the field and keeps the window open.
+bool Ft8ConfigDialog::fail(QTreeWidgetItem* page, QLabel* error, const QString& text, QWidget* field)
+{
+    m_nav->setCurrentItem(page);
+    error->setText(text);
+    field->setFocus();
+    return false;
+}
+
+void Ft8ConfigDialog::onOk()
+{
+    for (QLabel* e : {m_callError, m_gridError, m_rangeError}) e->clear();
+
+    const QString call = m_myCall->text().trimmed().toUpper();
+    const QString grid = m_myGrid->text().trimmed().toUpper();
+    if (!call.isEmpty() && !Ft8Message::looksLikeCall(Ft8Message::bareCall(call))) {
+        fail(m_stationPage, m_callError, tr("Not a callsign"), m_myCall);
+        return;
+    }
+    if (!gridOk(grid)) {
+        fail(m_stationPage, m_gridError, tr("A grid is 4 or 6 characters, like EM13 or EM13xx"), m_myGrid);
+        return;
+    }
+    if (m_endHz->value() < m_startHz->value() + 500) {
+        fail(m_waterfallPage, m_rangeError, tr("End must be at least 500 Hz above Start"), m_endHz);
+        return;
+    }
+
+    Ft8PocConfig c = m_result;
+    c.station.myCall = call;
+    c.station.myGrid = grid;
+    c.station.autoGrid = m_autoGrid->isChecked();
+    c.decoder.depth = m_depth->checkedId();
+    c.decoder.enableAp = m_enableAp->isChecked();
+    c.decoder.jt9Path = m_jt9Path->text();
+    c.waterfall.startHz = m_startHz->value();
+    c.waterfall.endHz = m_endHz->value();
+    c.normalize();
+    m_result = c;
+    accept();
+}
+
+} // namespace AetherSDR
