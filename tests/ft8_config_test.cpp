@@ -51,6 +51,62 @@ int testDefaults()
     return 0;
 }
 
+// The Colors page's section: WSJT-X v3.0.2's "Default 1" and its option defaults
+// (models/DecodeHighlightingModel.cpp, Configuration.cpp:1788-1797,2574-2583).
+int testHighlight()
+{
+    using H = Ft8PocConfig::Highlight;
+    const Ft8PocConfig d;
+    const H& h = d.highlight;
+    if (h.rules.size() != 16) return fail("16 highlight rules");
+    if (h.byMode || h.includeWae || h.onlyFields || !h.also73 || h.lotwDays != 365
+        || h.lotwUrl != "http://lotw.arrl.org/lotw-user-activity.csv")
+        return fail("highlight option defaults");
+    if (h.rules[0].key != "myCall" || h.rules[0].background != "#ff6666" || !h.rules[0].enabled
+        || !h.rules[0].foreground.isEmpty())
+        return fail("Default 1: My Call first, background ff6666");
+    if (h.rules[5].key != "ituZone" || h.rules[5].enabled) return fail("Default 1: ITU zone off");
+    if (h.rules[13].key != "lotw" || h.rules[13].foreground != "#990000" || !h.rules[13].background.isEmpty()
+        || h.rules[13].enabled)
+        return fail("Default 1: LoTW is a dark red foreground, off");
+    if (h.rules[15].key != "tx" || h.rules[15].background != "#ffff00") return fail("Default 1: Tx yellow, last");
+    if (H::scheme2().size() != 16 || H::scheme2()[0].key != "lotw" || H::scheme2()[15].background != "#ffa5c6")
+        return fail("Default 2");
+    for (const auto& r : H::scheme2()) if (!r.enabled) return fail("Default 2 enables every rule");
+    if (H::ruleName("cq") != "CQ in message" || H::ruleName("lotw") != "LoTW User") return fail("rule names");
+
+    Ft8PocConfig c;
+    c.highlight.rules = H::scheme2();
+    c.highlight.rules.move(3, 0);
+    c.highlight.rules[0].foreground = "#123456";
+    c.highlight.byMode = true;
+    c.highlight.includeWae = true;
+    c.highlight.onlyFields = true;
+    c.highlight.also73 = false;
+    c.highlight.lotwUrl = "http://example.invalid/x.csv";
+    c.highlight.lotwDays = 30;
+    if (!(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c)) == c)) return fail("highlight round trip");
+
+    // Repair: unknown ids and repeats dropped, missing rules appended at Default 1, bad colours unset.
+    Ft8PocConfig r = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"highlight":{
+        "rules":[{"key":"cq","enabled":true,"foreground":"red","background":"#ABCDEF"},
+                 {"key":"cq","enabled":false},{"key":"nonsense","enabled":true}],
+        "lotwDays":99999,"lotwUrl":"  "}}}})"));
+    if (r.highlight.rules.size() != 16 || r.highlight.rules[0].key != "cq" || !r.highlight.rules[0].foreground.isEmpty()
+        || r.highlight.rules[0].background != "#abcdef" || !r.highlight.rules[0].enabled
+        || r.highlight.rules[1].key != "myCall")
+        return fail("rule list repair");
+    if (r.highlight.lotwDays != 9999 || r.highlight.lotwUrl != H().lotwUrl) return fail("LoTW fields clamped");
+
+    // Unknown keys in the section survive a save.
+    const QJsonObject existing = parse(R"({"sets":{"Default":{"highlight":{"future":7}}}})");
+    const QJsonObject out = Ft8PocConfig::toDocument(existing, c);
+    if (out.value("sets").toObject().value("Default").toObject().value("highlight").toObject().value("future").toInt()
+        != 7)
+        return fail("unknown key in the highlight section lost");
+    return 0;
+}
+
 int testRoundTrip()
 {
     Ft8PocConfig c;
@@ -280,6 +336,7 @@ int main()
 {
     if (int rc = testDefaults()) return rc;
     if (int rc = testRoundTrip()) return rc;
+    if (int rc = testHighlight()) return rc;
     if (int rc = testNormalize()) return rc;
     if (int rc = testUnknownKeysSurvive()) return rc;
     if (int rc = testBadInput()) return rc;

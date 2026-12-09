@@ -4,12 +4,16 @@
 #include "CanonScrollBarStyle.h"
 #include "FramelessResizer.h"
 #include "ModemChrome.h"
+#include "core/AppSettings.h"
+#include "core/DxccColorProvider.h"
 #include "core/ThemeManager.h"
+#include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
 
 #include <QAbstractButton>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFontDialog>
@@ -311,11 +315,6 @@ const std::vector<NyGroup>& decoderNotYet()
     return g;
 }
 
-const char* const kHighlightRules =
-    "CQ in message|My Call in message|Transmitted message|New DXCC|New DXCC on Band|New Grid|"
-    "New Grid on Band|New Call|New Call on Band|New Continent|New Continent on Band|New CQ Zone|"
-    "New CQ Zone on Band|New ITU Zone|New ITU Zone on Band|LoTW User";
-
 struct NyPage {
     const char* category;
     const char* name;
@@ -327,21 +326,6 @@ struct NyPage {
 const std::vector<NyPage>& notYetPages()
 {
     static const std::vector<NyPage> pages = {
-        {"RECEIVE", "Colors", "colors highlight lotw rescan adif dxcc", {
-            {"Highlighting", {
-                {'T', "", "Rule|Foreground|Background", kHighlightRules},
-                {'c', "Highlight by Mode"},
-                {'c', "Include extra WAE entities"},
-                {'c', "Only grid Fields sought"},
-                {'c', "Highlight also messages with 73 or RR73"},
-                {'b', "Reset Highlighting to Default 1"},
-                {'b', "Reset Highlighting to Default 2"},
-                {'b', "Rescan ADIF Log"}}},
-            {"Logbook of the World User Validation", {
-                {'t', "Users CSV file URL"},
-                {'n', "Age of last upload less than (days)", "0|9999|365"},
-                {'b', "Fetch Now"}}},
-            {"Colouring", {{'N', "Will build on AetherSDR's DXCC colouring."}}}}},
         {"RECEIVE", "Filters", "filter hide show callsign keyword band activity ignore continent", {
             {"Band Activity filters", {
                 {'L', "Hide messages containing the following callsigns or keywords"},
@@ -441,9 +425,12 @@ bool gridOk(const QString& g)
 } // namespace
 
 Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& radioCall,
-                                 const QString& gpsGrid, QWidget* parent)
+                                 const QString& gpsGrid, QWidget* parent,
+                                 DxccColorProvider* dxcc, Ft8LotwUsers* lotw)
     : CanonWindow(QStringLiteral("FT8 Settings"), parent)
     , m_result(current)
+    , m_dxcc(dxcc)
+    , m_lotw(lotw)
 {
     setObjectName(QStringLiteral("Ft8ConfigDialog"));
     theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
@@ -521,18 +508,17 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
     m_decodeListsPage = addPage(receive, tr("Decode Lists"),
                                 QStringLiteral("decode list display dxcc grid worked before blank line font distance miles azimuth state erase"),
                                 buildDecodeListsPage(), false);
-    // Waterfall sits among the unbuilt receive pages, after Decoder and Decode Lists.
-    bool waterfallAdded = false;
+    m_waterfallPage = addPage(receive, tr("Waterfall"),
+                              QStringLiteral("waterfall frequency start end range decode"),
+                              buildWaterfallPage(), false);
+    m_colorsPage = addPage(receive, tr("Colors"),
+                           QStringLiteral("colors highlight lotw rescan adif dxcc"),
+                           buildColorsPage(), false);
+    // The unbuilt pages follow, in navigation order.
     for (const NyPage& p : notYetPages()) {
         QTreeWidgetItem* cat = QLatin1String(p.category) == QLatin1String("RECEIVE") ? receive
                              : QLatin1String(p.category) == QLatin1String("OPERATING") ? operating
                                                                                        : reporting;
-        if (!waterfallAdded && QLatin1String(p.name) == QLatin1String("Colors")) {
-            m_waterfallPage = addPage(receive, tr("Waterfall"),
-                                      QStringLiteral("waterfall frequency start end range decode"),
-                                      buildWaterfallPage(), false);
-            waterfallAdded = true;
-        }
         addPage(cat, tr(p.name), QString::fromLatin1(p.keywords), notYetPage(p.groups), true);
     }
 
@@ -815,6 +801,234 @@ QWidget* Ft8ConfigDialog::buildDecodeListsPage()
     return scrollPage({display, extra});
 }
 
+// ---- the Colors page --------------------------------------------------------------
+
+namespace {
+
+enum RuleColumn { ColRule, ColForeground, ColBackground, ColRuleCount };
+
+// A rule's own colours as a cell: text and background, black or white text
+// where only a background is set (the table's own text colour may not read on it).
+void paintRuleItem(QTableWidgetItem* item, const QString& fg, const QString& bg)
+{
+    if (bg.isEmpty() && fg.isEmpty()) {
+        item->setData(Qt::ForegroundRole, QVariant());
+        item->setData(Qt::BackgroundRole, QVariant());
+        return;
+    }
+    if (!bg.isEmpty()) {
+        const QColor b(bg);
+        item->setBackground(b);
+        item->setForeground(fg.isEmpty() ? QColor(b.lightnessF() > 0.5 ? Qt::black : Qt::white) : QColor(fg));
+    } else {
+        item->setData(Qt::BackgroundRole, QVariant());
+        item->setForeground(QColor(fg));
+    }
+}
+
+} // namespace
+
+QWidget* Ft8ConfigDialog::buildColorsPage()
+{
+    const Ft8PocConfig::Highlight& h = m_result.highlight;
+    m_rules = h.rules;
+
+    QVBoxLayout* v = nullptr;
+    QGroupBox* box = makeGroup(tr("Highlighting"), &v);
+    v->addWidget(hint(tr("The first enabled rule that applies to a message sets its colours "
+                         "(WSJT-X's order). Used in the decode lists, on the map and on the waterfall labels.")));
+
+    m_ruleTable = new QTableWidget(0, ColRuleCount);
+    m_ruleTable->setObjectName(QStringLiteral("ft8CfgRules"));
+    m_ruleTable->setHorizontalHeaderLabels({tr("Highlight Type"), tr("Foreground"), tr("Background")});
+    m_ruleTable->horizontalHeader()->setStretchLastSection(true);
+    m_ruleTable->horizontalHeader()->setSectionResizeMode(ColRule, QHeaderView::Stretch);
+    m_ruleTable->verticalHeader()->setVisible(false);
+    m_ruleTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_ruleTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_ruleTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_ruleTable->setMinimumHeight(360);
+    v->addWidget(m_ruleTable);
+    connect(m_ruleTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
+        if (item->column() != ColRule) return;
+        const int row = item->row();
+        if (row >= 0 && row < m_rules.size()) m_rules[row].enabled = item->checkState() == Qt::Checked;
+    });
+
+    auto* edit = new QHBoxLayout;
+    const struct { const char* name; const char* text; } buttons[] = {
+        {"ft8CfgRuleFg", "Foreground..."},      {"ft8CfgRuleBg", "Background..."},
+        {"ft8CfgRuleFgClear", "Clear foreground"}, {"ft8CfgRuleBgClear", "Clear background"},
+        {"ft8CfgRuleUp", "Move up"},            {"ft8CfgRuleDown", "Move down"},
+    };
+    for (const auto& b : buttons) {
+        QPushButton* btn = plainButton(tr(b.text));
+        btn->setObjectName(QLatin1String(b.name));
+        edit->addWidget(btn);
+        const QString n = QLatin1String(b.name);
+        if (n == QLatin1String("ft8CfgRuleFg")) connect(btn, &QPushButton::clicked, this, [this] { chooseRuleColor(true); });
+        else if (n == QLatin1String("ft8CfgRuleBg")) connect(btn, &QPushButton::clicked, this, [this] { chooseRuleColor(false); });
+        else if (n == QLatin1String("ft8CfgRuleFgClear")) connect(btn, &QPushButton::clicked, this, [this] { clearRuleColor(true); });
+        else if (n == QLatin1String("ft8CfgRuleBgClear")) connect(btn, &QPushButton::clicked, this, [this] { clearRuleColor(false); });
+        else if (n == QLatin1String("ft8CfgRuleUp")) connect(btn, &QPushButton::clicked, this, [this] { moveRule(-1); });
+        else connect(btn, &QPushButton::clicked, this, [this] { moveRule(1); });
+    }
+    edit->addStretch(1);
+    v->addLayout(edit);
+    refreshRuleTable(0);
+
+    m_hlByMode = new QCheckBox(tr("Highlight by Mode"));
+    m_hlByMode->setObjectName(QStringLiteral("ft8CfgHlByMode"));
+    m_hlByMode->setToolTip(tr("Worked before means worked in this mode (FT8 counts as a data mode in the log)"));
+    m_hlByMode->setChecked(h.byMode);
+    m_hlWae = new QCheckBox(tr("Include extra WAE entities"));
+    m_hlWae->setObjectName(QStringLiteral("ft8CfgHlWae"));
+    m_hlWae->setToolTip(tr("Show WAE entities (Sicily, Bear Island, ...) by their own name instead of their DXCC entity"));
+    m_hlWae->setChecked(h.includeWae);
+    m_hlOnlyFields = new QCheckBox(tr("Only grid Fields sought"));
+    m_hlOnlyFields->setObjectName(QStringLiteral("ft8CfgHlOnlyFields"));
+    m_hlOnlyFields->setToolTip(tr("A grid is new only when its field (the first two letters) is new"));
+    m_hlOnlyFields->setChecked(h.onlyFields);
+    m_hl73 = new QCheckBox(tr("Highlight also messages with 73 or RR73"));
+    m_hl73->setObjectName(QStringLiteral("ft8CfgHl73"));
+    m_hl73->setChecked(h.also73);
+    for (QCheckBox* c : {m_hlByMode, m_hlWae, m_hlOnlyFields, m_hl73}) v->addWidget(c);
+
+    auto* resets = new QHBoxLayout;
+    for (int scheme = 1; scheme <= 2; ++scheme) {
+        auto* b = plainButton(tr("Reset Highlighting to Default %1").arg(scheme));
+        b->setObjectName(QStringLiteral("ft8CfgReset%1").arg(scheme));
+        resets->addWidget(b);
+        connect(b, &QPushButton::clicked, this, [this, scheme] {
+            m_rules = scheme == 1 ? Ft8PocConfig::Highlight::scheme1() : Ft8PocConfig::Highlight::scheme2();
+            refreshRuleTable(0);
+        });
+    }
+    resets->addStretch(1);
+    v->addLayout(resets);
+
+    // The log the "New ..." rules read is the one the DX Cluster window's spot colouring uses.
+    QVBoxLayout* lv = nullptr;
+    QGroupBox* log = makeGroup(tr("Log"), &lv);
+    auto* adifPath = new QLineEdit(AppSettings::instance().value(QStringLiteral("DxccAdifFilePath"), QString()).toString());
+    adifPath->setObjectName(QStringLiteral("ft8CfgAdifPath"));
+    adifPath->setReadOnly(true);
+    adifPath->setMinimumWidth(320);
+    adifPath->setPlaceholderText(tr("No ADIF log chosen: every New rule reads as new"));
+    lv->addWidget(formRow(tr("ADIF log:"), adifPath));
+    lv->addWidget(hint(tr("Set in the DX Cluster window's settings (the same log the spots colouring uses).")));
+    auto* logRow = new QHBoxLayout;
+    auto* rescan = plainButton(tr("Rescan ADIF Log"));
+    rescan->setObjectName(QStringLiteral("ft8CfgRescan"));
+    auto* logStatus = new QLabel;
+    logStatus->setObjectName(QStringLiteral("ft8CfgLogStatus"));
+    logRow->addWidget(rescan);
+    logRow->addWidget(logStatus, 1);
+    lv->addLayout(logRow);
+    if (m_dxcc) {
+        const auto showCounts = [logStatus](int qsos, int entities) {
+            logStatus->setText(tr("%1 QSOs / %2 entities").arg(qsos).arg(entities));
+        };
+        showCounts(m_dxcc->qsoCount(), m_dxcc->entityCount());
+        connect(m_dxcc, &DxccColorProvider::importStarted, this, [logStatus] { logStatus->setText(tr("Updating...")); });
+        connect(m_dxcc, &DxccColorProvider::importFinished, this, showCounts);
+        connect(rescan, &QPushButton::clicked, this, [this, adifPath, logStatus] {
+            if (adifPath->text().isEmpty()) {
+                logStatus->setText(tr("Choose a log in the DX Cluster window's settings first."));
+                return;
+            }
+            m_dxcc->importAdifFile(adifPath->text());
+        });
+    } else {
+        markNotYet(rescan);
+        rescan->setToolTip(tr("Needs the running application's log"));
+    }
+
+    QVBoxLayout* tv = nullptr;
+    QGroupBox* lotw = makeGroup(tr("Logbook of the World User Validation"), &tv);
+    m_lotwUrl = new QLineEdit(h.lotwUrl);
+    m_lotwUrl->setObjectName(QStringLiteral("ft8CfgLotwUrl"));
+    m_lotwUrl->setMinimumWidth(320);
+    tv->addWidget(formRow(tr("Users CSV file URL:"), m_lotwUrl));
+    m_lotwDays = new QSpinBox;
+    m_lotwDays->setObjectName(QStringLiteral("ft8CfgLotwDays"));
+    m_lotwDays->setRange(0, 9999);
+    m_lotwDays->setValue(h.lotwDays);
+    tv->addWidget(formRow(tr("Age of last upload less than (days):"), m_lotwDays));
+    auto* fetchRow = new QHBoxLayout;
+    auto* fetch = plainButton(tr("Fetch Now"));
+    fetch->setObjectName(QStringLiteral("ft8CfgLotwFetch"));
+    auto* lotwStatus = new QLabel;
+    lotwStatus->setObjectName(QStringLiteral("ft8CfgLotwStatus"));
+    lotwStatus->setWordWrap(true);
+    fetchRow->addWidget(fetch);
+    fetchRow->addWidget(lotwStatus, 1);
+    tv->addLayout(fetchRow);
+    tv->addWidget(hint(tr("The list is kept in the app's data folder and refreshed weekly. "
+                          "Only the public file is read; nothing is sent.")));
+    if (m_lotw) {
+        lotwStatus->setText(tr("%1 records").arg(m_lotw->count()));
+        connect(m_lotw, &Ft8LotwUsers::status, lotwStatus, &QLabel::setText);
+        connect(fetch, &QPushButton::clicked, this, [this] { m_lotw->fetchNow(m_lotwUrl->text()); });
+    } else {
+        markNotYet(fetch);
+        fetch->setToolTip(tr("Needs the running application"));
+    }
+    return scrollPage({box, log, lotw});
+}
+
+void Ft8ConfigDialog::refreshRuleTable(int select)
+{
+    const QSignalBlocker block(m_ruleTable);
+    m_ruleTable->setRowCount(0);
+    m_ruleTable->setRowCount(int(m_rules.size()));
+    for (int r = 0; r < m_rules.size(); ++r) {
+        const Ft8PocConfig::Highlight::Rule& rule = m_rules[r];
+        auto* name = new QTableWidgetItem(Ft8PocConfig::Highlight::ruleName(rule.key));
+        name->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+        name->setCheckState(rule.enabled ? Qt::Checked : Qt::Unchecked);
+        paintRuleItem(name, rule.foreground, rule.background);   // the name in its own colours
+        m_ruleTable->setItem(r, ColRule, name);
+        for (int c : {ColForeground, ColBackground}) {
+            const QString& colour = c == ColForeground ? rule.foreground : rule.background;
+            auto* cell = new QTableWidgetItem(colour.isEmpty() ? tr("unset") : colour);
+            cell->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+            if (!colour.isEmpty()) paintRuleItem(cell, c == ColForeground ? colour : QString(), c == ColForeground ? QString() : colour);
+            m_ruleTable->setItem(r, c, cell);
+        }
+    }
+    if (select >= 0 && select < m_rules.size()) m_ruleTable->selectRow(select);
+}
+
+void Ft8ConfigDialog::chooseRuleColor(bool foreground)
+{
+    const int row = m_ruleTable->currentRow();
+    if (row < 0 || row >= m_rules.size()) return;
+    QString& slot = foreground ? m_rules[row].foreground : m_rules[row].background;
+    const QColor c = QColorDialog::getColor(slot.isEmpty() ? QColor(Qt::white) : QColor(slot), this,
+                                            foreground ? tr("Foreground") : tr("Background"));
+    if (!c.isValid()) return;
+    slot = c.name(QColor::HexRgb);
+    refreshRuleTable(row);
+}
+
+void Ft8ConfigDialog::clearRuleColor(bool foreground)
+{
+    const int row = m_ruleTable->currentRow();
+    if (row < 0 || row >= m_rules.size()) return;
+    (foreground ? m_rules[row].foreground : m_rules[row].background).clear();
+    refreshRuleTable(row);
+}
+
+void Ft8ConfigDialog::moveRule(int delta)
+{
+    const int row = m_ruleTable->currentRow();
+    const int to = row + delta;
+    if (row < 0 || to < 0 || to >= m_rules.size()) return;
+    m_rules.move(row, to);
+    refreshRuleTable(to);
+}
+
 QWidget* Ft8ConfigDialog::buildWaterfallPage()
 {
     QVBoxLayout* v = nullptr;
@@ -887,6 +1101,13 @@ void Ft8ConfigDialog::onOk()
     c.decoder.disableWaterfallClicks = m_disableClicks->isChecked();
     c.decoder.hideAp = m_hideAp->isChecked();
     c.decoder.reduceFalseDecodes = m_reduceFalse->isChecked();
+    c.highlight.rules = m_rules;
+    c.highlight.byMode = m_hlByMode->isChecked();
+    c.highlight.includeWae = m_hlWae->isChecked();
+    c.highlight.onlyFields = m_hlOnlyFields->isChecked();
+    c.highlight.also73 = m_hl73->isChecked();
+    c.highlight.lotwUrl = m_lotwUrl->text();
+    c.highlight.lotwDays = m_lotwDays->value();
     Ft8PocConfig::Display& d = c.display;
     d.showDxcc = m_showDxcc->isChecked();
     d.insertBlank = m_insertBlank->isChecked();

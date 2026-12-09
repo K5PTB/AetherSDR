@@ -113,7 +113,7 @@ void DxccColorProvider::onParseFinished(QVector<QsoRecord> records)
 {
     // DXCC prefixes are now pre-resolved on the worker thread by
     // parseFileAsync(), so we only need the cheap hash-insert pass.
-    m_workedStatus.load(records);
+    m_workedStatus.load(records, &m_ctyParser);
     emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
 }
 

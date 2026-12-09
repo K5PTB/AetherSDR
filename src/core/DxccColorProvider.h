@@ -58,6 +58,10 @@ public:
     // prefix-fallback contact cards so cty.dat is parsed exactly once.
     const CtyDatParser* ctyParser() const { return &m_ctyParser; }
 
+    // The loaded log's worked-before indexes, for the FT8 tool's highlighting
+    // (read on the GUI thread; replaced whole when an import finishes).
+    const DxccWorkedStatus& workedStatus() const { return m_workedStatus; }
+
     // Configurable colors (loaded/saved via AppSettings externally)
     QColor colorNewDxcc{0xFF, 0x30, 0x30};   // bright red
     QColor colorNewBand{0xFF, 0x8C, 0x00};   // orange

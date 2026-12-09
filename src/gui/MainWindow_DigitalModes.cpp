@@ -244,7 +244,7 @@ void MainWindow::showFt8PocDialog()
         m_ft8Poc->setSlice(activeSlice());
     }
     if (!m_ft8PocDialog)
-        m_ft8PocDialog = new Ft8PocDialog(m_ft8Poc.get(), m_dxccProvider.ctyParser(), this);
+        m_ft8PocDialog = new Ft8PocDialog(m_ft8Poc.get(), &m_dxccProvider, this);
     m_ft8PocDialog->refreshSlice();
     m_ft8PocDialog->showAndActivate();
 }

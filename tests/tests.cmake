@@ -5774,6 +5774,19 @@ target_include_directories(ft8_config_test PRIVATE src)
 target_link_libraries(ft8_config_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_config_test COMMAND ft8_config_test)
 
+# FT8 PoC highlighting (Ft8Highlighter, Ft8LotwUsers): a case per rule, the
+# priority order, WSJT-X's colour composition and options. No network.
+add_executable(ft8_highlighter_test tests/ft8_highlighter_test.cpp)
+target_include_directories(ft8_highlighter_test PRIVATE src)
+target_link_libraries(ft8_highlighter_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_highlighter_test COMMAND ft8_highlighter_test)
+
+# DxccWorkedStatus: the original query() and the worked-before indexes.
+add_executable(dxcc_worked_status_test tests/dxcc_worked_status_test.cpp)
+target_include_directories(dxcc_worked_status_test PRIVATE src)
+target_link_libraries(dxcc_worked_status_test PRIVATE aethercore Qt6::Core)
+add_test(NAME dxcc_worked_status_test COMMAND dxcc_worked_status_test)
+
 # FT8 PoC "Reduce false decodes" rules (Ft8FalseDecodeFilter): each of WSJT-X's
 # rules and the ALLCALL7.TXT stage, on jt9 lines. Pure, no AppSettings.
 add_executable(ft8_false_decode_filter_test tests/ft8_false_decode_filter_test.cpp)

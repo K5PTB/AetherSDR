@@ -100,7 +100,8 @@ QVector<QsoRecord> AdifParser::parse(const QByteArray& data)
             // scanning continues so later well-formed fields can survive.
             validLength = validLength && length <= text.size() - pos;
             if ((name == "CALL" || name == "BAND" || name == "FREQ"
-                 || name == "MODE" || name == "SUBMODE") && !fields.contains(name)) {
+                 || name == "MODE" || name == "SUBMODE" || name == "GRIDSQUARE"
+                 || name == "QSO_DATE") && !fields.contains(name)) {
                 fields.insert(name, validLength ? text.mid(pos, length) : QString());
             }
             if (validLength) {
@@ -155,6 +156,11 @@ QVector<QsoRecord> AdifParser::parse(const QByteArray& data)
         const QString mode    = recordFields.value("MODE").trimmed();
         const QString submode = recordFields.value("SUBMODE").trimmed();
         rec.modeGroup = normaliseMode(mode, submode);
+
+        // Grid field + square (JN58), and the date, for the FT8 tool's worked-before rules.
+        const QString grid = recordFields.value("GRIDSQUARE").trimmed().toUpper();
+        if (grid.size() >= 4) rec.gridsquare = grid.left(4);
+        rec.qsoDate = QDate::fromString(recordFields.value("QSO_DATE").trimmed(), "yyyyMMdd");
 
         records.append(rec);
     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDate>
 #include <QString>
 #include <QVector>
 #include <QObject>
@@ -13,6 +14,8 @@ struct QsoRecord {
     QString band;       // "80m", "40m", etc. (normalised)
     QString modeGroup;  // "CW", "PHONE", "DATA"
     QString dxccPrefix; // filled by DxccColorProvider after callsign resolution
+    QString gridsquare; // first 4 characters of GRIDSQUARE, upper case; empty if absent
+    QDate   qsoDate;    // QSO_DATE; invalid if absent
 };
 
 // ---------------------------------------------------------------------------

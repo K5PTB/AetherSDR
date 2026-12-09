@@ -9,11 +9,14 @@
 #include "ModemChrome.h"
 #include "core/AppSettings.h"
 #include "core/CtyDatParser.h"
+#include "core/DxccColorProvider.h"
 #include "core/MaidenheadLocator.h"
 #include "core/ThemeManager.h"
 #include "map/MapDisplayWidget.h"
 #include "models/BandSettings.h"
+#include "models/Ft8Highlighter.h"
 #include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
 #include "models/Ft8RxPaneRule.h"
 #include "models/SliceModel.h"
@@ -64,20 +67,6 @@ constexpr int kDecodeRole = Qt::UserRole;
 // A slot separator row in the Rx Frequency pane keeps its base text here.
 constexpr int kHeaderRole = Qt::UserRole + 1;
 constexpr double kMilesPerKm = 0.621371;
-
-// Map categories, most specific last: a station takes the highest that applies.
-struct Category {
-    const char* name;
-    const char* token;
-};
-constexpr Category kCategories[] = {
-    {"Other", "color.canon.category.blue"},
-    {"CQ", "color.accent.success"},
-    {"POTA/SOTA", "color.canon.sparkGold"},
-    {"CQ DX", "color.canon.category.violet"},
-    {"Calling me", "color.accent.danger"},
-};
-enum CategoryIndex { CatOther, CatCq, CatPota, CatCqDx, CatCallingMe };
 
 QColor token(const char* name)
 {
@@ -155,10 +144,11 @@ private:
     bool m_running = false;
 };
 
-Ft8PocDialog::Ft8PocDialog(Ft8Jt9PocModel* model, const CtyDatParser* cty, QWidget* parent)
+Ft8PocDialog::Ft8PocDialog(Ft8Jt9PocModel* model, DxccColorProvider* dxcc, QWidget* parent)
     : CanonWindow(QStringLiteral("FT8/FT4"), parent, Kind::Workspace)
     , m_model(model)
-    , m_cty(cty)
+    , m_dxcc(dxcc)
+    , m_cty(dxcc ? dxcc->ctyParser() : nullptr)
 {
     setObjectName(QStringLiteral("Ft8PocDialog"));
     theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
@@ -267,11 +257,6 @@ QSplitter::handle { background: transparent; }
 
     m_map = new MapDisplayWidget(bodyWidget());
     m_map->setMinimumSize(280, 200);
-    {
-        QVector<QPair<QString, QColor>> legend;
-        for (const Category& c : kCategories) legend.append({QString::fromLatin1(c.name), token(c.token)});
-        m_map->setLegend(legend);
-    }
     m_nearBtn = new QToolButton(bodyWidget());
     m_nearBtn->setText(tr("Near"));
     m_worldBtn = new QToolButton(bodyWidget());
@@ -303,6 +288,14 @@ QSplitter::handle { background: transparent; }
     m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
     m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
     connect(m_waterfall, &Ft8WaterfallWidget::rxOffsetClicked, this, &Ft8PocDialog::onRxOffsetClicked);
+
+    // Highlighting: the LoTW users list (cached, refreshed weekly) and the log
+    // both colour rows again when they change.
+    m_lotw = new Ft8LotwUsers(this);
+    connect(m_lotw, &Ft8LotwUsers::loaded, this, [this] { recolorRows(); });
+    if (m_dxcc)
+        connect(m_dxcc, &DxccColorProvider::importFinished, this, [this](int, int) { recolorRows(); });
+    m_lotw->load(m_model->config().highlight.lotwUrl);
 
     auto* top = new QSplitter(Qt::Horizontal, bodyWidget());
     top->addWidget(waterfallCard);
@@ -476,7 +469,7 @@ void Ft8PocDialog::applyMyGrid()
 
 void Ft8PocDialog::openSettings()
 {
-    Ft8ConfigDialog dlg(m_model->config(), m_model->radioCallsign(), m_model->radioGpsGrid(), this);
+    Ft8ConfigDialog dlg(m_model->config(), m_model->radioCallsign(), m_model->radioGpsGrid(), this, m_dxcc, m_lotw);
     if (dlg.exec() != QDialog::Accepted) return;
     const Ft8PocConfig cfg = dlg.config();
     cfg.save();                              // 1
@@ -682,6 +675,11 @@ void Ft8PocDialog::refreshMap()
 {
     const qint64 since = QDateTime::currentMSecsSinceEpoch() - kMapWindowMs;
     QVector<MapDisplayWidget::Marker> markers;
+    // The legend lists the rules in use: each marker colour with its rule's name.
+    QVector<QPair<QString, QColor>> legend;
+    QStringList seen;
+    bool anyOther = false;
+    const QColor plain = token("color.canon.category.blue");
     for (auto it = m_stations.begin(); it != m_stations.end();) {
         if (it->heardMs < since) {
             it = m_stations.erase(it);
@@ -692,12 +690,23 @@ void Ft8PocDialog::refreshMap()
         mk.lon = it->lon;
         mk.label = it.key();
         mk.tooltip = QStringLiteral("%1  %2 dB\n%3").arg(it.key()).arg(it->snr).arg(it->lastMessage);
-        mk.color = token(kCategories[it->category].token);
+        mk.color = it->color.isValid() ? it->color : plain;
+        if (it->priority < 0) {
+            anyOther = true;
+        } else if (!seen.contains(it->rule)) {
+            seen.append(it->rule);
+            legend.append({Ft8PocConfig::Highlight::ruleName(it->rule), mk.color});
+        }
         mk.pathEnabled = false;
         markers.append(mk);
         ++it;
     }
     m_map->setMarkers(markers);
+    if (anyOther || legend.isEmpty()) legend.prepend({tr("Other"), plain});
+    if (legend != m_legend) {
+        m_legend = legend;
+        m_map->setLegend(legend);
+    }
     const QString grid = m_model->myGrid();
     m_mapSub->setText(tr("%1%2 station(s) with a grid, last 2 min")
                           .arg(grid.isEmpty() ? QString() : grid + QStringLiteral(" · "))
@@ -786,7 +795,8 @@ QStringList Ft8PocDialog::decodeCells(const Ft8PocDecode& d, const Ft8Message& m
     QString country;
     if (dp.showDxcc && m_cty && msg.hasSender() && (msg.cq || dp.dxccAllMessages))
         if (const DxccEntity* e = m_cty->entityForCallsign(msg.from))
-            country = dp.principalPrefix ? e->primaryPrefix : e->name;
+            country = dp.principalPrefix ? e->primaryPrefix
+                                           : Ft8Highlighter::countryName(e->name, cfg.highlight.includeWae);
 
     // Distance and azimuth only for a message that carries a grid.
     QString dist, az;
@@ -825,11 +835,10 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
 
     // Band activity: under the decode's own slot (stage 50 finishes after the
     // next slot has begun).
-    const QColor color = toMe ? token("color.accent.danger")
-                         : msg.cq ? token("color.accent.success")
-                                  : QColor();
+    const Ft8Highlight hl = highlightFor(d);
     const bool fromTop = m_model->config().display.decodesFromTop;
-    const int row = addRow(m_activity, endOfSlot(d.slotUtc), cells, color, false, !fromTop);
+    const int row = addRow(m_activity, endOfSlot(d.slotUtc), cells, QColor(), false, !fromTop);
+    applyHighlight(m_activity, row, hl);
     m_activity->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
     trimActivity();
     keepTopSlotInView();
@@ -840,9 +849,8 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     // offset), and also what I sent, as before.
     if (fromMe || Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz)) {
         addQsoHeader(d);
-        const int qrow = addRow(m_qso, m_qso->rowCount(), cells, toMe ? token("color.accent.danger")
-                                                                  : msg.cq ? token("color.accent.success")
-                                                                           : QColor(), false);
+        const int qrow = addRow(m_qso, m_qso->rowCount(), cells, QColor(), false);
+        applyHighlight(m_qso, qrow, hl);
         m_qso->item(qrow, 0)->setData(kDecodeRole, QVariant::fromValue(d));
         while (m_qso->rowCount() > kMaxQsoRows) m_qso->removeRow(0);
         if (toMe) {
@@ -855,7 +863,8 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     const Ft8WaterfallWidget::LabelKind kind = toMe ? Ft8WaterfallWidget::LabelKind::ToMe
                                                : msg.cq ? Ft8WaterfallWidget::LabelKind::Cq
                                                         : Ft8WaterfallWidget::LabelKind::Other;
-    m_waterfall->addLabel(d.slotStartMs, d.hz, d.snr, msg.from, kind);
+    m_waterfall->addLabel(d.slotStartMs, d.hz, d.snr, msg.from, kind,
+                          hl.markerColor().isEmpty() ? QColor() : QColor(hl.markerColor()));
 
     // The map: a station is placed by the grid it sent, now or earlier.
     double lat = 0, lon = 0;
@@ -865,18 +874,20 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
         if (!hasGrid) return;
         st = m_stations.insert(msg.from, Station{});
     } else if (st->heardMs != d.slotStartMs) {
-        st->category = CatOther;   // a new slot: what it is doing now
+        st->priority = -1;   // a new slot: what it is doing now
+        st->rule.clear();
+        st->color = QColor();
     }
     if (hasGrid) {
         st->lat = lat;
         st->lon = lon;
     }
-    int cat = CatOther;
-    if (toMe) cat = CatCallingMe;
-    else if (msg.cq && msg.cqTag == QStringLiteral("DX")) cat = CatCqDx;
-    else if (msg.cq && (msg.cqTag == QStringLiteral("POTA") || msg.cqTag == QStringLiteral("SOTA"))) cat = CatPota;
-    else if (msg.cq) cat = CatCq;
-    st->category = std::max(st->category, cat);
+    // The highest-priority rule (lowest index) seen from it in this slot.
+    if (hl.matched && (st->priority < 0 || hl.priority < st->priority)) {
+        st->priority = hl.priority;
+        st->rule = hl.key;
+        st->color = QColor(hl.markerColor());
+    }
     st->heardMs = d.slotStartMs;
     st->lastMessage = d.message;
     st->snr = d.snr;
@@ -998,7 +1009,50 @@ void Ft8PocDialog::refreshDecodeRows(QTableWidget* table)
         const QStringList cells = decodeCells(d, Ft8Message::parse(d.message));
         for (int c = 0; c < cells.size(); ++c)
             if (QTableWidgetItem* item = table->item(r, c)) item->setText(cells[c]);
+        applyHighlight(table, r, highlightFor(d));
     }
+}
+
+// The one place a decode is classified (Ft8Highlighter), for the tables, the
+// map and the waterfall labels.
+Ft8Highlight Ft8PocDialog::highlightFor(const Ft8PocDecode& d) const
+{
+    const Ft8PocConfig& cfg = m_model->config();
+    Ft8HighlightContext ctx;
+    ctx.myCall = m_model->myCall();
+    ctx.band = d.band;
+    ctx.worked = m_dxcc ? &m_dxcc->workedStatus() : nullptr;
+    ctx.cty = m_cty;
+    ctx.lotw = m_lotw;
+    ctx.workedBeforeRules = cfg.display.showDxcc;
+    return Ft8Highlighter::classify(d.message, cfg.highlight, ctx);
+}
+
+// A row in the rule's colours. A background without a foreground gets black or
+// white text, whichever reads (WSJT-X's text is always black on its own white).
+void Ft8PocDialog::applyHighlight(QTableWidget* table, int row, const Ft8Highlight& hl)
+{
+    QVariant fg, bg;
+    if (!hl.background.isEmpty()) {
+        const QColor b(hl.background);
+        bg = b;
+        const bool light = b.lightnessF() > 0.5;
+        fg = hl.foreground.isEmpty() ? QColor(light ? Qt::black : Qt::white) : QColor(hl.foreground);
+    } else if (!hl.foreground.isEmpty()) {
+        fg = QColor(hl.foreground);
+    }
+    for (int c = 0; c < table->columnCount(); ++c)
+        if (QTableWidgetItem* item = table->item(row, c)) {
+            item->setData(Qt::ForegroundRole, fg);
+            item->setData(Qt::BackgroundRole, bg);
+        }
+}
+
+// The log or the LoTW list changed: colour the shown decodes again.
+void Ft8PocDialog::recolorRows()
+{
+    refreshDecodeRows(m_activity);
+    refreshDecodeRows(m_qso);
 }
 
 // "Start new period decodes at top": the newest period's separator (or its

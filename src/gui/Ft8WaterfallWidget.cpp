@@ -201,16 +201,22 @@ void Ft8WaterfallWidget::pushRow(const QVector<float>* db, double binHz)
     }
 }
 
-void Ft8WaterfallWidget::addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind)
+void Ft8WaterfallWidget::addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind,
+                                  const QColor& color)
 {
     if (call.isEmpty()) return;
     for (Label& l : m_labels) {
         if (l.slotStartMs == slotStartMs && l.call == call) {
-            if (kind != LabelKind::Other) l.kind = kind;
+            if (kind != LabelKind::Other) {
+                l.kind = kind;
+                if (color.isValid()) l.color = color;
+            } else if (!l.color.isValid()) {
+                l.color = color;
+            }
             return;
         }
     }
-    m_labels.push_back({slotStartMs, hz, snr, call, kind});
+    m_labels.push_back({slotStartMs, hz, snr, call, kind, color});
     const qint64 oldest = m_newestMs - qint64(m_rows) * kRowMs - kSlotMs;
     while (!m_labels.empty() && m_labels.front().slotStartMs < oldest) m_labels.pop_front();
     update();
@@ -307,11 +313,8 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     const QFontMetrics fm(callFont);
     const int rowH = fm.height() + 1;
     const QColor back = [] { QColor c = token("color.canon.ground"); c.setAlpha(190); return c; }();
-    const auto colorFor = [](LabelKind k) {
-        return k == LabelKind::ToMe ? token("color.accent.danger")
-               : k == LabelKind::Cq ? token("color.accent.success")
-                                    : token("color.canon.cyan");
-    };
+    const QColor plain = token("color.canon.cyan");
+    const auto colorFor = [&plain](const Label& l) { return l.color.isValid() ? l.color : plain; };
 
     std::map<qint64, std::vector<const Label*>> bySlot;
     for (const Label& l : m_labels)
@@ -343,13 +346,13 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
             }
             if (row < 0) {
                 // No room: a tick at the top of its trace; the hover still names it.
-                p.fillRect(QRect(x0, int(std::lround(yTop)) + 1, std::max(2, x1 - x0), 3), colorFor(l->kind));
+                p.fillRect(QRect(x0, int(std::lround(yTop)) + 1, std::max(2, x1 - x0), 3), colorFor(*l));
                 continue;
             }
             taken[size_t(row)].push_back({x, x + w});
             const QRect box(x, int(std::lround(yTop)) + 1 + row * rowH, w, fm.height());
             p.fillRect(box, back);
-            p.setPen(colorFor(l->kind));
+            p.setPen(colorFor(*l));
             p.drawText(box, Qt::AlignCenter, l->call);
         }
     }
