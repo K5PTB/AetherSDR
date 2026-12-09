@@ -346,6 +346,14 @@ void Ft8PocConfig::normalize()
 
     decoder.depth = std::clamp(decoder.depth, 1, 3);
     decoder.jt9Path = decoder.jt9Path.trimmed();
+    {
+        Ft8MultithreadSettings& mt = decoder.multithread;
+        mt.threads = std::clamp(mt.threads, 0, 12);
+        mt.cycles = std::clamp(mt.cycles, 1, 3);
+        mt.sensitivity = std::clamp(mt.sensitivity, 1, 3);
+        mt.decoderStart = std::clamp(mt.decoderStart, 0, 4);
+        mt.rxFreqSensitivity = std::clamp(mt.rxFreqSensitivity, 1, 3);
+    }
 
     display.fontFamily = display.fontFamily.trimmed();
     display.fontPt = display.fontPt == 0 ? 0 : std::clamp(display.fontPt, 6, 48);
@@ -486,6 +494,18 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     c.decoder.rxOffsetHz = intOr(dc, "rxOffsetHz", c.decoder.rxOffsetHz);
     c.decoder.disableWaterfallClicks =
         boolOr(dc, "disableWaterfallClicks", c.decoder.disableWaterfallClicks);
+    {
+        const QJsonObject m = dc.value(QStringLiteral("multithread")).toObject();
+        Ft8MultithreadSettings& mt = c.decoder.multithread;
+        mt.enabled = boolOr(m, "enabled", mt.enabled);
+        mt.threads = intOr(m, "threads", mt.threads);
+        mt.cycles = intOr(m, "cycles", mt.cycles);
+        mt.sensitivity = intOr(m, "sensitivity", mt.sensitivity);
+        mt.decoderStart = intOr(m, "decoderStart", mt.decoderStart);
+        mt.rxFreqSensitivity = intOr(m, "rxFreqSensitivity", mt.rxFreqSensitivity);
+        mt.wideDxSearch = boolOr(m, "wideDxSearch", mt.wideDxSearch);
+        mt.hideDupes = boolOr(m, "hideDupes", mt.hideDupes);
+    }
 
     const QJsonObject dp = set.value(QStringLiteral("display")).toObject();
     Display& d = c.display;
@@ -648,6 +668,19 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     dc.insert(QStringLiteral("reduceFalseDecodes"), c.decoder.reduceFalseDecodes);
     dc.insert(QStringLiteral("rxOffsetHz"), c.decoder.rxOffsetHz);
     dc.insert(QStringLiteral("disableWaterfallClicks"), c.decoder.disableWaterfallClicks);
+    {
+        const Ft8MultithreadSettings& mt = c.decoder.multithread;
+        QJsonObject m = dc.value(QStringLiteral("multithread")).toObject();   // keeps unknown keys
+        m.insert(QStringLiteral("enabled"), mt.enabled);
+        m.insert(QStringLiteral("threads"), mt.threads);
+        m.insert(QStringLiteral("cycles"), mt.cycles);
+        m.insert(QStringLiteral("sensitivity"), mt.sensitivity);
+        m.insert(QStringLiteral("decoderStart"), mt.decoderStart);
+        m.insert(QStringLiteral("rxFreqSensitivity"), mt.rxFreqSensitivity);
+        m.insert(QStringLiteral("wideDxSearch"), mt.wideDxSearch);
+        m.insert(QStringLiteral("hideDupes"), mt.hideDupes);
+        dc.insert(QStringLiteral("multithread"), m);
+    }
     set.insert(QStringLiteral("decoder"), dc);
 
     const Display& d = c.display;

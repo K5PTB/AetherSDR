@@ -357,6 +357,28 @@ void badInputBlocksOk()
     check(d.result() == QDialog::Accepted, "a valid form is accepted (a <call> is read through bareCall)");
 }
 
+// The multithreaded decoder group (item 9): live, WSJT-X's defaults, sub-controls
+// follow the checkbox, and OK returns the edits.
+void multithreadRoundTrip()
+{
+    Ft8ConfigDialog d(configured(), QString(), QString());
+    auto* on = find<QCheckBox>(d, "ft8CfgMtEnabled");
+    check(on && on->isEnabled() && !on->isChecked(), "Use multithreaded FT8 decoder is live and off by default");
+    check(!find<QComboBox>(d, "ft8CfgMtStart")->isEnabled(), "its parameters are disabled while it is off");
+    check(find<QComboBox>(d, "ft8CfgMtStart")->currentIndex() == 3 && find<QComboBox>(d, "ft8CfgMtCycles")->currentIndex() == 2,
+          "WSJT-X's defaults: Normal start, 3 cycles");
+    on->setChecked(true);
+    check(find<QComboBox>(d, "ft8CfgMtStart")->isEnabled(), "turning it on enables its parameters");
+    find<QComboBox>(d, "ft8CfgMtStart")->setCurrentIndex(1);
+    find<QComboBox>(d, "ft8CfgMtThreads")->setCurrentIndex(4);
+    find<QComboBox>(d, "ft8CfgMtSensitivity")->setCurrentIndex(0);
+    find<QCheckBox>(d, "ft8CfgMtHideDupes")->setChecked(false);
+    find<QPushButton>(d, "ft8CfgOk")->click();
+    const auto& mt = d.config().decoder.multithread;
+    check(mt.enabled && mt.decoderStart == 1 && mt.threads == 4 && mt.sensitivity == 1 && !mt.hideDupes && mt.cycles == 3,
+          "OK returns the multithreaded settings");
+}
+
 void notYetControlsAreDisabled()
 {
     Ft8ConfigDialog d(configured(), QString(), QString());
@@ -365,9 +387,9 @@ void notYetControlsAreDisabled()
     for (auto* c : d.findChildren<QComboBox*>())
         sawDisabledCombo |= !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet"));
     for (auto* c : d.findChildren<QCheckBox*>())
-        sawDisabledCheck |= !c->isEnabled() && c->text() == QLatin1String("Use multithreaded FT8 decoder");
+        sawDisabledCheck |= !c->isEnabled() && c->text() == QLatin1String("Disable Tx after sending 73");
     check(sawDisabledCombo, "a sample combo (Message generation) is disabled with the not-yet tooltip");
-    check(sawDisabledCheck, "a sample check box (Use multithreaded FT8 decoder) is disabled");
+    check(sawDisabledCheck, "a sample check box (Disable Tx after sending 73) is disabled");
     check(find<QCheckBox>(d, "ft8CfgEnableAp")->isEnabled() && find<QLineEdit>(d, "ft8CfgMyCall")->isEnabled(),
           "the wired controls are enabled");
     bool pageMarked = false;
@@ -809,6 +831,7 @@ int main(int argc, char** argv)
     rxOffsetAndClicksRoundTrip();
     cancelKeepsTheInput();
     badInputBlocksOk();
+    multithreadRoundTrip();
     notYetControlsAreDisabled();
     colorsPageRoundTrip();
     savingPageRoundTrip();

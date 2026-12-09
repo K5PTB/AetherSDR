@@ -4,6 +4,7 @@
 #include "DecoderAudioModel.h"
 #include "Ft8Jt9DecData.h"
 #include "Ft8Message.h"
+#include "Ft8StageSchedule.h"
 #include "Ft8Saver.h"
 #include "RadioModel.h"
 #include "SliceModel.h"
@@ -49,7 +50,8 @@ namespace {
 constexpr int kRate = 12000;
 constexpr int kSlotSamples = 15 * kRate;   // 180000
 constexpr int kHsym = 3456;                // one 0.288 s step (WSJT-X)
-constexpr int kStages[] = {41, 47, 50};    // 11.8 s, 13.5 s, 14.4 s
+// The stages (hsym steps) come from ft8StageSchedule(): 41, 47, 50 for the standard
+// decoder, fewer and later ones with the multithreaded decoder.
 constexpr qint64 kSlotMs = 15000;
 constexpr qint64 kLateStartMs = 1000;      // a slot first heard later than this is not decoded
 constexpr int kDayMs = 24 * 60 * 60 * 1000;   // the .wav cleanup's period
@@ -155,6 +157,12 @@ struct Ft8Jt9PocModel::Impl {
     bool skipSlot = false;
     double dialMhz = 0.0;
     QString band;
+    // This slot's stages (from the config at the slot start), and band-change state
+    // for the multithreaded decoder's lbandchanged.
+    std::vector<Ft8Stage> stages = ft8StageSchedule({});
+    QString lastBand;
+    bool bandChanged = false;
+    bool busyLast = false;   // the running stage is its slot's last
 
     // jt9 state
     bool busy = false;
@@ -263,6 +271,14 @@ bool Ft8Jt9PocModel::isRunning() const { return m->running; }
 SliceModel* Ft8Jt9PocModel::slice() const { return m->slice; }
 QString Ft8Jt9PocModel::outputDir() const { return m->runDir; }
 
+QVector<double> Ft8Jt9PocModel::stageSeconds() const
+{
+    QVector<double> out;
+    for (const Ft8Stage& st : ft8StageSchedule(m->config.decoder.multithread))
+        out.append(double(st.hsym) * kHsym / kRate);
+    return out;
+}
+
 const Ft8PocConfig& Ft8Jt9PocModel::config() const { return m->config; }
 
 void Ft8Jt9PocModel::setConfig(const Ft8PocConfig& config)
@@ -354,7 +370,11 @@ bool Ft8Jt9PocModel::start()
                        QStringLiteral("-m"), QString::number(fftThreads),
                        QStringLiteral("-e"), QFileInfo(jt9).absolutePath(),
                        QStringLiteral("-a"), d.runDir + QStringLiteral("/data"),
-                       QStringLiteral("-t"), d.runDir + QStringLiteral("/temp")});
+                       QStringLiteral("-t"), d.runDir + QStringLiteral("/temp"),
+                       // The read-only data jt9 ships with (ALLCALL7.TXT, which the
+                       // multithreaded decoder opens), as WSJT-X 3.0.2 passes it
+                       // (mainwindow.cpp:1133). jt9 3.0.0 accepts -r as well.
+                       QStringLiteral("-r"), QFileInfo(jt9).absolutePath()});
     if (!d.proc.waitForStarted(5000)) {
         emit statusChanged(tr("jt9 did not start: %1").arg(d.proc.errorString()));
         d.shm.detach();
@@ -468,6 +488,9 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
         }
         d.dialMhz = d.slice ? d.slice->frequency() : 0.0;
         d.band = BandSettings::bandForFrequency(d.dialMhz);
+        d.stages = ft8StageSchedule(d.config.decoder.multithread);
+        if (!d.lastBand.isEmpty() && d.band != d.lastBand) d.bandChanged = true;
+        d.lastBand = d.band;
         const bool late = now - d.slotStartMs > kLateStartMs;
         const bool tx = d.radio.transmitModel().isTransmitting();
         d.skipSlot = late || tx;
@@ -494,8 +517,8 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
     d.kin += take;
 
     // WSJT-X triggers on the sample count (dataSink's m_ihsym), not the clock.
-    while (d.nextStage < 3 && d.kin >= kStages[d.nextStage] * kHsym) {
-        const int stage = kStages[d.nextStage++];
+    while (d.nextStage < int(d.stages.size()) && d.kin >= d.stages[size_t(d.nextStage)].hsym * kHsym) {
+        const int stage = d.stages[size_t(d.nextStage++)].hsym;
         if (d.skipSlot) continue;
         const double trigger = (now - d.slotStartMs) / 1000.0;
         if (!d.busy) {
@@ -548,6 +571,17 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     pr.b_superfox = false;
     pr.yymmdd = -1;
     pr.lmultift8 = false;
+    // The multithreaded decoder's block, on every stage while it is on (an early stage
+    // runs the standard decoder with it: lmultift8 false, two cycles).
+    Ft8Stage info;
+    info.hsym = stage;
+    for (const Ft8Stage& st : d.stages)
+        if (st.hsym == stage) info = st;
+    d.busyLast = !d.stages.empty() && stage == d.stages.back().hsym;
+    if (d.config.decoder.multithread.enabled) {
+        ft8FillMultithreadParams(pr, d.config.decoder.multithread, info, d.dialMhz, myCall(), d.bandChanged);
+        d.bandChanged = false;
+    }
     pad(pr.datetime, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MMM-dd hh:mm")));
     const QString call = myCall();
     pad(pr.mycall, call);
@@ -584,7 +618,7 @@ void Ft8Jt9PocModel::finishStage()
     d.toJt9(d.busyStage, -1, 1);   // decodeDone(): we saw it finish
     d.busy = false;
     emit decodingChanged(false);
-    if (d.busyStage == kStages[2]) {   // the slot's last stage: its decode count is final
+    if (d.busyLast) {   // the slot's last stage: its decode count is final
         const auto it = d.saves.find(d.busySlotStartMs);
         if (it != d.saves.end()) it->second.decodesDone = true;
         resolveSave(d.busySlotStartMs);

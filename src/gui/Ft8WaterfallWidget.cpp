@@ -113,6 +113,19 @@ void Ft8WaterfallWidget::setClicksEnabled(bool enabled)
     setCursor(enabled ? Qt::PointingHandCursor : Qt::ArrowCursor);
 }
 
+// The press must be accepted for the release to come here: an ignored press goes
+// to the parent (the frameless window takes it to drag), and Qt then sends the
+// release to whoever took the press. Paul found clicks did nothing in the app.
+void Ft8WaterfallWidget::mousePressEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton && plotRect().contains(event->position().toPoint())
+        && (m_clicksEnabled || (event->modifiers() & Qt::AltModifier))) {
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
+}
+
 void Ft8WaterfallWidget::mouseReleaseEvent(QMouseEvent* event)
 {
     // A plain left click only. Shift, Ctrl and the right button are WSJT-X's

@@ -652,8 +652,35 @@ int testAlerts()
     return 0;
 }
 
+// The multithreaded decoder's settings (item 9): WSJT-X's defaults, a round trip,
+// clamping, and an unknown key in the nested object surviving a save.
+int testMultithread()
+{
+    const Ft8PocConfig d;
+    const auto& m = d.decoder.multithread;
+    if (m.enabled || m.threads != 0 || m.cycles != 3 || m.sensitivity != 3 || m.decoderStart != 3
+        || m.rxFreqSensitivity != 3 || !m.wideDxSearch || !m.hideDupes)
+        return fail("multithread defaults (WSJT-X mainwindow.cpp:1907-1955)");
+    Ft8PocConfig c;
+    c.decoder.multithread = {true, 6, 2, 1, 1, 2, false, false};
+    if (!(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c)) == c)) return fail("multithread round trip");
+    Ft8PocConfig bad;
+    bad.decoder.multithread = {true, 99, 0, 7, 9, -1, true, true};
+    bad.normalize();
+    const auto& b = bad.decoder.multithread;
+    if (b.threads != 12 || b.cycles != 1 || b.sensitivity != 3 || b.decoderStart != 4 || b.rxFreqSensitivity != 1)
+        return fail("multithread clamps");
+    const QJsonObject withExtra = parse(R"({"sets":{"Default":{"decoder":{"multithread":{"enabled":true,"future":7}}}}})");
+    const QJsonObject out = Ft8PocConfig::toDocument(withExtra, Ft8PocConfig::fromDocument(withExtra));
+    const QJsonObject mo = out.value("sets").toObject().value("Default").toObject().value("decoder").toObject()
+                               .value("multithread").toObject();
+    if (mo.value("future").toInt() != 7 || !mo.value("enabled").toBool()) return fail("multithread keeps unknown keys");
+    return 0;
+}
+
 int main()
 {
+    if (int rc = testMultithread()) return rc;
     if (int rc = testDefaults()) return rc;
     if (int rc = testRoundTrip()) return rc;
     if (int rc = testHighlight()) return rc;

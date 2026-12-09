@@ -33,6 +33,26 @@ private slots:
         QCOMPARE(m_spy->at(2).at(0).toInt(), 3097);   // 100 + 999 * 3 = 3097
     }
 
+    // In the app the waterfall sits in a frameless window that takes ignored presses (to drag),
+    // and Qt sends the release to whoever took the press: the waterfall must accept the press
+    // itself or it never sees the release (Paul: clicks did nothing). QTest::mouseClick sends the
+    // release straight to the widget, so check the press's acceptance directly.
+    void pressInsidePlotIsAccepted()
+    {
+        const QPointF at(500, 200);
+        QMouseEvent press(QEvent::MouseButtonPress, at, m_w->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton,
+                          Qt::NoModifier);
+        press.ignore();
+        QApplication::sendEvent(m_w.get(), &press);
+        QVERIFY2(press.isAccepted(), "a left press in the plot must be accepted so the release comes back");
+        const QPointF axis(500, 5);
+        QMouseEvent axisPress(QEvent::MouseButtonPress, axis, m_w->mapToGlobal(axis), Qt::LeftButton,
+                              Qt::LeftButton, Qt::NoModifier);
+        axisPress.ignore();
+        QApplication::sendEvent(m_w.get(), &axisPress);
+        QVERIFY2(!axisPress.isAccepted(), "a press on the axis strip is left to the window");
+    }
+
     void axisAndTx_clicksDoNothing()
     {
         QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, QPoint(500, 5));   // the axis strip
