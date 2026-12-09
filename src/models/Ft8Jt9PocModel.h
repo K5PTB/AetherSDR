@@ -4,16 +4,15 @@
 // WSJT-X 3.0.0 drives it (three staged decodes per 15 s slot). Receive only:
 // there is no transmit path here. Started and stopped from Tools -> FT8/FT4.
 //
-// Optional environment overrides:
-//   AETHER_FT8_JT9=<path>   jt9 (default: the one inside /Applications/wsjtx.app)
-//   AETHER_FT8_MYCALL=<c>   my call for a-priori decoding (default: the radio's callsign)
-//   AETHER_FT8_MYGRID=<g>   my grid (default: the window's My grid field, then
-//                           the radio's GPS grid, then the FreeDV Reporter grid)
-//   AETHER_FT8_DEPTH=1..3   Fast / Normal / Deep (default 2)
+// Settings (call, grid, decoder depth/AP, jt9 path, decode range) come from
+// Ft8PocConfig, loaded at construction and replaced with setConfig(); each stage
+// reads the current config, the jt9 path only at start().
 //
 // Output, besides the signals: log category aether.ft8poc, and decodes.tsv and
 // stages.tsv in $TMPDIR/aethersdr-ft8-poc/<start time>/ (same columns as
 // ~/ft8-jt9-probe).
+
+#include "Ft8PocConfig.h"
 
 #include <QMetaType>
 #include <QObject>
@@ -50,7 +49,6 @@ public:
     static constexpr int kSpecHop = 1920;
     static constexpr double kSpecBinHz = 12000.0 / kSpecFft;   // 3.125 Hz
     static constexpr int kSpecBins = 1025;
-    static constexpr const char* kMyGridKey = "Ft8PocMyGrid";   // AppSettings
 
     explicit Ft8Jt9PocModel(RadioModel& radio, QObject* parent = nullptr);
     ~Ft8Jt9PocModel() override;
@@ -64,8 +62,19 @@ public:
     void setSlice(SliceModel* slice);
     SliceModel* slice() const;
     QString outputDir() const;
-    QString myCall() const;   // what start() gave jt9, else what it would give
+    QString myCall() const;   // the configured call, as given to jt9
+    // The radio's GPS grid when AutoGrid is set and the radio has one, else
+    // the configured grid.
     QString myGrid() const;
+
+    // The radio's own callsign and GPS grid: only suggestions for the settings
+    // window's empty fields, never used to decode.
+    QString radioCallsign() const;
+    QString radioGpsGrid() const;
+
+    const Ft8PocConfig& config() const;
+    // Takes effect at the next stage (the jt9 path at the next start()).
+    void setConfig(const Ft8PocConfig& config);
 
 signals:
     void runningChanged(bool running);

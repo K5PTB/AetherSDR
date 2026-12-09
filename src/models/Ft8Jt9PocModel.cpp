@@ -3,6 +3,7 @@
 #include "BandSettings.h"
 #include "DecoderAudioModel.h"
 #include "Ft8Jt9DecData.h"
+#include "Ft8Message.h"
 #include "RadioModel.h"
 #include "SliceModel.h"
 #include "TransmitModel.h"
@@ -58,11 +59,6 @@ template <size_t N> void pad(char (&dst)[N], const QString& s)
     const QByteArray b = s.toLatin1();
     std::memset(dst, ' ', N);
     std::memcpy(dst, b.constData(), std::min<size_t>(N, size_t(b.size())));
-}
-
-QString env(const char* name)
-{
-    return QString::fromLocal8Bit(qgetenv(name)).trimmed();
 }
 
 // "152500  -4  0.0  779 ~  WT1W WA8KQF EM79            a1"
@@ -169,8 +165,7 @@ struct Ft8Jt9PocModel::Impl {
     // jt9 bounds a late 13.5 s stage itself (it bails at 14.3 s by the clock).
     std::vector<std::pair<int, double>> pending;
 
-    QString mycall, mygrid;
-    int depth = 2;
+    Ft8PocConfig config = Ft8PocConfig::load();
     QFile decFile, stageFile;
     QTextStream decOut, stageOut;
 
@@ -243,21 +238,25 @@ bool Ft8Jt9PocModel::isRunning() const { return m->running; }
 SliceModel* Ft8Jt9PocModel::slice() const { return m->slice; }
 QString Ft8Jt9PocModel::outputDir() const { return m->runDir; }
 
-QString Ft8Jt9PocModel::myCall() const
+const Ft8PocConfig& Ft8Jt9PocModel::config() const { return m->config; }
+
+void Ft8Jt9PocModel::setConfig(const Ft8PocConfig& config)
 {
-    if (m->running) return m->mycall;
-    QString call = env("AETHER_FT8_MYCALL");
-    if (call.isEmpty()) call = m->radio.callsign();
-    return call.toUpper();
+    m->config = config;
+    m->config.normalize();
 }
+
+QString Ft8Jt9PocModel::radioCallsign() const { return m->radio.callsign(); }
+
+QString Ft8Jt9PocModel::radioGpsGrid() const { return m->radio.gpsGrid(); }
+
+QString Ft8Jt9PocModel::myCall() const { return m->config.station.myCall; }
 
 QString Ft8Jt9PocModel::myGrid() const
 {
-    QString grid = env("AETHER_FT8_MYGRID");
-    auto& s = AppSettings::instance();
-    if (grid.isEmpty()) grid = s.value(QString::fromLatin1(kMyGridKey), QString()).toString().trimmed();
-    if (grid.isEmpty()) grid = m->radio.gpsGrid().trimmed();
-    if (grid.isEmpty()) grid = s.value(QStringLiteral("FreeDvMyGrid"), QString()).toString().trimmed();
+    QString grid;
+    if (m->config.station.autoGrid) grid = m->radio.gpsGrid().trimmed();
+    if (grid.isEmpty()) grid = m->config.station.myGrid;
     return grid.left(6).toUpper();
 }
 
@@ -266,14 +265,10 @@ bool Ft8Jt9PocModel::start()
     Impl& d = *m;
     if (d.running) return true;
 
-    d.mycall = myCall();
-    d.mygrid = myGrid();
-    const QString depthEnv = env("AETHER_FT8_DEPTH");
-    d.depth = std::clamp(depthEnv.isEmpty() ? 2 : depthEnv.toInt(), 1, 3);
-    QString jt9 = env("AETHER_FT8_JT9");
+    QString jt9 = d.config.decoder.jt9Path;
     if (jt9.isEmpty()) jt9 = QStringLiteral("/Applications/wsjtx.app/Contents/MacOS/jt9");
     if (!QFileInfo(jt9).isExecutable()) {
-        emit statusChanged(tr("jt9 not found at %1. Install WSJT-X 3.0, or set AETHER_FT8_JT9.").arg(jt9));
+        emit statusChanged(tr("jt9 not found at %1. Install WSJT-X 3.0, or set its path in FT8 Settings.").arg(jt9));
         return false;
     }
 
@@ -336,7 +331,7 @@ bool Ft8Jt9PocModel::start()
     d.audio->setSlice(d.slice);
     d.audio->setEnabled(d.slice != nullptr);
     qCInfo(lcFt8Poc).noquote() << QStringLiteral("jt9 running (%1), depth %2, mycall '%3', grid '%4'; output in %5")
-        .arg(jt9).arg(d.depth).arg(d.mycall, d.mygrid, d.runDir);
+        .arg(jt9).arg(d.config.decoder.depth).arg(myCall(), myGrid(), d.runDir);
     emit runningChanged(true);
     emit statusChanged(d.slice ? tr("Listening. Decodes start with the next full slot.")
                                : tr("Running, but there is no active slice."));
@@ -445,7 +440,7 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     std::memcpy(d.dd()->d2, d.slotAudio.data(), size_t(nsamp) * sizeof(qint16));
     std::memset(d.dd()->d2 + nsamp, 0, size_t(kSlotSamples - nsamp) * sizeof(qint16));
     std::memset(&pr, 0, sizeof pr);
-    // jt9 file-mode defaults (jt9.f90:337-362), as in ~/ft8-jt9-probe.
+    // jt9 file-mode defaults (jt9.f90:337-362) except where WSJT-X live differs.
     pr.nutc = d.nutc;
     pr.ndiskdat = false;
     pr.ntrperiod = 15;
@@ -454,17 +449,17 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     pr.nftx = 1500;
     pr.newdat = true;
     pr.npts8 = stage * 1920 / 16;
-    pr.nfa = 200;
+    pr.nfa = d.config.waterfall.startHz;   // WSJT-X decodes the Wide Graph's span
     pr.nfSplit = 2700;
-    pr.nfb = 4000;
+    pr.nfb = d.config.waterfall.endHz;
     pr.ntol = 20;
     pr.kin = nsamp;
     pr.nzhsym = stage;
     pr.nagain = false;
-    pr.ndepth = d.depth;
-    pr.lft8apon = true;
-    pr.lapcqonly = false;
-    pr.napwid = 75;
+    pr.ndepth = d.config.decoder.depth;
+    pr.lft8apon = d.config.decoder.enableAp;
+    pr.lapcqonly = true;   // WSJT-X sets it when nothing was sent in 300 s: always, receive only
+    pr.napwid = 50;        // FT8 (mainwindow.cpp:5472)
     pr.ntxmode = 8;
     pr.nmode = 8;
     pr.dttol = 3.0f;
@@ -477,11 +472,12 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     pr.yymmdd = -1;
     pr.lmultift8 = false;
     pad(pr.datetime, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MMM-dd hh:mm")));
-    pad(pr.mycall, d.mycall);
-    pad(pr.mybcall, d.mycall);
+    const QString call = myCall();
+    pad(pr.mycall, call);
+    pad(pr.mybcall, Ft8Message::baseCall(call));
     pad(pr.hiscall, QString());
     pad(pr.hisbcall, QString());
-    pad(pr.mygrid, d.mygrid);
+    pad(pr.mygrid, myGrid());
     pad(pr.hisgrid, QString());
     d.shm.unlock();
 

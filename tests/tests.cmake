@@ -5767,6 +5767,33 @@ target_compile_definitions(pan_view_lock_wiring_test PRIVATE
     AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME pan_view_lock_wiring_test COMMAND pan_view_lock_wiring_test)
 
+# FT8 PoC settings document (Ft8PocConfig): defaults, round trip, clamping,
+# unknown keys and other sets surviving a save. Pure JSON, no AppSettings.
+add_executable(ft8_config_test tests/ft8_config_test.cpp)
+target_include_directories(ft8_config_test PRIVATE src)
+target_link_libraries(ft8_config_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_config_test COMMAND ft8_config_test)
+
+# FT8 PoC settings window (Ft8ConfigDialog) on CanonWindow: OK and Cancel,
+# validation, the unbuilt controls, and the radio's suggestions.
+add_executable(ft8_config_dialog_test
+    tests/ft8_config_dialog_test.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_config_dialog_test PRIVATE src tests)
+target_link_libraries(ft8_config_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ft8_config_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_config_dialog_test COMMAND ft8_config_dialog_test)
+set_tests_properties(ft8_config_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
 # Lock view persistence blob — pure JSON parse/serialize, no AppSettings.
 add_executable(view_lock_settings_test tests/view_lock_settings_test.cpp)
 target_include_directories(view_lock_settings_test PRIVATE src)
@@ -12662,6 +12689,8 @@ set(AETHER_SETTINGS_CONSUMERS
     waterfall_time_marker_settings_test
     extended_tnf_settings_test
     update_settings_test
+    ft8_config_test
+    ft8_config_dialog_test
     update_checker_test
     updates_window_test
     client_display_settings_test

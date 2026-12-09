@@ -4,6 +4,7 @@
 #include "CanonScrollBarStyle.h"
 #include "CanonTableStyle.h"
 #include "FramelessResizer.h"
+#include "Ft8ConfigDialog.h"
 #include "Ft8WaterfallWidget.h"
 #include "ModemChrome.h"
 #include "core/AppSettings.h"
@@ -18,15 +19,20 @@
 
 #include <QButtonGroup>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QDateTime>
+#include <QDoubleSpinBox>
+#include <QFrame>
+#include <QGroupBox>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QHideEvent>
 #include <QLabel>
-#include <QLineEdit>
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QStandardItemModel>
 #include <QTableWidget>
@@ -35,6 +41,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 
 namespace AetherSDR {
@@ -154,7 +161,7 @@ Ft8PocDialog::Ft8PocDialog(Ft8Jt9PocModel* model, const CtyDatParser* cty, QWidg
     // Selection is left to the canon table's control band (never the accent).
     applyCanonSheet(bodyWidget(), [] {
         return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
-               + canonTableRules() + canonScrollBarRules()
+               + canonTableRules() + canonScrollBarRules() + canonSpinArrowRules()
                + QStringLiteral(R"(
 QFrame#ft8Card {
     background: {{color.canon.raised}};
@@ -177,7 +184,20 @@ QToolButton[chip="true"] {
     padding: 1px 10px;
 }
 QToolButton[chip="true"]:checked { color: {{color.canon.onAccent}}; background: {{color.canon.cyan}}; }
-QLineEdit#ft8Grid { max-width: 70px; }
+QFrame#ft8DisplayPanel {
+    background: {{color.canon.raised}};
+    border: 1px solid {{color.canon.lineHi}};
+    border-radius: 8px;
+}
+QFrame#ft8DisplayPanel QGroupBox {
+    color: {{color.canon.cyan}};
+    border: 1px solid {{color.canon.line}};
+    border-radius: 6px;
+    margin-top: 16px;
+    font-weight: 700;
+}
+QFrame#ft8DisplayPanel QGroupBox::title { subcontrol-origin: margin; left: 8px; }
+QFrame#ft8DisplayPanel QCheckBox:disabled { color: {{color.control.unavailable}}; }
 QSplitter::handle { background: transparent; }
 )");
     });
@@ -196,22 +216,37 @@ QSplitter::handle { background: transparent; }
     m_callLabel = new QLabel(bodyWidget());
     m_callLabel->setObjectName(QStringLiteral("ft8Info"));
     infoRow->addWidget(m_callLabel);
-    auto* gridLabel = new QLabel(tr("My grid"), bodyWidget());
-    gridLabel->setObjectName(QStringLiteral("ft8Muted"));
-    infoRow->addSpacing(10);
-    infoRow->addWidget(gridLabel);
-    m_gridEdit = new QLineEdit(bodyWidget());
-    m_gridEdit->setObjectName(QStringLiteral("ft8Grid"));
-    m_gridEdit->setMaxLength(6);
-    m_gridEdit->setPlaceholderText(QStringLiteral("EM13"));
-    m_gridEdit->setToolTip(tr("Your Maidenhead grid: the map's home and the distances. "
-                              "jt9 picks up a change at the next Start."));
-    infoRow->addWidget(m_gridEdit);
     root->addLayout(infoRow);
 
     // The four panes.
     m_waterfall = new Ft8WaterfallWidget(bodyWidget());
-    QWidget* waterfallCard = makeCard(tr("Waterfall"), &m_waterfallSub, m_waterfall);
+    m_waterfall->setConfig(m_model->config().waterfall);
+    m_callsChip = new QToolButton(bodyWidget());
+    m_callsChip->setObjectName(QStringLiteral("ft8CallsChip"));
+    m_callsChip->setText(tr("Calls"));
+    m_callsChip->setProperty("chip", true);
+    m_callsChip->setCheckable(true);
+    m_callsChip->setToolTip(tr("Show the decoded callsigns on the waterfall"));
+    m_callsChip->setChecked(m_model->config().waterfall.showLabels);
+    m_displayBtn = new QToolButton(bodyWidget());
+    m_displayBtn->setObjectName(QStringLiteral("ft8DisplayBtn"));
+    m_displayBtn->setText(tr("Display"));
+    m_displayBtn->setProperty("chip", true);
+    m_displayBtn->setToolTip(tr("Palette, levels, time span and callsign labels"));
+    m_displayPanel = buildDisplayPanel();
+    m_saveTimer = new QTimer(this);
+    m_saveTimer->setSingleShot(true);
+    m_saveTimer->setInterval(500);
+    connect(m_saveTimer, &QTimer::timeout, this, [this] { m_pendingSave.save(); });
+    connect(m_displayBtn, &QToolButton::clicked, this, &Ft8PocDialog::showDisplayPanel);
+    connect(m_callsChip, &QToolButton::toggled, this, [this](bool on) {
+        if (m_syncing) return;
+        Ft8PocConfig cfg = m_model->config();
+        cfg.waterfall.showLabels = on;
+        applyWaterfallConfig(cfg);
+    });
+    QWidget* waterfallCard = makeCard(tr("Waterfall"), &m_waterfallSub, m_waterfall,
+                                      {m_callsChip, m_displayBtn});
 
     m_map = new MapDisplayWidget(bodyWidget());
     m_map->setMinimumSize(280, 200);
@@ -307,16 +342,16 @@ QSplitter::handle { background: transparent; }
     statusCol->addWidget(m_status);
     statusCol->addWidget(m_output);
     stripLayout->addLayout(statusCol, 1);
+    auto* settingsBtn = new QPushButton(QString::fromUtf8("\xe2\x9a\x99 ") + tr("Settings..."), strip);
+    settingsBtn->setObjectName(QStringLiteral("ft8SettingsBtn"));
+    settingsBtn->setToolTip(tr("My call and grid, decoder, waterfall range"));
+    stripLayout->addWidget(settingsBtn);
     root->addWidget(strip);
 
+    connect(settingsBtn, &QPushButton::clicked, this, &Ft8PocDialog::openSettings);
     connect(m_startBtn, &QPushButton::clicked, this, [this] {
         if (m_model->isRunning()) m_model->stop();
         else m_model->start();
-    });
-    connect(m_gridEdit, &QLineEdit::editingFinished, this, [this] {
-        AppSettings::instance().setValue(QString::fromLatin1(Ft8Jt9PocModel::kMyGridKey),
-                                         m_gridEdit->text().trimmed().toUpper());
-        applyMyGrid();
     });
     connect(m_model, &Ft8Jt9PocModel::runningChanged, this, &Ft8PocDialog::onRunningChanged);
     connect(m_model, &Ft8Jt9PocModel::statusChanged, m_status, &QLabel::setText);
@@ -332,12 +367,23 @@ QSplitter::handle { background: transparent; }
     connect(m_timer, &QTimer::timeout, this, &Ft8PocDialog::tick);
     m_timer->start();
 
-    m_gridEdit->setText(m_model->myGrid());
     applyMyGrid();
     setMapNear(true);
     onRunningChanged(m_model->isRunning());
     refreshSlice();
     tick();
+}
+
+Ft8PocDialog::~Ft8PocDialog()
+{
+    flushSave();
+}
+
+void Ft8PocDialog::flushSave()
+{
+    if (!m_saveTimer || !m_saveTimer->isActive()) return;
+    m_saveTimer->stop();
+    m_pendingSave.save();
 }
 
 QWidget* Ft8PocDialog::makeCard(const QString& title, QLabel** subtitle, QWidget* content,
@@ -366,6 +412,7 @@ QWidget* Ft8PocDialog::makeCard(const QString& title, QLabel** subtitle, QWidget
 void Ft8PocDialog::hideEvent(QHideEvent* event)
 {
     CanonWindow::hideEvent(event);
+    flushSave();
     // Closing the window (close button, Escape, Cmd/Ctrl+W) stops decoding, so
     // no jt9 runs unseen; minimising does not.
     if (!event->spontaneous()) m_model->stop();
@@ -392,7 +439,11 @@ void Ft8PocDialog::tick()
     }
     const QString call = m_model->myCall();
     m_myCall = Ft8Message::baseCall(call);
-    m_callLabel->setText(call.isEmpty() ? tr("No callsign") : QStringLiteral("<b>%1</b>").arg(call));
+    const QString grid = m_model->myGrid();
+    m_callLabel->setText(call.isEmpty()
+        ? QStringLiteral("<span style=\"color:%1\">%2</span>")
+              .arg(token("color.accent.warning").name(), tr("My Call not set"))
+        : tr("My Call <b>%1</b>%2").arg(call, grid.isEmpty() ? QString() : QStringLiteral(" \u00b7 ") + grid));
     m_clock->update();
 }
 
@@ -405,6 +456,182 @@ void Ft8PocDialog::applyMyGrid()
         m_map->resetToHome();
     }
     refreshMap();
+}
+
+void Ft8PocDialog::openSettings()
+{
+    Ft8ConfigDialog dlg(m_model->config(), m_model->radioCallsign(), m_model->radioGpsGrid(), this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    const Ft8PocConfig cfg = dlg.config();
+    cfg.save();                              // 1
+    applyWaterfallConfig(cfg);               // 2, 3 (and the panel)
+    m_saveTimer->stop();                     // the whole config is on disk now
+    m_myCall = Ft8Message::baseCall(m_model->myCall());   // 5
+    applyMyGrid();                           // 4: the map home and the call/grid row
+    tick();
+}
+
+// ---- the waterfall's live look controls -----------------------------------------
+
+namespace {
+
+QSpinBox* panelSpin(int lo, int hi, int step, const QString& suffix = QString())
+{
+    auto* s = new QSpinBox;
+    // Typed values apply when finished, not per keystroke: a time span typed
+    // digit by digit would otherwise clear the waterfall at every digit.
+    s->setKeyboardTracking(false);
+    s->setRange(lo, hi);
+    s->setSingleStep(step);
+    s->setSuffix(suffix);
+    return s;
+}
+
+} // namespace
+
+QFrame* Ft8PocDialog::buildDisplayPanel()
+{
+    auto* panel = new QFrame(bodyWidget(), Qt::Popup);
+    panel->setObjectName(QStringLiteral("ft8DisplayPanel"));
+    auto* v = new QVBoxLayout(panel);
+    v->setContentsMargins(12, 10, 12, 12);
+    v->setSpacing(6);
+
+    m_palette = new QComboBox(panel);
+    m_palette->setObjectName(QStringLiteral("ft8DisplayPalette"));
+    for (const char* p : {"default", "blue", "fire", "glacier", "grayscale", "plasma", "purple"}) {
+        QString name = QString::fromLatin1(p);
+        name[0] = name[0].toUpper();
+        m_palette->addItem(name, QString::fromLatin1(p));
+    }
+    m_levelMode = new QComboBox(panel);
+    m_levelMode->setObjectName(QStringLiteral("ft8DisplayLevelMode"));
+    m_levelMode->addItem(tr("Auto"), QStringLiteral("auto"));
+    m_levelMode->addItem(tr("Manual"), QStringLiteral("manual"));
+    m_autoOffset = panelSpin(0, 20, 1, tr(" dB"));
+    m_autoRange = panelSpin(10, 60, 1, tr(" dB"));
+    m_floorTrack = new QDoubleSpinBox(panel);
+    m_floorTrack->setKeyboardTracking(false);
+    m_floorTrack->setRange(0.5, 30.0);
+    m_floorTrack->setDecimals(1);
+    m_floorTrack->setSingleStep(0.5);
+    m_floorTrack->setSuffix(tr(" s"));
+    m_manualBottom = panelSpin(-160, 0, 1, tr(" dB"));
+    m_manualRange = panelSpin(10, 60, 1, tr(" dB"));
+    m_timeSpan = panelSpin(60, 600, 15, tr(" s"));
+    m_labelKinds = new QComboBox(panel);
+    m_labelKinds->setObjectName(QStringLiteral("ft8DisplayLabelKinds"));
+    m_labelKinds->addItem(tr("All"), QStringLiteral("all"));
+    m_labelKinds->addItem(tr("CQ and calls to me"), QStringLiteral("cqAndMe"));
+    m_labelKinds->addItem(tr("Calls to me only"), QStringLiteral("meOnly"));
+    m_labelFont = panelSpin(8, 16, 1, tr(" px"));
+
+    auto* form = new QGridLayout;
+    form->setHorizontalSpacing(10);
+    form->setVerticalSpacing(5);
+    int row = 0;
+    auto add = [&](const QString& label, QWidget* w) {
+        form->addWidget(new QLabel(label, panel), row, 0);
+        form->addWidget(w, row, 1);
+        ++row;
+    };
+    add(tr("Palette"), m_palette);
+    add(tr("Levels"), m_levelMode);
+    add(tr("Floor offset"), m_autoOffset);
+    add(tr("Range"), m_autoRange);
+    add(tr("Floor tracking"), m_floorTrack);
+    add(tr("Bottom"), m_manualBottom);
+    add(tr("Range (manual)"), m_manualRange);
+    add(tr("Time span"), m_timeSpan);
+    add(tr("Callsign labels"), m_labelKinds);
+    add(tr("Label size"), m_labelFont);
+    v->addLayout(form);
+
+    // The rest of WSJT-X's Wide Graph, laid out but not built.
+    auto* ny = new QGroupBox(tr("Wide Graph \u2014 not yet"), panel);
+    auto* grid = new QGridLayout(ny);
+    grid->setContentsMargins(8, 4, 8, 6);
+    int n = 0;
+    for (const char* name : {"Bins/Pixel", "N Avg", "Flatten", "Ref Spec", "Spec %", "Current", "Cumulative",
+                             "Linear Avg", "Reference", "Smooth", "Time stamp", "Bars", "Freq",
+                             "Waterfall spectra"}) {
+        auto* c = new QCheckBox(QString::fromLatin1(name), ny);
+        c->setEnabled(false);
+        c->setToolTip(tr("Not yet in AetherSDR's FT8 tool"));
+        grid->addWidget(c, n / 3, n % 3);
+        ++n;
+    }
+    v->addWidget(ny);
+
+    for (QComboBox* c : {m_palette, m_levelMode, m_labelKinds})
+        connect(c, &QComboBox::currentIndexChanged, this, [this] { onDisplayChanged(); });
+    for (QSpinBox* s : {m_autoOffset, m_autoRange, m_manualBottom, m_manualRange, m_timeSpan, m_labelFont})
+        connect(s, &QSpinBox::valueChanged, this, [this] { onDisplayChanged(); });
+    connect(m_floorTrack, &QDoubleSpinBox::valueChanged, this, [this] { onDisplayChanged(); });
+    return panel;
+}
+
+void Ft8PocDialog::showDisplayPanel()
+{
+    syncDisplayControls();
+    m_displayPanel->adjustSize();
+    const QPoint below = m_displayBtn->mapToGlobal(QPoint(m_displayBtn->width(), m_displayBtn->height() + 2));
+    m_displayPanel->move(below.x() - m_displayPanel->width(), below.y());
+    m_displayPanel->show();
+}
+
+// Controls and chip from the model's config.
+void Ft8PocDialog::syncDisplayControls()
+{
+    const Ft8PocConfig::Waterfall& w = m_model->config().waterfall;
+    m_syncing = true;
+    m_palette->setCurrentIndex(std::max(0, m_palette->findData(w.palette)));
+    m_levelMode->setCurrentIndex(std::max(0, m_levelMode->findData(w.levelMode)));
+    m_autoOffset->setValue(w.autoOffsetDb);
+    m_autoRange->setValue(w.autoRangeDb);
+    m_floorTrack->setValue(w.floorTrackS);
+    m_manualBottom->setValue(w.manualBottomDb);
+    m_manualRange->setValue(w.manualRangeDb);
+    m_timeSpan->setValue(w.timeSpanS);
+    m_labelKinds->setCurrentIndex(std::max(0, m_labelKinds->findData(w.labelKinds)));
+    m_labelFont->setValue(w.labelFontPx);
+    m_callsChip->setChecked(w.showLabels);
+    // Only the fields of the mode in force are live.
+    const bool autoLevels = w.levelMode == QLatin1String("auto");
+    for (QWidget* f : {static_cast<QWidget*>(m_autoOffset), static_cast<QWidget*>(m_autoRange),
+                       static_cast<QWidget*>(m_floorTrack)})
+        f->setEnabled(autoLevels);
+    m_manualBottom->setEnabled(!autoLevels);
+    m_manualRange->setEnabled(!autoLevels);
+    m_syncing = false;
+}
+
+void Ft8PocDialog::onDisplayChanged()
+{
+    if (m_syncing) return;
+    Ft8PocConfig cfg = m_model->config();
+    Ft8PocConfig::Waterfall& w = cfg.waterfall;
+    w.palette = m_palette->currentData().toString();
+    w.levelMode = m_levelMode->currentData().toString();
+    w.autoOffsetDb = m_autoOffset->value();
+    w.autoRangeDb = m_autoRange->value();
+    w.floorTrackS = m_floorTrack->value();
+    w.manualBottomDb = m_manualBottom->value();
+    w.manualRangeDb = m_manualRange->value();
+    w.timeSpanS = m_timeSpan->value();
+    w.labelKinds = m_labelKinds->currentData().toString();
+    w.labelFontPx = m_labelFont->value();
+    applyWaterfallConfig(cfg);
+}
+
+// To the model and the waterfall at once; the save waits for 500 ms of quiet.
+void Ft8PocDialog::applyWaterfallConfig(const Ft8PocConfig& cfg)
+{
+    m_model->setConfig(cfg);
+    m_waterfall->setConfig(m_model->config().waterfall);
+    syncDisplayControls();
+    m_pendingSave = m_model->config();
+    m_saveTimer->start();
 }
 
 void Ft8PocDialog::setMapNear(bool near)
