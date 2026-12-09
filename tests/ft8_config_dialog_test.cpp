@@ -593,6 +593,8 @@ void colorsPageRoundTrip()
     find<QCheckBox>(d, "ft8CfgHlByMode")->setChecked(true);
     find<QCheckBox>(d, "ft8CfgHlOnlyFields")->setChecked(true);
     find<QCheckBox>(d, "ft8CfgHl73")->setChecked(false);
+    check(!find<QCheckBox>(d, "ft8CfgHlAllFrom")->isChecked(), "all-from-station is off by default");
+    find<QCheckBox>(d, "ft8CfgHlAllFrom")->setChecked(true);
     find<QLineEdit>(d, "ft8CfgLotwUrl")->setText(QStringLiteral("http://example.invalid/lotw.csv"));
     find<QSpinBox>(d, "ft8CfgLotwDays")->setValue(30);
     find<QPushButton>(d, "ft8CfgOk")->click();
@@ -604,7 +606,7 @@ void colorsPageRoundTrip()
           "OK returns the rule's Default 1 colour after Default");
     check(h.rules[16].key == QLatin1String("dxccBand") && h.rules[16].color == QLatin1String("#654321"),
           "Default leaves the other rules' colours alone");
-    check(h.byMode && h.onlyFields && !h.also73 && h.lotwUrl == QLatin1String("http://example.invalid/lotw.csv")
+    check(h.byMode && h.onlyFields && !h.also73 && h.allFromStation && h.lotwUrl == QLatin1String("http://example.invalid/lotw.csv")
               && h.lotwDays == 30,
           "OK returns the options, the LoTW URL and the age");
 

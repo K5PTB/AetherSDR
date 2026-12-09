@@ -17,6 +17,7 @@
 
 #include <limits>
 
+class QCheckBox;
 class QComboBox;
 class QHideEvent;
 class QLabel;
@@ -83,6 +84,11 @@ private:
     void onDisplayChanged();
     void applyWaterfallConfig(const Ft8PocConfig& cfg);
     void flushSave();
+    // The map's Display panel: age-out, which stations, callsign labels.
+    QFrame* buildMapPanel();
+    void showMapPanel();
+    void syncMapControls();
+    void onMapDisplayChanged();
     void refreshMap();
     void setMapNear(bool near);
 
@@ -164,6 +170,11 @@ private:
     QLabel* m_mapSub{nullptr};
     QToolButton* m_nearBtn{nullptr};
     QToolButton* m_worldBtn{nullptr};
+    QToolButton* m_mapDisplayBtn{nullptr};
+    QFrame* m_mapPanel{nullptr};
+    QSpinBox* m_mapAge{nullptr};
+    QComboBox* m_mapShow{nullptr};
+    QCheckBox* m_mapLabels{nullptr};
     QTableWidget* m_activity{nullptr};
     QLabel* m_activitySub{nullptr};
     QTableWidget* m_qso{nullptr};
@@ -210,6 +221,7 @@ private:
         QString rule;          // its key
         QColor color;          // its marker colour (invalid: the plain marker)
         QString lastMessage;
+        bool cq = false;       // its last message was a CQ
         int snr = 0;
     };
     QHash<QString, Station> m_stations;   // by sender call

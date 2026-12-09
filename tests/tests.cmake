@@ -5813,6 +5813,12 @@ target_include_directories(ft8_highlighter_test PRIVATE src)
 target_link_libraries(ft8_highlighter_test PRIVATE aethercore Qt6::Core Qt6::Gui)
 add_test(NAME ft8_highlighter_test COMMAND ft8_highlighter_test)
 
+# FT8 PoC map station selection (Ft8MapSelection): the age-out and the Show filter. Header only.
+add_executable(ft8_map_selection_test tests/ft8_map_selection_test.cpp)
+target_include_directories(ft8_map_selection_test PRIVATE src)
+target_link_libraries(ft8_map_selection_test PRIVATE Qt6::Core)
+add_test(NAME ft8_map_selection_test COMMAND ft8_map_selection_test)
+
 # FT8 PoC alerts (Ft8Alerts, Ft8AlertGate, Ft8AlertTones): the category of a message, the Wanted
 # list, the Ignore List mute, priority, one alert per decode stage, and the tones. Pure: no sound.
 add_executable(ft8_alerts_test tests/ft8_alerts_test.cpp)
