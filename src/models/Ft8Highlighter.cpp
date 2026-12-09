@@ -95,14 +95,16 @@ QSet<QString> Ft8Highlighter::matchedKeys(const QString& message, const Ft8PocCo
     const bool cqLike = words.contains(QStringLiteral("CQ")) || words.contains(QStringLiteral("CQDX"))
                         || words.contains(QStringLiteral("QRZ"));
     const bool is73 = words.contains(QStringLiteral("73")) || words.contains(QStringLiteral("RR73"));
+    const bool wsjtxEligible = cqLike || (cfg.also73 && is73);
     QSet<QString> types;   // every rule key that applies; the first enabled one in priority order wins
-    if (cqLike || (cfg.also73 && is73)) {
+    // "Highlight all messages from a station" (not in WSJT-X): the sender of any message is judged.
+    if (wsjtxEligible || cfg.allFromStation) {
         const QString call = msg.from;
         const bool lotw = ctx.lotw && !call.isEmpty() && ctx.lotw->isUser(call, cfg.lotwDays, ctx.today);
         if (!ctx.workedBeforeRules) {
             // displayDXCCEntity off (displaytext.cpp:559-570): CQ, and LoTW for a CQer.
-            types.insert(QStringLiteral("cq"));
-            if (lotw && msg.cq) types.insert(QStringLiteral("lotw"));
+            if (wsjtxEligible) types.insert(QStringLiteral("cq"));
+            if (lotw && (msg.cq || cfg.allFromStation)) types.insert(QStringLiteral("lotw"));
         } else if (call.size() >= 3) {
             // appendWorkedB4 (displaytext.cpp:286-455).
             const QString mode = cfg.byMode ? ctx.modeGroup : QString();
@@ -141,7 +143,7 @@ QSet<QString> Ft8Highlighter::matchedKeys(const QString& message, const Ft8PocCo
             if (!b4Band([&](const QString& b) { return w->ituZoneWorked(e->ituZone, b, mode); }))
                 types.insert(QStringLiteral("ituZoneBand"));
             if (lotw) types.insert(QStringLiteral("lotw"));
-            types.insert(QStringLiteral("cq"));
+            if (wsjtxEligible) types.insert(QStringLiteral("cq"));   // CQ in message stays CQ-only
         }
     }
     if (ctx.filters) {

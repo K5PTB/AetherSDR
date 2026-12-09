@@ -17,6 +17,7 @@
 #include "models/Ft8AlertPlayer.h"
 #include "models/Ft8DecodeFilter.h"
 #include "models/Ft8Highlighter.h"
+#include "models/Ft8MapSelection.h"
 #include "models/Ft8Jt9PocModel.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
@@ -62,7 +63,6 @@ constexpr int kMaxActivityRows = 3000;
 constexpr int kMaxQsoRows = 500;
 constexpr qint64 kKeptMs = 30 * 60 * 1000;      // decodes kept to redraw from when the filters change
 constexpr qint64 kSlotMs = 15000;
-constexpr qint64 kMapWindowMs = 2 * 60 * 1000;   // stations heard in the last two minutes
 constexpr double kNearSpanDeg = 40.0;
 constexpr double kWorldSpanDeg = 120.0;           // MapView's widest
 
@@ -290,7 +290,14 @@ QSplitter::handle { background: transparent; }
     m_nearBtn->setChecked(true);
     connect(m_nearBtn, &QToolButton::clicked, this, [this] { setMapNear(true); });
     connect(m_worldBtn, &QToolButton::clicked, this, [this] { setMapNear(false); });
-    QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_nearBtn, m_worldBtn});
+    m_mapDisplayBtn = new QToolButton(bodyWidget());
+    m_mapDisplayBtn->setObjectName(QStringLiteral("ft8MapDisplayBtn"));
+    m_mapDisplayBtn->setText(tr("Display"));
+    m_mapDisplayBtn->setProperty("chip", true);
+    m_mapDisplayBtn->setToolTip(tr("How long stations stay, which ones, and callsign labels"));
+    m_mapPanel = buildMapPanel();
+    connect(m_mapDisplayBtn, &QToolButton::clicked, this, &Ft8PocDialog::showMapPanel);
+    QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_nearBtn, m_worldBtn, m_mapDisplayBtn});
 
     m_activity = makeTable(bodyWidget());
     m_clearChip = new QToolButton(bodyWidget());
@@ -819,6 +826,74 @@ void Ft8PocDialog::updateRxSubtitle()
     m_qsoSub->setText(text);
 }
 
+// ---- the map's live look controls ---------------------------------------------------
+
+QFrame* Ft8PocDialog::buildMapPanel()
+{
+    auto* panel = new QFrame(bodyWidget(), Qt::Popup);
+    panel->setObjectName(QStringLiteral("ft8MapPanel"));
+    auto* form = new QGridLayout(panel);
+    form->setContentsMargins(12, 10, 12, 12);
+    form->setHorizontalSpacing(10);
+    form->setVerticalSpacing(5);
+
+    m_mapAge = panelSpin(1, 30, 1, tr(" min"));
+    m_mapAge->setObjectName(QStringLiteral("ft8MapAge"));
+    m_mapAge->setToolTip(tr("A station leaves the map this long after it was last decoded"));
+    m_mapShow = new QComboBox(panel);
+    m_mapShow->setObjectName(QStringLiteral("ft8MapShow"));
+    m_mapShow->addItem(tr("All stations"), QStringLiteral("all"));
+    m_mapShow->addItem(tr("Highlighted only"), QStringLiteral("highlighted"));
+    m_mapShow->addItem(tr("CQs only"), QStringLiteral("cq"));
+    m_mapShow->setToolTip(tr("Highlighted: some colour rule applies. CQs: its last message was a CQ."));
+    m_mapLabels = new QCheckBox(tr("Callsign labels"), panel);
+    m_mapLabels->setObjectName(QStringLiteral("ft8MapLabels"));
+
+    form->addWidget(new QLabel(tr("Stations stay"), panel), 0, 0);
+    form->addWidget(m_mapAge, 0, 1);
+    form->addWidget(new QLabel(tr("Show"), panel), 1, 0);
+    form->addWidget(m_mapShow, 1, 1);
+    form->addWidget(m_mapLabels, 2, 0, 1, 2);
+
+    connect(m_mapAge, &QSpinBox::valueChanged, this, [this] { onMapDisplayChanged(); });
+    connect(m_mapShow, &QComboBox::currentIndexChanged, this, [this] { onMapDisplayChanged(); });
+    connect(m_mapLabels, &QCheckBox::toggled, this, [this] { onMapDisplayChanged(); });
+    return panel;
+}
+
+void Ft8PocDialog::showMapPanel()
+{
+    syncMapControls();
+    m_mapPanel->adjustSize();
+    const QPoint below = m_mapDisplayBtn->mapToGlobal(QPoint(m_mapDisplayBtn->width(), m_mapDisplayBtn->height() + 2));
+    m_mapPanel->move(below.x() - m_mapPanel->width(), below.y());
+    m_mapPanel->show();
+}
+
+void Ft8PocDialog::syncMapControls()
+{
+    const Ft8PocConfig::Map& mp = m_model->config().map;
+    m_syncing = true;
+    m_mapAge->setValue(mp.ageMinutes);
+    m_mapShow->setCurrentIndex(std::max(0, m_mapShow->findData(mp.show)));
+    m_mapLabels->setChecked(mp.labels);
+    m_syncing = false;
+}
+
+// To the model and the map at once; the save waits for 500 ms of quiet, like the waterfall's.
+void Ft8PocDialog::onMapDisplayChanged()
+{
+    if (m_syncing) return;
+    Ft8PocConfig cfg = m_model->config();
+    cfg.map.ageMinutes = m_mapAge->value();
+    cfg.map.show = m_mapShow->currentData().toString();
+    cfg.map.labels = m_mapLabels->isChecked();
+    m_model->setConfig(cfg);
+    m_pendingSave = m_model->config();
+    m_saveTimer->start();
+    refreshMap();
+}
+
 void Ft8PocDialog::setMapNear(bool near)
 {
     m_map->setHomeSpanDegrees(near ? kNearSpanDeg : kWorldSpanDeg);
@@ -827,7 +902,8 @@ void Ft8PocDialog::setMapNear(bool near)
 
 void Ft8PocDialog::refreshMap()
 {
-    const qint64 since = QDateTime::currentMSecsSinceEpoch() - kMapWindowMs;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const Ft8PocConfig::Map& mapCfg = m_model->config().map;
     QVector<MapDisplayWidget::Marker> markers;
     // The legend lists the rules in use: each marker colour with its rule's name.
     QVector<QPair<QString, QColor>> legend;
@@ -836,14 +912,18 @@ void Ft8PocDialog::refreshMap()
     const QColor plain = token("color.canon.category.blue");
     const QColor mapBackground = token("color.map.darkBackground");   // the map's (dark basemap) surface
     for (auto it = m_stations.begin(); it != m_stations.end();) {
-        if (it->heardMs < since) {
+        if (Ft8MapSelection::expired(it->heardMs, now, mapCfg.ageMinutes)) {
             it = m_stations.erase(it);
+            continue;
+        }
+        if (!Ft8MapSelection::shown(mapCfg.show, it->priority != Station::kNoRule, it->cq)) {
+            ++it;
             continue;
         }
         MapDisplayWidget::Marker mk;
         mk.lat = it->lat;
         mk.lon = it->lon;
-        mk.label = it.key();
+        mk.label = mapCfg.labels ? it.key() : QString();   // the tooltip still names it
         mk.tooltip = QStringLiteral("%1  %2 dB\n%3").arg(it.key()).arg(it->snr).arg(it->lastMessage);
         mk.color = it->color.isValid() ? Ft8Highlighter::readable(it->color, mapBackground) : plain;
         if (it->priority == Station::kNoRule) {
@@ -865,9 +945,10 @@ void Ft8PocDialog::refreshMap()
         m_map->setLegend(legend);
     }
     const QString grid = m_model->myGrid();
-    m_mapSub->setText(tr("%1%2 station(s) with a grid, last 2 min")
+    m_mapSub->setText(tr("%1%2 station(s) with a grid, last %3 min")
                           .arg(grid.isEmpty() ? QString() : grid + QStringLiteral(" · "))
-                          .arg(markers.size()));
+                          .arg(markers.size())
+                          .arg(mapCfg.ageMinutes));
 }
 
 void Ft8PocDialog::onRunningChanged(bool running)
@@ -1080,6 +1161,7 @@ void Ft8PocDialog::noteDecode(const Ft8PocDecode& d, const Ft8Message& msg, cons
     }
     st->heardMs = d.slotStartMs;
     st->lastMessage = d.message;
+    st->cq = msg.cq;
     st->snr = d.snr;
 }
 

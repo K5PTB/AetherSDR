@@ -1081,7 +1081,13 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
     m_hl73 = new QCheckBox(tr("Highlight also messages with 73 or RR73"));
     m_hl73->setObjectName(QStringLiteral("ft8CfgHl73"));
     m_hl73->setChecked(h.also73);
-    for (QCheckBox* c : {m_hlByMode, m_hlWae, m_hlOnlyFields, m_hl73}) v->addWidget(c);
+    m_hlAllFrom = new QCheckBox(tr("Highlight all messages from a station (not only CQs)"));
+    m_hlAllFrom->setObjectName(QStringLiteral("ft8CfgHlAllFrom"));
+    m_hlAllFrom->setToolTip(tr("Not in WSJT-X. The worked-before and LoTW rules judge the sender of any "
+                               "message, so a station that meets your criteria shows before it calls CQ. "
+                               "The grid rules still need a grid in the message."));
+    m_hlAllFrom->setChecked(h.allFromStation);
+    for (QCheckBox* c : {m_hlByMode, m_hlWae, m_hlOnlyFields, m_hl73, m_hlAllFrom}) v->addWidget(c);
 
     auto* resets = new QHBoxLayout;
     for (int scheme = 1; scheme <= 2; ++scheme) {
@@ -2194,6 +2200,7 @@ void Ft8ConfigDialog::onOk()
     c.highlight.includeWae = m_hlWae->isChecked();
     c.highlight.onlyFields = m_hlOnlyFields->isChecked();
     c.highlight.also73 = m_hl73->isChecked();
+    c.highlight.allFromStation = m_hlAllFrom->isChecked();
     c.highlight.lotwUrl = m_lotwUrl->text();
     c.highlight.lotwDays = m_lotwDays->value();
     Ft8PocConfig::Display& d = c.display;

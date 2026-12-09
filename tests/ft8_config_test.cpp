@@ -41,6 +41,7 @@ int testDefaults()
         || w.floorTrackS != 3.0 || w.manualBottomDb != -100 || w.manualRangeDb != 30
         || !w.showLabels || w.labelKinds != "all" || w.labelFontPx != 11)
         return fail("waterfall defaults");
+    if (c.map.ageMinutes != 2 || c.map.show != "all" || !c.map.labels) return fail("map defaults");
     if (c.decoder.hideAp || c.decoder.reduceFalseDecodes) return fail("decoder display defaults");
     // WSJT-X: RxFreq 1500 (mainwindow.cpp:1872), DisableClicksOnWaterfall false (:1999).
     if (c.decoder.rxOffsetHz != 1500 || c.decoder.disableWaterfallClicks) return fail("Rx offset defaults");
@@ -69,7 +70,7 @@ int testHighlight()
             return fail("the Filters menu highlight rules come first, off, with a colour");
     for (int i = F; i < 24; ++i)
         if (H::isFilterRule(h.rules[i].key)) return fail("WSJT-X's 16 follow the Filters menu rules");
-    if (h.byMode || h.includeWae || h.onlyFields || !h.also73 || h.lotwDays != 365
+    if (h.byMode || h.includeWae || h.onlyFields || !h.also73 || h.allFromStation || h.lotwDays != 365
         || h.lotwUrl != "http://lotw.arrl.org/lotw-user-activity.csv")
         return fail("highlight option defaults");
     if (h.rules[F].key != "myCall" || h.rules[F].color != "#ff6666" || !h.rules[F].enabled)
@@ -94,6 +95,7 @@ int testHighlight()
     c.highlight.includeWae = true;
     c.highlight.onlyFields = true;
     c.highlight.also73 = false;
+    c.highlight.allFromStation = true;
     c.highlight.lotwUrl = "http://example.invalid/x.csv";
     c.highlight.lotwDays = 30;
     if (!(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c)) == c)) return fail("highlight round trip");
@@ -143,6 +145,19 @@ int testHighlight()
     if (out.value("sets").toObject().value("Default").toObject().value("highlight").toObject().value("future").toInt()
         != 7)
         return fail("unknown key in the highlight section lost");
+    // allFromStation is stored under highlight and read back from there.
+    Ft8PocConfig on;
+    on.highlight.allFromStation = true;
+    if (!Ft8PocConfig::toDocument({}, on).value("sets").toObject().value("Default").toObject()
+             .value("highlight").toObject().value("allFromStation").toBool())
+        return fail("allFromStation is written under highlight");
+    // The map section keeps unknown keys too.
+    const QJsonObject mapDoc = parse(R"({"sets":{"Default":{"map":{"future":9,"ageMinutes":5}}}})");
+    const QJsonObject mapOut = Ft8PocConfig::toDocument(mapDoc, Ft8PocConfig());
+    const QJsonObject mapSec = mapOut.value("sets").toObject().value("Default").toObject().value("map").toObject();
+    if (mapSec.value("future").toInt() != 9) return fail("unknown key in the map section lost");
+    if (mapSec.value("ageMinutes").toInt() != 2) return fail("the map section is overwritten by the config");
+    if (Ft8PocConfig::fromDocument(mapDoc).map.ageMinutes != 5) return fail("map age read from the document");
     return 0;
 }
 
@@ -164,6 +179,9 @@ int testRoundTrip()
     c.waterfall.showLabels = false;
     c.waterfall.labelKinds = QStringLiteral("meOnly");
     c.waterfall.labelFontPx = 13;
+    c.map.ageMinutes = 12;
+    c.map.show = QStringLiteral("cq");
+    c.map.labels = false;
     c.decoder.hideAp = true;
     c.decoder.reduceFalseDecodes = true;
     c.decoder.rxOffsetHz = 1234;
@@ -201,9 +219,16 @@ int testNormalize()
     c.waterfall.manualRangeDb = 999;
     c.waterfall.labelKinds = QStringLiteral("nope");
     c.waterfall.labelFontPx = 99;
+    c.map.ageMinutes = 99;
+    c.map.show = QStringLiteral("nope");
     c.display.fontFamily = QStringLiteral("  Menlo ");
     c.display.fontPt = 400;
     c.normalize();
+    if (c.map.ageMinutes != 30 || c.map.show != "all") return fail("map age clamps to 30, unknown show falls back");
+    c.map.ageMinutes = 0;
+    c.map.show = QStringLiteral("highlighted");
+    c.normalize();
+    if (c.map.ageMinutes != 1 || c.map.show != "highlighted") return fail("map age clamps to 1, a known show stays");
     if (c.display.fontFamily != "Menlo" || c.display.fontPt != 48) return fail("font is trimmed and clamped");
     c.display.fontPt = 2;
     c.normalize();

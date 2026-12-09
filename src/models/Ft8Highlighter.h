@@ -10,6 +10,10 @@
 //    messages with 73 or RR73" is on, get the worked-before, LoTW and CQ rules;
 //    and those rules only apply while "Show DXCC entity and worked before
 //    status" is on (the Decode Lists page), as in WSJT-X;
+//  - not in WSJT-X: with Highlight::allFromStation on, those worked-before and LoTW rules judge
+//    the SENDER of any message (not a hashed <...> one), not only of those; the grid rules
+//    still need a grid in the message and "CQ in message" stays CQ-only (Ft8Alerts reuses
+//    matchedKeys, so alerts follow the same eligibility);
 //  - unlike WSJT-X there is no composition of a foreground and a background:
 //    each rule has ONE colour and the first enabled matching rule, in priority
 //    order, decides alone (a waterfall label and a map marker can show only one);

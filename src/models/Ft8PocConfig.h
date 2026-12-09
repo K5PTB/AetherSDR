@@ -65,6 +65,14 @@ struct Ft8PocConfig {
         bool operator==(const Waterfall&) const = default;
     } waterfall;
 
+    // The map's live look controls (its Display panel).
+    struct Map {
+        int ageMinutes = 2;                 // a station leaves this long after its last decode, 1-30
+        QString show = QStringLiteral("all");   // "all", "highlighted" (a colour rule matched), "cq" (last message a CQ)
+        bool labels = true;                 // callsign labels on the markers
+        bool operator==(const Map&) const = default;
+    } map;
+
     // The Decode Lists page (WSJT-X's Settings > Display). Stored defaults are
     // WSJT-X v3.0.2's (Configuration.cpp), except the font: empty and 0 mean
     // AetherSDR's own monospace look rather than WSJT-X's "Courier, 10".
@@ -104,6 +112,9 @@ struct Ft8PocConfig {
         bool includeWae = false;         // "IncludeWAEEntities"
         bool onlyFields = false;         // "OnlyFieldsSought": a new grid is a new grid field
         bool also73 = true;              // "Highlight73": 73 and RR73 messages are highlighted too
+        // Not in WSJT-X: the worked-before and LoTW rules judge the sender of ANY message, not only
+        // of CQ / QRZ (and 73 / RR73); the grid rules still need a grid, "CQ in message" stays CQ-only.
+        bool allFromStation = false;
         QString lotwUrl = QStringLiteral("http://lotw.arrl.org/lotw-user-activity.csv");
         int lotwDays = 365;              // "LotWDaysSinceLastUpload"
         bool operator==(const Highlight&) const = default;

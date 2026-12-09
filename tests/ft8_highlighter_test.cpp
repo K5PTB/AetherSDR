@@ -331,6 +331,66 @@ void testEligibility(const Fixture& fx)
           "worked-before rules off: a 73 gets the CQ rule only");
 }
 
+void testAllFromStation(const Fixture& fx)
+{
+    // "Highlight all messages from a station": the worked-before and LoTW rules judge the sender of
+    // a reply as they do a CQer. Off (WSJT-X's behaviour) nothing matches a reply.
+    const RuleCase cases[] = {
+        {"dxcc", "K1ABC DL1ABC -10", "K1ABC K2ABC -10"},
+        {"dxccBand", "K1ABC G4XYZ -10", "K1ABC K2ABC -10"},
+        {"call", "K1ABC K2ABC -10", "K2ABC K1ABC -10"},
+        {"callBand", "K1ABC G3ABC -10", "K2ABC K1ABC -10"},
+        {"continent", "K1ABC VK2ABC -10", "K1ABC DL1ABC -10"},
+        {"continentBand", "K1ABC DL1ABC -10", "K1ABC K2ABC -10"},
+        {"cqZone", "K1ABC VK2ABC -10", "K1ABC DL1ABC -10"},
+        {"cqZoneBand", "K1ABC DL1ABC -10", "K1ABC K2ABC -10"},
+        {"ituZone", "K1ABC DL1ABC -10", "K1ABC G4XYZ -10"},
+        {"ituZoneBand", "K1ABC G4XYZ -10", "K1ABC K2ABC -10"},
+        {"lotw", "K1ABC DL1ABC -10", "K1ABC K2ABC -10"},
+        {"grid", "K1ABC K2ABC FN20", "K1ABC K2ABC FN42"},
+        {"gridBand", "K1ABC K2ABC IO91", "K1ABC K2ABC FN42"},
+    };
+    for (const RuleCase& rc : cases) {
+        const QString key = QString::fromLatin1(rc.key);
+        const std::string name = std::string("all-from-station off: a reply is not judged by ") + rc.key;
+        check(miss(fx, key, rc.applies), name.c_str());
+        Ft8PocConfig::Highlight h = only(key);
+        h.allFromStation = true;
+        const std::string on = std::string("all-from-station on: a reply is judged by ") + rc.key;
+        check(Ft8Highlighter::classify(QString::fromLatin1(rc.applies), h, fx.ctx()).key == key, on.c_str());
+        const std::string no = std::string("all-from-station on: ") + rc.key + " still needs its condition";
+        check(!Ft8Highlighter::classify(QString::fromLatin1(rc.doesNot), h, fx.ctx()).matched, no.c_str());
+    }
+    Ft8PocConfig::Highlight g = only(QStringLiteral("grid"));
+    g.allFromStation = true;
+    check(!Ft8Highlighter::classify(QStringLiteral("K1ABC K2ABC -10"), g, fx.ctx()).matched,
+          "all-from-station on: the grid rule needs a grid in the message");
+    Ft8PocConfig::Highlight cq = only(QStringLiteral("cq"));
+    cq.allFromStation = true;
+    check(!Ft8Highlighter::classify(QStringLiteral("K1ABC K2ABC FN20"), cq, fx.ctx()).matched,
+          "all-from-station on: CQ in message stays CQ-only");
+    check(Ft8Highlighter::classify(QStringLiteral("CQ K2ABC FN20"), cq, fx.ctx()).matched, "a CQ is still a CQ");
+    Ft8PocConfig::Highlight d = only(QStringLiteral("dxcc"));
+    d.allFromStation = true;
+    check(!Ft8Highlighter::classify(QStringLiteral("K1ABC <...> -10"), d, fx.ctx()).matched,
+          "all-from-station on: a hashed <...> sender is skipped");
+    // Worked-before display off: LoTW still follows the sender, CQ stays CQ-only.
+    Ft8HighlightContext c = fx.ctx();
+    c.workedBeforeRules = false;
+    Ft8PocConfig::Highlight l = only(QStringLiteral("lotw"));
+    check(!Ft8Highlighter::classify(QStringLiteral("K1ABC DL1ABC -10"), l, c).matched,
+          "worked-before display off, option off: a reply gets no LoTW");
+    l.allFromStation = true;
+    check(Ft8Highlighter::classify(QStringLiteral("K1ABC DL1ABC -10"), l, c).matched,
+          "worked-before display off, option on: a reply from a LoTW user gets LoTW");
+    cq.allFromStation = true;
+    check(!Ft8Highlighter::classify(QStringLiteral("K1ABC K2ABC FN20"), cq, c).matched,
+          "worked-before display off, option on: CQ in message stays CQ-only");
+    // The alerts use the same keys.
+    check(Ft8Highlighter::matchedKeys(QStringLiteral("K1ABC DL1ABC -10"), d, fx.ctx()).contains(QStringLiteral("dxcc")),
+          "matchedKeys (so alerts) widen with the option");
+}
+
 void testOptions(const Fixture& fx)
 {
     // Highlight by Mode: JA1XYZ was worked on 20m in PHONE only.
@@ -460,6 +520,7 @@ int main(int argc, char** argv)
     testSchemes();
     testReadable();
     testEligibility(fx);
+    testAllFromStation(fx);
     testOptions(fx);
     testLotwCsv();
     testExternal(fx);

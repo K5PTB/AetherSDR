@@ -144,6 +144,7 @@ private:
     QCheckBox* m_hlWae{nullptr};
     QCheckBox* m_hlOnlyFields{nullptr};
     QCheckBox* m_hl73{nullptr};
+    QCheckBox* m_hlAllFrom{nullptr};
     QLineEdit* m_lotwUrl{nullptr};
     QSpinBox* m_lotwDays{nullptr};
     // Filters

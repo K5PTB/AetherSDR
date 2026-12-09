@@ -19,6 +19,7 @@ const QStringList kPalettes = {
     QStringLiteral("glacier"), QStringLiteral("grayscale"), QStringLiteral("plasma"),
     QStringLiteral("purple"),
 };
+const QStringList kMapShows = {QStringLiteral("all"), QStringLiteral("highlighted"), QStringLiteral("cq")};
 const QStringList kLabelKinds = {
     QStringLiteral("all"), QStringLiteral("cqAndMe"), QStringLiteral("meOnly"),
 };
@@ -471,6 +472,9 @@ void Ft8PocConfig::normalize()
     w.manualRangeDb = std::clamp(w.manualRangeDb, 10, 60);
     if (!kLabelKinds.contains(w.labelKinds)) w.labelKinds = QStringLiteral("all");
     w.labelFontPx = std::clamp(w.labelFontPx, 8, 16);
+
+    map.ageMinutes = std::clamp(map.ageMinutes, 1, 30);
+    if (!kMapShows.contains(map.show)) map.show = QStringLiteral("all");
 }
 
 Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
@@ -530,6 +534,7 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     h.includeWae = boolOr(hl, "includeWae", h.includeWae);
     h.onlyFields = boolOr(hl, "onlyFields", h.onlyFields);
     h.also73 = boolOr(hl, "also73", h.also73);
+    h.allFromStation = boolOr(hl, "allFromStation", h.allFromStation);
     h.lotwUrl = stringOr(hl, "lotwUrl", h.lotwUrl);
     h.lotwDays = intOr(hl, "lotwDays", h.lotwDays);
 
@@ -635,6 +640,11 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     w.labelKinds = stringOr(wf, "labelKinds", w.labelKinds);
     w.labelFontPx = intOr(wf, "labelFontPx", w.labelFontPx);
 
+    const QJsonObject mp = set.value(QStringLiteral("map")).toObject();
+    c.map.ageMinutes = intOr(mp, "ageMinutes", c.map.ageMinutes);
+    c.map.show = stringOr(mp, "show", c.map.show);
+    c.map.labels = boolOr(mp, "labels", c.map.labels);
+
     c.normalize();
     return c;
 }
@@ -707,6 +717,7 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     hl.insert(QStringLiteral("includeWae"), h.includeWae);
     hl.insert(QStringLiteral("onlyFields"), h.onlyFields);
     hl.insert(QStringLiteral("also73"), h.also73);
+    hl.insert(QStringLiteral("allFromStation"), h.allFromStation);
     hl.insert(QStringLiteral("lotwUrl"), h.lotwUrl);
     hl.insert(QStringLiteral("lotwDays"), h.lotwDays);
     set.insert(QStringLiteral("highlight"), hl);
@@ -817,6 +828,12 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     wf.insert(QStringLiteral("labelKinds"), w.labelKinds);
     wf.insert(QStringLiteral("labelFontPx"), w.labelFontPx);
     set.insert(QStringLiteral("waterfall"), wf);
+
+    QJsonObject mp = set.value(QStringLiteral("map")).toObject();
+    mp.insert(QStringLiteral("ageMinutes"), c.map.ageMinutes);
+    mp.insert(QStringLiteral("show"), c.map.show);
+    mp.insert(QStringLiteral("labels"), c.map.labels);
+    set.insert(QStringLiteral("map"), mp);
 
     sets.insert(active, set);
     doc.insert(QStringLiteral("sets"), sets);
