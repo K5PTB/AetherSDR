@@ -5774,6 +5774,19 @@ target_include_directories(ft8_config_test PRIVATE src)
 target_link_libraries(ft8_config_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_config_test COMMAND ft8_config_test)
 
+# FT8 PoC "Reduce false decodes" rules (Ft8FalseDecodeFilter): each of WSJT-X's
+# rules and the ALLCALL7.TXT stage, on jt9 lines. Pure, no AppSettings.
+add_executable(ft8_false_decode_filter_test tests/ft8_false_decode_filter_test.cpp)
+target_include_directories(ft8_false_decode_filter_test PRIVATE src)
+target_link_libraries(ft8_false_decode_filter_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_false_decode_filter_test COMMAND ft8_false_decode_filter_test)
+
+# MaidenheadLocator's initial bearing (the FT8 tool's Az column).
+add_executable(maidenhead_bearing_test tests/maidenhead_bearing_test.cpp)
+target_include_directories(maidenhead_bearing_test PRIVATE src)
+target_link_libraries(maidenhead_bearing_test PRIVATE aethercore Qt6::Core)
+add_test(NAME maidenhead_bearing_test COMMAND maidenhead_bearing_test)
+
 # FT8 PoC settings window (Ft8ConfigDialog) on CanonWindow: OK and Cancel,
 # validation, the unbuilt controls, and the radio's suggestions.
 add_executable(ft8_config_dialog_test
@@ -12690,6 +12703,8 @@ set(AETHER_SETTINGS_CONSUMERS
     extended_tnf_settings_test
     update_settings_test
     ft8_config_test
+    ft8_false_decode_filter_test
+    maidenhead_bearing_test
     ft8_config_dialog_test
     update_checker_test
     updates_window_test

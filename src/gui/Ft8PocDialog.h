@@ -7,6 +7,7 @@
 // Receive only: there are no transmit controls yet.
 
 #include "CanonWindow.h"
+#include "models/Ft8FalseDecodeFilter.h"
 #include "models/Ft8PocConfig.h"
 
 #include <QHash>
@@ -64,9 +65,20 @@ private:
     void refreshMap();
     void setMapNear(bool near);
 
+    // Decode Lists settings: the tables' columns, font, rows and separators.
+    void applyDisplayConfig();
+    void refreshDecodeRows(QTableWidget* table);
+    void presentHeader(int slotUtc);
+    void onEraseClicked(bool rightClick);
+    void eraseActivityTable();
+    void eraseActivity();
+    void eraseQso();
+    void keepTopSlotInView();
+
     // Band activity: a header row per slot, decodes under their own slot.
     int endOfSlot(int slotUtc) const;
-    int addRow(QTableWidget* table, int row, const QStringList& cells, const QColor& color, bool header);
+    int addRow(QTableWidget* table, int row, const QStringList& cells, const QColor& color, bool header,
+               bool follow = true);
     QStringList decodeCells(const Ft8PocDecode& d, const Ft8Message& msg) const;
     void trimActivity();
 
@@ -103,6 +115,11 @@ private:
     QLabel* m_activitySub{nullptr};
     QTableWidget* m_qso{nullptr};
     QLabel* m_qsoSub{nullptr};
+    QToolButton* m_clearChip{nullptr};
+    Ft8FalseDecodeFilter m_fdr;       // "Reduce false decodes"
+    QString m_lastBand;               // for "Erase decodes after band change"
+    qint64 m_msErase = 0;             // the last Clear click, for the double-click
+    int m_topSlot = -1;               // the newest slot with a header, for "decodes at top"
     QPushButton* m_startBtn{nullptr};
     QComboBox* m_mode{nullptr};
     Ft8SlotClock* m_clock{nullptr};

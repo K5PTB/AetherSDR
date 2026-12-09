@@ -1326,6 +1326,7 @@ set(MODEL_SOURCES
     src/models/Ax25ReceiveModel.cpp
     src/models/TuningIndicatorModel.cpp # CW tuning indicator (#1494)
     src/models/Ft8PocConfig.cpp # FT8 PoC (local branch poc/ft8-jt9)
+    src/models/Ft8FalseDecodeFilter.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8Jt9PocModel.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Data2gReceiveModel.cpp
     src/models/Data2gSessionModel.cpp

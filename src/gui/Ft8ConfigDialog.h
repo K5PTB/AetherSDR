@@ -8,9 +8,12 @@
 #include "CanonWindow.h"
 #include "models/Ft8PocConfig.h"
 
+#include <QFont>
+
 class QButtonGroup;
 class QCheckBox;
 class QLabel;
+class QPushButton;
 class QLineEdit;
 class QSpinBox;
 class QStackedWidget;
@@ -35,6 +38,7 @@ private:
     bool fail(QTreeWidgetItem* page, QLabel* error, const QString& text, QWidget* field);
     QWidget* buildStationPage(const QString& radioCall, const QString& gpsGrid);
     QWidget* buildDecoderPage();
+    QWidget* buildDecodeListsPage();
     QWidget* buildWaterfallPage();
     QTreeWidgetItem* addPage(QTreeWidgetItem* category, const QString& name,
                              const QString& keywords, QWidget* content, bool notYet);
@@ -46,6 +50,7 @@ private:
     QTreeWidgetItem* m_firstMatch{nullptr};
     QTreeWidgetItem* m_stationPage{nullptr};
     QTreeWidgetItem* m_decoderPage{nullptr};
+    QTreeWidgetItem* m_decodeListsPage{nullptr};
     QTreeWidgetItem* m_waterfallPage{nullptr};
 
     QLineEdit* m_myCall{nullptr};
@@ -59,6 +64,25 @@ private:
     QSpinBox* m_startHz{nullptr};
     QSpinBox* m_endHz{nullptr};
     QLabel* m_rangeError{nullptr};
+    QCheckBox* m_reduceFalse{nullptr};
+    QCheckBox* m_hideAp{nullptr};
+    // Decode Lists
+    QCheckBox* m_showDxcc{nullptr};
+    QCheckBox* m_insertBlank{nullptr};
+    QCheckBox* m_detailedBlank{nullptr};
+    QCheckBox* m_fromTop{nullptr};
+    QCheckBox* m_principalPrefix{nullptr};
+    QCheckBox* m_dxccAll{nullptr};
+    QCheckBox* m_miles{nullptr};
+    QCheckBox* m_showDistance{nullptr};
+    QCheckBox* m_showAzimuth{nullptr};
+    QCheckBox* m_eraseOnBand{nullptr};
+    QCheckBox* m_alternateErase{nullptr};
+    QPushButton* m_fontButton{nullptr};
+    QLabel* m_fontLabel{nullptr};
+    QFont m_font;
+    QString m_fontFamily;
+    int m_fontPt = 0;
 };
 
 } // namespace AetherSDR

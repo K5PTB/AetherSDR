@@ -39,6 +39,13 @@ int testDefaults()
         || w.floorTrackS != 3.0 || w.manualBottomDb != -100 || w.manualRangeDb != 30
         || !w.showLabels || w.labelKinds != "all" || w.labelFontPx != 11)
         return fail("waterfall defaults");
+    if (c.decoder.hideAp || c.decoder.reduceFalseDecodes) return fail("decoder display defaults");
+    // WSJT-X v3.0.2's stored defaults (Configuration.cpp ~2468-2636).
+    const auto& d = c.display;
+    if (d.decodesFromTop || !d.insertBlank || !d.detailedBlank || !d.showDxcc || d.principalPrefix
+        || d.dxccAllMessages || d.miles || d.showDistance || d.showAzimuth || d.eraseOnBandChange
+        || !d.alternateErase || !d.fontFamily.isEmpty() || d.fontPt != 0)
+        return fail("display defaults");
     return 0;
 }
 
@@ -60,6 +67,10 @@ int testRoundTrip()
     c.waterfall.showLabels = false;
     c.waterfall.labelKinds = QStringLiteral("meOnly");
     c.waterfall.labelFontPx = 13;
+    c.decoder.hideAp = true;
+    c.decoder.reduceFalseDecodes = true;
+    c.display = {true, false, false, false, true, true, true, true, true, true, false,
+                 QStringLiteral("Courier"), 12};
 
     const QJsonObject doc = Ft8PocConfig::toDocument({}, c);
     if (doc.value("schema").toInt() != Ft8PocConfig::kSchema) return fail("schema not written");
@@ -91,7 +102,16 @@ int testNormalize()
     c.waterfall.manualRangeDb = 999;
     c.waterfall.labelKinds = QStringLiteral("nope");
     c.waterfall.labelFontPx = 99;
+    c.display.fontFamily = QStringLiteral("  Menlo ");
+    c.display.fontPt = 400;
     c.normalize();
+    if (c.display.fontFamily != "Menlo" || c.display.fontPt != 48) return fail("font is trimmed and clamped");
+    c.display.fontPt = 2;
+    c.normalize();
+    if (c.display.fontPt != 6) return fail("font size clamps up to 6");
+    c.display.fontPt = 0;
+    c.normalize();
+    if (c.display.fontPt != 0) return fail("font size 0 stays the default");
     if (c.station.myCall != "K5PTB") return fail("call is trimmed and upper-cased");
     if (c.station.myGrid != "EM13QC") return fail("grid is upper-cased and cut to 6");
     if (c.decoder.depth != 3) return fail("depth clamps to 3");
@@ -147,7 +167,8 @@ int testUnknownKeysSurvive()
         "schema": 1, "active": "Default", "future": [1, 2],
         "sets": {
             "Default": { "station": {"myCall": "OLD", "diplomat": "x"}, "extra": {"k": 1},
-                         "waterfall": {"startHz": 200, "zoom": 3} },
+                         "waterfall": {"startHz": 200, "zoom": 3},
+                         "display": {"miles": true, "sparkle": 9} },
             "Contest": { "station": {"myCall": "N0CALL"} }
         }})");
     Ft8PocConfig c = Ft8PocConfig::fromDocument(existing);
@@ -165,6 +186,10 @@ int testUnknownKeysSurvive()
         return fail("unknown key in a known section lost");
     if (def.value("waterfall").toObject().value("zoom").toInt() != 3)
         return fail("unknown key in the waterfall section lost");
+    if (def.value("display").toObject().value("sparkle").toInt() != 9)
+        return fail("unknown key in the display section lost");
+    if (!def.value("display").toObject().value("miles").toBool() || !Ft8PocConfig::fromDocument(out).display.miles)
+        return fail("a stored display field was not kept");
     if (def.value("station").toObject().value("myCall").toString() != "K5PTB")
         return fail("the edited field was not written");
     if (def.value("waterfall").toObject().value("startHz").toInt() != 200)
@@ -199,9 +224,11 @@ int testBadInput()
     // Wrong field types fall back per field.
     const Ft8PocConfig c = Ft8PocConfig::fromDocument(parse(
         R"({"sets":{"Default":{"station":{"myCall":5,"autoGrid":"yes"},
-            "decoder":{"depth":"deep"},"waterfall":{"startHz":"x","palette":"fire"}}}})"));
+            "decoder":{"depth":"deep","hideAp":"yes"},"display":{"miles":"x","showDxcc":0},
+            "waterfall":{"startHz":"x","palette":"fire"}}}})"));
     if (c.station.myCall != "" || c.station.autoGrid || c.decoder.depth != 3
-        || c.waterfall.startHz != 100 || c.waterfall.palette != "fire")
+        || c.waterfall.startHz != 100 || c.waterfall.palette != "fire"
+        || c.decoder.hideAp || c.display.miles || !c.display.showDxcc)
         return fail("a wrong-typed field must fall back alone");
 
     // Saving over a non-object sets still writes a usable document.

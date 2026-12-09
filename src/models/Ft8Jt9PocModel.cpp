@@ -260,13 +260,18 @@ QString Ft8Jt9PocModel::myGrid() const
     return grid.left(6).toUpper();
 }
 
+QString Ft8Jt9PocModel::jt9Path() const
+{
+    const QString& path = m->config.decoder.jt9Path;
+    return path.isEmpty() ? QStringLiteral("/Applications/wsjtx.app/Contents/MacOS/jt9") : path;
+}
+
 bool Ft8Jt9PocModel::start()
 {
     Impl& d = *m;
     if (d.running) return true;
 
-    QString jt9 = d.config.decoder.jt9Path;
-    if (jt9.isEmpty()) jt9 = QStringLiteral("/Applications/wsjtx.app/Contents/MacOS/jt9");
+    const QString jt9 = jt9Path();
     if (!QFileInfo(jt9).isExecutable()) {
         emit statusChanged(tr("jt9 not found at %1. Install WSJT-X 3.0, or set its path in FT8 Settings.").arg(jt9));
         return false;

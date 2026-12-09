@@ -21,6 +21,7 @@
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDateTime>
+#include <QFontMetrics>
 #include <QDoubleSpinBox>
 #include <QFrame>
 #include <QGroupBox>
@@ -55,7 +56,11 @@ constexpr qint64 kMapWindowMs = 2 * 60 * 1000;   // stations heard in the last t
 constexpr double kNearSpanDeg = 40.0;
 constexpr double kWorldSpanDeg = 120.0;           // MapView's widest
 
-enum Column { ColUtc, ColDb, ColDt, ColHz, ColMessage, ColCountry, ColKm, ColCount };
+enum Column { ColUtc, ColDb, ColDt, ColHz, ColMessage, ColCountry, ColDist, ColAz, ColCount };
+
+// A decode row keeps its decode here, so a settings change can redraw its cells.
+constexpr int kDecodeRole = Qt::UserRole;
+constexpr double kMilesPerKm = 0.621371;
 
 // Map categories, most specific last: a station takes the highest that applies.
 struct Category {
@@ -89,7 +94,7 @@ QTableWidget* makeTable(QWidget* parent)
     auto* t = new QTableWidget(0, ColCount, parent);
     t->setObjectName(QStringLiteral("ft8Table"));
     t->setHorizontalHeaderLabels({QObject::tr("UTC"), QObject::tr("dB"), QObject::tr("DT"), QObject::tr("Hz"),
-                                  QObject::tr("Message"), QObject::tr("Country"), QObject::tr("km")});
+                                  QObject::tr("Message"), QObject::tr("Country"), QObject::tr("km"), QObject::tr("Az")});
     t->setEditTriggers(QAbstractItemView::NoEditTriggers);
     t->setSelectionBehavior(QAbstractItemView::SelectRows);
     t->setShowGrid(false);
@@ -280,19 +285,14 @@ QSplitter::handle { background: transparent; }
     QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_nearBtn, m_worldBtn});
 
     m_activity = makeTable(bodyWidget());
-    auto* clearBtn = new QToolButton(bodyWidget());
-    clearBtn->setText(tr("Clear"));
-    clearBtn->setProperty("chip", true);
-    connect(clearBtn, &QToolButton::clicked, this, [this] {
-        m_activity->setRowCount(0);
-        m_headers.clear();
-        m_qso->setRowCount(0);
-        m_stations.clear();
-        m_waterfall->clear();
-        refreshMap();
-        m_activitySub->clear();
-    });
-    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {clearBtn});
+    m_clearChip = new QToolButton(bodyWidget());
+    m_clearChip->setObjectName(QStringLiteral("ft8ClearChip"));
+    m_clearChip->setText(tr("Clear"));
+    m_clearChip->setProperty("chip", true);
+    m_clearChip->setContextMenuPolicy(Qt::CustomContextMenu);   // right-click erases the QSO pane
+    connect(m_clearChip, &QToolButton::clicked, this, [this] { onEraseClicked(false); });
+    connect(m_clearChip, &QToolButton::customContextMenuRequested, this, [this] { onEraseClicked(true); });
+    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_clearChip});
 
     m_qso = makeTable(bodyWidget());
     QWidget* qsoCard = makeCard(tr("QSO"), &m_qsoSub, m_qso);
@@ -377,6 +377,7 @@ QSplitter::handle { background: transparent; }
     m_timer->start();
 
     applyMyGrid();
+    applyDisplayConfig();
     setMapNear(true);
     onRunningChanged(m_model->isRunning());
     refreshSlice();
@@ -474,6 +475,7 @@ void Ft8PocDialog::openSettings()
     const Ft8PocConfig cfg = dlg.config();
     cfg.save();                              // 1
     applyWaterfallConfig(cfg);               // 2, 3 (and the panel)
+    applyDisplayConfig();                    // the Decode Lists and Display settings
     m_saveTimer->stop();                     // the whole config is on disk now
     m_myCall = Ft8Message::baseCall(m_model->myCall());   // 5
     applyMyGrid();                           // 4: the map home and the call/grid row
@@ -688,38 +690,83 @@ void Ft8PocDialog::onSlotStarted(int slotUtc, const QString& band, double dialMh
     Q_UNUSED(dialMhz);
     refreshSlice();
     refreshMap();   // ages stations out
+    if (!band.isEmpty()) {
+        if (m_model->config().display.eraseOnBandChange && !m_lastBand.isEmpty() && band != m_lastBand) {
+            eraseActivityTable();
+            m_qso->setRowCount(0);
+        }
+        m_lastBand = band;
+    }
     if (!decoding) return;   // a skipped slot gets no header
     SlotHeader h;
     h.base = QStringLiteral("%1 · FT8 · %2").arg(hhmmss(slotUtc), band);
-    h.row = addRow(m_activity, m_activity->rowCount(), {QStringLiteral("%1").arg(h.base)},
-                   token("color.accent.warning"), true);
+    // The row is always there: it anchors the slot's decodes. The settings
+    // decide whether it shows as a time stamp, a blank line or not at all.
+    h.row = addRow(m_activity, m_activity->rowCount(), {h.base}, token("color.accent.warning"), true,
+                   !m_model->config().display.decodesFromTop);
     m_headers.insert(slotUtc, h);
+    m_topSlot = slotUtc;
+    presentHeader(slotUtc);
+    keepTopSlotInView();
+}
+
+// A slot's separator row, as the settings want it: WSJT-X's "blank line
+// between decoding periods" with or without its time stamp. WSJT-X's own
+// defaults (both on) give today's time-stamped header rows.
+void Ft8PocDialog::presentHeader(int slotUtc)
+{
+    const auto it = m_headers.constFind(slotUtc);
+    if (it == m_headers.constEnd() || it->row < 0 || it->row >= m_activity->rowCount()) return;
+    const Ft8PocConfig::Display& dp = m_model->config().display;
+    QString text;
+    if (dp.insertBlank && dp.detailedBlank)
+        text = it->stages.isEmpty() ? it->base : QStringLiteral("%1     %2").arg(it->base, it->stages);
+    if (QTableWidgetItem* item = m_activity->item(it->row, 0)) item->setText(text);
+    m_activity->setRowHidden(it->row, !dp.insertBlank);
 }
 
 QStringList Ft8PocDialog::decodeCells(const Ft8PocDecode& d, const Ft8Message& msg) const
 {
-    QString country, km;
-    if (m_cty && msg.hasSender())
-        if (const DxccEntity* e = m_cty->entityForCallsign(msg.from)) country = e->name;
+    const Ft8PocConfig& cfg = m_model->config();
+    const Ft8PocConfig::Display& dp = cfg.display;
+
+    // As WSJT-X: the country (or principal prefix) of the sender on CQ
+    // messages, on every message with "Show DXCC for all messages".
+    QString country;
+    if (dp.showDxcc && m_cty && msg.hasSender() && (msg.cq || dp.dxccAllMessages))
+        if (const DxccEntity* e = m_cty->entityForCallsign(msg.from))
+            country = dp.principalPrefix ? e->primaryPrefix : e->name;
+
+    // Distance and azimuth only for a message that carries a grid.
+    QString dist, az;
     double lat = 0, lon = 0;
-    bool located = !msg.grid.isEmpty() && MaidenheadLocator::toLatLon(msg.grid, lat, lon);
-    if (!located && msg.hasSender()) {
-        const auto it = m_stations.constFind(msg.from);
-        if (it != m_stations.constEnd()) {
-            lat = it->lat;
-            lon = it->lon;
-            located = true;
-        }
+    if (m_haveHome && !msg.grid.isEmpty() && MaidenheadLocator::toLatLon(msg.grid, lat, lon)) {
+        const double km = MaidenheadLocator::distanceKm(m_homeLat, m_homeLon, lat, lon);
+        dist = QString::number(std::lround(dp.miles ? km * kMilesPerKm : km));
+        az = QString::number(int(std::lround(MaidenheadLocator::bearingDeg(m_homeLat, m_homeLon, lat, lon))) % 360)
+             + QString::fromUtf8("\xc2\xb0");
     }
-    if (located && m_haveHome)
-        km = QString::number(std::lround(MaidenheadLocator::distanceKm(m_homeLat, m_homeLon, lat, lon)));
-    const QString text = d.ap.isEmpty() ? d.message : QStringLiteral("%1  %2").arg(d.message, d.ap);
+
+    QString text;
+    if (cfg.decoder.hideAp) {
+        text = d.message;
+        text.remove(QLatin1Char('?'));
+        text = text.trimmed();
+    } else {
+        text = d.ap.isEmpty() ? d.message : QStringLiteral("%1  %2").arg(d.message, d.ap);
+    }
     return {hhmmss(d.slotUtc), QStringLiteral("%1").arg(d.snr, 3, 10, QChar(' ')),
-            QString::number(d.dt, 'f', 1), QString::number(d.hz), text, country, km};
+            QString::number(d.dt, 'f', 1), QString::number(d.hz), text, country, dist, az};
 }
 
 void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
 {
+    // "Reduce false decodes": a dropped decode is not shown anywhere (the
+    // model has already logged it to decodes.tsv). ALLCALL7.TXT is read on the
+    // first decode that needs it (below -20 dB), then kept.
+    const bool reduce = m_model->config().decoder.reduceFalseDecodes;
+    if (reduce && d.snr < -20) m_fdr.loadAllCallFor(m_model->jt9Path());
+    if (m_fdr.shouldDrop(d.raw, reduce)) return;
     const Ft8Message msg = Ft8Message::parse(d.message);
     const bool toMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.to) == m_myCall;
     const bool fromMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.from) == m_myCall;
@@ -730,13 +777,17 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     const QColor color = toMe ? token("color.accent.danger")
                          : msg.cq ? token("color.accent.success")
                                   : QColor();
-    addRow(m_activity, endOfSlot(d.slotUtc), cells, color, false);
+    const bool fromTop = m_model->config().display.decodesFromTop;
+    const int row = addRow(m_activity, endOfSlot(d.slotUtc), cells, color, false, !fromTop);
+    m_activity->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
     trimActivity();
+    keepTopSlotInView();
     auto hit = m_headers.find(d.slotUtc);
     if (hit != m_headers.end()) ++hit->decodes;
 
     if (toMe || fromMe) {
-        addRow(m_qso, m_qso->rowCount(), cells, toMe ? token("color.accent.danger") : QColor(), false);
+        const int qrow = addRow(m_qso, m_qso->rowCount(), cells, toMe ? token("color.accent.danger") : QColor(), false);
+        m_qso->item(qrow, 0)->setData(kDecodeRole, QVariant::fromValue(d));
         while (m_qso->rowCount() > kMaxQsoRows) m_qso->removeRow(0);
         if (toMe) m_qsoSub->setText(tr("to me and from me · last from %1").arg(msg.from));
     }
@@ -782,8 +833,7 @@ void Ft8PocDialog::onStageFinished(int slotUtc, int stage, int decodes, double s
     if (stage == 47 && decodes == 0) return;   // the subtraction-only stage
     const QString part = QStringLiteral("%1: %2 @ %3 s").arg(stage).arg(decodes).arg(doneS, 0, 'f', 1);
     it->stages = it->stages.isEmpty() ? part : it->stages + QStringLiteral(" · ") + part;
-    if (QTableWidgetItem* item = m_activity->item(it->row, 0))
-        item->setText(QStringLiteral("%1     %2").arg(it->base, it->stages));
+    presentHeader(slotUtc);
 }
 
 int Ft8PocDialog::endOfSlot(int slotUtc) const
@@ -797,7 +847,8 @@ int Ft8PocDialog::endOfSlot(int slotUtc) const
     return end;
 }
 
-int Ft8PocDialog::addRow(QTableWidget* table, int row, const QStringList& cells, const QColor& color, bool header)
+int Ft8PocDialog::addRow(QTableWidget* table, int row, const QStringList& cells, const QColor& color, bool header,
+                         bool follow)
 {
     QScrollBar* bar = table->verticalScrollBar();
     const bool atBottom = bar->value() >= bar->maximum() - 2;
@@ -813,12 +864,12 @@ int Ft8PocDialog::addRow(QTableWidget* table, int row, const QStringList& cells,
             f.setBold(true);
             item->setFont(f);
         }
-        if (c == ColDb || c == ColDt || c == ColHz || c == ColKm)
+        if (c == ColDb || c == ColDt || c == ColHz || c == ColDist || c == ColAz)
             item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         table->setItem(row, c, item);
     }
     if (header) table->setSpan(row, 0, 1, ColCount);
-    if (atBottom) table->scrollToBottom();
+    if (follow && atBottom) table->scrollToBottom();
     return row;
 }
 
@@ -832,6 +883,124 @@ void Ft8PocDialog::trimActivity()
         if (it->row < 0) it = m_headers.erase(it);
         else ++it;
     }
+}
+
+// ---- the Decode Lists settings --------------------------------------------------
+
+void Ft8PocDialog::applyDisplayConfig()
+{
+    const Ft8PocConfig::Display& dp = m_model->config().display;
+
+    // The font: the stylesheet's monospace unless the operator chose one.
+    QString sheet;
+    int rowHeight = 20;
+    if (!dp.fontFamily.isEmpty() || dp.fontPt > 0) {
+        QString rule;
+        QFont probe = font();
+        if (!dp.fontFamily.isEmpty()) {
+            QString family = dp.fontFamily;
+            family.remove(QLatin1Char('"'));
+            rule += QStringLiteral("font-family: \"%1\"; ").arg(family);
+            probe.setFamily(dp.fontFamily);
+        }
+        if (dp.fontPt > 0) {
+            rule += QStringLiteral("font-size: %1pt; ").arg(dp.fontPt);
+            probe.setPointSize(dp.fontPt);
+        }
+        sheet = QStringLiteral("QTableWidget#ft8Table { %1}").arg(rule);
+        rowHeight = std::max(20, QFontMetrics(probe).height() + 6);
+    }
+    for (QTableWidget* t : {m_activity, m_qso}) {
+        t->setStyleSheet(sheet);
+        t->verticalHeader()->setDefaultSectionSize(rowHeight);
+        t->setColumnHidden(ColCountry, !dp.showDxcc);
+        t->setColumnHidden(ColDist, !dp.showDistance);
+        t->setColumnHidden(ColAz, !dp.showAzimuth);
+        t->horizontalHeaderItem(ColDist)->setText(dp.miles ? tr("mi") : tr("km"));
+        refreshDecodeRows(t);
+    }
+    for (auto it = m_headers.cbegin(); it != m_headers.cend(); ++it) presentHeader(it.key());
+    m_clearChip->setToolTip(dp.alternateErase
+        ? tr("Click: erase Band activity. Right-click: erase the QSO pane. Double-click: both.")
+        : tr("Click: erase the QSO pane. Double-click: both panes."));
+    keepTopSlotInView();
+}
+
+// Redraws the decode rows from their stored decodes, for a changed setting.
+void Ft8PocDialog::refreshDecodeRows(QTableWidget* table)
+{
+    for (int r = 0; r < table->rowCount(); ++r) {
+        QTableWidgetItem* first = table->item(r, 0);
+        if (!first) continue;
+        const QVariant v = first->data(kDecodeRole);
+        if (!v.isValid()) continue;
+        const Ft8PocDecode d = v.value<Ft8PocDecode>();
+        const QStringList cells = decodeCells(d, Ft8Message::parse(d.message));
+        for (int c = 0; c < cells.size(); ++c)
+            if (QTableWidgetItem* item = table->item(r, c)) item->setText(cells[c]);
+    }
+}
+
+// "Start new period decodes at top": the newest period's separator (or its
+// first decode when the separator is off) is held at the top of Band activity,
+// so the period fills downward and older periods are above it.
+void Ft8PocDialog::keepTopSlotInView()
+{
+    if (!m_model->config().display.decodesFromTop || m_topSlot < 0) return;
+    const auto it = m_headers.constFind(m_topSlot);
+    if (it == m_headers.constEnd()) return;
+    int row = it->row;
+    if (m_activity->isRowHidden(row)) ++row;
+    if (row < 0 || row >= m_activity->rowCount()) return;
+    m_activity->scrollTo(m_activity->model()->index(row, 0), QAbstractItemView::PositionAtTop);
+}
+
+void Ft8PocDialog::eraseActivityTable()
+{
+    m_activity->setRowCount(0);
+    m_headers.clear();
+    m_topSlot = -1;
+    m_activitySub->clear();
+}
+
+// The Clear chip's Band activity erase also drops what the map and the
+// waterfall labels remember.
+void Ft8PocDialog::eraseActivity()
+{
+    eraseActivityTable();
+    m_stations.clear();
+    m_waterfall->clear();
+    refreshMap();
+}
+
+void Ft8PocDialog::eraseQso()
+{
+    m_qso->setRowCount(0);
+    m_qsoSub->setText(tr("to me and from me"));
+}
+
+// WSJT-X's Erase button (mainwindow.cpp on_EraseButton_clicked): Band activity
+// is its left window, the QSO pane its right. Alternate behaviour (the
+// default): click erases Band activity, right-click the QSO pane, a second
+// click within half a second both. Otherwise a click erases the QSO pane and a
+// double-click both.
+void Ft8PocDialog::onEraseClicked(bool rightClick)
+{
+    const bool alternate = m_model->config().display.alternateErase;
+    if (rightClick) {
+        if (alternate) eraseQso();
+        return;
+    }
+    const qint64 ms = QDateTime::currentMSecsSinceEpoch();
+    const bool again = ms - m_msErase < 500;
+    if (alternate) {
+        eraseActivity();
+        if (again) eraseQso();
+    } else {
+        eraseQso();
+        if (again) eraseActivity();
+    }
+    m_msErase = ms;
 }
 
 } // namespace AetherSDR

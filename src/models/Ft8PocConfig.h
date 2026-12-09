@@ -26,6 +26,8 @@ struct Ft8PocConfig {
         int depth = 3;           // 1 Fast, 2 Normal, 3 Deep
         bool enableAp = false;
         QString jt9Path;         // empty: the platform default
+        bool hideAp = false;     // strip a1..a9 and '?' from the displayed messages
+        bool reduceFalseDecodes = false;   // WSJT-X's FDR rules (Ft8FalseDecodeFilter)
         bool operator==(const Decoder&) const = default;
     } decoder;
 
@@ -46,6 +48,26 @@ struct Ft8PocConfig {
         int labelFontPx = 11;
         bool operator==(const Waterfall&) const = default;
     } waterfall;
+
+    // The Decode Lists page (WSJT-X's Settings > Display). Stored defaults are
+    // WSJT-X v3.0.2's (Configuration.cpp), except the font: empty and 0 mean
+    // AetherSDR's own monospace look rather than WSJT-X's "Courier, 10".
+    struct Display {
+        bool decodesFromTop = false;       // "DecodesFromTop"
+        bool insertBlank = true;           // "InsertBlank": a separator row between periods
+        bool detailedBlank = true;         // "DetailedBlank": ... with the period's time stamp
+        bool showDxcc = true;              // "DXCCEntity": the Country column
+        bool principalPrefix = false;      // "PrincipalPrefix"
+        bool dxccAllMessages = false;      // "AlwaysShowCountryNames": not only on CQs
+        bool miles = false;                // "Miles"
+        bool showDistance = false;         // "showDistance"
+        bool showAzimuth = false;          // "showAzimuth"
+        bool eraseOnBandChange = false;    // "erase_BandActivity"
+        bool alternateErase = true;        // "AlternateEraseButtonBehavior"
+        QString fontFamily;                // "DecodedTextFont"; empty: the default monospace
+        int fontPt = 0;                    // 0: the default size
+        bool operator==(const Display&) const = default;
+    } display;
 
     // Clamps every field to its documented range and cases call and grid.
     void normalize();
