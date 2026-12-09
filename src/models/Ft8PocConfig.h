@@ -166,6 +166,22 @@ struct Ft8PocConfig {
         bool operator==(const Transmit&) const = default;
     } transmit;
 
+    // The Saving page (WSJT-X's Save menu): the .wav of each slot, and ALL.TXT. Stored defaults
+    // are WSJT-X v3.0.2's (mainwindow.cpp:1867-1870, 1832-1835): Save None, no cleanup,
+    // ALL.TXT not split. WSJT-X keeps ALL.TXT in its log directory and the .wav files in its
+    // "save" directory (Configuration.cpp:1819); an empty path here means the same split under
+    // the app's data location: <data>/ft8 and <data>/ft8/save (Ft8Saver::defaultAllTxtDir).
+    struct Saving {
+        enum class Wav { None, Decoded, All };                        // "SaveNone", "SaveDecoded", "SaveAll"
+        enum class AllTxt { NoSplit, Yearly, Monthly, Disabled };     // "actionDontSplitALLTXT" ...
+        Wav wav = Wav::None;
+        bool removeOld = false;            // "RemoveAudioFiles": delete our .wav files older than 30 days
+        AllTxt allTxt = AllTxt::NoSplit;
+        QString saveDir;                   // the .wav directory; empty: the default
+        QString allTxtDir;                 // the ALL.TXT directory; empty: the default
+        bool operator==(const Saving&) const = default;
+    } saving;
+
     // Clamps every field to its documented range and cases call and grid.
     void normalize();
     bool operator==(const Ft8PocConfig&) const = default;

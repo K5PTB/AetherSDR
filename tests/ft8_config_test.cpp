@@ -509,6 +509,43 @@ int testFrequencies()
     return 0;
 }
 
+// Item 5: the Saving section, at WSJT-X's defaults (Save None, no cleanup, ALL.TXT not split).
+int testSaving()
+{
+    using namespace AetherSDR;
+    using Saving = Ft8PocConfig::Saving;
+    const Ft8PocConfig d;
+    if (d.saving.wav != Saving::Wav::None || d.saving.removeOld || d.saving.allTxt != Saving::AllTxt::NoSplit
+        || !d.saving.saveDir.isEmpty() || !d.saving.allTxtDir.isEmpty())
+        return fail("Saving defaults: Save None, no cleanup, don't split, default directories");
+
+    Ft8PocConfig c;
+    c.saving.wav = Saving::Wav::Decoded;
+    c.saving.removeOld = true;
+    c.saving.allTxt = Saving::AllTxt::Monthly;
+    c.saving.saveDir = "  /data/wav ";
+    c.saving.allTxtDir = "/data/log";
+    c.normalize();
+    if (c.saving.saveDir != "/data/wav") return fail("a directory is trimmed");
+    const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c));
+    if (!(back == c)) return fail("the Saving section round trips");
+    for (Saving::Wav w : {Saving::Wav::None, Saving::Wav::Decoded, Saving::Wav::All})
+        for (Saving::AllTxt a : {Saving::AllTxt::NoSplit, Saving::AllTxt::Yearly, Saving::AllTxt::Monthly, Saving::AllTxt::Disabled}) {
+            Ft8PocConfig m;
+            m.saving.wav = w;
+            m.saving.allTxt = a;
+            if (!(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, m)) == m)) return fail("every mode round trips");
+        }
+
+    // An unknown mode reads as the default; unknown keys in the section survive a save.
+    const Ft8PocConfig bad = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"saving":{"wav":"most","allTxt":7,"removeOld":"yes"}}}})"));
+    if (!(bad.saving == Saving())) return fail("an unknown mode or a wrong type reads as the default");
+    const QJsonObject kept = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"saving":{"future":1}}}})"), c);
+    if (kept["sets"].toObject()["Default"].toObject()["saving"].toObject()["future"].toInt() != 1)
+        return fail("unknown keys in the saving section survive");
+    return 0;
+}
+
 int main()
 {
     if (int rc = testDefaults()) return rc;
@@ -516,6 +553,7 @@ int main()
     if (int rc = testHighlight()) return rc;
     if (int rc = testFilters()) return rc;
     if (int rc = testFrequencies()) return rc;
+    if (int rc = testSaving()) return rc;
     if (int rc = testNormalize()) return rc;
     if (int rc = testUnknownKeysSurvive()) return rc;
     if (int rc = testBadInput()) return rc;

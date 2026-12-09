@@ -5774,6 +5774,13 @@ target_include_directories(ft8_config_test PRIVATE src)
 target_link_libraries(ft8_config_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_config_test COMMAND ft8_config_test)
 
+# FT8 PoC saving (Ft8Saver): the ALL.TXT line against WSJT-X's write_all, the
+# split names, the .wav bytes and the 30-day cleanup. Files in a temp dir.
+add_executable(ft8_saver_test tests/ft8_saver_test.cpp)
+target_include_directories(ft8_saver_test PRIVATE src)
+target_link_libraries(ft8_saver_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_saver_test COMMAND ft8_saver_test)
+
 # FT8 PoC working-frequencies list (Ft8FrequencyList): the seeding from WSJT-X's
 # default list, the region / mode / date filters, the band selector's order, labels.
 add_executable(ft8_frequency_list_test tests/ft8_frequency_list_test.cpp)

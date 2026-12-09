@@ -25,6 +25,7 @@
 #include <QTableWidget>
 #include <QTreeWidget>
 #include <cstdio>
+#include <utility>
 
 using namespace AetherSDR;
 
@@ -403,6 +404,74 @@ void notYetControlsAreDisabled()
     check(disabledOnDecodeLists == 5, "the transmit and state options stay disabled with the not-yet tooltip");
 }
 
+void savingPageRoundTrip()
+{
+    using Saving = Ft8PocConfig::Saving;
+    auto navOf = [](Ft8ConfigDialog& d) { return d.findChildren<QTreeWidget*>().value(0); };
+    {   // WSJT-X's defaults are shown, enabled, and come back unchanged.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        check(navOf(d)->findItems(QStringLiteral("Saving (not yet)"), Qt::MatchRecursive).isEmpty()
+                  && !navOf(d)->findItems(QStringLiteral("Saving"), Qt::MatchRecursive).isEmpty(),
+              "the Saving page is built: listed without \"(not yet)\"");
+        auto* none = find<QRadioButton>(d, "ft8CfgSaveNone");
+        auto* split = find<QRadioButton>(d, "ft8CfgAllTxtNoSplit");
+        check(none && none->isChecked() && none->isEnabled() && split && split->isChecked() && split->isEnabled()
+                  && !find<QCheckBox>(d, "ft8CfgRemoveOld")->isChecked() && find<QCheckBox>(d, "ft8CfgRemoveOld")->isEnabled(),
+              "Save None, don't split and no cleanup, all enabled");
+        check(find<QLineEdit>(d, "ft8CfgSaveDir")->text().isEmpty() && !find<QLineEdit>(d, "ft8CfgSaveDir")->placeholderText().isEmpty()
+                  && find<QPushButton>(d, "ft8CfgSaveDirSelect")->isEnabled() && find<QPushButton>(d, "ft8CfgSaveDirOpen")->isEnabled()
+                  && find<QPushButton>(d, "ft8CfgAllTxtDirSelect")->isEnabled() && find<QPushButton>(d, "ft8CfgAllTxtDirOpen")->isEnabled(),
+              "the directories show the default as a placeholder, with Select and Open folder");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config() == configured(), "the Saving defaults round trip");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QRadioButton>(d, "ft8CfgSaveDecoded")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgRemoveOld")->setChecked(true);
+        find<QRadioButton>(d, "ft8CfgAllTxtYearly")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgSaveDir")->setText(QStringLiteral("/tmp/ft8-wav"));
+        find<QLineEdit>(d, "ft8CfgAllTxtDir")->setText(QStringLiteral("/tmp/ft8-log"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Saving& s = d.config().saving;
+        check(d.result() == QDialog::Accepted && s.wav == Saving::Wav::Decoded && s.removeOld
+                  && s.allTxt == Saving::AllTxt::Yearly && s.saveDir == QLatin1String("/tmp/ft8-wav")
+                  && s.allTxtDir == QLatin1String("/tmp/ft8-log"),
+              "OK returns the Saving edits");
+    }
+    for (auto [save, split] : {std::pair{"ft8CfgSaveAll", "ft8CfgAllTxtMonthly"}, std::pair{"ft8CfgSaveNone", "ft8CfgAllTxtDisabled"}}) {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QRadioButton>(d, save)->setChecked(true);
+        find<QRadioButton>(d, split)->setChecked(true);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Saving& s = d.config().saving;
+        check(QLatin1String(save) == QLatin1String("ft8CfgSaveAll") ? s.wav == Saving::Wav::All && s.allTxt == Saving::AllTxt::Monthly
+                                                                    : s.wav == Saving::Wav::None && s.allTxt == Saving::AllTxt::Disabled,
+              "the other Save and ALL.TXT choices come back");
+    }
+    {   // A directory that is a file blocks OK, with a reason.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QLineEdit>(d, "ft8CfgSaveDir")->setText(QStringLiteral("/etc/hosts"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgSaveError")->text().isEmpty(),
+              "a save directory that is a file blocks OK with a reason");
+    }
+    {   // A stored Saving section is shown as stored.
+        Ft8PocConfig stored = configured();
+        stored.saving.wav = Saving::Wav::All;
+        stored.saving.allTxt = Saving::AllTxt::Disabled;
+        stored.saving.removeOld = true;
+        stored.saving.saveDir = QStringLiteral("/tmp/ft8-wav");
+        Ft8ConfigDialog d(stored, QString(), QString());
+        check(find<QRadioButton>(d, "ft8CfgSaveAll")->isChecked() && find<QRadioButton>(d, "ft8CfgAllTxtDisabled")->isChecked()
+                  && find<QCheckBox>(d, "ft8CfgRemoveOld")->isChecked()
+                  && find<QLineEdit>(d, "ft8CfgSaveDir")->text() == QLatin1String("/tmp/ft8-wav"),
+              "a stored Saving section is shown as stored");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config() == stored, "and comes back unchanged");
+    }
+}
+
 void colorsPageRoundTrip()
 {
     // Two rules start with a colour of their own; "Default" restores only the selected one.
@@ -596,6 +665,7 @@ int main(int argc, char** argv)
     badInputBlocksOk();
     notYetControlsAreDisabled();
     colorsPageRoundTrip();
+    savingPageRoundTrip();
     filtersPageRoundTrip();
     frequenciesAndRegionRoundTrip();
     territoryGuide();

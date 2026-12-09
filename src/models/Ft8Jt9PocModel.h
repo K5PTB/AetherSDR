@@ -10,7 +10,9 @@
 //
 // Output, besides the signals: log category aether.ft8poc, and decodes.tsv and
 // stages.tsv in $TMPDIR/aethersdr-ft8-poc/<start time>/ (same columns as
-// ~/ft8-jt9-probe).
+// ~/ft8-jt9-probe). Those two are the debugging record; the operator's own files
+// (the slots' .wav and ALL.TXT, config().saving) are written by Ft8Saver on a
+// writer thread of its own, so saving never waits for, or delays, a decode stage.
 
 #include "Ft8PocConfig.h"
 
@@ -18,6 +20,7 @@
 #include <QObject>
 #include <QString>
 #include <QVector>
+#include <functional>
 #include <memory>
 
 namespace AetherSDR {
@@ -30,6 +33,7 @@ struct Ft8PocDecode {
     int slotUtc = 0;       // hhmmss of the slot start
     qint64 slotStartMs = 0;   // the slot start, ms since the epoch (UTC)
     int stage = 0;         // 41, 47 or 50
+    double dialMhz = 0;    // the slice frequency at the slot start (0: no slice)
     double arrivalS = 0;   // seconds into the slot when jt9 printed it
     int snr = 0;           // dB, jt9's 2500 Hz reference
     double dt = 0;         // s
@@ -75,6 +79,11 @@ public:
     // The radio is transmitting (the band selector is ignored then).
     bool isTransmitting() const;
 
+    // A decode that is shown (the window calls it for every decode that passes "Reduce false
+    // decodes", as WSJT-X writes ALL.TXT): appends its ALL.TXT line and counts it for the slot's
+    // .wav under "Save decoded". The file work is queued on the writer thread.
+    void saveDecode(const Ft8PocDecode& decode);
+
     const Ft8PocConfig& config() const;
     // Takes effect at the next stage (the jt9 path at the next start()).
     void setConfig(const Ft8PocConfig& config);
@@ -93,6 +102,10 @@ private:
     void onStdout();
     void startStage(int stage, double triggerS);
     void finishStage();
+    // Saving: run `job` on the writer thread, and report a failure on the GUI thread.
+    void queueWrite(std::function<QString()> job);
+    void resolveSave(qint64 slotStartMs);
+    void removeOldFiles();
 
     struct Impl;
     std::unique_ptr<Impl> m;

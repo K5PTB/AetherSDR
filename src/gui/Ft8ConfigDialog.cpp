@@ -13,13 +13,17 @@
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
+#include "models/Ft8Saver.h"
 
 #include <QAbstractButton>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDesktopServices>
+#include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFontDialog>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -42,6 +46,7 @@
 #include <QTimeZone>
 #include <QTableWidget>
 #include <QTreeWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -389,13 +394,6 @@ const std::vector<NyPage>& notYetPages()
                 {'c', "OTP"}, {'t', "Key"}, {'n', "Interval", "1|99|10"},
                 {'c', "Show OTP messages"}, {'t', "OTP URL"}}},
             {"Contest name", {{'c', "CQ with individual contest name"}, {'t', "Contest name"}}}}},
-        {"REPORTING", "Saving", "save wav all.txt directory files", {
-            {"Save", {
-                {'r', "Save", "*None|Save decoded|Save all"},
-                {'c', "Remove saved files after 30 days"}}},
-            {"ALL.TXT", {
-                {'r', "ALL.TXT", "*Don't split|Split yearly|Split monthly|Disable writing"}}},
-            {"Save Directory", {{'t', "Location"}, {'b', "Select"}}}}},
         {"REPORTING", "Logging", "log qso adif cloudlog wavelog eqsl udp", {
             {"Logging", {
                 {'c', "Prompt me to log QSO", "1"}, {'c', "Log automatically"}, {'c', "Contesting only"},
@@ -656,6 +654,9 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
     addPage(operating, tr("Transmit"),
             QStringLiteral("transmit tx watchdog tune cw id sequencing delay power monitor last used frequency"),
             buildTransmitPage(), false);
+    m_savingPage = addPage(reporting, tr("Saving"),
+                           QStringLiteral("save saving wav audio all.txt directory folder files remove split yearly monthly"),
+                           buildSavingPage(), false);
     // The unbuilt pages follow, in navigation order.
     for (const NyPage& p : notYetPages()) {
         QTreeWidgetItem* cat = QLatin1String(p.category) == QLatin1String("RECEIVE") ? receive
@@ -1719,6 +1720,105 @@ QWidget* Ft8ConfigDialog::buildTransmitPage()
     return scrollPage(parts);
 }
 
+// WSJT-X's Save menu (None / Save decoded / Save all, Remove saved files after 30 days, the
+// ALL.TXT split) and its Save Directory (mainwindow.ui, Configuration.ui). The directories are
+// ours: an empty field means the default under the app's data location.
+QWidget* Ft8ConfigDialog::buildSavingPage()
+{
+    using Saving = Ft8PocConfig::Saving;
+    const Saving& sv = m_result.saving;
+
+    QVBoxLayout* v = nullptr;
+    QGroupBox* save = makeGroup(tr("Save"), &v);
+    m_saveWav = new QButtonGroup(this);
+    auto* wavRow = new QHBoxLayout;
+    const struct { const char* name; const char* object; Saving::Wav id; } wavs[] = {
+        {"None", "ft8CfgSaveNone", Saving::Wav::None},
+        {"Save decoded", "ft8CfgSaveDecoded", Saving::Wav::Decoded},
+        {"Save all", "ft8CfgSaveAll", Saving::Wav::All}};
+    for (const auto& w : wavs) {
+        auto* r = new QRadioButton(tr(w.name));
+        r->setObjectName(QLatin1String(w.object));
+        r->setChecked(sv.wav == w.id);
+        m_saveWav->addButton(r, int(w.id));
+        wavRow->addWidget(r);
+    }
+    wavRow->addStretch(1);
+    v->addLayout(wavRow);
+    v->addWidget(hint(tr("A slot's audio is saved as a 12 kHz, 16-bit mono .wav named like WSJT-X's, "
+                         "yymmdd_hhmmss.wav (UTC). Save decoded keeps only slots that had decodes.")));
+    m_removeOld = new QCheckBox(tr("Remove saved files after 30 days"));
+    m_removeOld->setObjectName(QStringLiteral("ft8CfgRemoveOld"));
+    m_removeOld->setToolTip(tr("Checked at Start and once a day. Only .wav files named like the ones "
+                               "above, in the save directory, are ever removed."));
+    m_removeOld->setChecked(sv.removeOld);
+    v->addWidget(m_removeOld);
+
+    QVBoxLayout* av = nullptr;
+    QGroupBox* allTxt = makeGroup(tr("ALL.TXT"), &av);
+    m_allTxt = new QButtonGroup(this);
+    auto* allRow = new QHBoxLayout;
+    const struct { const char* name; const char* object; Saving::AllTxt id; } splits[] = {
+        {"Don't split", "ft8CfgAllTxtNoSplit", Saving::AllTxt::NoSplit},
+        {"Split yearly", "ft8CfgAllTxtYearly", Saving::AllTxt::Yearly},
+        {"Split monthly", "ft8CfgAllTxtMonthly", Saving::AllTxt::Monthly},
+        {"Disable writing", "ft8CfgAllTxtDisabled", Saving::AllTxt::Disabled}};
+    for (const auto& s : splits) {
+        auto* r = new QRadioButton(tr(s.name));
+        r->setObjectName(QLatin1String(s.object));
+        r->setChecked(sv.allTxt == s.id);
+        m_allTxt->addButton(r, int(s.id));
+        allRow->addWidget(r);
+    }
+    allRow->addStretch(1);
+    av->addLayout(allRow);
+    av->addWidget(hint(tr("One line per decode that is shown, in WSJT-X's format: date and time, dial "
+                          "frequency in MHz, Rx, FT8, then SNR, DT, Hz and the message.")));
+
+    // A directory row: the field (empty means the default), Select... and Open folder.
+    auto directoryGroup = [this](const QString& title, QLineEdit** field, const QString& fallback,
+                                 const QString& current, const char* fieldName, const char* selectName,
+                                 const char* openName, const QString& dialogTitle) {
+        QVBoxLayout* dv = nullptr;
+        QGroupBox* box = makeGroup(title, &dv);
+        auto* edit = new QLineEdit(current);
+        edit->setObjectName(QLatin1String(fieldName));
+        edit->setPlaceholderText(fallback);
+        *field = edit;
+        auto* select = plainButton(tr("Select"));
+        select->setObjectName(QLatin1String(selectName));
+        connect(select, &QPushButton::clicked, this, [this, edit, fallback, dialogTitle] {
+            const QString start = edit->text().isEmpty() ? fallback : edit->text();
+            const QString dir = QFileDialog::getExistingDirectory(this, dialogTitle, start);
+            if (!dir.isEmpty()) edit->setText(dir);
+        });
+        auto* open = plainButton(tr("Open folder"));
+        open->setObjectName(QLatin1String(openName));
+        connect(open, &QPushButton::clicked, this, [edit, fallback] {
+            const QString dir = edit->text().trimmed().isEmpty() ? fallback : edit->text().trimmed();
+            QDir().mkpath(dir);
+            QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+        });
+        auto* row = new QHBoxLayout;
+        row->addWidget(edit, 1);
+        row->addWidget(select);
+        row->addWidget(open);
+        dv->addLayout(row);
+        return box;
+    };
+    QGroupBox* dir = directoryGroup(tr("Save Directory"), &m_saveDir, Ft8Saver::defaultSaveDir(), sv.saveDir,
+                                    "ft8CfgSaveDir", "ft8CfgSaveDirSelect", "ft8CfgSaveDirOpen", tr("Save Directory"));
+    qobject_cast<QVBoxLayout*>(dir->layout())->addWidget(hint(tr("The .wav files. Empty: the default shown.")));
+    QGroupBox* logDir = directoryGroup(tr("ALL.TXT Directory"), &m_allTxtDir, Ft8Saver::defaultAllTxtDir(),
+                                       sv.allTxtDir, "ft8CfgAllTxtDir", "ft8CfgAllTxtDirSelect",
+                                       "ft8CfgAllTxtDirOpen", tr("ALL.TXT Directory"));
+    qobject_cast<QVBoxLayout*>(logDir->layout())->addWidget(hint(tr("WSJT-X keeps ALL.TXT in its log directory, "
+                                                                    "apart from the audio. Empty: the default shown.")));
+    m_saveError = errorLabel("ft8CfgSaveError");
+    qobject_cast<QVBoxLayout*>(logDir->layout())->addWidget(m_saveError);
+    return scrollPage({save, allTxt, dir, logDir});
+}
+
 // "matches N entities" under each Territory field, from the same country list.
 void Ft8ConfigDialog::updateTerritoryCounts()
 {
@@ -1755,7 +1855,7 @@ bool Ft8ConfigDialog::fail(QTreeWidgetItem* page, QLabel* error, const QString& 
 
 void Ft8ConfigDialog::onOk()
 {
-    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError}) e->clear();
+    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError}) e->clear();
 
     const QString call = m_myCall->text().trimmed().toUpper();
     const QString grid = m_myGrid->text().trimmed().toUpper();
@@ -1772,6 +1872,14 @@ void Ft8ConfigDialog::onOk()
         return;
     }
 
+    for (QLineEdit* dirField : {m_saveDir, m_allTxtDir}) {
+        const QString path = dirField->text().trimmed();
+        if (!path.isEmpty() && QFileInfo::exists(path) && !QFileInfo(path).isDir()) {
+            fail(m_savingPage, m_saveError, tr("%1 is a file, not a directory").arg(path), dirField);
+            return;
+        }
+    }
+
     QList<Ft8FrequencyItem> frequencies;
     QList<Ft8StationItem> stations;
     QString tableError;
@@ -1784,6 +1892,11 @@ void Ft8ConfigDialog::onOk()
     c.frequencies.list = frequencies;
     c.frequencies.stations = stations;
     c.transmit.monitorLastUsed = m_monitorLast->isChecked();
+    c.saving.wav = Ft8PocConfig::Saving::Wav(m_saveWav->checkedId());
+    c.saving.removeOld = m_removeOld->isChecked();
+    c.saving.allTxt = Ft8PocConfig::Saving::AllTxt(m_allTxt->checkedId());
+    c.saving.saveDir = m_saveDir->text();
+    c.saving.allTxtDir = m_allTxtDir->text();
     c.station.myCall = call;
     c.station.myGrid = grid;
     c.station.autoGrid = m_autoGrid->isChecked();

@@ -373,6 +373,8 @@ void Ft8PocConfig::normalize()
         frequencies.stations = stations;
     }
     transmit.lastDialHz = std::max<qint64>(transmit.lastDialHz, 0);
+    saving.saveDir = saving.saveDir.trimmed();
+    saving.allTxtDir = saving.allTxtDir.trimmed();
 
     Waterfall& w = waterfall;
     // endHz must clear startHz by 500 and stay at or below 3200, so the
@@ -489,6 +491,18 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     const QJsonObject tx = set.value(QStringLiteral("transmit")).toObject();
     c.transmit.monitorLastUsed = boolOr(tx, "monitorLastUsed", c.transmit.monitorLastUsed);
     c.transmit.lastDialHz = int64Or(tx, "lastDialHz", c.transmit.lastDialHz);
+
+    const QJsonObject sv = set.value(QStringLiteral("saving")).toObject();
+    const QString wavMode = stringOr(sv, "wav", QString());
+    if (wavMode == QLatin1String("decoded")) c.saving.wav = Saving::Wav::Decoded;
+    else if (wavMode == QLatin1String("all")) c.saving.wav = Saving::Wav::All;
+    c.saving.removeOld = boolOr(sv, "removeOld", c.saving.removeOld);
+    const QString splitMode = stringOr(sv, "allTxt", QString());
+    if (splitMode == QLatin1String("yearly")) c.saving.allTxt = Saving::AllTxt::Yearly;
+    else if (splitMode == QLatin1String("monthly")) c.saving.allTxt = Saving::AllTxt::Monthly;
+    else if (splitMode == QLatin1String("disabled")) c.saving.allTxt = Saving::AllTxt::Disabled;
+    c.saving.saveDir = stringOr(sv, "saveDir", c.saving.saveDir);
+    c.saving.allTxtDir = stringOr(sv, "allTxtDir", c.saving.allTxtDir);
 
     const QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();
     Waterfall& w = c.waterfall;
@@ -622,6 +636,19 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     tx.insert(QStringLiteral("monitorLastUsed"), c.transmit.monitorLastUsed);
     tx.insert(QStringLiteral("lastDialHz"), double(c.transmit.lastDialHz));
     set.insert(QStringLiteral("transmit"), tx);
+
+    QJsonObject sv = set.value(QStringLiteral("saving")).toObject();
+    sv.insert(QStringLiteral("wav"), c.saving.wav == Saving::Wav::Decoded ? QStringLiteral("decoded")
+                                     : c.saving.wav == Saving::Wav::All   ? QStringLiteral("all")
+                                                                          : QStringLiteral("none"));
+    sv.insert(QStringLiteral("removeOld"), c.saving.removeOld);
+    sv.insert(QStringLiteral("allTxt"), c.saving.allTxt == Saving::AllTxt::Yearly    ? QStringLiteral("yearly")
+                                        : c.saving.allTxt == Saving::AllTxt::Monthly ? QStringLiteral("monthly")
+                                        : c.saving.allTxt == Saving::AllTxt::Disabled ? QStringLiteral("disabled")
+                                                                                      : QStringLiteral("none"));
+    sv.insert(QStringLiteral("saveDir"), c.saving.saveDir);
+    sv.insert(QStringLiteral("allTxtDir"), c.saving.allTxtDir);
+    set.insert(QStringLiteral("saving"), sv);
 
     const Waterfall& w = c.waterfall;
     QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();
