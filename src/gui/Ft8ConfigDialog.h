@@ -60,6 +60,7 @@ private:
     QWidget* buildFiltersPage();
     QWidget* buildFrequenciesPage();
     QWidget* buildTransmitPage();
+    QWidget* buildSavingPage();
     void addFrequencyRow(const Ft8FrequencyItem& item);
     void applyFrequencyFilter();
     void addStationRow(const Ft8StationItem& item);
@@ -88,6 +89,7 @@ private:
     QTreeWidgetItem* m_colorsPage{nullptr};
     QTreeWidgetItem* m_filtersPage{nullptr};
     QTreeWidgetItem* m_frequenciesPage{nullptr};
+    QTreeWidgetItem* m_savingPage{nullptr};
 
     QLineEdit* m_myCall{nullptr};
     QLineEdit* m_myGrid{nullptr};
@@ -156,6 +158,13 @@ private:
     QTableWidget* m_stationTable{nullptr};
     QLabel* m_freqError{nullptr};
     QCheckBox* m_monitorLast{nullptr};
+    // Saving
+    QButtonGroup* m_saveWav{nullptr};      // ids are Saving::Wav
+    QButtonGroup* m_allTxt{nullptr};       // ids are Saving::AllTxt
+    QCheckBox* m_removeOld{nullptr};
+    QLineEdit* m_saveDir{nullptr};
+    QLineEdit* m_allTxtDir{nullptr};
+    QLabel* m_saveError{nullptr};
     QFont m_font;
     QString m_fontFamily;
     int m_fontPt = 0;

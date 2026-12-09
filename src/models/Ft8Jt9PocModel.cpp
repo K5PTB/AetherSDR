@@ -4,6 +4,7 @@
 #include "DecoderAudioModel.h"
 #include "Ft8Jt9DecData.h"
 #include "Ft8Message.h"
+#include "Ft8Saver.h"
 #include "RadioModel.h"
 #include "SliceModel.h"
 #include "TransmitModel.h"
@@ -25,12 +26,15 @@
 #include <QSharedMemory>
 #include <QTextStream>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimeZone>
+#include <QTimer>
 
 #include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <numbers>
 #include <utility>
@@ -48,6 +52,7 @@ constexpr int kHsym = 3456;                // one 0.288 s step (WSJT-X)
 constexpr int kStages[] = {41, 47, 50};    // 11.8 s, 13.5 s, 14.4 s
 constexpr qint64 kSlotMs = 15000;
 constexpr qint64 kLateStartMs = 1000;      // a slot first heard later than this is not decoded
+constexpr int kDayMs = 24 * 60 * 60 * 1000;   // the .wav cleanup's period
 const QString kKey = QStringLiteral("aethersdr-ft8-poc");
 
 qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
@@ -169,7 +174,23 @@ struct Ft8Jt9PocModel::Impl {
     QFile decFile, stageFile;
     QTextStream decOut, stageOut;
 
-    explicit Impl(RadioModel& r) : radio(r) {}
+    // Saving. One writer thread takes the ALL.TXT lines and the slots' .wav files in order, so
+    // a file is never deleted before it is written, and the GUI thread and the decode stages
+    // never wait on the disk. A slot's .wav is queued when the slot ends (WSJT-X saves the
+    // period's audio and may delete it later); under "Save decoded" it goes when the slot had no
+    // decodes, which is known once stage 50 has finished (or, failing that, two slots later).
+    struct SlotSave {
+        QString dir;
+        Ft8PocConfig::Saving::Wav mode = Ft8PocConfig::Saving::Wav::None;
+        int decodes = 0;
+        bool audioQueued = false;
+        bool decodesDone = false;
+    };
+    std::map<qint64, SlotSave> saves;   // by slot start
+    QThreadPool writer;
+    QTimer* cleanupTimer = nullptr;
+
+    explicit Impl(RadioModel& r) : radio(r) { writer.setMaxThreadCount(1); }
 
     dec_data_t* dd() { return static_cast<dec_data_t*>(shm.data()); }
 
@@ -211,6 +232,9 @@ Ft8Jt9PocModel::Ft8Jt9PocModel(RadioModel& radio, QObject* parent)
         qCInfo(lcFt8Poc) << "audio route status" << int(m->audio->routeStatus())
                          << "(0 inactive, 1 shared RX mix, 2 DAX unavailable, 3 DAX/native)";
     });
+    d.cleanupTimer = new QTimer(this);
+    d.cleanupTimer->setInterval(kDayMs);
+    connect(d.cleanupTimer, &QTimer::timeout, this, &Ft8Jt9PocModel::removeOldFiles);
     connect(&radio, &RadioModel::sliceRemoved, this, [this](int id) {
         if (m->slice && m->slice->sliceId() == id) setSlice(nullptr);
     });
@@ -335,6 +359,8 @@ bool Ft8Jt9PocModel::start()
 
     d.resetSlot();
     d.running = true;
+    removeOldFiles();                  // at start, then once a day
+    d.cleanupTimer->start();
     d.audio->setSlice(d.slice);
     d.audio->setEnabled(d.slice != nullptr);
     qCInfo(lcFt8Poc).noquote() << QStringLiteral("jt9 running (%1), depth %2, mycall '%3', grid '%4'; output in %5")
@@ -357,6 +383,15 @@ void Ft8Jt9PocModel::stop()
     }
     if (d.shm.isAttached()) d.shm.detach();
     d.resetSlot();
+    d.cleanupTimer->stop();
+    // Slots whose audio is already queued are settled with the decodes so far; the one in
+    // progress is not saved.
+    for (auto it = d.saves.begin(); it != d.saves.end();) {
+        if (!it->second.audioQueued) { it = d.saves.erase(it); continue; }
+        it->second.decodesDone = true;
+        const qint64 slotStartMs = (it++)->first;
+        resolveSave(slotStartMs);
+    }
     d.decFile.close();
     d.stageFile.close();
     qCInfo(lcFt8Poc) << "stopped";
@@ -390,6 +425,29 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
 
     const qint64 index = now / kSlotMs;
     if (index != d.slotIndex) {
+        // The slot that just ended: its audio goes to the writer (a slot with a gap, a late start
+        // or a transmission was never entered, or was dropped).
+        if (d.slotIndex >= 0) {
+            const auto it = d.saves.find(d.slotStartMs);
+            if (it != d.saves.end()) {
+                if (d.skipSlot || index != d.slotIndex + 1) {
+                    d.saves.erase(it);
+                } else {
+                    it->second.audioQueued = true;
+                    queueWrite([dir = it->second.dir, startMs = d.slotStartMs, audio = d.slotAudio] {
+                        return Ft8Saver::writeWav(dir, startMs, audio);
+                    });
+                    resolveSave(d.slotStartMs);
+                }
+            }
+            // A slot whose stage 50 never finished is settled now, with what it had.
+            while (!d.saves.empty() && d.saves.begin()->first <= index * kSlotMs - 2 * kSlotMs) {
+                const qint64 startMs = d.saves.begin()->first;
+                d.saves.begin()->second.decodesDone = true;
+                if (!d.saves.begin()->second.audioQueued) d.saves.erase(d.saves.begin());
+                else resolveSave(startMs);
+            }
+        }
         // New slot (WSJT-X's Detector resets kin here too).
         d.slotIndex = index;
         d.slotStartMs = index * kSlotMs;
@@ -407,6 +465,12 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
         const bool late = now - d.slotStartMs > kLateStartMs;
         const bool tx = d.radio.transmitModel().isTransmitting();
         d.skipSlot = late || tx;
+        if (!d.skipSlot && d.config.saving.wav != Ft8PocConfig::Saving::Wav::None) {
+            Impl::SlotSave save;
+            save.dir = Ft8Saver::saveDir(d.config.saving);
+            save.mode = d.config.saving.wav;
+            d.saves[d.slotStartMs] = save;
+        }
         if (d.skipSlot) {
             qCInfo(lcFt8Poc).noquote() << slotText(d.nutc) << "not decoded:"
                 << (tx ? QStringLiteral("transmitting")
@@ -512,6 +576,11 @@ void Ft8Jt9PocModel::finishStage()
         .arg(d.busyStart, 0, 'f', 2).arg(done, 0, 'f', 2);
     d.toJt9(d.busyStage, -1, 1);   // decodeDone(): we saw it finish
     d.busy = false;
+    if (d.busyStage == kStages[2]) {   // the slot's last stage: its decode count is final
+        const auto it = d.saves.find(d.busySlotStartMs);
+        if (it != d.saves.end()) it->second.decodesDone = true;
+        resolveSave(d.busySlotStartMs);
+    }
     emit stageFinished(d.busyNutc, d.busyStage, d.busyDecodes, d.busyStart, done);
     // pending is cleared at every slot boundary, so all of it is this slot's.
     if (!d.pending.empty()) {
@@ -519,6 +588,51 @@ void Ft8Jt9PocModel::finishStage()
         d.pending.erase(d.pending.begin());
         startStage(stage, trigger);
     }
+}
+
+void Ft8Jt9PocModel::queueWrite(std::function<QString()> job)
+{
+    m->writer.start([this, job = std::move(job)] {
+        const QString why = job();
+        if (why.isEmpty()) return;
+        qCWarning(lcFt8Poc).noquote() << "saving failed:" << why;
+        QMetaObject::invokeMethod(this, [this, why] { emit statusChanged(tr("Saving failed: %1").arg(why)); },
+                                  Qt::QueuedConnection);
+    });
+}
+
+// Once a slot's audio is queued and its decode count is final, the .wav stays or goes.
+void Ft8Jt9PocModel::resolveSave(qint64 slotStartMs)
+{
+    const auto it = m->saves.find(slotStartMs);
+    if (it == m->saves.end() || !it->second.audioQueued || !it->second.decodesDone) return;
+    const Impl::SlotSave save = it->second;
+    m->saves.erase(it);
+    if (!Ft8Saver::keepWav(save.mode, save.decodes))
+        queueWrite([dir = save.dir, slotStartMs] { return Ft8Saver::removeWav(dir, slotStartMs); });
+}
+
+void Ft8Jt9PocModel::removeOldFiles()
+{
+    if (!m->config.saving.removeOld) return;
+    queueWrite([dir = Ft8Saver::saveDir(m->config.saving)] {
+        const int n = Ft8Saver::removeOld(dir, Ft8Saver::kRemoveAfterDays);
+        if (n > 0) qCInfo(lcFt8Poc) << "removed" << n << "saved .wav file(s) older than 30 days from" << dir;
+        return QString();
+    });
+}
+
+void Ft8Jt9PocModel::saveDecode(const Ft8PocDecode& decode)
+{
+    Impl& d = *m;
+    const auto it = d.saves.find(decode.slotStartMs);
+    if (it != d.saves.end()) ++it->second.decodes;
+    const QString name = Ft8Saver::allTxtFileName(d.config.saving.allTxt, decode.slotStartMs);
+    if (name.isEmpty()) return;
+    queueWrite([dir = Ft8Saver::allTxtDir(d.config.saving), name,
+                line = Ft8Saver::allTxtLine(decode.slotStartMs, decode.dialMhz, decode.raw)] {
+        return Ft8Saver::appendLine(dir, name, line);
+    });
 }
 
 void Ft8Jt9PocModel::onStdout()
@@ -541,6 +655,7 @@ void Ft8Jt9PocModel::onStdout()
         Ft8PocDecode dec;
         dec.slotUtc = d.busyNutc;
         dec.slotStartMs = d.busySlotStartMs;
+        dec.dialMhz = d.busyDialMhz;
         dec.stage = d.busyStage;
         dec.arrivalS = t;
         dec.band = d.busyBand;

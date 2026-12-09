@@ -947,6 +947,7 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     const bool reduce = m_model->config().decoder.reduceFalseDecodes;
     if (reduce && d.snr < -20) m_fdr.loadAllCallFor(m_model->jt9Path());
     if (m_fdr.shouldDrop(d.raw, reduce)) return;
+    m_model->saveDecode(d);   // ALL.TXT, as WSJT-X writes it: before the display filters
     const Ft8Message msg = Ft8Message::parse(d.message);
     const bool toMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.to) == m_myCall;
     const bool fromMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.from) == m_myCall;
