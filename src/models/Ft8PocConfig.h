@@ -78,14 +78,16 @@ struct Ft8PocConfig {
 
     // The Colors page (WSJT-X's Settings > Colors): the 16 highlight rules in
     // priority order, the options that change what a rule means, and the
-    // Logbook of the World users list. Stored defaults are WSJT-X v3.0.2's
-    // (models/DecodeHighlightingModel.cpp "Default 1", Configuration.cpp).
+    // Logbook of the World users list. Each rule has ONE colour (WSJT-X's
+    // foreground/background pair cannot show on the waterfall or the map): the
+    // WSJT-X background, or its foreground where a scheme has no background.
+    // Stored defaults are WSJT-X v3.0.2's (models/DecodeHighlightingModel.cpp
+    // "Default 1", Configuration.cpp).
     struct Highlight {
         struct Rule {
             QString key;          // stable id, one of ruleKeys()
             bool enabled = false;
-            QString foreground;   // "#rrggbb"; empty: unset (the row keeps its own text colour)
-            QString background;   // "#rrggbb"; empty: unset
+            QString color;        // "#rrggbb": the one colour of the rule, in all three views
             bool operator==(const Rule&) const = default;
         };
         QList<Rule> rules = scheme1();   // first enabled match wins, in this order
@@ -103,6 +105,8 @@ struct Ft8PocConfig {
         // The 16 stable ids ("myCall", "continent", "continentBand", "cqZone", ...) and WSJT-X's names.
         static const QStringList& ruleKeys();
         static QString ruleName(const QString& key);
+        // A rule's "Default 1" colour; empty for an unknown key.
+        static QString defaultColor(const QString& key);
     } highlight;
 
     // Clamps every field to its documented range and cases call and grid.

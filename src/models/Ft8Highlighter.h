@@ -10,14 +10,15 @@
 //    messages with 73 or RR73" is on, get the worked-before, LoTW and CQ rules;
 //    and those rules only apply while "Show DXCC entity and worked before
 //    status" is on (the Decode Lists page), as in WSJT-X;
-//  - the colours are composed in priority order: the foreground comes from the
-//    highest-priority matching rule that has one, the background likewise, so a
-//    LoTW rule with only a foreground tints the text of a CQ row;
+//  - unlike WSJT-X there is no composition of a foreground and a background:
+//    each rule has ONE colour and the first enabled matching rule, in priority
+//    order, decides alone (a waterfall label and a map marker can show only one);
 //  - a message to my call then takes the "My Call" rule, one that mentions my
-//    call elsewhere the "Transmitted message" rule, over those colours.
+//    call elsewhere the "Transmitted message" rule, over that winner.
 
 #include "models/Ft8PocConfig.h"
 
+#include <QColor>
 #include <QDate>
 #include <QString>
 
@@ -42,12 +43,7 @@ struct Ft8Highlight {
     bool matched = false;     // some enabled rule applied
     QString key;              // the highest-priority rule that applied (Ft8PocConfig::Highlight::ruleKeys())
     int priority = -1;        // its index in the rule list; -1 when unmatched
-    QString foreground;       // "#rrggbb", empty: unset
-    QString background;       // "#rrggbb", empty: unset
-
-    // The colour for a map marker or a waterfall label: the background, or the
-    // foreground when there is none; empty when nothing applied.
-    QString markerColor() const { return !background.isEmpty() ? background : foreground; }
+    QString color;            // the winning rule's "#rrggbb"; empty when unmatched
 };
 
 class Ft8Highlighter {
@@ -57,6 +53,14 @@ public:
 
     // WSJT-X's "Include extra WAE entities" off: those entities show under the
     // DXCC entity they belong to (displaytext.cpp, the countryName.replace calls).
+    // The colour as drawn on `background`: when its WCAG contrast ratio is below
+    // kMinContrast the HSL lightness moves away from the background (keeping hue
+    // and saturation) until it reaches it, or as far as it can go. A colour that
+    // already reads is returned unchanged.
+    static constexpr double kMinContrast = 3.0;
+    static QColor readable(const QColor& color, const QColor& background);
+    static double contrastRatio(const QColor& a, const QColor& b);
+
     static QString countryName(const QString& entity, bool includeWae);
 };
 

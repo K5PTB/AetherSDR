@@ -8,10 +8,12 @@
 #include <QFile>
 #include <QTemporaryDir>
 
+#include <cmath>
 #include <cstdio>
 
 // The FT8 highlight classifier (Ft8Highlighter): a case per rule, the priority
-// order, WSJT-X's composition of colours, the eligible messages and the
+// order, the one colour of the winning rule (no composition), the conversion of
+// WSJT-X's two schemes, the readability helper, the eligible messages and the
 // options. Pure: a small cty.dat and a small log, no AppSettings, no network.
 
 using namespace AetherSDR;
@@ -94,8 +96,7 @@ Ft8PocConfig::Highlight only(const QString& key)
     Ft8PocConfig::Highlight h;
     for (auto& r : h.rules) {
         r.enabled = r.key == key;
-        r.foreground.clear();
-        r.background = QStringLiteral("#123456");
+        r.color = QStringLiteral("#123456");
     }
     return h;
 }
@@ -103,7 +104,7 @@ Ft8PocConfig::Highlight only(const QString& key)
 bool hit(const Fixture& fx, const QString& key, const char* message)
 {
     const Ft8Highlight r = Ft8Highlighter::classify(QString::fromLatin1(message), only(key), fx.ctx());
-    return r.matched && r.key == key && r.background == QStringLiteral("#123456");
+    return r.matched && r.key == key && r.color == QStringLiteral("#123456");
 }
 
 bool miss(const Fixture& fx, const QString& key, const char* message)
@@ -165,40 +166,77 @@ void testPriority(const Fixture& fx)
         if (h.rules[i].key == QLatin1String("dxcc")) { h.rules.move(i, 0); break; }
     r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), h, fx.ctx());
     check(r.key == QLatin1String("dxcc") && r.priority == 0, "priority: reordering the list changes the winner");
-    // Scheme 2 puts LoTW first: DL1ABC is a LoTW user.
+    // Scheme 2 puts LoTW first: DL1ABC is a LoTW user, and its colour is the whole result.
     Ft8PocConfig::Highlight h2;
     h2.rules = Ft8PocConfig::Highlight::scheme2();
     r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), h2, fx.ctx());
-    check(r.key == QLatin1String("lotw") && r.foreground == QLatin1String("#000000")
-              && r.background == QLatin1String("#ff82ff"),
-          "scheme 2: LoTW first, its foreground over the continent-on-band background");
+    check(r.key == QLatin1String("lotw") && r.color == QLatin1String("#000000"),
+          "scheme 2: LoTW first, and its colour alone is the result");
     // My call beats them all, in either scheme.
     r = Ft8Highlighter::classify(QStringLiteral("K5PTB DL1ABC JO62"), h2, fx.ctx());
-    check(r.key == QLatin1String("myCall") && r.background == QLatin1String("#00ffff")
-              && r.foreground == QLatin1String("#aa0000"),
-          "my call overlays the other rules");
+    check(r.key == QLatin1String("myCall") && r.color == QLatin1String("#00ffff"), "my call overlays the other rules");
 }
 
-void testComposition(const Fixture& fx)
+void testWinnerOnly(const Fixture& fx)
 {
-    // Scheme 1: LoTW has only a foreground, the continent rule only a background.
+    // Scheme 1 with LoTW also on: the continent-on-band rule is first and wins
+    // alone, LoTW's dark red does not tint it.
     Ft8PocConfig::Highlight h;
     for (auto& r : h.rules)
         if (r.key == QLatin1String("lotw")) r.enabled = true;
     Ft8Highlight r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), h, fx.ctx());
-    check(r.key == QLatin1String("continentBand") && r.foreground == QLatin1String("#990000")
-              && r.background == QLatin1String("#ff99c2"),
-          "colours compose: LoTW text colour on the winning background");
-    check(r.markerColor() == QLatin1String("#ff99c2"), "marker colour is the background");
+    check(r.key == QLatin1String("continentBand") && r.color == QLatin1String("#ff99c2"),
+          "winner only: the first matching rule's colour, nothing composed");
+    for (auto& x : h.rules)
+        if (x.key == QLatin1String("continentBand")) x.enabled = false;
+    r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), h, fx.ctx());
+    check(r.key == QLatin1String("cqZoneBand") && r.color == QLatin1String("#ffe499"),
+          "winner only: a disabled rule's colour is not used");
     Ft8HighlightContext c = fx.ctx();
     r = Ft8Highlighter::classify(QStringLiteral("CQ DL2OLD JO62"), only(QStringLiteral("lotw")), c);
-    check(!r.matched, "a LoTW user whose last upload is too old is not one");
-    Ft8PocConfig::Highlight fgOnly = only(QStringLiteral("lotw"));
-    for (auto& x : fgOnly.rules) { x.background.clear(); x.foreground = QStringLiteral("#990000"); }
-    r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), fgOnly, c);
-    check(r.markerColor() == QLatin1String("#990000"), "marker colour falls back to the foreground");
+    check(!r.matched && r.color.isEmpty(), "a LoTW user whose last upload is too old is not one");
     r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), Ft8PocConfig::Highlight(), Ft8HighlightContext());
     check(r.matched && r.key == QLatin1String("cq"), "no cty and no log: no entity is known, the CQ rule still applies");
+}
+
+// The two WSJT-X schemes as one colour per rule: its background, else its
+// foreground (models/DecodeHighlightingModel.cpp default_items).
+void testSchemes()
+{
+    using H = Ft8PocConfig::Highlight;
+    const auto colorOf = [](const QList<Ft8PocConfig::Highlight::Rule>& rules, const char* key) {
+        for (const auto& r : rules)
+            if (r.key == QLatin1String(key)) return r.color;
+        return QString();
+    };
+    check(colorOf(H::scheme1(), "tx") == QLatin1String("#ffff00"), "Default 1: Tx is WSJT-X's yellow background");
+    check(colorOf(H::scheme1(), "lotw") == QLatin1String("#990000"), "Default 1: LoTW has only a foreground, it is the colour");
+    check(colorOf(H::scheme2(), "lotw") == QLatin1String("#000000"), "Default 2: LoTW is its black foreground");
+    check(colorOf(H::scheme2(), "dxcc") == QLatin1String("#ffff00"), "Default 2: DXCC is its yellow background, not the red foreground");
+    check(colorOf(H::scheme2(), "tx") == QLatin1String("#ffa5c6"), "Default 2: Tx is its pink background, not the black foreground");
+    check(H::defaultColor("myCall") == QLatin1String("#ff6666") && H::defaultColor("nope").isEmpty(),
+          "defaultColor is the Default 1 colour");
+}
+
+void testReadable()
+{
+    const QColor dark(0x18, 0x21, 0x2b);
+    const QColor light(0xf4, 0xf4, 0xf0);
+    const QColor red(0x99, 0x00, 0x00);   // WSJT-X's LoTW
+    check(Ft8Highlighter::contrastRatio(red, dark) < 3.0, "dark red does not read on a dark surface as is");
+    const QColor fixed = Ft8Highlighter::readable(red, dark);
+    check(Ft8Highlighter::contrastRatio(fixed, dark) >= 3.0, "dark red on a dark surface reaches 3:1");
+    check(std::abs(fixed.hslHueF() - red.hslHueF()) < 0.02 && fixed.lightnessF() > red.lightnessF(),
+          "the hue is kept and the lightness moved away from the surface");
+    const QColor green(0x66, 0xff, 0x66);
+    check(Ft8Highlighter::readable(green, dark) == green, "a colour that already reads is unchanged");
+    const QColor pastel(0xff, 0xe4, 0x99);
+    const QColor darker = Ft8Highlighter::readable(pastel, light);
+    check(Ft8Highlighter::contrastRatio(darker, light) >= 3.0 && darker.lightnessF() < pastel.lightnessF()
+              && std::abs(darker.hslHueF() - pastel.hslHueF()) < 0.02,
+          "a pastel on a light surface darkens, keeping its hue");
+    check(Ft8Highlighter::contrastRatio(Ft8Highlighter::readable(QColor(0, 0, 0), dark), dark) >= 3.0,
+          "black on a dark surface becomes a light grey");
 }
 
 void testEligibility(const Fixture& fx)
@@ -293,7 +331,9 @@ int main(int argc, char** argv)
     Fixture fx;
     testEveryRule(fx);
     testPriority(fx);
-    testComposition(fx);
+    testWinnerOnly(fx);
+    testSchemes();
+    testReadable();
     testEligibility(fx);
     testOptions(fx);
     testLotwCsv();

@@ -680,6 +680,7 @@ void Ft8PocDialog::refreshMap()
     QStringList seen;
     bool anyOther = false;
     const QColor plain = token("color.canon.category.blue");
+    const QColor mapBackground = token("color.map.darkBackground");   // the map's (dark basemap) surface
     for (auto it = m_stations.begin(); it != m_stations.end();) {
         if (it->heardMs < since) {
             it = m_stations.erase(it);
@@ -690,7 +691,7 @@ void Ft8PocDialog::refreshMap()
         mk.lon = it->lon;
         mk.label = it.key();
         mk.tooltip = QStringLiteral("%1  %2 dB\n%3").arg(it.key()).arg(it->snr).arg(it->lastMessage);
-        mk.color = it->color.isValid() ? it->color : plain;
+        mk.color = it->color.isValid() ? Ft8Highlighter::readable(it->color, mapBackground) : plain;
         if (it->priority < 0) {
             anyOther = true;
         } else if (!seen.contains(it->rule)) {
@@ -864,7 +865,7 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
                                                : msg.cq ? Ft8WaterfallWidget::LabelKind::Cq
                                                         : Ft8WaterfallWidget::LabelKind::Other;
     m_waterfall->addLabel(d.slotStartMs, d.hz, d.snr, msg.from, kind,
-                          hl.markerColor().isEmpty() ? QColor() : QColor(hl.markerColor()));
+                          hl.color.isEmpty() ? QColor() : QColor(hl.color));
 
     // The map: a station is placed by the grid it sent, now or earlier.
     double lat = 0, lon = 0;
@@ -886,7 +887,7 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     if (hl.matched && (st->priority < 0 || hl.priority < st->priority)) {
         st->priority = hl.priority;
         st->rule = hl.key;
-        st->color = QColor(hl.markerColor());
+        st->color = QColor(hl.color);
     }
     st->heardMs = d.slotStartMs;
     st->lastMessage = d.message;
@@ -1028,23 +1029,22 @@ Ft8Highlight Ft8PocDialog::highlightFor(const Ft8PocDecode& d) const
     return Ft8Highlighter::classify(d.message, cfg.highlight, ctx);
 }
 
-// A row in the rule's colours. A background without a foreground gets black or
-// white text, whichever reads (WSJT-X's text is always black on its own white).
+// A row's text in the rule's colour, made readable on the table's surface; no
+// background fill (the waterfall and the map can show one colour only). "My Call
+// in message" is also bold.
 void Ft8PocDialog::applyHighlight(QTableWidget* table, int row, const Ft8Highlight& hl)
 {
-    QVariant fg, bg;
-    if (!hl.background.isEmpty()) {
-        const QColor b(hl.background);
-        bg = b;
-        const bool light = b.lightnessF() > 0.5;
-        fg = hl.foreground.isEmpty() ? QColor(light ? Qt::black : Qt::white) : QColor(hl.foreground);
-    } else if (!hl.foreground.isEmpty()) {
-        fg = QColor(hl.foreground);
-    }
+    QVariant fg;
+    if (hl.matched && !hl.color.isEmpty())
+        fg = Ft8Highlighter::readable(QColor(hl.color), token("color.canon.nested"));
+    const bool bold = hl.matched && hl.key == QLatin1String("myCall");
     for (int c = 0; c < table->columnCount(); ++c)
         if (QTableWidgetItem* item = table->item(row, c)) {
             item->setData(Qt::ForegroundRole, fg);
-            item->setData(Qt::BackgroundRole, bg);
+            item->setData(Qt::BackgroundRole, QVariant());
+            QFont f = item->font();
+            f.setBold(bold);
+            item->setFont(f);
         }
 }
 

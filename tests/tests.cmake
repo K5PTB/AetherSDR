@@ -5778,7 +5778,7 @@ add_test(NAME ft8_config_test COMMAND ft8_config_test)
 # priority order, WSJT-X's colour composition and options. No network.
 add_executable(ft8_highlighter_test tests/ft8_highlighter_test.cpp)
 target_include_directories(ft8_highlighter_test PRIVATE src)
-target_link_libraries(ft8_highlighter_test PRIVATE aethercore Qt6::Core)
+target_link_libraries(ft8_highlighter_test PRIVATE aethercore Qt6::Core Qt6::Gui)
 add_test(NAME ft8_highlighter_test COMMAND ft8_highlighter_test)
 
 # DxccWorkedStatus: the original query() and the worked-before indexes.

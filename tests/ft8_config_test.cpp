@@ -62,15 +62,13 @@ int testHighlight()
     if (h.byMode || h.includeWae || h.onlyFields || !h.also73 || h.lotwDays != 365
         || h.lotwUrl != "http://lotw.arrl.org/lotw-user-activity.csv")
         return fail("highlight option defaults");
-    if (h.rules[0].key != "myCall" || h.rules[0].background != "#ff6666" || !h.rules[0].enabled
-        || !h.rules[0].foreground.isEmpty())
+    if (h.rules[0].key != "myCall" || h.rules[0].color != "#ff6666" || !h.rules[0].enabled)
         return fail("Default 1: My Call first, background ff6666");
     if (h.rules[5].key != "ituZone" || h.rules[5].enabled) return fail("Default 1: ITU zone off");
-    if (h.rules[13].key != "lotw" || h.rules[13].foreground != "#990000" || !h.rules[13].background.isEmpty()
-        || h.rules[13].enabled)
-        return fail("Default 1: LoTW is a dark red foreground, off");
-    if (h.rules[15].key != "tx" || h.rules[15].background != "#ffff00") return fail("Default 1: Tx yellow, last");
-    if (H::scheme2().size() != 16 || H::scheme2()[0].key != "lotw" || H::scheme2()[15].background != "#ffa5c6")
+    if (h.rules[13].key != "lotw" || h.rules[13].color != "#990000" || h.rules[13].enabled)
+        return fail("Default 1: LoTW is a dark red (its foreground), off");
+    if (h.rules[15].key != "tx" || h.rules[15].color != "#ffff00") return fail("Default 1: Tx yellow, last");
+    if (H::scheme2().size() != 16 || H::scheme2()[0].key != "lotw" || H::scheme2()[15].color != "#ffa5c6")
         return fail("Default 2");
     for (const auto& r : H::scheme2()) if (!r.enabled) return fail("Default 2 enables every rule");
     if (H::ruleName("cq") != "CQ in message" || H::ruleName("lotw") != "LoTW User") return fail("rule names");
@@ -78,7 +76,7 @@ int testHighlight()
     Ft8PocConfig c;
     c.highlight.rules = H::scheme2();
     c.highlight.rules.move(3, 0);
-    c.highlight.rules[0].foreground = "#123456";
+    c.highlight.rules[0].color = "#123456";
     c.highlight.byMode = true;
     c.highlight.includeWae = true;
     c.highlight.onlyFields = true;
@@ -87,15 +85,40 @@ int testHighlight()
     c.highlight.lotwDays = 30;
     if (!(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c)) == c)) return fail("highlight round trip");
 
-    // Repair: unknown ids and repeats dropped, missing rules appended at Default 1, bad colours unset.
+    // Repair: unknown ids and repeats dropped, missing rules appended at Default 1, a bad colour
+    // replaced by the rule's Default 1 colour.
     Ft8PocConfig r = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"highlight":{
-        "rules":[{"key":"cq","enabled":true,"foreground":"red","background":"#ABCDEF"},
-                 {"key":"cq","enabled":false},{"key":"nonsense","enabled":true}],
+        "rules":[{"key":"cq","enabled":true,"color":"#ABCDEF"},
+                 {"key":"cq","enabled":false},{"key":"nonsense","enabled":true},
+                 {"key":"myCall","enabled":true,"color":"red"}],
         "lotwDays":99999,"lotwUrl":"  "}}}})"));
-    if (r.highlight.rules.size() != 16 || r.highlight.rules[0].key != "cq" || !r.highlight.rules[0].foreground.isEmpty()
-        || r.highlight.rules[0].background != "#abcdef" || !r.highlight.rules[0].enabled
-        || r.highlight.rules[1].key != "myCall")
+    if (r.highlight.rules.size() != 16 || r.highlight.rules[0].key != "cq" || r.highlight.rules[0].color != "#abcdef"
+        || !r.highlight.rules[0].enabled || r.highlight.rules[1].key != "myCall"
+        || r.highlight.rules[1].color != "#ff6666" || r.highlight.rules[2].key != "continent")
         return fail("rule list repair");
+
+    // Migration from the two-colour format (sprint item 2): the background, else the
+    // foreground, else the default; "color" wins when present; fg/bg are not written back.
+    const QJsonObject old = parse(R"({"sets":{"Default":{"highlight":{"rules":[
+        {"key":"myCall","enabled":true,"foreground":"#010203","background":"#aabbcc"},
+        {"key":"lotw","enabled":true,"foreground":"#112233","background":""},
+        {"key":"dxcc","enabled":true,"foreground":"","background":""},
+        {"key":"cq","enabled":true,"foreground":"#010203","background":"#aabbcc","color":"#445566"}]}}}})");
+    Ft8PocConfig m = Ft8PocConfig::fromDocument(old);
+    const auto colorOf = [&m](const char* key) {
+        for (const auto& x : m.highlight.rules) if (x.key == key) return x.color;
+        return QString("none");
+    };
+    if (colorOf("myCall") != "#aabbcc" || colorOf("lotw") != "#112233" || colorOf("dxcc") != "#ff00ff"
+        || colorOf("cq") != "#445566")
+        return fail("migration from foreground/background to one colour");
+    const QJsonArray written = Ft8PocConfig::toDocument(old, m).value("sets").toObject().value("Default").toObject()
+                                   .value("highlight").toObject().value("rules").toArray();
+    for (const QJsonValue& v : written) {
+        const QJsonObject o = v.toObject();
+        if (o.contains("foreground") || o.contains("background") || !o.contains("color"))
+            return fail("saved rules carry only color");
+    }
     if (r.highlight.lotwDays != 9999 || r.highlight.lotwUrl != H().lotwUrl) return fail("LoTW fields clamped");
 
     // Unknown keys in the section survive a save.
