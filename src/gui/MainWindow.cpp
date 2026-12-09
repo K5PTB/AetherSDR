@@ -8405,9 +8405,14 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         const bool clientTune = !connected
             || caps.offers(RadioCapabilities::OptionalControl::ClientTune);
         const bool profilesOffered = !connected || caps.offers(RadioCapabilities::OptionalControl::Profiles);
+        // A radio that locks its controls until paired gives its own sentence.
+        const QString lockReason = connected ? caps.receiveControlsLockedReason : QString();
         if (auto* tx = m_appletPanel->txApplet()) {
-            tx->setClientTuneOffered(clientTune,
-                tr("Use TUNE on the radio: AetherSDR cannot start a tune carrier on this radio"));
+            tx->setClientTuneOffered(clientTune, !lockReason.isEmpty() ? lockReason.arg(tr("TUNE"))
+                : tr("Use TUNE on the radio: AetherSDR cannot start a tune carrier on this radio"));
+            tx->setTunePowerOffered(!connected || caps.offers(RadioCapabilities::OptionalControl::TunePower),
+                tr("This radio's TUNE power is set on the radio itself"));
+            tx->setTunerLockedReason(lockReason.isEmpty() ? QString() : lockReason.arg(tr("the ATU")));
             tx->setProfilesOffered(profilesOffered,
                 tr("This radio has no profiles AetherSDR can load"));
         }
@@ -8693,7 +8698,8 @@ void MainWindow::applyRadioSideDspToPanDisplay(SpectrumWidget* sw) const
             const RadioCapabilities offered = connected ? m_radioModel.backendCapabilities()
                                                         : RadioCapabilities{};
             menu->setOfferedControls(offered.offers(RadioCapabilities::OptionalControl::ReceiveSlices),
-                offered.offers(RadioCapabilities::OptionalControl::ClientTune));
+                offered.offers(RadioCapabilities::OptionalControl::ClientTune)
+                    && offered.offers(RadioCapabilities::OptionalControl::SwrSweep));
         }
         // The Black Level button's HW position, which is a radio-side display
         // computation rather than radio-side audio DSP — so it needs its own

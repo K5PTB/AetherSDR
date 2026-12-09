@@ -102,6 +102,13 @@ X6200Backend::X6200Backend(QObject* parent)
     initTimer(m_filterWindow, kCoalesceMs, &X6200Backend::flushFilter);
     initTimer(m_keyConfirm, kKeyConfirmMs, &X6200Backend::onKeyConfirmTimeout);
     initTimer(m_powerSettle, kSettleMs, &X6200Backend::expirePower);
+    initTimer(m_tuneRenew, kTuneRenewMs, &X6200Backend::renewTune);
+    m_tuneRenew.setSingleShot(false);
+    initTimer(m_tuneConfirm, kTuneConfirmMs, &X6200Backend::onTuneConfirmTimeout);
+    initTimer(m_atuRelease, kAtuHoldMs, &X6200Backend::releaseAtuKey);
+    // A coarse timer may fire 5% early; the hold is what makes the press a long one.
+    m_atuRelease.setTimerType(Qt::PreciseTimer);
+    initTimer(m_atuStart, kAtuStartMs, &X6200Backend::onAtuStartTimeout);
     for (int i = 0; i < kPanelRxControlCount; ++i) {
         const auto control = static_cast<PanelRxControl>(i);
         m_rxSettle[i].setSingleShot(true);
@@ -164,7 +171,10 @@ RadioCapabilities X6200Backend::capabilities() const
     c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{SliceFrequencyControl::Authority::Radio,
                                                                      /*tunePowerAppliesLive*/ false};
     c.hasRadioPttReadback = true;
-    c.hasTuner = false;
+    // The radio's own ATU, whose matching cycle the Panel's ATU key starts (stage 3).
+    // No memories AetherSDR can reach.
+    c.hasTuner = true;
+    c.hasTunerMemories = false;
     c.hasSelectableMicInputs = false;
     c.receiveOnlyModes = neutralReceiveOnlyModes();
     // Pairing verbs (pair.request, pair.complete, unpair, status): the GUI's pairing
@@ -214,9 +224,11 @@ RadioCapabilities X6200Backend::capabilities() const
     c.receiveDspControl = dsp;
     // No repeater offset over TCI or the Panel: the FM offset controls are greyed.
     c.hasFmRepeaterOffset = false;
-    // The controls sweep: XIT, a tune carrier from AetherSDR (until the TUNE stage), the speech
-    // processor, the CW transmit settings and transverters are not offered on this radio.
-    c.unofferedControls = {RadioCapabilities::OptionalControl::Xit, RadioCapabilities::OptionalControl::ClientTune,
+    // The controls sweep: XIT, the speech processor, the CW transmit settings and
+    // transverters are not offered on this radio. TUNE is the radio's own, at the TUNE
+    // power set on the radio (not from AetherSDR); a retune stops it, so no SWR sweep.
+    c.unofferedControls = {RadioCapabilities::OptionalControl::Xit,
+                           RadioCapabilities::OptionalControl::TunePower, RadioCapabilities::OptionalControl::SwrSweep,
                            RadioCapabilities::OptionalControl::SpeechProcessor, RadioCapabilities::OptionalControl::CwTransmit,
                            RadioCapabilities::OptionalControl::TransverterSetup,
                            // One receiver: +RX, split and TX-slice selection; no radio profiles.
@@ -224,7 +236,11 @@ RadioCapabilities X6200Backend::capabilities() const
                            RadioCapabilities::OptionalControl::TxSliceSelection,
                            RadioCapabilities::OptionalControl::Profiles};
     // Unpaired, the Panel refuses every `set`: the controls are greyed, not hidden.
-    if (m_rxLocked) { c.receiveControlsLockedReason = tr("Pair with the radio to enable %1"); }
+    // TUNE needs it too (the Panel takes `tune` only from a paired session).
+    if (m_rxLocked) {
+        c.receiveControlsLockedReason = tr("Pair with the radio to enable %1");
+        c.unofferedControls.insert(RadioCapabilities::OptionalControl::ClientTune);
+    }
     return c;
 }
 
@@ -331,6 +347,14 @@ void X6200Backend::teardown(const QString& reason)
     // The TCI link's close() already sent trx:0,false; for an outstanding key, and a
     // closed TCI socket ends the transmission on the radio. Nothing is emitted here.
     endTxIntent();
+    // A closed Panel socket ends its TUNE and releases its held keys on the radio.
+    stopTune(false);
+    m_radioTune = false;
+    m_atuRelease.stop();
+    m_atuStart.stop();
+    m_atuKeyHeld = false;
+    m_atuCycle = false;
+    m_atuCycleTx = false;
     m_txFailReported = false;
     m_radioTx = false;
     m_pending.reset();
@@ -494,6 +518,9 @@ void X6200Backend::publishChanges(const PanelState& state, bool full)
         }
     }
     const bool powerMoved = refresh || prev->pwr != state.pwr;
+    const bool freqMoved = refresh || prev->freq != state.freq;
+    const bool tuneMoved = refresh || prev->tune != state.tune;
+    const bool atuMoved = refresh || prev->atu != state.atu;
     std::array<bool, kPanelRxControlCount> rxMoved{};
     for (int i = 0; i < kPanelRxControlCount; ++i) {
         const auto control = static_cast<PanelRxControl>(i);
@@ -533,6 +560,14 @@ void X6200Backend::publishChanges(const PanelState& state, bool full)
         }
         onTxState(state.tx);
     }
+    if (freqMoved) {
+        // The transmit frequency (one VFO: the dial): the ATU button bypasses a match
+        // made on this frequency and tunes anywhere else. Before the ATU status below.
+        TransmitDelta t;
+        t.transmitFreq = static_cast<double>(state.freq) / 1.0e6;
+        emit transmitChanged(t);
+    }
+    onTuneAtuState(state, tuneMoved, atuMoved);
 }
 
 void X6200Backend::onSMeter(double dbm)
@@ -981,13 +1016,218 @@ void X6200Backend::setTune(bool on, int tunePowerPercent,
                            const AetherSDR::TxCoordinator::Operation& operation,
                            const AetherSDR::TxCoordinator::Completion& completion)
 {
+    // The radio's TUNE power (Settings > TX Cal): TunePower is not offered.
     Q_UNUSED(tunePowerPercent);
-    Q_UNUSED(operation);
-    Q_UNUSED(completion);
-    // The radio's TCI has no tune command; its TUNE needs Panel control (later).
-    if (on && m_connected) {
-        emit transmitFailed(tr("TUNE from AetherSDR is not available on the X6200 yet: "
-                               "use TUNE on the radio."));
+    // The coordinator's fence, as for MOX: a start needs a live operation, a stop only
+    // its cleanup permit.
+    if (!TxCoordinator::Command{operation, on}.permitsDispatch(TxCoordinator::monotonicMs())) {
+        return;
+    }
+    if (!on) {
+        // NEVER gated: a guard that could swallow a stop is a stuck carrier. `tune 0`
+        // also stops a TUNE the radio started (its button lit the TUNE button here).
+        qCInfo(lcX6200) << "TUNE stop requested (tune 0)";
+        stopTune(true);
+        completion.finish();
+        return;
+    }
+    if (!m_connected || !m_last || !m_panel) { return; }
+    if (m_tuneIntent) {
+        completion.finish();   // already asked; one press per tune
+        return;
+    }
+    const auto refuse = [this](const QString& reason) {
+        qCWarning(lcX6200) << "TUNE:" << reason;
+        emit transmitFailed(reason);
+        publishTune(m_radioTune);   // undo the button's optimistic state
+    };
+    if (!panelControlPath()) {
+        refuse(tr("Pair with the X6200 to start TUNE from AetherSDR."));
+        return;
+    }
+    if (m_last->freq > kHfMaxHz) {
+        refuse(tr("The X6200 cannot transmit above 55 MHz."));
+        return;
+    }
+    // A new number for each press, above any this radio session has seen (a renewal of
+    // an ended tune starts nothing on the radio).
+    m_tunePress = std::max<quint32>(m_tunePress + 1,
+                                    static_cast<quint32>(QDateTime::currentSecsSinceEpoch()));
+    if (!panelSet(panelTuneCommand(true, m_tunePress))) {
+        refuse(tr("TUNE could not be sent to the X6200: it is transmitting, or the link is down."));
+        return;
+    }
+    m_tuneIntent = true;
+    m_tuneSeen = false;
+    m_tuneOperation = operation;
+    m_tuneRenew.start();
+    m_tuneConfirm.start();
+    qCInfo(lcX6200) << "TUNE requested (tune 1" << m_tunePress << "); renewed every"
+                    << kTuneRenewMs << "ms while held";
+    completion.finish();
+}
+
+void X6200Backend::renewTune()
+{
+    if (!m_tuneIntent) {
+        m_tuneRenew.stop();
+        return;
+    }
+    // Renewed only while the coordinator still permits the operation that started it:
+    // a cancelled or revoked transmission stops the carrier here, not 3 s later.
+    if (!TxCoordinator::Command{m_tuneOperation, true}.permitsDispatch(TxCoordinator::monotonicMs())) {
+        qCInfo(lcX6200) << "TUNE: the transmission was withdrawn; stopping";
+        stopTune(true);
+        publishTune(m_radioTune);
+        return;
+    }
+    if (!m_panel || !m_panel->request(panelTuneCommand(true, m_tunePress))) {
+        // Not renewed: the radio ends it within its 3 s lease.
+        qCWarning(lcX6200) << "TUNE: renewal could not be sent; the radio's lease will end it";
+        stopTune(false);
+    }
+}
+
+void X6200Backend::onTuneConfirmTimeout()
+{
+    if (!m_tuneIntent || m_tuneSeen) { return; }
+    stopTune(true);
+    const QString reason = tr("The X6200 did not start TUNE.");
+    qCWarning(lcX6200) << "TUNE:" << reason;
+    emit transmitFailed(reason);
+    publishTune(m_radioTune);
+}
+
+void X6200Backend::stopTune(bool sendStop)
+{
+    m_tuneIntent = false;
+    m_tuneSeen = false;
+    m_tuneOperation = {};
+    m_tuneRenew.stop();
+    m_tuneConfirm.stop();
+    if (sendStop && m_panel) { m_panel->request(panelTuneCommand(false, 0)); }
+}
+
+void X6200Backend::publishTune(bool on)
+{
+    if (!m_connected) { return; }
+    TransmitDelta t;
+    t.tune = on;
+    emit transmitChanged(t);
+}
+
+void X6200Backend::setAtu(bool start, const AetherSDR::TxCoordinator::Operation& operation,
+                          const AetherSDR::TxCoordinator::Completion& completion)
+{
+    if (!TxCoordinator::Command{operation, start}.permitsDispatch(TxCoordinator::monotonicMs())) {
+        return;
+    }
+    if (!start) {
+        // During a cycle: no stop exists (it runs on its own, about 3 s), and releasing
+        // the key early would make the press a short one. Idle, bypass is the ATU out
+        // of line, a setting: AetherSDR's ATU button bypasses a match made on this
+        // frequency (Paul, 2026-12-09: AetherSDR's usual behaviour).
+        if (!m_atuCycle && m_connected && m_last && m_last->atu && panelControlPath()
+            && !panelSet(panelSetAtuCommand(false))) {
+            qCWarning(lcX6200) << "ATU: the bypass could not be sent";
+        }
+        completion.finish();
+        return;
+    }
+    if (!m_connected || !m_last || !m_panel) { return; }
+    if (m_atuCycle) {
+        completion.finish();   // one cycle at a time
+        return;
+    }
+    const auto refuse = [this](const QString& reason) {
+        qCWarning(lcX6200) << "ATU:" << reason;
+        emit transmitFailed(reason);
+        publishAtuStatus(QStringLiteral("TUNE_ABORTED"));
+    };
+    if (!panelControlPath()) {
+        refuse(tr("Pair with the X6200 to start its ATU from AetherSDR."));
+        return;
+    }
+    if (m_radioTx) {
+        refuse(tr("The X6200 is transmitting; start its ATU from receive."));
+        return;
+    }
+    if (m_last->freq > kHfMaxHz) {
+        refuse(tr("The X6200 cannot transmit above 55 MHz."));
+        return;
+    }
+    if (!panelSet(panelAtuKeyCommand(true))) {
+        refuse(tr("The ATU key could not be sent to the X6200."));
+        return;
+    }
+    m_atuKeyHeld = true;
+    m_atuCycle = true;
+    m_atuCycleTx = false;
+    m_atuRelease.start();
+    m_atuStart.start();
+    publishAtuStatus(QStringLiteral("TUNE_IN_PROGRESS"));
+    qCInfo(lcX6200) << "ATU cycle requested (key ATU held" << kAtuHoldMs << "ms)";
+    completion.finish();
+}
+
+void X6200Backend::releaseAtuKey()
+{
+    if (!m_atuKeyHeld) { return; }
+    m_atuKeyHeld = false;
+    if (m_panel) { m_panel->request(panelAtuKeyCommand(false)); }
+}
+
+void X6200Backend::onAtuStartTimeout()
+{
+    if (!m_atuCycle || m_atuCycleTx) { return; }
+    // The radio refuses an ATU press without a word: no TX on this band, or another
+    // client holds control.
+    const QString reason = tr("The X6200 did not start its ATU cycle (no transmit on this band, "
+                              "or control is elsewhere).");
+    qCWarning(lcX6200) << "ATU:" << reason;
+    emit transmitFailed(reason);
+    finishAtuCycle(QStringLiteral("TUNE_ABORTED"));
+}
+
+void X6200Backend::finishAtuCycle(const QString& status)
+{
+    m_atuCycle = false;
+    m_atuCycleTx = false;
+    m_atuStart.stop();
+    // The key's own release still follows m_atuRelease: never early.
+    publishAtuStatus(status);
+}
+
+void X6200Backend::publishAtuStatus(const QString& status)
+{
+    if (!m_connected) { return; }
+    TransmitDelta t;
+    t.atuStatusRaw = status;
+    if (m_last) { t.atuEnabled = m_last->atu; }
+    emit transmitChanged(t);
+}
+
+// The radio's tune and ATU fields, whoever started them. A TUNE this client holds is
+// confirmed by the first tune 1 and over at the next tune 0 (its time limit, an SWR
+// cut, a retune). The ATU cycle shows only as TX (onTxState follows it).
+void X6200Backend::onTuneAtuState(const PanelState& state, bool tuneMoved, bool atuMoved)
+{
+    if (tuneMoved) {
+        m_radioTune = state.tune;
+        if (state.tune && m_tuneIntent && !m_tuneSeen) {
+            m_tuneSeen = true;
+            m_tuneConfirm.stop();
+            qCInfo(lcX6200) << "the radio confirms TUNE";
+        } else if (!state.tune && m_tuneIntent && m_tuneSeen) {
+            qCInfo(lcX6200) << "the radio ended TUNE (its time limit, an SWR cut, or a retune)";
+            stopTune(false);
+        }
+        publishTune(state.tune);
+    }
+    if (atuMoved && !m_atuCycle) {
+        // In line: the radio's stored match for this band (the Success lamp); out of
+        // line: bypassed (the Byp lamp), whoever switched it.
+        publishAtuStatus(state.atu ? QStringLiteral("TUNE_OK") : QStringLiteral("TUNE_BYPASS"));
     }
 }
 
@@ -1251,6 +1491,18 @@ void X6200Backend::onTxState(bool tx)
     t.mox = tx;
     emit transmitChanged(t);
     emit keyingStateConfirmed(tx);
+    // The ATU cycle shows only as TX: over when TX ends, matched if the ATU is in line.
+    if (m_atuCycle) {
+        if (tx && !m_atuCycleTx) {
+            m_atuCycleTx = true;
+            m_atuStart.stop();
+            qCInfo(lcX6200) << "the radio's ATU cycle is transmitting";
+        } else if (!tx && m_atuCycleTx) {
+            const bool inLine = m_last && m_last->atu;
+            qCInfo(lcX6200) << "ATU cycle over; ATU in line:" << inLine;
+            finishAtuCycle(inLine ? QStringLiteral("TUNE_SUCCESSFUL") : QStringLiteral("TUNE_FAIL_BYPASS"));
+        }
+    }
     if (tx) {
         if (m_txIntent && !m_txConfirmed) {
             m_txConfirmed = true;
@@ -1583,10 +1835,24 @@ void X6200Backend::onPanelInfo(const PanelLine& line)
             m_rawInFlight = std::max(0, m_rawInFlight - 1);
             m_rawLastReplyMs = now;
             m_rawHoldUntilMs = now + kRawRetryMs;
+        } else if (t.startsWith(QLatin1String("tune")) || t == QLatin1String("this session may not transmit")) {
+            // "tune: <why>", "tune stopped: no renewal from the page", or a session the
+            // pairing did not allow to transmit.
+            if (m_tuneIntent) {
+                stopTune(false);
+                qCWarning(lcX6200) << "TUNE: the radio says" << t.left(80);
+                emit transmitFailed(tr("The X6200 refused TUNE: %1").arg(t.left(80)));
+                publishTune(m_radioTune);
+            }
         } else if (t.startsWith(QLatin1String("controlled by")) || t.startsWith(QLatin1String("busy"))
                    || t.startsWith(QLatin1String("view only"))) {
             qCInfo(lcX6200) << "control: the radio refused a setting:" << t.left(80);
             snapBackPending();
+            if (m_tuneIntent && !m_tuneSeen) {
+                stopTune(false);
+                emit transmitFailed(tr("The X6200 refused TUNE: %1").arg(t.left(80)));
+                publishTune(m_radioTune);
+            }
         } else if (t.startsWith(QLatin1String("unknown session")) || t.startsWith(QLatin1String("session revoked"))) {
             m_role.reset();
             publishPairing();

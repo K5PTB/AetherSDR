@@ -3274,17 +3274,17 @@ QString SpectrumOverlayMenu::receiveLockText(const QString& controlName) const
     return m_receiveLockReason.isEmpty() ? QString() : m_receiveLockReason.arg(controlName);
 }
 
-void SpectrumOverlayMenu::setOfferedControls(bool addReceiveSlice, bool clientTune)
+void SpectrumOverlayMenu::setOfferedControls(bool addReceiveSlice, bool swrSweep)
 {
     if (!m_menuBtns.isEmpty()) {
         setCapabilityGrey(m_menuBtns[kBtnAddRx], !addReceiveSlice,
                           tr("This radio has one receiver"));
     }
-    // The sweep is a tune carrier; Clear and Save CSV are local and stay as they are.
-    const QString sweepReason =
-        tr("The SWR sweep needs a tune carrier, which AetherSDR cannot start on this radio");
-    setCapabilityGrey(m_swrStartBtn, !clientTune, sweepReason);
-    setCapabilityGrey(m_swrRangeCheck, !clientTune, sweepReason);
+    // The sweep retunes under a tune carrier; Clear and Save CSV are local and stay
+    // as they are.
+    const QString sweepReason = tr("AetherSDR's SWR sweep is not available on this radio");
+    setCapabilityGrey(m_swrStartBtn, !swrSweep, sweepReason);
+    setCapabilityGrey(m_swrRangeCheck, !swrSweep, sweepReason);
 }
 
 void SpectrumOverlayMenu::setReceiveControlsLockedReason(const QString& sentenceWithPercentOne)

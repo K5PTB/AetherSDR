@@ -156,6 +156,10 @@ public:
     // Grey (with the reason) what the connected radio does not offer: the tune
     // carrier (Tune button and Tune power) and the TX profile list. True restores.
     void setClientTuneOffered(bool offered, const QString& reason);
+    // The TUNE power slider, greyed with the reason where the radio keeps it itself.
+    void setTunePowerOffered(bool offered, const QString& reason);
+    // Non-empty: the ATU button is greyed with this reason (a radio locked until paired).
+    void setTunerLockedReason(const QString& reason);
     void setProfilesOffered(bool offered, const QString& reason);
     void setRadioSideDspAvailable(bool v)
     {
@@ -172,6 +176,7 @@ private:
     void updateTuneButton();
     bool m_clientTuneOffered{true};
     QString m_clientTuneReason;
+    QString m_tunerLockedReason;
     bool m_apdConfigurable{false};
     // Defaults TRUE so a widget built before any backend reports keeps its
     // pre-existing state; apdConfigurable's own false default is what actually

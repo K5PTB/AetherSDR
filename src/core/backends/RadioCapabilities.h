@@ -1078,8 +1078,10 @@ struct RadioCapabilities {
     // ReceiveSlices: +RX and Split; TxSliceSelection: the TX slice selector; Profiles: the TX
     // and microphone profile lists. Listed only by a radio that does not offer them, so the
     // families whose slice or profile flags are false for other reasons are not greyed.
+    // TunePower: a TUNE power AetherSDR can set (the X6200 keeps it on the radio).
+    // SwrSweep: the pan menu's sweep, which retunes under a tune carrier.
     enum class OptionalControl { Xit, ClientTune, SpeechProcessor, CwTransmit, TransverterSetup,
-                                 ReceiveSlices, TxSliceSelection, Profiles };
+                                 ReceiveSlices, TxSliceSelection, Profiles, TunePower, SwrSweep };
     QSet<OptionalControl> unofferedControls;
     bool offers(OptionalControl control) const { return !unofferedControls.contains(control); }
 

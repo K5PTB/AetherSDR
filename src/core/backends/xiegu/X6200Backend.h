@@ -68,6 +68,14 @@ public:
     static constexpr int kRawAskEveryMs = 30;
     static constexpr int kRawMaxInFlight = 3;
     static constexpr int kRawRetryMs = 500;
+    // TUNE and the ATU cycle (docs/x6200-panel-controls.md section 9). TUNE is renewed
+    // every kTuneRenewMs (the radio drops it after 3 s) and given kTuneConfirmMs to show
+    // as tune 1. The ATU key is held kAtuHoldMs (a short press switches the ATU in or out
+    // of line); no TX within kAtuStartMs of the press means the radio refused it.
+    static constexpr int kTuneRenewMs = 1000;
+    static constexpr int kTuneConfirmMs = 3000;
+    static constexpr int kAtuHoldMs = 1500;
+    static constexpr int kAtuStartMs = 4000;
 
     explicit X6200Backend(QObject* parent = nullptr);
     ~X6200Backend() override;
@@ -88,6 +96,10 @@ public:
     void setTune(bool on, int tunePowerPercent, const AetherSDR::TxCoordinator::Operation& operation,
                  const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     void setTxPower(int percent) override;
+    // The radio's own TUNE and ATU cycle over the Panel (stage 3, docs section 9).
+    // Both key the transmitter; both need a paired session that may transmit.
+    void setAtu(bool start, const AetherSDR::TxCoordinator::Operation& operation,
+                const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     // The receive front end (P3, docs/x6200-panel-controls.md section 8): Panel `set`,
     // paired only, confirmed by `state` like every other request.
     void setPanRfGain(const QString& panId, int gain) override;
@@ -152,6 +164,18 @@ private:
     void reportTxFailure(const QString& reason);
     void republishPower();
     void expirePower();
+    // TUNE: a lease renewed every kTuneRenewMs while this client holds it.
+    void renewTune();
+    void onTuneConfirmTimeout();
+    // Ends this client's TUNE: `tune 0` when sendStop and the link is up. Never gated.
+    void stopTune(bool sendStop);
+    void publishTune(bool on);
+    // The ATU cycle: the key's release after kAtuHoldMs, and its end on the radio's TX.
+    void releaseAtuKey();
+    void onAtuStartTimeout();
+    void finishAtuCycle(const QString& status);
+    void publishAtuStatus(const QString& status);
+    void onTuneAtuState(const PanelState& state, bool tuneMoved, bool atuMoved);
     void onConnectTimeout();
 
     void completeConnect();
@@ -226,6 +250,24 @@ private:
     bool m_txFailReported = false;
     bool m_radioTx = false;
     QTimer m_keyConfirm;
+    // TUNE (docs section 9): m_tuneIntent while this client holds a `tune 1 PRESS`
+    // lease; m_tuneSeen once the radio's state showed tune 1 for it. The lease is
+    // renewed only while the coordinator still permits m_tuneOperation.
+    bool m_tuneIntent = false;
+    bool m_tuneSeen = false;
+    bool m_radioTune = false;                     // the radio's state.tune, whoever started it
+    quint32 m_tunePress = 0;
+    TxCoordinator::Operation m_tuneOperation;
+    QTimer m_tuneRenew;
+    QTimer m_tuneConfirm;
+    // The ATU cycle: the key held kAtuHoldMs (a short press would switch the ATU in or
+    // out of line instead), then the cycle runs on its own and shows as TX. No TX within
+    // kAtuStartMs of the press: the radio refused it, silently.
+    bool m_atuKeyHeld = false;
+    bool m_atuCycle = false;                      // pressed, the cycle not yet over
+    bool m_atuCycleTx = false;                    // the radio transmitted for it
+    QTimer m_atuRelease;
+    QTimer m_atuStart;
     std::deque<float> m_txBuf;
     std::optional<TxCoordinator::Context> m_txAudioContext;
     bool m_txRateWarned = false;

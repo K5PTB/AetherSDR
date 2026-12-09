@@ -119,7 +119,7 @@ public:
     // Grey, with the reason, what the connected radio does not offer: +RX
     // (false addReceiveSlice) and the SWR sweep's Start and Limit range (false
     // clientTune). True restores; idempotent.
-    void setOfferedControls(bool addReceiveSlice, bool clientTune);
+    void setOfferedControls(bool addReceiveSlice, bool swrSweep);
     // Whether the connected backend drives its own receive RF gain
     // (IRadioBackend::autoRfGainControl). False HIDES the Auto checkbox beside
     // the RF Gain slider rather than disabling it: on a family with no such
