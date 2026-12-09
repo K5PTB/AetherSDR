@@ -5,11 +5,17 @@
 
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "gui/CanonWindow.h"
+#include "core/CtyDatParser.h"
 #include "gui/Ft8ConfigDialog.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
+#include <QFile>
+#include <QIcon>
+#include <QImage>
 #include <QLabel>
 #include <QListWidget>
 #include <QLineEdit>
@@ -166,6 +172,147 @@ void decodeListsAndDisplayRoundTrip()
     }
 }
 
+void frequenciesAndRegionRoundTrip()
+{
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* region = find<QComboBox>(d, "ft8CfgRegion");
+        auto* table = find<QTableWidget>(d, "ft8CfgFreqTable");
+        auto* monitor = find<QCheckBox>(d, "ft8CfgMonitorLast");
+        check(region && region->isEnabled() && region->currentIndex() == 0 && region->count() == 4,
+              "IARU Region is enabled, All by default");
+        check(table && table->isEnabled() && table->rowCount() == 140, "the Frequencies table holds WSJT-X's 140 rows");
+        int visible = 0;
+        for (int r = 0; r < table->rowCount(); ++r) visible += !table->isRowHidden(r);
+        check(visible == 25, "filtered to FT8 by default: 25 rows");
+        check(monitor && monitor->isEnabled() && !monitor->isChecked(), "Monitor returns to last used frequency is wired, off");
+        check(find<QTableWidget>(d, "ft8CfgStationTable")->isEnabled(), "Station Information is enabled");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config() == configured(), "the untouched defaults round trip, list included");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QComboBox>(d, "ft8CfgRegion")->setCurrentIndex(2);
+        find<QCheckBox>(d, "ft8CfgMonitorLast")->setChecked(true);
+        auto* table = find<QTableWidget>(d, "ft8CfgFreqTable");
+        find<QPushButton>(d, "ft8CfgFreqAdd")->click();
+        const int row = table->rowCount() - 1;
+        table->item(row, 1)->setText(QStringLiteral("14.080500"));
+        table->item(row, 3)->setText(QStringLiteral("local net"));
+        table->item(row, 7)->setCheckState(Qt::Checked);
+        find<QPushButton>(d, "ft8CfgStationAdd")->click();
+        auto* st = find<QTableWidget>(d, "ft8CfgStationTable");
+        st->item(0, 1)->setText(QStringLiteral("-116.000000"));
+        st->item(0, 2)->setText(QStringLiteral("Vertical"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8PocConfig c = d.config();
+        check(d.result() == QDialog::Accepted && c.station.iaruRegion == 2 && c.transmit.monitorLastUsed,
+              "the region and Monitor returns come back");
+        check(c.frequencies.list.size() == 141 && c.frequencies.list.last().hz == 14080500
+                  && c.frequencies.list.last().mode == QLatin1String("FT8") && c.frequencies.list.last().preferred
+                  && c.frequencies.list.last().description == QLatin1String("local net"),
+              "an added row comes back with its fields");
+        check(c.frequencies.stations.size() == 1 && c.frequencies.stations[0].band == QLatin1String("20m")
+                  && c.frequencies.stations[0].offsetHz == -116000000
+                  && c.frequencies.stations[0].antenna == QLatin1String("Vertical"),
+              "a Station Information row comes back (offset in Hz)");
+    }
+    {
+        Ft8PocConfig edited = configured();
+        edited.frequencies.list.removeFirst();
+        Ft8ConfigDialog d(edited, QString(), QString());
+        check(find<QTableWidget>(d, "ft8CfgFreqTable")->rowCount() == 139, "an edited list is shown as stored");
+        find<QPushButton>(d, "ft8CfgFreqReset")->click();
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().frequencies.list == Ft8FrequencyList::defaults(), "Reset to WSJT-X defaults restores the list");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* table = find<QTableWidget>(d, "ft8CfgFreqTable");
+        find<QPushButton>(d, "ft8CfgFreqAdd")->click();   // an empty frequency
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgFreqError")->text().isEmpty(),
+              "a row without a frequency blocks OK with a reason");
+        table->item(table->rowCount() - 1, 1)->setText(QStringLiteral("14.0805"));
+        table->item(table->rowCount() - 1, 5)->setText(QStringLiteral("not a date"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() != QDialog::Accepted, "a bad date blocks OK");
+    }
+}
+
+void territoryGuide()
+{
+    Ft8ConfigDialog d(configured(), QString(), QString());
+    auto* count = find<QLabel>(d, "ft8CfgHint");
+    Q_UNUSED(count);
+    auto* t1 = find<QLineEdit>(d, "ft8CfgTerritory1");
+    check(t1 != nullptr, "Territory 1 field exists");
+    // With no country list loaded the preview says so; with an empty text it says nothing matches.
+    const QList<QLabel*> labels = d.findChildren<QLabel*>(QStringLiteral("ft8CfgHint"));
+    bool emptyNote = false;
+    for (QLabel* l : labels) emptyNote |= l->text() == QLatin1String("empty: matches nothing");
+    check(emptyNote, "an empty territory is marked as matching nothing");
+    t1->setText(QStringLiteral("Germany"));
+    bool noList = false;
+    for (QLabel* l : d.findChildren<QLabel*>(QStringLiteral("ft8CfgHint"))) noList |= l->text() == QLatin1String("no country list loaded");
+    check(noList, "without cty.dat the preview says there is no country list");
+    check(find<QPushButton>(d, "ft8CfgCountryNames") && find<QPushButton>(d, "ft8CfgCountryNames")->isEnabled(),
+          "the Country names button is there");
+}
+
+void territoryCountsAndPicker()
+{
+    const QString path = QDir(QDir::tempPath()).filePath(QStringLiteral("ft8_cfg_test_cty.dat"));
+    {
+        QFile f(path);
+        f.open(QIODevice::WriteOnly);
+        f.write("United States:           05:  08:  NA:   37.53:    91.67:     5.0:  K:\n    K,W,N;\n"
+                "Fed. Rep. of Germany:    14:  28:  EU:   51.00:   -10.00:    -1.0:  DL:\n    DL,DA;\n"
+                "Cook Islands:            32:  62:  OC:  -21.00:   160.00:    10.0:  E5:\n    E5;\n"
+                "Easter Island:           12:  14:  SA:  -27.00:   109.00:     6.0:  CE0Y:\n    CE0Y;\n");
+    }
+    CtyDatParser cty;
+    check(cty.loadFromFile(path), "fixture cty.dat loads");
+    Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, &cty);
+    auto* t1 = find<QLineEdit>(d, "ft8CfgTerritory1");
+    auto labelWith = [&](const QString& text) {
+        for (QLabel* l : d.findChildren<QLabel*>(QStringLiteral("ft8CfgHint")))
+            if (l->text() == text) return true;
+        return false;
+    };
+    t1->setText(QStringLiteral("Is."));
+    check(labelWith(QStringLiteral("matches 2 entities")), "\"Is.\" matches the two island entities");
+    t1->setText(QStringLiteral("Germany"));
+    check(labelWith(QStringLiteral("matches 1 entity")), "\"Germany\" matches one entity");
+    t1->setText(QStringLiteral("Narnia"));
+    check(labelWith(QStringLiteral("matches no entity")), "a misspelt territory matches no entity");
+
+    find<QPushButton>(d, "ft8CfgCountryNames")->click();
+    auto* picker = d.findChild<CanonWindow*>(QStringLiteral("Ft8CountryNamesDialog"));
+    check(picker != nullptr, "Country names opens its window");
+    if (!picker) return;
+    auto* table = picker->findChild<QTableWidget*>(QStringLiteral("ft8CfgCountryTable"));
+    check(table && table->rowCount() == 4 && table->item(0, 0)->text() == QLatin1String("Cook Is.")
+              && table->item(0, 1)->text() == QLatin1String("E5") && table->item(0, 2)->text() == QLatin1String("OC"),
+          "the list shows abbreviated names with prefix and continent, sorted");
+    auto* abbrev = picker->findChild<QTableWidget*>(QStringLiteral("ft8CfgAbbrevTable"));
+    check(abbrev && abbrev->rowCount() == 19, "the abbreviation table is listed");
+    auto* use2 = picker->findChild<QPushButton*>(QStringLiteral("ft8CfgCountryUse2"));
+    check(use2 && !use2->isEnabled(), "Use for Territory N waits for a selection");
+    picker->findChild<QLineEdit*>(QStringLiteral("ft8CfgCountrySearch"))->setText(QStringLiteral("germ"));
+    int shown = 0;
+    for (int r = 0; r < table->rowCount(); ++r) shown += !table->isRowHidden(r);
+    check(shown == 1, "the search box filters the list");
+    for (int r = 0; r < table->rowCount(); ++r)
+        if (!table->isRowHidden(r)) table->selectRow(r);
+    check(use2->isEnabled(), "selecting a name enables the Use buttons");
+    use2->click();
+    check(find<QLineEdit>(d, "ft8CfgTerritory2")->text() == QLatin1String("Germany"),
+          "Use for Territory 2 fills that field with the matched name");
+    picker->close();
+    QFile::remove(path);
+}
+
 void cancelKeepsTheInput()
 {
     const Ft8PocConfig in = configured();
@@ -218,7 +365,7 @@ void notYetControlsAreDisabled()
         sawDisabledCombo |= !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet"));
     for (auto* c : d.findChildren<QCheckBox*>())
         sawDisabledCheck |= !c->isEnabled() && c->text() == QLatin1String("Use multithreaded FT8 decoder");
-    check(sawDisabledCombo, "a sample combo (IARU Region) is disabled with the not-yet tooltip");
+    check(sawDisabledCombo, "a sample combo (Message generation) is disabled with the not-yet tooltip");
     check(sawDisabledCheck, "a sample check box (Use multithreaded FT8 decoder) is disabled");
     check(find<QCheckBox>(d, "ft8CfgEnableAp")->isEnabled() && find<QLineEdit>(d, "ft8CfgMyCall")->isEnabled(),
           "the wired controls are enabled");
@@ -240,6 +387,12 @@ void notYetControlsAreDisabled()
               && !d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Colors"),
                                                                      Qt::MatchRecursive).isEmpty(),
           "the Colors page is built: listed without \"(not yet)\"");
+    for (const char* page : {"Frequencies", "Transmit"})
+        check(d.findChildren<QTreeWidget*>().value(0)->findItems(QString::fromLatin1(page) + QStringLiteral(" (not yet)"),
+                                                                  Qt::MatchRecursive).isEmpty()
+                  && !d.findChildren<QTreeWidget*>().value(0)->findItems(QString::fromLatin1(page),
+                                                                         Qt::MatchRecursive).isEmpty(),
+              page);
     int disabledOnDecodeLists = 0;
     for (const char* t : {"Tx messages to Rx frequency window", "Highlight DX Call in message",
                           "Highlight DX Grid in message", "Show U.S. States in messages with grid",
@@ -273,8 +426,17 @@ void colorsPageRoundTrip()
               && find<QSpinBox>(d, "ft8CfgLotwDays")->value() == 365,
           "the options show WSJT-X's defaults");
 
-    check(table->columnCount() == 2 && table->item(15, 1)->background().color() == QColor(0x12, 0x34, 0x56),
-          "each rule row has one colour swatch");
+    // The swatch is the item's icon, so a selected row cannot cover it.
+    const auto swatchAt = [&](int row) {
+        const QImage img = table->item(row, 1)->data(Qt::DecorationRole).value<QIcon>().pixmap(40, 16).toImage();
+        return img.pixelColor(img.width() / 2, img.height() / 2);
+    };
+    check(table->columnCount() == 2 && swatchAt(15) == QColor(0x12, 0x34, 0x56),
+          "each rule row has one colour swatch (its icon)");
+    table->selectRow(15);
+    check(swatchAt(15) == QColor(0x12, 0x34, 0x56) && table->item(15, 1)->background().style() == Qt::NoBrush,
+          "the swatch survives selecting its row");
+    table->selectRow(0);
     check(find<QPushButton>(d, "ft8CfgRuleColor")->isEnabled() && find<QPushButton>(d, "ft8CfgRuleDefault")->isEnabled(),
           "the Color and Default buttons are enabled");
 
@@ -435,6 +597,9 @@ int main(int argc, char** argv)
     notYetControlsAreDisabled();
     colorsPageRoundTrip();
     filtersPageRoundTrip();
+    frequenciesAndRegionRoundTrip();
+    territoryGuide();
+    territoryCountsAndPicker();
     prefillRules();
 
     return g_failures ? 1 : 0;

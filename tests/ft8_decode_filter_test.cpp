@@ -297,6 +297,44 @@ void testTerritories(const Fixture& fx)
     check(!hidden(fx, f, "CQ K1ABC FN42"), "territory 4: an empty territory matches nothing");
 }
 
+// The territory guide: the abbreviation table is the one territoryName() applies, the
+// country list is the entities as matched, and "matches N entities" counts them.
+void testCountryGuide(const Fixture& fx)
+{
+    const auto& ab = Ft8DecodeFilter::abbreviations();
+    check(ab.size() == 19 && ab.first().first == QLatin1String("Islands") && ab.first().second == QLatin1String("Is.")
+              && ab.last().first == QLatin1String("African") && ab.last().second == QLatin1String("AF"),
+          "abbreviations: WSJT-X's 19 pairs in order");
+    bool same = true;
+    for (const char* n : {"Fed. Rep. of Germany", "Cook Islands", "North Cook Island", "Trinidad and Tobago",
+                          "United States of America", "Asiatic Russia", "French Polynesia"}) {
+        QString expect = QString::fromLatin1(n);
+        for (const auto& a : ab) expect.replace(a.first, a.second);
+        same &= Ft8DecodeFilter::territoryName(QString::fromLatin1(n)) == expect;
+    }
+    check(same, "territoryName() applies exactly the listed abbreviations");
+    check(Ft8DecodeFilter::territoryName(QStringLiteral("United States of America")) == QLatin1String("U.S.A.")
+              && Ft8DecodeFilter::territoryName(QStringLiteral("North Cook Island")) == QLatin1String("N. Cook Is."),
+          "abbreviation examples: U.S.A., N. Cook Is.");
+
+    const auto names = Ft8DecodeFilter::countryNames(fx.cty);
+    check(names.size() == 6 && names.first().name == QLatin1String("Antarctica")
+              && names.last().name == QLatin1String("U.S.A."),
+          "country names: every entity, sorted");
+    bool found = false;
+    for (const auto& n : names) found |= n.name == QLatin1String("Germany") && n.prefix == QLatin1String("DL") && n.continent == QLatin1String("EU");
+    check(found, "country names: abbreviated, with prefix and continent");
+    bool abbreviated = false;
+    for (const auto& n : names) abbreviated |= n.name == QLatin1String("U.S.A.") || n.name == QLatin1String("Fr.Polynesia");
+    check(abbreviated, "country names: carry the abbreviations");
+    check(Ft8DecodeFilter::territoryMatches(fx.cty, QStringLiteral("Germany")) == 1
+              && Ft8DecodeFilter::territoryMatches(fx.cty, QStringLiteral("Fr.")) == 1
+              && Ft8DecodeFilter::territoryMatches(fx.cty, QStringLiteral("a")) == 5
+              && Ft8DecodeFilter::territoryMatches(fx.cty, QStringLiteral("Narnia")) == 0
+              && Ft8DecodeFilter::territoryMatches(fx.cty, QString()) == 0,
+          "matches N: counts entities, case matters, empty and misspelt give 0");
+}
+
 void testCqOnly(const Fixture& fx)
 {
     F f;
@@ -347,6 +385,7 @@ int main(int argc, char** argv)
     testIgnoreList(fx);
     testContinents(fx);
     testTerritories(fx);
+    testCountryGuide(fx);
     testCqOnly(fx);
     testHighlightKeys(fx);
     return failures == 0 ? 0 : 1;

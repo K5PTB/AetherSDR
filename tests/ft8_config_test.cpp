@@ -1,5 +1,7 @@
 #include "models/Ft8PocConfig.h"
 
+#include <QDateTime>
+#include <QTimeZone>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -427,12 +429,93 @@ int testFilters()
 
 } // namespace
 
+// Item 4: the IARU region, the working list (stored only once edited), Station
+// Information and "Monitor returns to last used frequency".
+int testFrequencies()
+{
+    using namespace AetherSDR;
+    const Ft8PocConfig d;
+    if (d.station.iaruRegion != 0) return fail("IARU Region defaults to All");
+    if (!(d.frequencies.list == Ft8FrequencyList::defaults()) || d.frequencies.list.size() != 140)
+        return fail("the working list defaults to WSJT-X's 140 rows");
+    if (!d.frequencies.stations.isEmpty()) return fail("no Station Information by default");
+    if (d.transmit.monitorLastUsed || d.transmit.lastDialHz != 0) return fail("Monitor returns defaults off (Configuration.cpp:2497)");
+
+    // Unedited: the list is not stored; the section keeps only what is set.
+    const QJsonObject plain = Ft8PocConfig::toDocument({}, d);
+    const QJsonObject fq = plain["sets"].toObject()["Default"].toObject()["frequencies"].toObject();
+    if (fq.contains("list")) return fail("an unedited list must not be stored");
+    if (!(Ft8PocConfig::fromDocument(plain) == d)) return fail("unedited round trip");
+
+    Ft8PocConfig c;
+    c.station.iaruRegion = 3;
+    c.frequencies.list.removeFirst();
+    Ft8FrequencyItem extra;
+    extra.hz = 14080500; extra.mode = "FT8"; extra.region = 2; extra.description = " local ";
+    extra.source = "me"; extra.preferred = true;
+    extra.start = QDateTime(QDate(2026, 1, 1), QTime(0, 0), QTimeZone::utc());
+    extra.end = QDateTime(QDate(2027, 1, 1), QTime(12, 30, 15), QTimeZone::utc());
+    c.frequencies.list.append(extra);
+    c.frequencies.stations = {{"20m", -116000000, "Vertical"}, {"2m", 0, ""}};
+    c.transmit.monitorLastUsed = true;
+    c.transmit.lastDialHz = 1296174000;   // past 32 bits
+    c.normalize();
+    const QJsonObject edited = Ft8PocConfig::toDocument({}, c);
+    if (!edited["sets"].toObject()["Default"].toObject()["frequencies"].toObject().contains("list"))
+        return fail("an edited list is stored");
+    const Ft8PocConfig back = Ft8PocConfig::fromDocument(edited);
+    if (!(back == c)) return fail("an edited list, stations, region and monitor round trip");
+    if (back.frequencies.list.last().description != "local" || back.transmit.lastDialHz != 1296174000
+        || back.frequencies.list.last().end.time().second() != 15)
+        return fail("trimmed text, a 64-bit dial and the date's seconds survive");
+
+    // Reset: equal to the defaults again, so the stored list goes.
+    Ft8PocConfig reset = back;
+    reset.frequencies.list = Ft8FrequencyList::defaults();
+    const QJsonObject again = Ft8PocConfig::toDocument(edited, reset);
+    if (again["sets"].toObject()["Default"].toObject()["frequencies"].toObject().contains("list"))
+        return fail("Reset to the defaults removes the stored list");
+    if (!(Ft8PocConfig::fromDocument(again).frequencies.list == Ft8FrequencyList::defaults()))
+        return fail("a reset document reads back as the defaults");
+
+    // An explicitly emptied list stays empty (stored, not "absent").
+    Ft8PocConfig empty;
+    empty.frequencies.list.clear();
+    if (!Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, empty)).frequencies.list.isEmpty())
+        return fail("an emptied list stays empty");
+
+    // Repair: insane rows, unknown modes, repeats and a bad region go; a bad stored region is clamped.
+    const Ft8PocConfig r = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{
+        "station":{"iaruRegion":9},
+        "frequencies":{"list":[
+            {"hz":7074000,"mode":"FT8","region":0,"preferred":true},
+            {"hz":7074000,"mode":"FT8","region":0,"preferred":true},
+            {"hz":0,"mode":"FT8","region":0},
+            {"hz":7075000,"mode":"NOPE","region":0},
+            {"hz":7076000,"mode":"FT8","region":7},
+            {"hz":7077000,"mode":"FT4","region":1,"start":"2027-01-01T00:00:00Z","end":"2026-01-01T00:00:00Z"},
+            {"hz":7078000,"mode":"FT4","region":1}],
+          "stations":[{"band":"","offsetHz":5},{"band":"40m","offsetHz":1000,"antenna":"Dipole"}]}}}})"));
+    if (r.station.iaruRegion != 3) return fail("a bad region is clamped");
+    if (r.frequencies.list.size() != 2 || r.frequencies.list[0].hz != 7074000 || r.frequencies.list[1].hz != 7078000)
+        return fail("insane, repeated and unknown-mode rows are dropped");
+    if (r.frequencies.stations.size() != 1 || r.frequencies.stations[0].antenna != "Dipole")
+        return fail("a station row without a band is dropped");
+
+    // Unknown keys in the section survive a save.
+    const QJsonObject kept = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"frequencies":{"future":1}}}})"), d);
+    if (!kept["sets"].toObject()["Default"].toObject()["frequencies"].toObject().contains("future"))
+        return fail("unknown keys in the frequencies section survive");
+    return 0;
+}
+
 int main()
 {
     if (int rc = testDefaults()) return rc;
     if (int rc = testRoundTrip()) return rc;
     if (int rc = testHighlight()) return rc;
     if (int rc = testFilters()) return rc;
+    if (int rc = testFrequencies()) return rc;
     if (int rc = testNormalize()) return rc;
     if (int rc = testUnknownKeysSurvive()) return rc;
     if (int rc = testBadInput()) return rc;

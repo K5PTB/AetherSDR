@@ -221,6 +221,14 @@ QSplitter::handle { background: transparent; }
     m_info = new QLabel(bodyWidget());
     m_info->setObjectName(QStringLiteral("ft8Info"));
     infoRow->addWidget(m_info);
+    // The band selector: tunes the slice and sets DIGU.
+    m_band = new QComboBox(bodyWidget());
+    m_band->setObjectName(QStringLiteral("ft8BandCombo"));
+    m_band->setMinimumContentsLength(14);
+    m_band->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_band->setToolTip(tr("Tune the slice to a working frequency and set its mode to DIGU. "
+                          "The list is the Frequencies page's, for the IARU region on the Station page."));
+    infoRow->addWidget(m_band);
     infoRow->addStretch();
     m_callLabel = new QLabel(bodyWidget());
     m_callLabel->setObjectName(QStringLiteral("ft8Info"));
@@ -373,10 +381,8 @@ QSplitter::handle { background: transparent; }
     root->addWidget(strip);
 
     connect(settingsBtn, &QPushButton::clicked, this, &Ft8PocDialog::openSettings);
-    connect(m_startBtn, &QPushButton::clicked, this, [this] {
-        if (m_model->isRunning()) m_model->stop();
-        else m_model->start();
-    });
+    connect(m_startBtn, &QPushButton::clicked, this, &Ft8PocDialog::onStartClicked);
+    connect(m_band, &QComboBox::activated, this, &Ft8PocDialog::onBandActivated);
     connect(m_model, &Ft8Jt9PocModel::runningChanged, this, &Ft8PocDialog::onRunningChanged);
     connect(m_model, &Ft8Jt9PocModel::statusChanged, m_status, &QLabel::setText);
     connect(m_model, &Ft8Jt9PocModel::slotStarted, this, &Ft8PocDialog::onSlotStarted);
@@ -393,6 +399,7 @@ QSplitter::handle { background: transparent; }
 
     applyMyGrid();
     applyDisplayConfig();
+    rebuildBandCombo();
     setMapNear(true);
     onRunningChanged(m_model->isRunning());
     refreshSlice();
@@ -462,6 +469,7 @@ void Ft8PocDialog::tick()
         m_info->setText(tr("No active slice   <b>%1 UTC</b>").arg(utc));
         m_waterfallSub->clear();
     }
+    syncBandCombo(s);
     const QString call = m_model->myCall();
     m_myCall = Ft8Message::baseCall(call);
     const QString grid = m_model->myGrid();
@@ -495,7 +503,99 @@ void Ft8PocDialog::openSettings()
     m_saveTimer->stop();                     // the whole config is on disk now
     m_myCall = Ft8Message::baseCall(m_model->myCall());   // 5
     applyMyGrid();                           // 4: the map home and the call/grid row
+    rebuildBandCombo();                      // the Frequencies page and the IARU region
     tick();
+}
+
+void Ft8PocDialog::rebuildBandCombo()
+{
+    const Ft8PocConfig& cfg = m_model->config();
+    int preferred = 0;
+    m_bandEntries = Ft8FrequencyList::selectable(
+        cfg.frequencies.list, cfg.station.iaruRegion, m_mode ? m_mode->currentText() : QStringLiteral("FT8"),
+        QDateTime::currentDateTimeUtc(), &preferred);
+    m_band->clear();
+    // "Other" is only shown, when the dial is on none of the entries.
+    m_band->addItem(tr("Other"), -1);
+    if (auto* items = qobject_cast<QStandardItemModel*>(m_band->model()))
+        items->item(0)->setEnabled(false);
+    for (int i = 0; i < m_bandEntries.size(); ++i) {
+        if (i == preferred && preferred > 0) m_band->insertSeparator(m_band->count());
+        m_band->addItem(Ft8FrequencyList::label(m_bandEntries[i]), i);
+        const QString tip = m_bandEntries[i].description;
+        if (!tip.isEmpty()) m_band->setItemData(m_band->count() - 1, tip, Qt::ToolTipRole);
+    }
+    m_bandPendingMhz = 0;
+    syncBandCombo(m_model->slice());
+}
+
+// The entry the slice's dial is on, or "Other". Off while transmitting.
+void Ft8PocDialog::syncBandCombo(SliceModel* slice)
+{
+    m_band->setEnabled(slice && !m_model->isTransmitting());
+    if (m_model->isRunning() && slice) rememberDial();
+    if (m_band->view()->isVisible()) return;   // the operator is choosing
+    int entry = -1;
+    if (slice) {
+        // A selection the radio has not echoed yet stays shown for a moment.
+        if (m_bandPendingMhz > 0
+            && QDateTime::currentMSecsSinceEpoch() - m_bandPendingMs < 3000
+            && std::abs(slice->frequency() - m_bandPendingMhz) > 0.0000005)
+            return;
+        m_bandPendingMhz = 0;
+        entry = Ft8FrequencyList::indexOfDial(m_bandEntries, slice->frequency());
+    }
+    const int row = m_band->findData(entry);
+    if (row >= 0 && row != m_band->currentIndex()) m_band->setCurrentIndex(row);
+}
+
+void Ft8PocDialog::onBandActivated(int index)
+{
+    const QVariant data = m_band->itemData(index);
+    SliceModel* s = m_model->slice();
+    const int entry = data.isValid() ? data.toInt() : -1;
+    // Ignored while transmitting, and with no slice; the selector snaps back.
+    if (entry < 0 || entry >= m_bandEntries.size() || !s || m_model->isTransmitting()) {
+        syncBandCombo(s);
+        return;
+    }
+    const double mhz = double(m_bandEntries[entry].hz) / 1.0e6;
+    m_bandPendingMhz = mhz;
+    m_bandPendingMs = QDateTime::currentMSecsSinceEpoch();
+    emit tuneRequested(mhz, QStringLiteral("DIGU"));
+}
+
+// "Monitor returns to last used frequency" (WSJT-X mainwindow.cpp on_monitorButton_clicked):
+// Start puts the slice back on the dial the tool last used.
+void Ft8PocDialog::onStartClicked()
+{
+    if (m_model->isRunning()) {
+        m_model->stop();
+        return;
+    }
+    const Ft8PocConfig::Transmit& t = m_model->config().transmit;
+    if (t.monitorLastUsed && t.lastDialHz > 0 && m_model->slice() && !m_model->isTransmitting()) {
+        m_bandPendingMhz = double(t.lastDialHz) / 1.0e6;
+        m_bandPendingMs = QDateTime::currentMSecsSinceEpoch();
+        emit tuneRequested(m_bandPendingMhz, QStringLiteral("DIGU"));
+    }
+    m_model->start();
+}
+
+// While decoding, the dial in use is the one Start returns to (WSJT-X keeps
+// m_lastMonitoredFrequency up to date while monitoring, mainwindow.cpp:12523).
+void Ft8PocDialog::rememberDial()
+{
+    SliceModel* s = m_model->slice();
+    if (!s) return;
+    const qint64 hz = qint64(std::llround(s->frequency() * 1.0e6));
+    // The slice may still be on its old dial while a Start tune is on its way.
+    if (hz <= 0 || hz == m_model->config().transmit.lastDialHz || m_bandPendingMhz > 0) return;
+    Ft8PocConfig cfg = m_model->config();
+    cfg.transmit.lastDialHz = hz;
+    m_model->setConfig(cfg);
+    m_pendingSave = m_model->config();
+    m_saveTimer->start();
 }
 
 // ---- the waterfall's live look controls -----------------------------------------

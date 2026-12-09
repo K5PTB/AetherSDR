@@ -57,6 +57,23 @@ double doubleOr(const QJsonObject& o, const char* key, double fallback)
     return v.isDouble() ? v.toDouble() : fallback;
 }
 
+qint64 int64Or(const QJsonObject& o, const char* key, qint64 fallback)
+{
+    const QJsonValue v = o.value(QLatin1String(key));
+    return v.isDouble() ? qint64(std::llround(v.toDouble())) : fallback;
+}
+
+QDateTime dateTimeOr(const QJsonObject& o, const char* key)
+{
+    const QString t = o.value(QLatin1String(key)).toString();
+    return t.isEmpty() ? QDateTime() : QDateTime::fromString(t, Qt::ISODate).toUTC();
+}
+
+QString dateTimeText(const QDateTime& t)
+{
+    return t.isValid() ? t.toUTC().toString(Qt::ISODate) : QString();
+}
+
 QStringList stringListOr(const QJsonObject& o, const char* key)
 {
     QStringList out;
@@ -283,6 +300,8 @@ void Ft8PocConfig::normalize()
     station.myCall = station.myCall.trimmed().toUpper();
     station.myGrid = normalizedGrid(station.myGrid);
 
+    station.iaruRegion = std::clamp(station.iaruRegion, 0, 3);
+
     decoder.depth = std::clamp(decoder.depth, 1, 3);
     decoder.jt9Path = decoder.jt9Path.trimmed();
 
@@ -328,6 +347,33 @@ void Ft8PocConfig::normalize()
         f.hideContinents = continents;
     }
 
+    // The working list: WSJT-X's isSane() rows only (a frequency, a region, a start before
+    // the end), known modes, trimmed text, no repeated row. Station Information keeps its
+    // order; an empty band or a repeat of a row goes.
+    {
+        QList<Ft8FrequencyItem> fixed;
+        for (Ft8FrequencyItem i : frequencies.list) {
+            i.mode = i.mode.trimmed();
+            i.description = i.description.trimmed();
+            i.source = i.source.trimmed();
+            if (i.start.isValid()) i.start = i.start.toUTC();
+            if (i.end.isValid()) i.end = i.end.toUTC();
+            const bool sane = i.hz > 0 && i.region >= 0 && i.region <= 3
+                && Ft8FrequencyList::modes().contains(i.mode)
+                && (!i.start.isValid() || !i.end.isValid() || i.start < i.end);
+            if (sane && !fixed.contains(i)) fixed.append(i);
+        }
+        frequencies.list = fixed;
+        QList<Ft8StationItem> stations;
+        for (Ft8StationItem st : frequencies.stations) {
+            st.band = st.band.trimmed();
+            st.antenna = st.antenna.trimmed();
+            if (!st.band.isEmpty() && !stations.contains(st)) stations.append(st);
+        }
+        frequencies.stations = stations;
+    }
+    transmit.lastDialHz = std::max<qint64>(transmit.lastDialHz, 0);
+
     Waterfall& w = waterfall;
     // endHz must clear startHz by 500 and stay at or below 3200, so the
     // highest start that can satisfy both is 2700.
@@ -356,6 +402,7 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     c.station.myCall = stringOr(st, "myCall", c.station.myCall);
     c.station.myGrid = stringOr(st, "myGrid", c.station.myGrid);
     c.station.autoGrid = boolOr(st, "autoGrid", c.station.autoGrid);
+    c.station.iaruRegion = intOr(st, "iaruRegion", c.station.iaruRegion);
 
     const QJsonObject dc = set.value(QStringLiteral("decoder")).toObject();
     c.decoder.depth = intOr(dc, "depth", c.decoder.depth);
@@ -416,6 +463,33 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     f.ignoreList = stringListOr(fl, "ignoreList");
     f.cqOnly = boolOr(fl, "cqOnly", f.cqOnly);
 
+    const QJsonObject fq = set.value(QStringLiteral("frequencies")).toObject();
+    if (fq.value(QStringLiteral("list")).isArray()) {   // absent: WSJT-X's list
+        c.frequencies.list.clear();
+        for (const QJsonValue& v : fq.value(QStringLiteral("list")).toArray()) {
+            const QJsonObject o = v.toObject();
+            Ft8FrequencyItem i;
+            i.hz = int64Or(o, "hz", 0);
+            i.mode = stringOr(o, "mode", QString());
+            i.region = intOr(o, "region", 0);
+            i.description = stringOr(o, "description", QString());
+            i.source = stringOr(o, "source", QString());
+            i.start = dateTimeOr(o, "start");
+            i.end = dateTimeOr(o, "end");
+            i.preferred = boolOr(o, "preferred", false);
+            c.frequencies.list.append(i);
+        }
+    }
+    for (const QJsonValue& v : fq.value(QStringLiteral("stations")).toArray()) {
+        const QJsonObject o = v.toObject();
+        c.frequencies.stations.append({stringOr(o, "band", QString()), int64Or(o, "offsetHz", 0),
+                                       stringOr(o, "antenna", QString())});
+    }
+
+    const QJsonObject tx = set.value(QStringLiteral("transmit")).toObject();
+    c.transmit.monitorLastUsed = boolOr(tx, "monitorLastUsed", c.transmit.monitorLastUsed);
+    c.transmit.lastDialHz = int64Or(tx, "lastDialHz", c.transmit.lastDialHz);
+
     const QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();
     Waterfall& w = c.waterfall;
     w.startHz = intOr(wf, "startHz", w.startHz);
@@ -454,6 +528,7 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     st.insert(QStringLiteral("myCall"), c.station.myCall);
     st.insert(QStringLiteral("myGrid"), c.station.myGrid);
     st.insert(QStringLiteral("autoGrid"), c.station.autoGrid);
+    st.insert(QStringLiteral("iaruRegion"), c.station.iaruRegion);
     set.insert(QStringLiteral("station"), st);
 
     QJsonObject dc = set.value(QStringLiteral("decoder")).toObject();
@@ -518,6 +593,35 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     fl.insert(QStringLiteral("ignoreList"), toJson(f.ignoreList));
     fl.insert(QStringLiteral("cqOnly"), f.cqOnly);
     set.insert(QStringLiteral("filters"), fl);
+
+    QJsonObject fq = set.value(QStringLiteral("frequencies")).toObject();
+    if (c.frequencies.list == Ft8FrequencyList::defaults()) {
+        fq.remove(QStringLiteral("list"));   // stored only once edited
+    } else {
+        QJsonArray list;
+        for (const Ft8FrequencyItem& i : c.frequencies.list)
+            list.append(QJsonObject{{QStringLiteral("hz"), double(i.hz)},
+                                    {QStringLiteral("mode"), i.mode},
+                                    {QStringLiteral("region"), i.region},
+                                    {QStringLiteral("description"), i.description},
+                                    {QStringLiteral("source"), i.source},
+                                    {QStringLiteral("start"), dateTimeText(i.start)},
+                                    {QStringLiteral("end"), dateTimeText(i.end)},
+                                    {QStringLiteral("preferred"), i.preferred}});
+        fq.insert(QStringLiteral("list"), list);
+    }
+    QJsonArray stations;
+    for (const Ft8StationItem& st : c.frequencies.stations)
+        stations.append(QJsonObject{{QStringLiteral("band"), st.band},
+                                    {QStringLiteral("offsetHz"), double(st.offsetHz)},
+                                    {QStringLiteral("antenna"), st.antenna}});
+    fq.insert(QStringLiteral("stations"), stations);
+    set.insert(QStringLiteral("frequencies"), fq);
+
+    QJsonObject tx = set.value(QStringLiteral("transmit")).toObject();
+    tx.insert(QStringLiteral("monitorLastUsed"), c.transmit.monitorLastUsed);
+    tx.insert(QStringLiteral("lastDialHz"), double(c.transmit.lastDialHz));
+    set.insert(QStringLiteral("transmit"), tx);
 
     const Waterfall& w = c.waterfall;
     QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();

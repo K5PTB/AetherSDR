@@ -250,6 +250,8 @@ QString Ft8Jt9PocModel::radioCallsign() const { return m->radio.callsign(); }
 
 QString Ft8Jt9PocModel::radioGpsGrid() const { return m->radio.gpsGrid(); }
 
+bool Ft8Jt9PocModel::isTransmitting() const { return m->radio.transmitModel().isTransmitting(); }
+
 QString Ft8Jt9PocModel::myCall() const { return m->config.station.myCall; }
 
 QString Ft8Jt9PocModel::myGrid() const
