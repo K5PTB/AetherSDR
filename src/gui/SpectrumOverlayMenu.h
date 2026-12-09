@@ -111,6 +111,11 @@ public:
     void setBandPlanManager(BandPlanManager* manager);
     // Firmware DSP and panadapter-wide blanking are independent capabilities.
     void setWnbAvailability(bool hasRadioDsp, bool supported);
+    // The backend's "receive controls are locked" sentence
+    // (RadioCapabilities::receiveControlsLockedReason, %1 = the control's name),
+    // or empty. While set, RF gain, preamp and attenuator are greyed with it as
+    // the reason; it wins over Auto and the attenuator's own unavailable text.
+    void setReceiveControlsLockedReason(const QString& sentenceWithPercentOne);
     // Whether the connected backend drives its own receive RF gain
     // (IRadioBackend::autoRfGainControl). False HIDES the Auto checkbox beside
     // the RF Gain slider rather than disabling it: on a family with no such
@@ -148,6 +153,9 @@ private:
     void applyAutoRfGainToSlider(bool autoOn);
     // The range text, from the slider's published range and unit.
     void applyRfGainRangeText();
+    // The locked sentence for one control, or empty when not locked.
+    QString receiveLockText(const QString& controlName) const;
+    QString m_receiveLockReason;
 
 public:
     // Whether this radio has DAX audio/IQ channels at all

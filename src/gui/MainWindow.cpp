@@ -8657,6 +8657,10 @@ void MainWindow::applyRadioSideDspToPanDisplay(SpectrumWidget* sw) const
     auto* menu = sw->overlayMenu();
     if (menu) {
         menu->setWnbAvailability(m_radioModel.hasRadioSideDsp(), panWnbSupported());
+        // Empty on every radio that does not lock its receive controls, and
+        // whenever disconnected.
+        menu->setReceiveControlsLockedReason(m_radioModel.isConnected()
+            ? m_radioModel.backendCapabilities().receiveControlsLockedReason : QString());
         // The Black Level button's HW position, which is a radio-side display
         // computation rather than radio-side audio DSP — so it needs its own
         // capability, not a ride on hasRadioSideDsp. (#4606)

@@ -54,6 +54,14 @@ public:
     void registerRestriction(QWidget* widget, QString reason,
                              AvailabilityPredicate available);
 
+    // Grey a receive front-end control while the backend reports the receive
+    // controls locked (caps.receiveControlsLockedReason, a sentence with %1 for
+    // `controlName`). Stacks with other restrictions on the same widget: it is
+    // disabled while any applies, the lock's reason wins while it is on, and
+    // the others return when it lifts. For a widget already registered with
+    // registerWidget() the lock is folded into that entry, so call this AFTER it.
+    void registerReceiveLock(QWidget* widget, QString controlName);
+
     // Register a widget. `reason` is REQUIRED: while unavailable it replaces the
     // tooltip and accessibleDescription, because a dimmed control with no reason
     // is the defect this milestone closes (#4896). The widget's own texts are
@@ -95,18 +103,25 @@ private:
         bool availableWhenDisconnected = true;
         bool restrictionOnly = false;
         bool restricted = false;
-        bool previouslyEnabled = true;
-        QString previousToolTip;
-        QString previousDescription;
+        QString lockName;   // non-empty: also locked by receiveControlsLockedReason
+    };
+    // The widget's own state, saved once while ANY restriction holds it.
+    struct SavedState {
+        QPointer<QWidget> widget;
+        bool enabled = true;
+        QString toolTip;
+        QString description;
     };
 
     void applyAll(bool connected, const RadioCapabilities& caps);
     void applyOne(Entry& entry, bool connected, const RadioCapabilities& caps);
     void pruneDead();
-    void restoreRestriction(Entry& entry);
+    void reconcileRestrictions(QWidget* widget);
+    void restoreSaved(SavedState& saved);
 
     RadioModel& m_model;
     QVector<Entry> m_entries;
+    QVector<SavedState> m_saved;
 };
 
 }  // namespace AetherSDR

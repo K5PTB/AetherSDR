@@ -3239,9 +3239,14 @@ void SpectrumOverlayMenu::applyAutoRfGainToSlider(bool autoOn)
         return;
     }
     const bool armed = autoOn && m_autoRfGainCheck && m_autoRfGainCheck->isVisible();
-    m_rfGainSlider->setEnabled(!armed);
+    const QString locked = receiveLockText(tr("RF gain"));
+    m_rfGainSlider->setEnabled(!armed && locked.isEmpty());
     if (!armed) {
         applyRfGainRangeText();
+        if (!locked.isEmpty()) {
+            m_rfGainSlider->setAccessibleDescription(locked);
+            m_rfGainSlider->setToolTip(locked);
+        }
         return;
     }
     // THE REASON ON THE ACCESSIBLE CHANNEL FIRST, then the tooltip: a tooltip
@@ -3256,6 +3261,26 @@ void SpectrumOverlayMenu::applyAutoRfGainToSlider(bool autoOn)
         "This shows what the radio is running: your setting minus "
         "whatever Auto is holding down.\n"
         "Untick Auto to change it."));
+    if (!locked.isEmpty()) {
+        m_rfGainSlider->setAccessibleDescription(locked);
+        m_rfGainSlider->setToolTip(locked);
+    }
+}
+
+QString SpectrumOverlayMenu::receiveLockText(const QString& controlName) const
+{
+    return m_receiveLockReason.isEmpty() ? QString() : m_receiveLockReason.arg(controlName);
+}
+
+void SpectrumOverlayMenu::setReceiveControlsLockedReason(const QString& sentenceWithPercentOne)
+{
+    if (sentenceWithPercentOne == m_receiveLockReason) {
+        return;
+    }
+    m_receiveLockReason = sentenceWithPercentOne;
+    // Re-derive from Auto's state, so what the lock covered comes back right.
+    applyAutoRfGainToSlider(m_autoRfGainCheck && m_autoRfGainCheck->isChecked());
+    refreshFrontEndButtons();
 }
 
 // Both channels describe the range the backend published (setRfGainRange), so a
@@ -3483,10 +3508,11 @@ void SpectrumOverlayMenu::refreshFrontEndButtons()
         return;
 
     const auto apply = [](QWidget* row, QPushButton* btn, const QStringList& labels,
-                          int step, const QString& what, const QString& unavailable = {}) {
+                          int step, const QString& what, const QString& locked,
+                          const QString& unavailable = {}) {
         const bool available = labels.size() > 1;
         const bool present = available || (labels.size() == 1 && !unavailable.isEmpty());
-        btn->setEnabled(available);
+        btn->setEnabled(available && locked.isEmpty());
         row->setVisible(present);
         if (!present)
             return;
@@ -3496,14 +3522,18 @@ void SpectrumOverlayMenu::refreshFrontEndButtons()
         // convention the backend publishes its label list in.
         QSignalBlocker b(btn);
         btn->setChecked(step > 0);
-        btn->setToolTip(!available ? unavailable : QStringLiteral("Receive %1 — %2.\nClick to step through: %3")
+        // The lock wins over the stage's own text; both channels, and the
+        // description is cleared again when the lock lifts.
+        btn->setAccessibleDescription(locked);
+        btn->setToolTip(!locked.isEmpty() ? locked : !available ? unavailable : QStringLiteral("Receive %1 — %2.\nClick to step through: %3")
                             .arg(what, position, labels.join(" / ")));
     };
 
     apply(m_preampRow, m_preampBtn, m_preampLabels, m_preampStep,
-          QStringLiteral("preamp"));
+          QStringLiteral("preamp"), receiveLockText(tr("the preamp")));
     apply(m_attenuatorRow, m_attenuatorBtn, m_attenuatorLabels, m_attenuatorStep,
-          QStringLiteral("attenuator"), tr("Attenuation is unavailable at the current receive frequency."));
+          QStringLiteral("attenuator"), receiveLockText(tr("the attenuator")),
+          tr("Attenuation is unavailable at the current receive frequency."));
 }
 
 // The buttons do not own their state: a click emits the request and they

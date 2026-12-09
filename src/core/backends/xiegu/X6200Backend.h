@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QTimer>
 
+#include <array>
 #include <deque>
 #include <optional>
 #include <vector>
@@ -87,6 +88,13 @@ public:
     void setTune(bool on, int tunePowerPercent, const AetherSDR::TxCoordinator::Operation& operation,
                  const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     void setTxPower(int percent) override;
+    // The receive front end (P3, docs/x6200-panel-controls.md section 8): Panel `set`,
+    // paired only, confirmed by `state` like every other request.
+    void setPanRfGain(const QString& panId, int gain) override;
+    void setPanPreamp(const QString& panId, int step) override;
+    void setPanAttenuator(const QString& panId, int step) override;
+    ReceiveDispatch requestSliceDsp(int sliceId, const SliceDspRequest& request) override;
+    ReceiveDispatch requestSliceSquelch(int sliceId, const SliceSquelchRequest& request) override;
     // The model's typed routes. The power slider arrives here, not at setTxPower();
     // the X6200 has one receiver, so it is the active and the transmit slice.
     ReceiveDispatch requestSliceControl(int sliceId, const SliceControlRequest& request) override;
@@ -154,6 +162,16 @@ private:
     void republishMode();
     void republishFilter();
     void republishAgc();
+    // P3 receive controls: one request per control, coalesced to one `set` per
+    // kCoalesceMs (a slider drag), held until a `state` shows it or the settle time ends.
+    bool requestRx(PanelRxControl control, int value);
+    void flushRx(PanelRxControl control);
+    void expireRx(PanelRxControl control);
+    void republishRx(PanelRxControl control);
+    void publishRx(PanelRxControl control, int value);
+    // The receive controls are locked (greyed) while connected and unpaired; a change
+    // is announced with capabilitiesChanged.
+    void publishRxLock();
     void flushFrequency();
     void flushFilter();
     void expireFrequency();
@@ -194,6 +212,11 @@ private:
     std::optional<int> m_agcReq;
     QTimer m_freqSettle, m_modeSettle, m_filterSettle, m_agcSettle;
     QTimer m_freqWindow, m_filterWindow;
+    std::array<std::optional<int>, kPanelRxControlCount> m_rxReq;      // asked, not yet in a state
+    std::array<std::optional<int>, kPanelRxControlCount> m_rxQueued;   // waiting for its window
+    std::array<QTimer, kPanelRxControlCount> m_rxSettle;
+    std::array<QTimer, kPanelRxControlCount> m_rxWindow;
+    bool m_rxLocked = false;               // what the last capabilitiesChanged said
 
     // Transmit. m_txIntent: this client sent a start and has not ended it; only then
     // does TX audio flow. m_txConfirmed: the radio reported TX during that intent.

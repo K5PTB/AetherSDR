@@ -44,6 +44,11 @@ struct PanDisplayControl {
     // radio, so a caller may skip it. Empty by default: on an HL2 a same-value
     // RF gain write still ends a session pin and records band memory (#5402).
     QSet<PanDisplayField> noopRepeats;
+    // The radio's span is fixed, but the client zooms its own view of it (the X6200:
+    // its pan is the dial's window). Keeps the -/+ span pair live on a record that
+    // declares other fields (RF gain) without Bandwidth; nothing is sent for a zoom.
+    // Read beside declaresSpan() where the pair's state is derived (MainWindow).
+    bool localSpan = false;
     bool supports(PanDisplayField field) const { return fields.contains(field); }
     bool repeatIsNoop(PanDisplayField field) const { return noopRepeats.contains(field); }
     bool declaresSpan() const { return geometry.contains(PanGeometryComponent::Bandwidth); }

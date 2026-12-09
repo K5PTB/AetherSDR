@@ -286,6 +286,18 @@ struct PanelPaired {
 // set pwr in TENTHS of a watt, 1..80 (0.1..8.0 W on the X6200).
 [[nodiscard]] std::optional<QString> panelSetPowerCommand(int tenths);
 
+// The receive front end (P3, docs/x6200-panel-controls.md section 8). Each `set` the
+// radio takes as a number; the server reads only digits (`set nr on` is OFF), so the
+// switches go out as 0/1 and the levels as 0..100, nothing else.
+enum class PanelRxControl { RfGain, Preamp, Attenuator, NoiseBlanker, NoiseReduction, Squelch };
+inline constexpr int kPanelRxControlCount = 6;
+// The control's value in a state: rfg and sql 0..100, the switches 0/1.
+[[nodiscard]] int panelRxValue(PanelRxControl control, const PanelState& state);
+// The highest value the control takes (100, or 1 for a switch).
+[[nodiscard]] int panelRxMaximum(PanelRxControl control);
+// `set rfg|pre|att|nb|nr|sql VALUE`; std::nullopt outside 0..panelRxMaximum.
+[[nodiscard]] std::optional<QString> panelSetRxCommand(PanelRxControl control, int value);
+
 // The keychain id for one radio: lowercase hex SHA-256 of "x6200|<host>|<port>", host
 // lowercased and trimmed. 64 characters, the scoped-credential guard's length.
 [[nodiscard]] QString x6200CredentialId(const QString& host, quint16 panelPort);

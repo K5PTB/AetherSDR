@@ -29,6 +29,26 @@ constexpr int kSMeterIndex = 0;
 constexpr int kTxPowerIndex = 1;
 // Raw spectrum frames older than this give way to the Panel's processed ones again.
 constexpr qint64 kRawStaleMs = 1000;
+
+// The P3 controls that belong to the slice (the rest are the pan's).
+bool isSliceRxControl(PanelRxControl control)
+{
+    return control == PanelRxControl::NoiseBlanker || control == PanelRxControl::NoiseReduction
+        || control == PanelRxControl::Squelch;
+}
+
+// A slice control's value as the model reads it: squelch 0 is off (no level).
+void fillSliceRx(PanelRxControl control, int value, SliceDelta& d)
+{
+    if (control == PanelRxControl::NoiseBlanker) {
+        d.nb = value != 0;
+    } else if (control == PanelRxControl::NoiseReduction) {
+        d.nr = value != 0;
+    } else if (control == PanelRxControl::Squelch) {
+        d.squelchOn = value > 0;
+        if (value > 0) { d.squelchLevel = value; }
+    }
+}
 constexpr int kTxSwrIndex = 2;
 constexpr int kTxMicPeakIndex = 3;
 // TX:MICPEAK: the peak of the audio sent to the modulator, one reading per this many
@@ -82,6 +102,14 @@ X6200Backend::X6200Backend(QObject* parent)
     initTimer(m_filterWindow, kCoalesceMs, &X6200Backend::flushFilter);
     initTimer(m_keyConfirm, kKeyConfirmMs, &X6200Backend::onKeyConfirmTimeout);
     initTimer(m_powerSettle, kSettleMs, &X6200Backend::expirePower);
+    for (int i = 0; i < kPanelRxControlCount; ++i) {
+        const auto control = static_cast<PanelRxControl>(i);
+        m_rxSettle[i].setSingleShot(true);
+        connect(&m_rxSettle[i], &QTimer::timeout, this, [this, control] { expireRx(control); });
+        m_rxWindow[i].setSingleShot(true);
+        m_rxWindow[i].setInterval(kCoalesceMs);
+        connect(&m_rxWindow[i], &QTimer::timeout, this, [this, control] { flushRx(control); });
+    }
     // The raw-spectrum question clock (kRawAskEveryMs once the firmware has answered).
     m_rawPoll.setTimerType(Qt::PreciseTimer);
     connect(&m_rawPoll, &QTimer::timeout, this, &X6200Backend::askRawSpectrum);
@@ -123,8 +151,9 @@ RadioCapabilities X6200Backend::capabilities() const
     // Frequency is requested over TCI and confirmed by the Panel's state (radio
     // authority). receiveModeControl / receiveFilterControl stay absent, as Icom's do:
     // the setters work, but no headless verb is offered for them without a
-    // profile-specific contract. No panDisplayControl: the pan centre IS the dial and
-    // setPanCenter sends nothing.
+    // profile-specific contract. The pan centre IS the dial and setPanCenter sends
+    // nothing; the pan display record carries only RF gain (P3), with the span zoomed
+    // locally (localSpan keeps AetherSDR's -/+ zoom live, as before P3).
     c.tuningMinHz = static_cast<double>(kHfMinHz);
     c.tuningMaxHz = static_cast<double>(kVhfMaxHz);
     c.sliceFrequencyControl = {SliceFrequencyControl::Authority::Radio, kHfMinHz, kVhfMaxHz};
@@ -165,6 +194,28 @@ RadioCapabilities X6200Backend::capabilities() const
     c.clientSettingsDomains = {};
     // No radio-side spot publication; SpotHub entries stay in the passive SpotModel.
     c.alwaysUseClientSideSpots = true;
+
+    // P3: the receive front end over the Panel (docs/x6200-panel-controls.md section 8).
+    PanDisplayControl display;
+    display.fields = {PanDisplayField::RfGain};
+    display.localSpan = true;
+    c.panDisplayControl = display;
+    // The radio's own NB and NR (on/off, global), beside AetherSDR's NR modules, which
+    // never gate on this. The record shows NB, NR and AGC and hides what the Panel
+    // cannot do: ANF, the manual notch, APF and RIT (Paul: a hidden ANF cannot be read
+    // as "ANF is off"). Authority Unknown keeps it GUI-only (no headless verb).
+    c.hasRadioSideDsp = true;
+    ReceiveDspControl dsp;
+    dsp.modes = neutralModeList();
+    dsp.features = {ReceiveDspControl::Feature::Agc, ReceiveDspControl::Feature::Nb,
+                    ReceiveDspControl::Feature::Nr};
+    // On/off only over the Panel: the level stays on the radio (Paul: grey the slider).
+    dsp.switchOnly = {ReceiveDspControl::Feature::Nb, ReceiveDspControl::Feature::Nr};
+    c.receiveDspControl = dsp;
+    // No repeater offset over TCI or the Panel: the FM offset controls are greyed.
+    c.hasFmRepeaterOffset = false;
+    // Unpaired, the Panel refuses every `set`: the controls are greyed, not hidden.
+    if (m_rxLocked) { c.receiveControlsLockedReason = tr("Pair with the radio to enable %1"); }
     return c;
 }
 
@@ -251,6 +302,7 @@ void X6200Backend::teardown(const QString& reason)
     m_control.reset();
     m_rawPoll.stop();
     m_rawInFlight = 0;
+    m_rxLocked = false;
     // Mark idle first: every handler below the seam is gated on these, so nothing
     // a link still has queued can reach a seam signal after this point (rules 5, 6).
     m_connected = false;
@@ -335,6 +387,7 @@ void X6200Backend::completeConnect()
     // The Icom order: connected() first (RadioModel clears its slices on that edge),
     // then capabilities, then the pan before the slice that names it.
     emit connected();
+    m_rxLocked = !panelControlPath();       // the first capabilities say it already
     emit capabilitiesChanged();
 
     emit panCenterBandwidthChanged(panId(), static_cast<double>(state.freq) / 1.0e6,
@@ -379,7 +432,14 @@ void X6200Backend::completeConnect()
     swr.high = 10.0;
     emit meterDefined(swr);
 
+    // The receive front end (P3): RF gain in percent as the radio has it; preamp and
+    // attenuator are one step each. The values follow from the state below.
+    emit panRfGainInfoChanged(panId(), 0, 100, 1, QStringLiteral("%"));
+    emit panPreampInfoChanged(panId(), {QStringLiteral("OFF"), QStringLiteral("PRE")});
+    emit panAttenuatorInfoChanged(panId(), {QStringLiteral("OFF"), QStringLiteral("ATT")});
+
     publishChanges(state, true);
+    publishRxLock();
 }
 
 void X6200Backend::publishChanges(const PanelState& state, bool full)
@@ -425,8 +485,28 @@ void X6200Backend::publishChanges(const PanelState& state, bool full)
         }
     }
     const bool powerMoved = refresh || prev->pwr != state.pwr;
+    std::array<bool, kPanelRxControlCount> rxMoved{};
+    for (int i = 0; i < kPanelRxControlCount; ++i) {
+        const auto control = static_cast<PanelRxControl>(i);
+        // A request in flight holds its control (a slider drag must not jump back to a
+        // value the radio passed through); settleRequests publishes the confirmed one.
+        rxMoved[i] = !m_rxReq[i] && (refresh || panelRxValue(control, *prev) != panelRxValue(control, state));
+    }
     m_last = state;
+    // NB, NR and squelch ride in the slice's own delta; RF gain, preamp and attenuator
+    // are the pan's.
+    for (int i = 0; i < kPanelRxControlCount; ++i) {
+        const auto control = static_cast<PanelRxControl>(i);
+        if (rxMoved[i] && isSliceRxControl(control)) {
+            fillSliceRx(control, panelRxValue(control, state), s);
+            any = true;
+        }
+    }
     if (any) { emit sliceChanged(sliceId(), s); }
+    for (int i = 0; i < kPanelRxControlCount; ++i) {
+        const auto control = static_cast<PanelRxControl>(i);
+        if (rxMoved[i] && !isSliceRxControl(control)) { publishRx(control, panelRxValue(control, state)); }
+    }
 
     if (refresh) {
         // The radio's TX state as it stands, keyed by whoever: the connect edge, or a
@@ -586,6 +666,12 @@ void X6200Backend::clearRequests()
     m_powerSettle.stop();
     m_powerReq.reset();
     m_powerReqTenths.reset();
+    for (int i = 0; i < kPanelRxControlCount; ++i) {
+        m_rxSettle[i].stop();
+        m_rxWindow[i].stop();
+        m_rxReq[i].reset();
+        m_rxQueued[i].reset();
+    }
 }
 
 // A Panel state confirms a request when its field equals what was asked for. The
@@ -614,6 +700,15 @@ void X6200Backend::settleRequests(const PanelState& s)
     if (m_agcReq && s.agc == *m_agcReq) {
         m_agcReq.reset();
         m_agcSettle.stop();
+    }
+    for (int i = 0; i < kPanelRxControlCount; ++i) {
+        const auto control = static_cast<PanelRxControl>(i);
+        if (m_rxReq[i] && panelRxValue(control, s) == *m_rxReq[i]) {
+            m_rxReq[i].reset();
+            m_rxQueued[i].reset();
+            m_rxSettle[i].stop();
+            publishRx(control, panelRxValue(control, s));   // held while it was asked
+        }
     }
     if (m_powerReq && (m_powerReqTenths ? std::lround(s.pwr * 10.0) == *m_powerReqTenths
                                         : driveForWatts(s.pwr) == *m_powerReq)) {
@@ -945,6 +1040,120 @@ ReceiveDispatch X6200Backend::requestTransmitControl(const TransmitControlReques
     return ReceiveDispatch::Dispatched;
 }
 
+// ---- The receive front end (P3) ----
+
+void X6200Backend::setPanRfGain(const QString&, int gain)
+{
+    requestRx(PanelRxControl::RfGain, gain);
+}
+
+void X6200Backend::setPanPreamp(const QString&, int step)
+{
+    requestRx(PanelRxControl::Preamp, step);
+}
+
+void X6200Backend::setPanAttenuator(const QString&, int step)
+{
+    requestRx(PanelRxControl::Attenuator, step);
+}
+
+ReceiveDispatch X6200Backend::requestSliceDsp(int sliceId, const SliceDspRequest& request)
+{
+    // The Panel has the radio's NB and NR as on/off switches; no level, no other feature.
+    if (sliceId != 0 || request.field != SliceDspRequest::Field::Enabled) {
+        return ReceiveDispatch::Unsupported;
+    }
+    PanelRxControl control;
+    if (request.feature == SliceDspRequest::Feature::Nb) {
+        control = PanelRxControl::NoiseBlanker;
+    } else if (request.feature == SliceDspRequest::Feature::Nr) {
+        control = PanelRxControl::NoiseReduction;
+    } else {
+        return ReceiveDispatch::Unsupported;
+    }
+    return requestRx(control, request.enabled ? 1 : 0) ? ReceiveDispatch::Dispatched
+                                                        : ReceiveDispatch::Unsupported;
+}
+
+ReceiveDispatch X6200Backend::requestSliceSquelch(int sliceId, const SliceSquelchRequest& request)
+{
+    // One number on the radio, no enable of its own: off is 0 (as on the Icom).
+    if (sliceId != 0 || request.kind != SliceSquelchRequest::Kind::Manual || !request.valid()) {
+        return ReceiveDispatch::Unsupported;
+    }
+    const int value = request.enabled ? std::clamp(request.level, 1, 100) : 0;
+    return requestRx(PanelRxControl::Squelch, value) ? ReceiveDispatch::Dispatched
+                                                     : ReceiveDispatch::Unsupported;
+}
+
+bool X6200Backend::requestRx(PanelRxControl control, int value)
+{
+    const int i = static_cast<int>(control);
+    if (!m_connected || !m_last || !panelControlPath() || value < 0 || value > panelRxMaximum(control)) {
+        republishRx(control);                // the control shows the radio's value again
+        return false;
+    }
+    if (!m_rxReq[i] && panelRxValue(control, *m_last) == value) { return true; }   // already so
+    m_rxReq[i] = value;
+    m_rxSettle[i].start(m_settleMs);
+    if (m_rxWindow[i].isActive()) {
+        m_rxQueued[i] = value;               // the window's end sends the latest
+        return true;
+    }
+    if (!panelSet(panelSetRxCommand(control, value))) {
+        expireRx(control);
+        return false;
+    }
+    m_rxWindow[i].start();
+    return true;
+}
+
+void X6200Backend::flushRx(PanelRxControl control)
+{
+    const int i = static_cast<int>(control);
+    if (!m_rxQueued[i] || !m_connected) { return; }
+    const int value = *std::exchange(m_rxQueued[i], std::nullopt);
+    if (!panelSet(panelSetRxCommand(control, value))) {
+        expireRx(control);
+        return;
+    }
+    m_rxWindow[i].start();
+}
+
+void X6200Backend::expireRx(PanelRxControl control)
+{
+    const int i = static_cast<int>(control);
+    if (!m_rxReq[i]) { return; }
+    qCInfo(lcX6200) << "X6200: receive control" << i << "request" << *m_rxReq[i]
+                    << "not confirmed; showing the radio's"
+                    << (m_last ? panelRxValue(control, *m_last) : -1);
+    m_rxReq[i].reset();
+    m_rxQueued[i].reset();
+    m_rxSettle[i].stop();
+    republishRx(control);
+}
+
+void X6200Backend::republishRx(PanelRxControl control)
+{
+    if (!m_connected || !m_last || m_rxReq[static_cast<int>(control)]) { return; }
+    publishRx(control, panelRxValue(control, *m_last));
+}
+
+void X6200Backend::publishRx(PanelRxControl control, int value)
+{
+    switch (control) {
+    case PanelRxControl::RfGain: emit panRfGainChanged(panId(), value); return;
+    case PanelRxControl::Preamp: emit panPreampChanged(panId(), value); return;
+    case PanelRxControl::Attenuator: emit panAttenuatorChanged(panId(), value); return;
+    case PanelRxControl::NoiseBlanker:
+    case PanelRxControl::NoiseReduction:
+    case PanelRxControl::Squelch: break;
+    }
+    SliceDelta d;
+    fillSliceRx(control, value, d);
+    emit sliceChanged(sliceId(), d);
+}
+
 void X6200Backend::republishPower()
 {
     if (!m_connected || !m_last || m_powerReq) { return; }
@@ -1236,6 +1445,7 @@ void X6200Backend::snapBackPending()
     expireFilter();
     expireAgc();
     expirePower();
+    for (int i = 0; i < kPanelRxControlCount; ++i) { expireRx(static_cast<PanelRxControl>(i)); }
 }
 
 void X6200Backend::sendAuthIfReady()
@@ -1274,6 +1484,15 @@ QVariantMap X6200Backend::pairingStatus() const
 void X6200Backend::publishPairing()
 {
     if (m_connected) { emit extensionStatus(QStringLiteral("x6200"), QStringLiteral("pairing"), pairingStatus()); }
+    publishRxLock();
+}
+
+void X6200Backend::publishRxLock()
+{
+    const bool locked = m_connected && !panelControlPath();
+    if (locked == m_rxLocked) { return; }
+    m_rxLocked = locked;
+    if (m_connected) { emit capabilitiesChanged(); }
 }
 
 void X6200Backend::failPairingRequests(const QString& reason)

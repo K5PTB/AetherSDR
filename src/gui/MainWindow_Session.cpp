@@ -3955,7 +3955,9 @@ void MainWindow::syncPanSpanControlPlacement()
         && caps.panSpanModel.has_value()
         && caps.panSpanModel->radioWide;
     const bool displayDeclared = caps.panDisplayControl.has_value();
-    const bool spanDeclared = displayDeclared && caps.panDisplayControl->declaresSpan();
+    // A span the radio declares, or one the client zooms locally (X6200): live pair.
+    const bool spanDeclared = displayDeclared
+        && (caps.panDisplayControl->declaresSpan() || caps.panDisplayControl->localSpan);
     const SliceModel* tx = m_radioModel.txSlice();
     const QString txPanId = tx ? tx->panId() : QString();
     // Docked panes in the order the layout shows them, then floating or
@@ -3979,7 +3981,7 @@ bool MainWindow::panSpanFixedByBackend() const
 {
     const auto display = m_radioModel.backendCapabilities().panDisplayControl;
     return spanFixedOnPan(m_radioModel.isConnected(), display.has_value(),
-                          display && display->declaresSpan(), false);
+                          display && (display->declaresSpan() || display->localSpan), false);
 }
 
 // Color the version row by how current the firmware is, and make it a link to

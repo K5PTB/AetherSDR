@@ -2258,6 +2258,8 @@ void RxApplet::setRadioModel(RadioModel* radioModel)
                 return supportsSquelch(connected, caps) && m_sqlMode != SqlMode::Off;
             },
             [this] { return m_sqlMode != SqlMode::Off; });
+        m_filterAvailability->registerReceiveLock(m_sqlBtn, tr("squelch"));
+        m_filterAvailability->registerReceiveLock(m_sqlSlider, tr("squelch"));
         m_filterAvailability->registerWidget(m_filterPassband,
             tr("Receive filter adjustment is unavailable in this mode"),
             [this](bool, const RadioCapabilities& caps) {

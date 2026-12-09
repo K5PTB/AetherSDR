@@ -107,6 +107,11 @@ struct ReceiveDspControl {
     SliceFrequencyControl::Authority authority{SliceFrequencyControl::Authority::Unknown};
     // Largest |RIT offset| slice.setRit admits; 0 = RIT is not offered headless.
     int maximumRitOffsetHz = 0;
+    // Declared features the radio switches on and off but whose level it does not
+    // take (the X6200's NB and NR over its Panel): the level control is greyed for
+    // them. Empty: every declared feature takes its level, as before.
+    QList<Feature> switchOnly;
+    bool takesLevel(Feature feature) const { return !switchOnly.contains(feature); }
     bool supports(Feature feature, const QString& mode) const
     {
         const auto restriction = featureModes.constFind(feature);
@@ -1058,6 +1063,14 @@ struct RadioCapabilities {
     // Aetherial EQ) on this: on a false radio it is the only DSP there is. Broader
     // than hasExtendedDsp (8000-series NRS/RNN/NRF).
     bool hasRadioSideDsp = false;
+
+    // Non-empty: the receive front-end controls this backend offers (pan RF gain,
+    // preamp, attenuator; the slice's radio-side NB and NR; squelch) are shown with
+    // the radio's values but cannot be changed now. The GUI greys them and shows this
+    // sentence with %1 replaced by the control's name, e.g. "Pair with the radio to
+    // enable %1" on an X6200 that is not paired. A backend announces a change with
+    // capabilitiesChanged(). Empty: they can be changed.
+    QString receiveControlsLockedReason;
 
     // The radio computes the waterfall black level per tile and embeds it in the
     // stream (Flex `display panafall set <id> auto_black=1`). Enables the HW step of

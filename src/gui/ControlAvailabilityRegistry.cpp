@@ -134,8 +134,8 @@ ControlAvailabilityRegistry::ControlAvailabilityRegistry(RadioModel& model, QObj
 
 ControlAvailabilityRegistry::~ControlAvailabilityRegistry()
 {
-    for (Entry& entry : m_entries) {
-        restoreRestriction(entry);
+    for (SavedState& saved : m_saved) {
+        restoreSaved(saved);
     }
 }
 
@@ -154,18 +154,75 @@ void ControlAvailabilityRegistry::registerRestriction(QWidget* widget, QString r
     applyOne(m_entries.last(), m_model.isConnected(), m_model.backendCapabilities());
 }
 
-void ControlAvailabilityRegistry::restoreRestriction(Entry& entry)
+void ControlAvailabilityRegistry::registerReceiveLock(QWidget* widget, QString controlName)
 {
-    if (!entry.restricted) {
+    if (!widget) {
         return;
     }
-    if (QWidget* widget = entry.widget) {
-        widget->setEnabled(entry.previouslyEnabled);
-        widget->setToolTip(entry.previousToolTip);
-        widget->setAccessibleDescription(entry.previousDescription);
+    const bool connected = m_model.isConnected();
+    const RadioCapabilities caps = m_model.backendCapabilities();
+    for (Entry& e : m_entries) {
+        if (e.widget == widget && !e.restrictionOnly && !e.action) {
+            e.lockName = std::move(controlName);
+            applyOne(e, connected, caps);
+            return;
+        }
+    }
+    Entry entry;
+    entry.widget = widget;
+    entry.lockName = std::move(controlName);
+    entry.available = [](bool, const RadioCapabilities&) { return true; };
+    entry.restrictionOnly = true;
+    m_entries.push_back(entry);
+    applyOne(m_entries.last(), connected, caps);
+}
+
+void ControlAvailabilityRegistry::restoreSaved(SavedState& saved)
+{
+    if (QWidget* widget = saved.widget) {
+        widget->setEnabled(saved.enabled);
+        widget->setToolTip(saved.toolTip);
+        widget->setAccessibleDescription(saved.description);
         ThemeManager::instance().setWidgetForegroundToken(widget, {});
     }
-    entry.restricted = false;
+}
+
+// Several restriction entries may share a widget. The widget is held while any
+// of them restricts, its own state is saved once, on the first hold, and the
+// receive lock's reason is the one shown.
+void ControlAvailabilityRegistry::reconcileRestrictions(QWidget* widget)
+{
+    const Entry* shown = nullptr;
+    for (const Entry& e : m_entries) {
+        if (e.restrictionOnly && e.widget == widget && e.restricted
+            && (!shown || (!e.lockName.isEmpty() && shown->lockName.isEmpty()))) {
+            shown = &e;
+        }
+    }
+    int savedAt = -1;
+    for (int i = 0; i < m_saved.size(); ++i) {
+        if (m_saved.at(i).widget == widget) {
+            savedAt = i;
+        }
+    }
+    if (!shown) {
+        if (savedAt >= 0) {
+            restoreSaved(m_saved[savedAt]);
+            m_saved.removeAt(savedAt);
+        }
+        return;
+    }
+    if (savedAt < 0) {
+        // Inherited parent disablement must not become a permanent explicit
+        // disablement after the receive restriction lifts.
+        m_saved.push_back({widget, !widget->testAttribute(Qt::WA_ForceDisabled),
+                           widget->toolTip(), widget->accessibleDescription()});
+    }
+    widget->setEnabled(false);
+    widget->setToolTip(shown->reason);
+    widget->setAccessibleDescription(shown->reason);
+    ThemeManager::instance().setWidgetForegroundToken(
+        widget, treatmentToken(ControlAvailability::Unavailable));
 }
 
 void ControlAvailabilityRegistry::registerWidget(QWidget* widget,
@@ -224,39 +281,34 @@ void ControlAvailabilityRegistry::applyOne(Entry& entry,
                                            bool connected,
                                            const RadioCapabilities& caps)
 {
+    const QString lockReason = connected && !entry.lockName.isEmpty()
+        && !caps.receiveControlsLockedReason.isEmpty()
+        ? caps.receiveControlsLockedReason.arg(entry.lockName) : QString();
     // Preserve the historical disconnected treatment unless a control explicitly
     // requires a live receiver (for example observed broadcast-FM settings).
-    const bool available = connected ? entry.available(connected, caps)
-                                     : entry.availableWhenDisconnected;
+    const bool available = lockReason.isEmpty()
+        && (connected ? entry.available(connected, caps) : entry.availableWhenDisconnected);
     const bool engaged = connected && available && entry.engaged && entry.engaged();
     entry.state = !available   ? ControlAvailability::Unavailable
                 : engaged      ? ControlAvailability::Active
                                : ControlAvailability::Inactive;
+    // The lock's sentence is the reason while it holds; otherwise the fixed one.
+    const QString reason = lockReason.isEmpty() ? entry.reason : lockReason;
 
     if (entry.restrictionOnly) {
-        if (available) {
-            restoreRestriction(entry);
-        } else if (QWidget* widget = entry.widget) {
-            if (!entry.restricted) {
-                // Inherited parent disablement must not become a permanent
-                // explicit disablement after the receive restriction lifts.
-                entry.previouslyEnabled = !widget->testAttribute(Qt::WA_ForceDisabled);
-                entry.previousToolTip = widget->toolTip();
-                entry.previousDescription = widget->accessibleDescription();
-                entry.restricted = true;
-            }
-            widget->setEnabled(false);
-            widget->setToolTip(entry.reason);
-            widget->setAccessibleDescription(entry.reason);
-            ThemeManager::instance().setWidgetForegroundToken(
-                widget, treatmentToken(ControlAvailability::Unavailable));
+        if (!lockReason.isEmpty()) {
+            entry.reason = lockReason;
+        }
+        entry.restricted = !available;
+        if (QWidget* widget = entry.widget) {
+            reconcileRestrictions(widget);
         }
         return;
     }
 
     const bool unavailable = entry.state == ControlAvailability::Unavailable;
     const auto reasonOnly = [&](const QString&) {
-        return unavailable ? entry.reason : QString();
+        return unavailable ? reason : QString();
     };
 
     if (QWidget* w = entry.widget) {
@@ -272,7 +324,7 @@ void ControlAvailabilityRegistry::applyOne(Entry& entry,
         applyText(w, kDescriptionHold, w->accessibleDescription(),
             [&](const QString& own) {
                 if (unavailable) {
-                    return entry.reason;
+                    return reason;
                 }
                 return entry.state == ControlAvailability::Inactive
                     ? withInactivePhrase(own) : QString();
@@ -300,6 +352,7 @@ void ControlAvailabilityRegistry::pruneDead()
     m_entries.removeIf([](const Entry& e) {
         return e.widget.isNull() && e.action.isNull();
     });
+    m_saved.removeIf([](const SavedState& s) { return s.widget.isNull(); });
 }
 
 ControlAvailability ControlAvailabilityRegistry::stateOf(const QWidget* widget) const
