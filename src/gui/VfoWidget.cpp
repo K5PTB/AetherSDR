@@ -7428,6 +7428,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         };
         registerSignalControl(m_nbBtn, Feature::Nb);
         registerSignalControl(m_nrBtn, Feature::Nr);
+        // Greyed while the backend locks its receive controls (X6200 unpaired).
+        m_filterAvailability->registerReceiveLock(m_nbBtn, tr("the radio's noise blanker"));
+        m_filterAvailability->registerReceiveLock(m_nrBtn, tr("the radio's noise reduction"));
         registerSignalControl(m_anfBtn, Feature::Anf);
         registerSignalControl(m_mnBtn, Feature::ManualNotch);
         // APF follows the control actions' rule: the radio's peaking filter and
@@ -7465,6 +7468,17 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 return unavailable.isEmpty()
                     ? tr("Use Advanced DSP → NRF → Window to adjust this filter") : unavailable;
             });
+        // A radio that switches its NB or NR but keeps the level to itself.
+        m_filterAvailability->registerRestriction(m_dspLevelSlider,
+            tr("This radio's level for this is set on the radio itself"),
+            [this](bool connected, const RadioCapabilities& caps) {
+                if (!connected || !caps.receiveDspControl) { return true; }
+                switch (m_dspLevelTarget) {
+                case LvlNB: return caps.receiveDspControl->takesLevel(Feature::Nb);
+                case LvlNR: return caps.receiveDspControl->takesLevel(Feature::Nr);
+                default: return true;
+                }
+            });
         for (QWidget* widget : m_ritControls) { registerSignalControl(widget, Feature::Rit); }
 
         m_filterAvailability->registerWidget(m_autoAgcTButton,
@@ -7496,6 +7510,8 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                     : m_slice && m_slice->receiveSquelchOn());
             },
             [this] { return m_slice && m_slice->receiveSquelchOn(); });
+        m_filterAvailability->registerReceiveLock(m_sqlBtn, tr("squelch"));
+        m_filterAvailability->registerReceiveLock(m_sqlSlider, tr("squelch"));
     }
     if (m_radioModel) {
         connect(m_radioModel, &RadioModel::antennaAliasesChanged,

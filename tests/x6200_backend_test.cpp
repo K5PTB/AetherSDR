@@ -18,6 +18,7 @@
 #include "core/backends/xiegu/X6200Credentials.h"
 #include "core/backends/xiegu/X6200PanelLink.h"
 #include "core/backends/xiegu/X6200TciLink.h"
+#include "gui/PanSpanControlGate.h"
 
 #include <QHostAddress>
 #include <QRegularExpression>
@@ -311,6 +312,12 @@ private slots:
         QSignalSpy spectrumSpy(&backend, &IRadioBackend::spectrumFrameReady);
         QSignalSpy meterDefSpy(&backend, &IRadioBackend::meterDefined);
         QSignalSpy meterSpy(&backend, &IRadioBackend::meterUpdate);
+        QSignalSpy rfgInfoSpy(&backend, &IRadioBackend::panRfGainInfoChanged);
+        QSignalSpy rfgSpy(&backend, &IRadioBackend::panRfGainChanged);
+        QSignalSpy preInfoSpy(&backend, &IRadioBackend::panPreampInfoChanged);
+        QSignalSpy preSpy(&backend, &IRadioBackend::panPreampChanged);
+        QSignalSpy attInfoSpy(&backend, &IRadioBackend::panAttenuatorInfoChanged);
+        QSignalSpy attSpy(&backend, &IRadioBackend::panAttenuatorChanged);
         QSignalSpy audioSpy(&backend, &IRadioBackend::audioFrameReady);
         QSignalSpy sliceAudioSpy(&backend, &IRadioBackend::sliceAudioFrameReady);
         connect(&backend, &IRadioBackend::connected, this, [&] { order << "connected"; });
@@ -351,6 +358,22 @@ private slots:
         QCOMPARE(first.filterHigh.value_or(-1), 2900);
         QVERIFY(first.inUse.value_or(false));
         QVERIFY(first.txSlice.value_or(false));
+        // P3: the receive front end as the radio has it, in the same first slice delta.
+        QCOMPARE(first.nb.value_or(true), false);
+        QCOMPARE(first.nr.value_or(true), false);
+        QCOMPARE(first.squelchOn.value_or(true), false);
+        QCOMPARE(rfgInfoSpy.count(), 1);
+        QCOMPARE(rfgInfoSpy.first().at(1).toInt(), 0);
+        QCOMPARE(rfgInfoSpy.first().at(2).toInt(), 100);
+        QCOMPARE(rfgInfoSpy.first().at(4).toString(), QStringLiteral("%"));
+        QCOMPARE(rfgSpy.count(), 1);
+        QCOMPARE(rfgSpy.first().at(1).toInt(), 63);
+        QCOMPARE(preInfoSpy.first().at(1).toStringList(), (QStringList{QStringLiteral("OFF"), QStringLiteral("PRE")}));
+        QCOMPARE(attInfoSpy.first().at(1).toStringList(), (QStringList{QStringLiteral("OFF"), QStringLiteral("ATT")}));
+        QCOMPARE(preSpy.first().at(1).toInt(), 0);
+        QCOMPARE(attSpy.first().at(1).toInt(), 0);
+        // View-only (role view): the controls are greyed with the pairing sentence.
+        QVERIFY(backend.capabilities().receiveControlsLockedReason.contains(QStringLiteral("%1")));
 
         QCOMPARE(meterDefSpy.count(), 4);   // SLC:LEVEL, TX:FWDPWR, TX:MICPEAK, TX:SWR (no ALC yet)
         const auto def = meterDefSpy.first().at(0).value<MeterDef>();
@@ -1322,7 +1345,11 @@ private slots:
                                   QStringLiteral("pair 123456 AetherSDR mac"), QStringLiteral("unpair"),
                                   QStringLiteral("control take"), QStringLiteral("set freq 7074000"),
                                   QStringLiteral("set mode 3"), QStringLiteral("set filter 300 2700"),
-                                  QStringLiteral("set agc 2"), QStringLiteral("set pwr 10")}) {
+                                  QStringLiteral("set agc 2"), QStringLiteral("set pwr 10"),
+                                  QStringLiteral("set rfg 0"), QStringLiteral("set rfg 100"),
+                                  QStringLiteral("set sql 55"), QStringLiteral("set pre 1"),
+                                  QStringLiteral("set att 0"), QStringLiteral("set nb 1"),
+                                  QStringLiteral("set nr 0")}) {
             QVERIFY2(X6200PanelLink::isAllowedText(ok), qPrintable(ok));
             QVERIFY2(!X6200PanelLink::isAllowedText(ok + QLatin1Char('\n')), qPrintable(ok));
         }
@@ -1330,7 +1357,11 @@ private slots:
                                    QStringLiteral("key PTT 1 5"), QStringLiteral("key ATU 1"),
                                    QStringLiteral("knob main 1"), QStringLiteral("tune 1 5"),
                                    QStringLiteral("set band 1"), QStringLiteral("set vfo 1"),
-                                   QStringLiteral("set lock 1"), QStringLiteral("set nr 1"),
+                                   QStringLiteral("set lock 1"), QStringLiteral("set nr on"),
+                                   QStringLiteral("set nr 2"), QStringLiteral("set att 01"),
+                                   QStringLiteral("set rfg 101"), QStringLiteral("set rfg 007"),
+                                   QStringLiteral("set sql -1"), QStringLiteral("set vol 50"),
+                                   QStringLiteral("set zoom 4"), QStringLiteral("set atu 1"),
                                    QStringLiteral("set pwr 100"), QStringLiteral("control release"),
                                    QStringLiteral("away"), QStringLiteral("revoke 0"), QStringLiteral("sessions"),
                                    QStringLiteral("auth ") + tok.left(31), QStringLiteral("auth ") + tok.toUpper(),
@@ -1577,6 +1608,151 @@ private slots:
         r.sendState(QByteArray(unlocked()).replace("\"pwr\":5.0", "\"pwr\":" + QByteArray::number(watts, 'f', 1)));
         QTRY_COMPARE(lastPower(txSpy).value_or(-1), driveForWatts(watts));
         QVERIFY(r.tciRequests().isEmpty());
+    }
+
+    // ---- P3: the receive front end ----
+
+    // Declared so that RF gain has a home without freezing the span (AetherSDR's zoom
+    // stays local and live), NB/NR/AGC show, ANF/notch/APF/RIT do not; unpaired, every
+    // control is refused without a word to the radio and shows the radio's value again;
+    // pairing lifts the lock, announced with capabilitiesChanged.
+    void receiveControlsDeclaredAndLockedUntilPaired()
+    {
+        using F = ReceiveDspControl::Feature;
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        const RadioCapabilities caps = r.backend.capabilities();
+        QVERIFY(caps.panDisplayControl && caps.panDisplayControl->supports(PanDisplayField::RfGain));
+        QVERIFY(!caps.panDisplayControl->supports(PanDisplayField::Geometry));
+        QVERIFY(!caps.panDisplayControl->declaresSpan());
+        QVERIFY(caps.panDisplayControl->localSpan);
+        QVERIFY(!spanFixedOnPan(true, true,
+                                caps.panDisplayControl->declaresSpan() || caps.panDisplayControl->localSpan, false));
+        QVERIFY(caps.hasRadioSideDsp && caps.receiveDspControl);
+        for (const QString& mode : {QStringLiteral("USB"), QStringLiteral("DIGU"), QStringLiteral("CW")}) {
+            QVERIFY(caps.receiveDspControl->supports(F::Nb, mode));
+            QVERIFY(caps.receiveDspControl->supports(F::Nr, mode));
+            QVERIFY(caps.receiveDspControl->supports(F::Agc, mode));
+            QVERIFY(!caps.receiveDspControl->supports(F::Anf, mode));
+            QVERIFY(!caps.receiveDspControl->supports(F::Rit, mode));
+        }
+        QVERIFY(!caps.receiveDspControl->takesLevel(F::Nb));    // on/off only: the level slider greys
+        QVERIFY(!caps.receiveDspControl->takesLevel(F::Nr));
+        QVERIFY(caps.receiveDspControl->takesLevel(F::Agc));
+        QVERIFY(!caps.hasFmRepeaterOffset);                    // the controls sweep: no offset to set
+        QVERIFY(!caps.canCreateSlices);
+        QCOMPARE(caps.maxSlices, 1);
+        QCOMPARE(caps.receiveControlsLockedReason, QStringLiteral("Pair with the radio to enable %1"));
+
+        QSignalSpy gain(&r.backend, &IRadioBackend::panRfGainChanged);
+        r.backend.setPanRfGain(QStringLiteral("0"), 80);
+        QCOMPARE(gain.count(), 1);
+        QCOMPARE(gain.first().at(1).toInt(), 63);              // the radio's, at once
+        SliceDspRequest nr;
+        nr.feature = SliceDspRequest::Feature::Nr;
+        nr.enabled = true;
+        QCOMPARE(r.backend.requestSliceDsp(0, nr), ReceiveDispatch::Unsupported);
+        SliceSquelchRequest sql;
+        sql.enabled = true;
+        sql.level = 40;
+        QCOMPARE(r.backend.requestSliceSquelch(0, sql), ReceiveDispatch::Unsupported);
+        QTest::qWait(100);
+        QVERIFY(panelCommands(r).isEmpty());
+
+        QSignalSpy capsSpy(&r.backend, &IRadioBackend::capabilitiesChanged);
+        QVERIFY(becomePaired(r));
+        QCOMPARE(capsSpy.count(), 1);
+        QVERIFY(r.backend.capabilities().receiveControlsLockedReason.isEmpty());
+        QVERIFY(sendInfoLine(r, QStringLiteral("role operate 1 AetherSDR test")));
+        QCOMPARE(capsSpy.count(), 1);                          // announced once per change
+    }
+
+    // Paired: each control goes out as its `set`, is held until a state shows it, then
+    // published; one not confirmed snaps back to the radio's value; a change made at the
+    // radio is published; a slider drag is coalesced; what the Panel cannot do is refused.
+    void receiveControlsGoOverThePanel()
+    {
+        Session r(unlocked(), 400);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        QSignalSpy gain(&r.backend, &IRadioBackend::panRfGainChanged);
+        QSignalSpy pre(&r.backend, &IRadioBackend::panPreampChanged);
+        QSignalSpy att(&r.backend, &IRadioBackend::panAttenuatorChanged);
+        r.sliceSpy.clear();
+
+        r.backend.setPanPreamp(QStringLiteral("0"), 1);
+        r.backend.setPanAttenuator(QStringLiteral("0"), 1);
+        SliceDspRequest nb;
+        nb.feature = SliceDspRequest::Feature::Nb;
+        nb.enabled = true;
+        QCOMPARE(r.backend.requestSliceDsp(0, nb), ReceiveDispatch::Dispatched);
+        SliceDspRequest nr = nb;
+        nr.feature = SliceDspRequest::Feature::Nr;
+        QCOMPARE(r.backend.requestSliceDsp(0, nr), ReceiveDispatch::Dispatched);
+        SliceSquelchRequest sql;
+        sql.enabled = true;
+        sql.level = 40;
+        QCOMPARE(r.backend.requestSliceSquelch(0, sql), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(panelCommands(r), (QStringList{QStringLiteral("set pre 1"), QStringLiteral("set att 1"),
+                                                    QStringLiteral("set nb 1"), QStringLiteral("set nr 1"),
+                                                    QStringLiteral("set sql 40")}));
+        QTest::qWait(100);
+        QCOMPARE(pre.count() + att.count() + r.sliceSpy.count(), 0);   // asked is not set
+
+        QByteArray s = unlocked();
+        s.replace("\"pre\":0", "\"pre\":1").replace("\"att\":0", "\"att\":1")
+         .replace("\"nb\":0", "\"nb\":1").replace("\"nr\":0", "\"nr\":1").replace("\"sql\":0", "\"sql\":40");
+        r.sendState(s);
+        QTRY_COMPARE(pre.count(), 1);
+        QCOMPARE(pre.last().at(1).toInt(), 1);
+        QTRY_COMPARE(att.count(), 1);
+        QCOMPARE(att.last().at(1).toInt(), 1);
+        bool nbOn = false, nrOn = false, sqlAt40 = false;
+        for (const auto& args : std::as_const(r.sliceSpy)) {
+            const auto d = args.at(1).value<SliceDelta>();
+            nbOn = nbOn || d.nb.value_or(false);
+            nrOn = nrOn || d.nr.value_or(false);
+            sqlAt40 = sqlAt40 || (d.squelchOn.value_or(false) && d.squelchLevel.value_or(-1) == 40);
+        }
+        QVERIFY(nbOn && nrOn && sqlAt40);
+
+        // Squelch off is 0; on at level 0 is the lowest level the radio has, 1.
+        sql.enabled = false;
+        QCOMPARE(r.backend.requestSliceSquelch(0, sql), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set sql 0")));
+        r.sendState(s.replace("\"sql\":40", "\"sql\":0"));
+        sql.enabled = true;
+        sql.level = 0;
+        QCOMPARE(r.backend.requestSliceSquelch(0, sql), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set sql 1")));
+
+        // A drag: the first value at once, then only the latest per window.
+        const qsizetype before = panelCommands(r).size();
+        for (int v : {50, 51, 52, 53, 54}) { r.backend.setPanRfGain(QStringLiteral("0"), v); }
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set rfg 54")));
+        QTest::qWait(150);
+        QCOMPARE(panelCommands(r).mid(before),
+                 (QStringList{QStringLiteral("set rfg 50"), QStringLiteral("set rfg 54")}));
+        // Not confirmed: back to the radio's 63 after the settle time.
+        gain.clear();
+        QTRY_COMPARE_WITH_TIMEOUT(gain.count(), 1, 1500);
+        QCOMPARE(gain.first().at(1).toInt(), 63);
+        // Changed at the radio: published.
+        r.sendState(QByteArray(s).replace("\"rfg\":63", "\"rfg\":20"));
+        QTRY_COMPARE(gain.count(), 2);
+        QCOMPARE(gain.last().at(1).toInt(), 20);
+
+        // What the Panel has no `set` for.
+        SliceDspRequest anf = nb;
+        anf.feature = SliceDspRequest::Feature::Anf;
+        QCOMPARE(r.backend.requestSliceDsp(0, anf), ReceiveDispatch::Unsupported);
+        SliceDspRequest level = nb;
+        level.field = SliceDspRequest::Field::Level;
+        level.level = 5;
+        QCOMPARE(r.backend.requestSliceDsp(0, level), ReceiveDispatch::Unsupported);
+        SliceSquelchRequest autoSql;
+        autoSql.kind = SliceSquelchRequest::Kind::Automatic;
+        QCOMPARE(r.backend.requestSliceSquelch(0, autoSql), ReceiveDispatch::Unsupported);
     }
 
     void controlHeldByUsNeedsNoTake()

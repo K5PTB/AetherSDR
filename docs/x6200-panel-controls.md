@@ -184,3 +184,83 @@ those tenths, and the slider then shows what the radio holds (e.g. 50 % → 4.0 
 `pair <6 digits> <name>`, `unpair`, `control take`, `set freq <Hz>`, `set mode <0-9>`,
 `set filter <lo> <hi>`, `set agc <0-3>`, `set pwr <1-80>`. A refused line is logged with
 everything after its first word redacted.
+
+## 8. P3 design: the receive controls (decided 2026-12-08)
+
+Scope: the controls that change only what the radio receives. Nothing here keys the
+transmitter. TUNE and the ATU are a later step under the dummy-load gate.
+
+All of them need a paired session: the Panel takes `set` only from one. They use the P2
+path unchanged: `control take` first when needed (never on the air), the request held as
+pending, confirmed only by the next `state` line, snapped back on a refusal or after the
+1.5 s settle time, and a change made on the radio (its knob, its touch screen, a browser)
+flows into AetherSDR from `state` like any other.
+
+| AetherSDR control | Where it lives in AetherSDR | Panel | `state` | Notes |
+|---|---|---|---|---|
+| RF gain | pan RF gain slider (SpectrumOverlayMenu) | `set rfg 0-100` | `rfg` | percent, as Icom's; `panRfGainInfoChanged(0, 100, 1, "%")`; `PanDisplayField::RfGain` declared |
+| Preamp | pan preamp button | `set pre 0/1` | `pre` | labels `{"0", "PRE"}`; the radio keeps it per band |
+| Attenuator | pan attenuator button | `set att 0/1` | `att` | labels `{"0", "ATT"}`; per band; the X6200's is deep (calibrated per band, up to 70 dB) |
+| Radio NB | slice NB button | `set nb 0/1` | `nb` | the radio's blanker, global (not per band); on/off only, no level over the Panel |
+| Radio NR | slice NR button | `set nr 0/1` | `nr` | the radio's NR, global; AetherSDR's own NR modules stay separate and unchanged |
+| Squelch | slice SQL | `set sql 0-100` | `sql` | no enable of its own: off is 0, as Icom; no SQL line or Auto SQL (no measured dBm map) |
+
+Seams (from the Icom and HL2 backends):
+
+- RF gain: `panDisplayControl` gains `PanDisplayField::RfGain`; `setPanRfGain` sends
+  `set rfg`; `panRfGainChanged` from `state.rfg`.
+- Preamp, attenuator: `setPanPreamp`, `setPanAttenuator`; `panPreampInfoChanged` /
+  `panAttenuatorInfoChanged` publish the labels, `panPreampChanged` / `panAttenuatorChanged`
+  the radio's value. No capability flag: an empty label list hides the button.
+- NB, NR: `hasRadioSideDsp = true` and `requestSliceDsp` for `Feature::Nb` / `Feature::Nr`
+  (`Field::Enabled` only; a level or another feature is Unsupported); `SliceDelta::nb` /
+  `nr` from `state`. `hasRadioSideDsp` also shows ANF, which the X6200 cannot do over the
+  Panel: it must be hidden or refused (to check in the GUI gating).
+- Squelch: `requestSliceSquelch` (manual only); `SliceDelta::squelchOn` / `squelchLevel`
+  from `state.sql`.
+
+Whitelist additions: `set rfg <0-100>`, `set pre <0|1>`, `set att <0|1>`, `set nb <0|1>`,
+`set nr <0|1>`, `set sql <0-100>`.
+
+Two things the seams needed (found while building):
+
+- **The span must stay local.** A declared `panDisplayControl` without `Bandwidth` reads
+  as "the span is fixed" (`spanFixedOnPan`) and dims AetherSDR's -/+ zoom, which is what
+  broke zoom in the M2 drag experiment. `PanDisplayControl::localSpan` (new) says the client
+  zooms its own view; read beside `declaresSpan()`, it keeps the pair live. Nothing is sent for a zoom.
+- **The lock is a capability.** `RadioCapabilities::receiveControlsLockedReason` (new): a
+  sentence with `%1` for the control's name ("Pair with the radio to enable %1"), set while
+  connected and unpaired, announced with `capabilitiesChanged` only when it changes. The
+  GUI greys the six controls with that tooltip; every other backend leaves it empty.
+
+The `receiveDspControl` record that hides ANF also greys RIT/XIT ("unavailable in this
+mode"): the X6200 has no RIT over the Panel, and the controls did nothing before.
+
+### Decisions (Paul, 2026-12-08)
+
+- **D1 Unpaired: greyed out, not hidden.** While unpaired the controls show the radio's
+  values but cannot be changed, with "Pair with the radio to change this" where the control
+  can carry a reason.
+- **D2 Spectrum level with PRE and ATT.** The base's spectrum is not corrected for either.
+  AetherSDR already takes 9.2 dB off for the preamp (measured on 40 m; the firmware's
+  S-meter default is 16 dB, 14-20 by band). The attenuator's depth is per band and lives in
+  the radio's calibration, which the Panel does not report. Recommended: keep the preamp
+  correction, leave ATT uncorrected (the trace drops when ATT is on, as on the radio's own
+  screen), and measure the ATT depth on a band or two at the live test. **Agreed.**
+- **D3 Squelch.** Whether the radio's squelch mutes the TCI receive audio is not known from
+  the source. Recommended: build it, check it live (Paul sets SQL, we listen), and drop it
+  from P3 if the TCI audio is not gated. **Agreed.**
+- **D4 Zoom (separate).** The radio's zoom sets the base's span: 192, 96 and 48 kHz at zoom
+  1, 2 and 4 (4-8 all 48 kHz), so 375, 188 and 94 Hz bins. AetherSDR's zoom is local today
+  (Paul's M2 choice). Recommended: not in P3; first look at zoom 4 on an FT8 frequency with
+  the raw spectrum, then decide whether AetherSDR's zoom should drive the radio's.
+  **Deferred to the next stage**, where the question is how the radio's zoom can make
+  AetherSDR's zoom better.
+- **ANF: hidden.** A greyed or refused ANF button could read as "ANF is off"; the X6200
+  has none over the Panel, so the button does not appear.
+
+### Live test (Paul at the radio, nothing transmits)
+
+Each control from AetherSDR, seen on the radio's screen; each from the radio, seen in
+AetherSDR; a refusal while unpaired or while another client holds control; NB and NR
+heard; squelch heard (D3); the ATT depth from the spectrum (D2).

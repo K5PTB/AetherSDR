@@ -52,7 +52,9 @@ bool X6200PanelLink::isAllowedText(const QString& text)
         "|set mode [0-9]"
         "|set filter [0-9]{1,6} [0-9]{1,6}"
         "|set agc [0-3]"
-        "|set pwr [0-9]{1,2})\\z"));
+        "|set pwr [0-9]{1,2}"
+        "|set (?:rfg|sql) (?:100|[1-9]?[0-9])"
+        "|set (?:pre|att|nb|nr) [01])\\z"));
     return text == QLatin1String("screen 0") || text == QLatin1String("panel 1")
         || text == QLatin1String("pair?") || text == QLatin1String("unpair")
         || text == QLatin1String("psd?")

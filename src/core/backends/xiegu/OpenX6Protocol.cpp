@@ -590,6 +590,40 @@ std::optional<QString> panelSetAgcCommand(int radioAgc)
     return QStringLiteral("set agc %1").arg(radioAgc);
 }
 
+int panelRxValue(PanelRxControl control, const PanelState& state)
+{
+    switch (control) {
+    case PanelRxControl::RfGain: return state.rfg;
+    case PanelRxControl::Preamp: return state.pre ? 1 : 0;
+    case PanelRxControl::Attenuator: return state.att ? 1 : 0;
+    case PanelRxControl::NoiseBlanker: return state.nb ? 1 : 0;
+    case PanelRxControl::NoiseReduction: return state.nr ? 1 : 0;
+    case PanelRxControl::Squelch: return state.sql;
+    }
+    return 0;
+}
+
+int panelRxMaximum(PanelRxControl control)
+{
+    return control == PanelRxControl::RfGain || control == PanelRxControl::Squelch ? 100 : 1;
+}
+
+std::optional<QString> panelSetRxCommand(PanelRxControl control, int value)
+{
+    if (value < 0 || value > panelRxMaximum(control)) { return std::nullopt; }
+    const char* name = nullptr;
+    switch (control) {
+    case PanelRxControl::RfGain: name = "rfg"; break;
+    case PanelRxControl::Preamp: name = "pre"; break;
+    case PanelRxControl::Attenuator: name = "att"; break;
+    case PanelRxControl::NoiseBlanker: name = "nb"; break;
+    case PanelRxControl::NoiseReduction: name = "nr"; break;
+    case PanelRxControl::Squelch: name = "sql"; break;
+    }
+    if (!name) { return std::nullopt; }
+    return QStringLiteral("set %1 %2").arg(QLatin1String(name)).arg(value);
+}
+
 std::optional<QString> panelSetPowerCommand(int tenths)
 {
     if (tenths < 1 || tenths > 80) { return std::nullopt; }
