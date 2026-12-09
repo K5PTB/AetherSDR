@@ -372,13 +372,6 @@ struct NyPage {
     std::vector<NyGroup> groups;
 };
 
-// Network Services' PSK Reporter group, unbuilt until item 7; its UDP Server group works.
-const NyGroup& pskReporterNotYet()
-{
-    static const NyGroup g = {"PSK Reporter", {{'c', "Enable PSK Reporter Spotting"}, {'c', "Use TCP/IP connection"}}};
-    return g;
-}
-
 // Every page that has nothing working yet, in navigation order.
 const std::vector<NyPage>& notYetPages()
 {
@@ -1911,12 +1904,22 @@ QWidget* Ft8ConfigDialog::buildNetworkPage()
     syncNetworkControls();
 
     QVBoxLayout* pv = nullptr;
-    QGroupBox* psk = makeGroup(tr("PSK Reporter") + QString::fromUtf8(" \xe2\x80\x94 not yet"), &pv);
-    for (const NyItem& it : pskReporterNotYet().items) {
-        QWidget* w = nyWidget(it);
-        markNotYet(w);
-        pv->addWidget(w);
-    }
+    QGroupBox* psk = makeGroup(tr("PSK Reporter"), &pv);
+    m_pskEnabled = new QCheckBox(tr("Enable PSK Reporter Spotting"));
+    m_pskEnabled->setObjectName(QStringLiteral("ft8CfgPskEnabled"));
+    m_pskEnabled->setChecked(m_result.pskReporter.enabled);
+    m_pskEnabled->setToolTip(tr("Report each station you decode to PSK Reporter (pskreporter.info), as WSJT-X does: "
+                                "a station that sent its grid, or is calling CQ. Needs My Call and My Grid. "
+                                "Reports are sent in a batch every two minutes while the tool runs."));
+    pv->addWidget(m_pskEnabled);
+    m_pskTcp = new QCheckBox(tr("Use TCP/IP connection"));
+    m_pskTcp->setObjectName(QStringLiteral("ft8CfgPskTcp"));
+    m_pskTcp->setChecked(m_result.pskReporter.tcp);
+    m_pskTcp->setToolTip(tr("Send the reports over TCP instead of UDP, for a network that blocks UDP."));
+    pv->addWidget(m_pskTcp);
+    // The hidden host and port are kept as they were.
+    m_pskHost = m_result.pskReporter.host;
+    m_pskPort = m_result.pskReporter.port;
     return scrollPage({udp, psk});
 }
 
@@ -2037,6 +2040,10 @@ void Ft8ConfigDialog::onOk()
     c.network.acceptRequests = m_acceptUdp->isChecked();
     c.network.notify = m_notifyUdp->isChecked();
     c.network.restoreWindow = m_restoreUdp->isChecked();
+    c.pskReporter.enabled = m_pskEnabled->isChecked();
+    c.pskReporter.tcp = m_pskTcp->isChecked();
+    c.pskReporter.host = m_pskHost;
+    c.pskReporter.port = m_pskPort;
     c.station.myCall = call;
     c.station.myGrid = grid;
     c.station.autoGrid = m_autoGrid->isChecked();

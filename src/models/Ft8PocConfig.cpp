@@ -386,6 +386,10 @@ void Ft8PocConfig::normalize()
     }
     network.udpInterfaces = interfaces;
 
+    pskReporter.host = pskReporter.host.trimmed();
+    if (pskReporter.host.isEmpty()) pskReporter.host = QLatin1String(PskReporter::kDefaultHost);
+    if (pskReporter.port < 1 || pskReporter.port > 65535) pskReporter.port = PskReporter::kDefaultPort;
+
     Waterfall& w = waterfall;
     // endHz must clear startHz by 500 and stay at or below 3200, so the
     // highest start that can satisfy both is 2700.
@@ -524,6 +528,12 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     c.network.acceptRequests = boolOr(nw, "acceptRequests", c.network.acceptRequests);
     c.network.notify = boolOr(nw, "notify", c.network.notify);
     c.network.restoreWindow = boolOr(nw, "restoreWindow", c.network.restoreWindow);
+
+    const QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();
+    c.pskReporter.enabled = boolOr(pr, "enabled", c.pskReporter.enabled);
+    c.pskReporter.tcp = boolOr(pr, "tcp", c.pskReporter.tcp);
+    c.pskReporter.host = stringOr(pr, "host", c.pskReporter.host);
+    c.pskReporter.port = intOr(pr, "port", c.pskReporter.port);
 
     const QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();
     Waterfall& w = c.waterfall;
@@ -680,6 +690,13 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     nw.insert(QStringLiteral("notify"), c.network.notify);
     nw.insert(QStringLiteral("restoreWindow"), c.network.restoreWindow);
     set.insert(QStringLiteral("network"), nw);
+
+    QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();
+    pr.insert(QStringLiteral("enabled"), c.pskReporter.enabled);
+    pr.insert(QStringLiteral("tcp"), c.pskReporter.tcp);
+    pr.insert(QStringLiteral("host"), c.pskReporter.host);
+    pr.insert(QStringLiteral("port"), c.pskReporter.port);
+    set.insert(QStringLiteral("pskReporter"), pr);
 
     const Waterfall& w = c.waterfall;
     QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();

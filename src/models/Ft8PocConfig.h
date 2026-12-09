@@ -197,6 +197,20 @@ struct Ft8PocConfig {
         bool operator==(const Network&) const = default;
     } network;
 
+    // The Network Services page's PSK Reporter group (WSJT-X's Settings > Reporting). Stored defaults
+    // are WSJT-X v3.0.2's (Configuration.cpp:2498-2499, PSKReporter.cpp:34-35): off, UDP, and
+    // report.pskreporter.info port 4739. The host and port have no control in the settings window: they
+    // exist so the tests can point the spotter at a localhost socket, and so a hand edit can too.
+    struct PskReporter {
+        static constexpr const char* kDefaultHost = "report.pskreporter.info";
+        static constexpr int kDefaultPort = 4739;
+        bool enabled = false;                          // "PSKReporter": spot decodes
+        bool tcp = false;                              // "PSKReporterTCPIP"
+        QString host = QLatin1String(kDefaultHost);    // hidden
+        int port = kDefaultPort;                       // hidden
+        bool operator==(const PskReporter&) const = default;
+    } pskReporter;
+
     // Clamps every field to its documented range and cases call and grid.
     void normalize();
     bool operator==(const Ft8PocConfig&) const = default;

@@ -668,13 +668,25 @@ void networkPageRoundTrip()
               "the hop count and interfaces follow a multicast address: off for 127.0.0.1");
         check(!find<QCheckBox>(d, "ft8CfgUdpNotify")->isEnabled() && !find<QCheckBox>(d, "ft8CfgUdpRestore")->isEnabled(),
               "the two window options need Accept UDP requests");
-        bool pskNotYet = false;
-        for (auto* c : d.findChildren<QCheckBox*>())
-            pskNotYet |= c->text() == QLatin1String("Enable PSK Reporter Spotting") && !c->isEnabled()
-                         && c->toolTip().contains(QLatin1String("Not yet"));
-        check(pskNotYet, "PSK Reporter stays not yet");
+        auto* pskOn = find<QCheckBox>(d, "ft8CfgPskEnabled");
+        auto* pskTcp = find<QCheckBox>(d, "ft8CfgPskTcp");
+        check(pskOn && pskTcp && pskOn->isEnabled() && pskTcp->isEnabled() && !pskOn->isChecked() && !pskTcp->isChecked()
+                  && !pskOn->toolTip().contains(QLatin1String("Not yet")),
+              "PSK Reporter: both checkboxes work, off at WSJT-X's defaults");
         find<QPushButton>(d, "ft8CfgOk")->click();
         check(d.config().network == Ft8PocConfig::Network(), "OK without edits returns the defaults");
+    }
+    {   // The PSK Reporter checkboxes round trip, and the hidden host and port pass through untouched.
+        Ft8PocConfig in = configured();
+        in.pskReporter.host = QStringLiteral("127.0.0.1");
+        in.pskReporter.port = 14739;
+        Ft8ConfigDialog d(in, QString(), QString());
+        find<QCheckBox>(d, "ft8CfgPskEnabled")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgPskTcp")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8PocConfig::PskReporter p = d.config().pskReporter;
+        check(d.result() == QDialog::Accepted && p.enabled && p.tcp && p.host == QLatin1String("127.0.0.1") && p.port == 14739,
+              "PSK Reporter: the edits come back, the hidden host and port are kept");
     }
     {
         Ft8PocConfig in = configured();
