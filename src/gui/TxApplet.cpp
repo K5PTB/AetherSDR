@@ -610,8 +610,19 @@ void TxApplet::setClientTuneOffered(bool offered, const QString& reason)
 {
     m_clientTuneOffered = offered;
     m_clientTuneReason = reason;
-    setCapabilityGrey(m_tunePowerSlider, !offered, reason);
     updateTuneButton();
+}
+
+void TxApplet::setTunePowerOffered(bool offered, const QString& reason)
+{
+    setCapabilityGrey(m_tunePowerSlider, !offered, reason);
+}
+
+void TxApplet::setTunerLockedReason(const QString& reason)
+{
+    if (reason == m_tunerLockedReason) { return; }
+    m_tunerLockedReason = reason;
+    updateAtuAvailability();
 }
 
 void TxApplet::setProfilesOffered(bool offered, const QString& reason)
@@ -731,7 +742,8 @@ void TxApplet::updateAtuAvailability()
         return;
     }
     const bool pathAvailable = !m_model || m_model->atuAvailable();
-    const bool atuEnabled = m_radioHasTuner && !m_tgxlOperate && pathAvailable;
+    const bool atuEnabled = m_radioHasTuner && !m_tgxlOperate && pathAvailable
+        && m_tunerLockedReason.isEmpty();
     const bool memoriesEnabled = m_radioHasTunerMemories && !m_tgxlOperate && pathAvailable;
     m_atuBtn->setEnabled(atuEnabled);
     m_memBtn->setEnabled(memoriesEnabled);
@@ -748,6 +760,8 @@ void TxApplet::updateAtuAvailability()
     QString reason;
     if (!m_radioHasTuner) {
         reason = tr("Antenna tuner controls are unavailable for this radio");
+    } else if (!m_tunerLockedReason.isEmpty()) {
+        reason = m_tunerLockedReason;
     } else if (m_tgxlOperate) {
         reason = tr("Disabled — TGXL is in OPERATE mode");
     } else if (!pathAvailable) {

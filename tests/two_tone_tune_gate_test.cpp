@@ -276,16 +276,25 @@ static void clientTuneCases()
     applet.setClientTuneOffered(false, reason);
     check(!tune->isEnabled() && tune->toolTip() == reason && tune->accessibleDescription() == reason,
           "client tune: Tune greyed with the reason on both channels");
-    check(!power->isEnabled() && power->accessibleDescription() == reason,
-          "client tune: Tune power greyed with the reason");
+    // TUNE power has its own record: a radio may offer TUNE at a power set on the
+    // radio itself (the X6200), so TUNE alone does not grey it.
+    check(power->isEnabled(), "client tune: Tune power keeps its own gate");
+    const QString powerReason = QStringLiteral("This radio's TUNE power is set on the radio itself");
+    applet.setTunePowerOffered(false, powerReason);
+    check(!power->isEnabled() && power->accessibleDescription() == powerReason,
+          "tune power: greyed with its reason");
+    applet.setClientTuneOffered(true, QString());
+    check(tune->isEnabled() && !power->isEnabled(), "tune power: stays greyed while TUNE is offered");
+    applet.setClientTuneOffered(false, reason);
+    applet.setTunePowerOffered(true, QString());
 
     // The model's own unavailability still applies once the radio offers a tune.
     f.radio.transmitModel().setTuneAvailable(false);
     applet.setClientTuneOffered(true, QString());
     check(!tune->isEnabled() && tune->toolTip() != reason && tune->toolTip() != ownTip,
           "client tune: offered again, the button's own unavailable state returns");
-    check(power->isEnabled() && power->accessibleDescription() != reason,
-          "client tune: Tune power restored");
+    check(power->isEnabled() && power->accessibleDescription() != powerReason,
+          "tune power: restored");
     f.radio.transmitModel().setTuneAvailable(true);
     applet.setClientTuneOffered(false, reason);
     check(!tune->isEnabled() && tune->toolTip() == reason, "client tune: greyed again");

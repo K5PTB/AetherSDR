@@ -286,6 +286,20 @@ struct PanelPaired {
 // set pwr in TENTHS of a watt, 1..80 (0.1..8.0 W on the X6200).
 [[nodiscard]] std::optional<QString> panelSetPowerCommand(int tenths);
 
+// The two Panel commands that key the transmitter (docs/x6200-panel-controls.md
+// sections 2 and 9), sent only behind the TX coordinator's fence.
+// `tune 1 PRESS` starts a TUNE carrier at the radio's TUNE power; the same line again
+// within the radio's 3 s lease keeps it on; `tune 0` stops it. PRESS is new for each
+// press (a renewal of an ended tune starts nothing): std::nullopt for 0.
+[[nodiscard]] std::optional<QString> panelTuneCommand(bool on, quint32 press);
+// The radio's ATU key: held for kAtuHoldMs it starts the tuner's own matching cycle.
+// A short press switches the ATU in or out of line instead, so the release must not
+// come early.
+[[nodiscard]] QString panelAtuKeyCommand(bool down);
+// `set atu 0|1`: the ATU out of or into line, a setting (nothing is transmitted). The
+// ATU button's bypass sends 0.
+[[nodiscard]] QString panelSetAtuCommand(bool inLine);
+
 // The receive front end (P3, docs/x6200-panel-controls.md section 8). Each `set` the
 // radio takes as a number; the server reads only digits (`set nr on` is OFF), so the
 // switches go out as 0/1 and the levels as 0..100, nothing else.

@@ -630,6 +630,23 @@ std::optional<QString> panelSetPowerCommand(int tenths)
     return QStringLiteral("set pwr %1").arg(tenths);
 }
 
+std::optional<QString> panelTuneCommand(bool on, quint32 press)
+{
+    if (!on) { return QStringLiteral("tune 0"); }
+    if (press == 0) { return std::nullopt; }
+    return QStringLiteral("tune 1 %1").arg(press);
+}
+
+QString panelSetAtuCommand(bool inLine)
+{
+    return inLine ? QStringLiteral("set atu 1") : QStringLiteral("set atu 0");
+}
+
+QString panelAtuKeyCommand(bool down)
+{
+    return down ? QStringLiteral("key ATU 1") : QStringLiteral("key ATU 0");
+}
+
 QString x6200CredentialId(const QString& host, quint16 panelPort)
 {
     const QString key = QStringLiteral("x6200|%1|%2").arg(host.trimmed().toLower()).arg(panelPort);

@@ -73,3 +73,6 @@ flag's was greyed. The applet restricted the row's container; that disables the 
 the grey treatment and the reason land on the container, so the buttons looked enabled with no
 reason on hover (pre-existing, from #6432). Now restricted per control like XIT; test
 `unsupportedRitGreyedPerControl` fails on the container version.
+
+2026-12-09: TUNE and ATU are live (panel-controls section 9). TUNE power and the SWR sweep
+stay greyed under their own records (`TunePower`, `SwrSweep`), no longer riding on `ClientTune`.

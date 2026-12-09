@@ -264,3 +264,37 @@ mode"): the X6200 has no RIT over the Panel, and the controls did nothing before
 Each control from AetherSDR, seen on the radio's screen; each from the radio, seen in
 AetherSDR; a refusal while unpaired or while another client holds control; NB and NR
 heard; squelch heard (D3); the ATT depth from the spectrum (D2).
+
+## 9. Stage 3: TUNE and the ATU (built and tested live 2026-12-09)
+
+Tested by Paul at 1 W into a dummy load (TUNE power 1.0 W, the radio's default).
+
+**TUNE** is the radio's "Ext tune" (a carrier for an external tuner), set on the radio in
+the digital apps (FT8 page 4, JS8 page 3, RTTY's power page); its power and its 5-30 s
+limit are not settable from the Panel. `setTune(true)` sends `tune 1 N` (N new per press,
+at least the epoch seconds so it beats any earlier press) and renews the same line every
+`kTuneRenewMs` (1 s); the radio ends it 3 s after the last renewal. Each renewal re-checks
+the coordinator's operation, so a cancelled transmission stops the carrier at the next
+second. Confirmed by `state.tune`; none within `kTuneConfirmMs` (3 s): `tune 0` and a
+report. `err tune: ...`, `err tune stopped: ...` and `err this session may not transmit`
+end it with a report. A tune 1 -> 0 at the radio (its time limit, an SWR cut, a retune) ends
+the renewals. `setTune(false)` always sends `tune 0` (never gated); it also stops a TUNE
+started at the radio, whose `state.tune` lights AetherSDR's button.
+
+**ATU** is the radio's own matching cycle: `key ATU 1`, released after `kAtuHoldMs`
+(1.5 s, a precise timer: a short press switches the ATU in or out of line instead). The
+cycle shows only as TX: in progress from the press, over when that TX ends, then
+`TUNE_SUCCESSFUL` if the ATU is in line, else `TUNE_FAIL_BYPASS`. No TX within
+`kAtuStartMs` (4 s): the radio refused silently; reported, `TUNE_ABORTED`. It tunes at the
+radio's own tuning power, not PWR. Bypass (AetherSDR's usual ATU button: a click when
+tuned on this frequency) sends `set atu 0`, a setting; during a cycle it does nothing (no
+stop exists). Outside a cycle the radio's `atu` field is the status: in line `TUNE_OK`
+(Success lamp), out `TUNE_BYPASS` (Byp lamp). The transmit frequency is published as
+`TransmitDelta::transmitFreq` so the button can tell "tuned here" from "moved".
+
+**Greyed:** TUNE power (`OptionalControl::TunePower`, set on the radio) and the SWR sweep
+(`OptionalControl::SwrSweep`: a retune stops the radio's TUNE). Unpaired, TUNE and the ATU
+are greyed with the pairing sentence (`ClientTune` unoffered, `TxApplet::setTunerLockedReason`).
+
+Whitelist additions: `tune 0`, `tune 1 N`, `key ATU 0|1`, `set atu 0|1`. Still never
+`key POWER` or `key LOCK`.

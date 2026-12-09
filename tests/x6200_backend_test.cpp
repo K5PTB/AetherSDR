@@ -22,6 +22,7 @@
 
 #include <QHostAddress>
 #include <QRegularExpression>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QWebSocket>
@@ -521,7 +522,8 @@ private slots:
         QVERIFY(c.transmitDriveControl.has_value());
         QVERIFY(!c.transmitDriveControl->tunePowerAppliesLive);
         QCOMPARE(c.txPowerMaxWatts, 8.0);
-        QVERIFY(!c.hasTuner);
+        QVERIFY(c.hasTuner);                                   // the radio's own ATU (stage 3)
+        QVERIFY(!c.hasTunerMemories);
         // A network jitter cushion for TCI receive audio (measured lateness up to 108 ms).
         QVERIFY(c.receiveAudioPlayout.has_value());
         QCOMPARE(c.receiveAudioPlayout->prefillMs, 150);
@@ -1349,19 +1351,25 @@ private slots:
                                   QStringLiteral("set rfg 0"), QStringLiteral("set rfg 100"),
                                   QStringLiteral("set sql 55"), QStringLiteral("set pre 1"),
                                   QStringLiteral("set att 0"), QStringLiteral("set nb 1"),
-                                  QStringLiteral("set nr 0")}) {
+                                  QStringLiteral("set nr 0"), QStringLiteral("tune 0"),
+                                  QStringLiteral("tune 1 5"), QStringLiteral("tune 1 4294967295"),
+                                  QStringLiteral("key ATU 1"), QStringLiteral("key ATU 0"),
+                                  QStringLiteral("set atu 0"), QStringLiteral("set atu 1")}) {
             QVERIFY2(X6200PanelLink::isAllowedText(ok), qPrintable(ok));
             QVERIFY2(!X6200PanelLink::isAllowedText(ok + QLatin1Char('\n')), qPrintable(ok));
         }
         for (const QString& bad : {QStringLiteral("key POWER 1"), QStringLiteral("key LOCK 1"),
-                                   QStringLiteral("key PTT 1 5"), QStringLiteral("key ATU 1"),
-                                   QStringLiteral("knob main 1"), QStringLiteral("tune 1 5"),
+                                   QStringLiteral("key PTT 1 5"), QStringLiteral("key ATU 2"),
+                                   QStringLiteral("key ATU 1 5"), QStringLiteral("key POWER 0"),
+                                   QStringLiteral("knob main 1"), QStringLiteral("tune 1 0"),
+                                   QStringLiteral("tune 1"), QStringLiteral("tune 1 05"),
+                                   QStringLiteral("tune 2 5"), QStringLiteral("tune 1 x"),
                                    QStringLiteral("set band 1"), QStringLiteral("set vfo 1"),
                                    QStringLiteral("set lock 1"), QStringLiteral("set nr on"),
                                    QStringLiteral("set nr 2"), QStringLiteral("set att 01"),
                                    QStringLiteral("set rfg 101"), QStringLiteral("set rfg 007"),
                                    QStringLiteral("set sql -1"), QStringLiteral("set vol 50"),
-                                   QStringLiteral("set zoom 4"), QStringLiteral("set atu 1"),
+                                   QStringLiteral("set zoom 4"), QStringLiteral("set atu 2"),
                                    QStringLiteral("set pwr 100"), QStringLiteral("control release"),
                                    QStringLiteral("away"), QStringLiteral("revoke 0"), QStringLiteral("sessions"),
                                    QStringLiteral("auth ") + tok.left(31), QStringLiteral("auth ") + tok.toUpper(),
@@ -1641,7 +1649,9 @@ private slots:
         QVERIFY(caps.receiveDspControl->takesLevel(F::Agc));
         QVERIFY(!caps.hasFmRepeaterOffset);                    // the controls sweep: no offset to set
         for (const auto control : {RadioCapabilities::OptionalControl::Xit,
-                                   RadioCapabilities::OptionalControl::ClientTune,
+                                   RadioCapabilities::OptionalControl::ClientTune,   // unpaired
+                                   RadioCapabilities::OptionalControl::TunePower,
+                                   RadioCapabilities::OptionalControl::SwrSweep,
                                    RadioCapabilities::OptionalControl::SpeechProcessor,
                                    RadioCapabilities::OptionalControl::CwTransmit,
                                    RadioCapabilities::OptionalControl::TransverterSetup,
@@ -1673,8 +1683,203 @@ private slots:
         QVERIFY(becomePaired(r));
         QCOMPARE(capsSpy.count(), 1);
         QVERIFY(r.backend.capabilities().receiveControlsLockedReason.isEmpty());
+        // Paired: TUNE and the radio's ATU are offered; TUNE power and the sweep are not.
+        QVERIFY(r.backend.capabilities().offers(RadioCapabilities::OptionalControl::ClientTune));
+        QVERIFY(!r.backend.capabilities().offers(RadioCapabilities::OptionalControl::TunePower));
+        QVERIFY(!r.backend.capabilities().offers(RadioCapabilities::OptionalControl::SwrSweep));
+        QVERIFY(r.backend.capabilities().hasTuner && !r.backend.capabilities().hasTunerMemories);
         QVERIFY(sendInfoLine(r, QStringLiteral("role operate 1 AetherSDR test")));
         QCOMPARE(capsSpy.count(), 1);                          // announced once per change
+    }
+
+    // ---- Stage 3: TUNE and the radio's ATU over the Panel ----
+
+    // TUNE is a lease: `tune 1 N` at once, the same line every second while held, the
+    // radio's tune 1 lights it; a stop sends `tune 0` and the renewals end; the next
+    // press has a new N; a tune the radio ends (tune 0) ends the renewals too.
+    void tuneIsALeaseOverThePanel()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        TxTestAuthority auth;
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        const auto tuneLines = [&r] {
+            QStringList out;
+            for (const QString& c : panelCommands(r)) {
+                if (c.startsWith(QLatin1String("tune"))) { out << c; }
+            }
+            return out;
+        };
+        const auto lastTune = [&txSpy]() -> std::optional<bool> {
+            std::optional<bool> on;
+            for (const auto& args : std::as_const(txSpy)) {
+                if (const auto d = args.at(0).value<TransmitDelta>(); d.tune) { on = *d.tune; }
+            }
+            return on;
+        };
+
+        r.backend.setTune(true, 40, auth.operation);
+        QTRY_COMPARE(tuneLines().size(), 1);
+        const QString first = tuneLines().first();
+        QVERIFY2(first.startsWith(QLatin1String("tune 1 ")) && first.mid(7).toUInt() > 0, qPrintable(first));
+        r.backend.setTune(true, 40, auth.operation);           // held: no second press
+        r.sendState(QByteArray(unlocked()).replace("\"tune\":0", "\"tune\":1"));
+        QTRY_COMPARE(lastTune(), std::optional<bool>(true));
+        QTRY_COMPARE_WITH_TIMEOUT(tuneLines().size(), 3, 2600);   // renewed every second
+        for (const QString& line : tuneLines()) { QCOMPARE(line, first); }
+
+        r.backend.setTune(false, 40, auth.operation);
+        QTRY_COMPARE(tuneLines().last(), QStringLiteral("tune 0"));
+        const qsizetype stopped = tuneLines().size();
+        QTest::qWait(1300);
+        QCOMPARE(tuneLines().size(), stopped);                  // no renewal after the stop
+        r.sendState(unlocked());
+        QTRY_COMPARE(lastTune(), std::optional<bool>(false));
+
+        // The next press: a new number. Then the radio ends it (its time limit).
+        r.backend.setTune(true, 40, auth.operation);
+        QTRY_COMPARE(tuneLines().size(), stopped + 1);
+        const QString second = tuneLines().last();
+        QVERIFY2(second.mid(7).toUInt() > first.mid(7).toUInt(), qPrintable(second));
+        r.sendState(QByteArray(unlocked()).replace("\"tune\":0", "\"tune\":1"));
+        QTRY_COMPARE(lastTune(), std::optional<bool>(true));
+        r.sendState(unlocked());
+        QTRY_COMPARE(lastTune(), std::optional<bool>(false));
+        const qsizetype ended = tuneLines().size();
+        QTest::qWait(1300);
+        QCOMPARE(tuneLines().size(), ended);                    // not renewed, not stopped again
+        QCOMPARE(failSpy.count(), 0);
+    }
+
+    // A refused TUNE is reported and not renewed; one the radio never confirms is
+    // stopped after kTuneConfirmMs; unpaired, nothing is sent.
+    void tuneRefusedOrUnconfirmed()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        TxTestAuthority auth;
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        r.backend.setTune(true, 40, auth.operation);           // unpaired
+        QCOMPARE(failSpy.count(), 1);
+        QTest::qWait(100);
+        QVERIFY(panelCommands(r).isEmpty());
+
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        r.backend.setTune(true, 40, auth.operation);
+        QTRY_COMPARE(panelCommands(r).size(), 1);
+        r.panel.socket->sendTextMessage(QStringLiteral("err tune: no TX on this band"));
+        QTRY_COMPARE(failSpy.count(), 2);
+        QVERIFY(failSpy.last().at(0).toString().contains(QStringLiteral("no TX on this band")));
+        QTest::qWait(1300);
+        QCOMPARE(panelCommands(r).size(), 1);                   // not renewed
+
+        r.backend.setTune(true, 40, auth.operation);
+        QTRY_COMPARE(panelCommands(r).size(), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(failSpy.count(), 3, X6200Backend::kTuneConfirmMs + 1000);
+        QTRY_COMPARE(panelCommands(r).last(), QStringLiteral("tune 0"));   // the socket may lag the signal
+    }
+
+    // The renewal checks the coordinator each time: a cancelled transmission stops the
+    // carrier at the next renewal, not at the radio's 3 s lease.
+    void tuneStopsWhenTheTransmissionIsWithdrawn()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        TxTestAuthority auth;
+        r.backend.setTune(true, 40, auth.operation);
+        QTRY_COMPARE(panelCommands(r).size(), 1);
+        r.sendState(QByteArray(unlocked()).replace("\"tune\":0", "\"tune\":1"));
+        QVERIFY(auth.coordinator.cancel(auth.actor, auth.operation));
+        QTRY_COMPARE_WITH_TIMEOUT(panelCommands(r).last(), QStringLiteral("tune 0"), 1600);
+        QCOMPARE(panelCommands(r).size(), 2);                   // no renewal went out first
+    }
+
+    // The ATU cycle is a long press: `key ATU 1`, then `key ATU 0` no sooner than
+    // kAtuHoldMs (a short press switches the ATU in or out of line). In progress until
+    // the radio's TX for it ends; matched if the ATU is then in line. No stop exists.
+    // A press the radio never answers with TX is reported after kAtuStartMs.
+    void atuCycleIsALongPress()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        TxTestAuthority auth;
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        const auto lastStatus = [&txSpy] {
+            QString status;
+            for (const auto& args : std::as_const(txSpy)) {
+                if (const auto d = args.at(0).value<TransmitDelta>(); d.atuStatusRaw) { status = *d.atuStatusRaw; }
+            }
+            return status;
+        };
+
+        QElapsedTimer held;
+        held.start();
+        r.backend.setAtu(true, auth.operation);
+        QTRY_COMPARE(panelCommands(r), QStringList{QStringLiteral("key ATU 1")});
+        QCOMPARE(lastStatus(), QStringLiteral("TUNE_IN_PROGRESS"));
+        r.backend.setAtu(false, auth.operation);               // no stop: nothing sent
+        QTRY_COMPARE_WITH_TIMEOUT(panelCommands(r).size(), 2, X6200Backend::kAtuHoldMs + 1000);
+        QVERIFY2(held.elapsed() >= X6200Backend::kAtuHoldMs - 50, qPrintable(QString::number(held.elapsed())));
+        QCOMPARE(panelCommands(r).last(), QStringLiteral("key ATU 0"));
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTest::qWait(100);
+        QCOMPARE(lastStatus(), QStringLiteral("TUNE_IN_PROGRESS"));
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        QTRY_COMPARE(lastStatus(), QStringLiteral("TUNE_SUCCESSFUL"));
+        QCOMPARE(failSpy.count(), 0);
+
+        // Refused without a word: no TX for it.
+        r.backend.setAtu(true, auth.operation);
+        QTRY_COMPARE(panelCommands(r).size(), 3);
+        QTRY_COMPARE_WITH_TIMEOUT(failSpy.count(), 1, X6200Backend::kAtuStartMs + 1000);
+        QCOMPARE(lastStatus(), QStringLiteral("TUNE_ABORTED"));
+        QCOMPARE(panelCommands(r).last(), QStringLiteral("key ATU 0"));   // released all the same
+
+        // Idle, bypass is the ATU out of line (a setting, nothing keyed); the radio's
+        // atu field is the status, whoever changes it.
+        r.backend.setAtu(false, auth.operation);
+        QTRY_COMPARE(panelCommands(r).last(), QStringLiteral("set atu 0"));
+        r.sendState(QByteArray(unlocked()).replace("\"atu\":1", "\"atu\":0"));
+        QTRY_COMPARE(lastStatus(), QStringLiteral("TUNE_BYPASS"));
+        const qsizetype bypassed = panelCommands(r).size();
+        r.backend.setAtu(false, auth.operation);               // already out: nothing sent
+        QTest::qWait(100);
+        QCOMPARE(panelCommands(r).size(), bypassed);
+        r.sendState(unlocked());
+        QTRY_COMPARE(lastStatus(), QStringLiteral("TUNE_OK"));
+    }
+
+    // The transmit frequency is published (the ATU button bypasses only a match made on
+    // it), before the ATU status of the same state.
+    void transmitFrequencyAndAtuStatusAtConnect()
+    {
+        Session r(unlocked(), 5000);
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QVERIFY(r.ready());
+        int freqAt = -1, statusAt = -1;
+        for (int i = 0; i < txSpy.count(); ++i) {
+            const auto d = txSpy.at(i).at(0).value<TransmitDelta>();
+            if (d.transmitFreq && freqAt < 0) {
+                QCOMPARE(*d.transmitFreq, 7.074);
+                freqAt = i;
+            }
+            if (d.atuStatusRaw && statusAt < 0) {
+                QCOMPARE(*d.atuStatusRaw, QStringLiteral("TUNE_OK"));   // kState has atu 1
+                statusAt = i;
+            }
+        }
+        QVERIFY(freqAt >= 0 && statusAt > freqAt);
+        QSignalSpy later(&r.backend, &IRadioBackend::transmitChanged);
+        r.sendState(QByteArray(unlocked()).replace("7074000", "14074000"));
+        QTRY_VERIFY(std::any_of(later.cbegin(), later.cend(), [](const QList<QVariant>& args) {
+            const auto d = args.at(0).value<TransmitDelta>();
+            return d.transmitFreq && *d.transmitFreq == 14.074;
+        }));
     }
 
     // Paired: each control goes out as its `set`, is held until a state shows it, then
