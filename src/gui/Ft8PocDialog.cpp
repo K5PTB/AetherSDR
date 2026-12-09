@@ -15,6 +15,7 @@
 #include "models/BandSettings.h"
 #include "models/Ft8Jt9PocModel.h"
 #include "models/Ft8Message.h"
+#include "models/Ft8RxPaneRule.h"
 #include "models/SliceModel.h"
 
 #include <QButtonGroup>
@@ -60,6 +61,8 @@ enum Column { ColUtc, ColDb, ColDt, ColHz, ColMessage, ColCountry, ColDist, ColA
 
 // A decode row keeps its decode here, so a settings change can redraw its cells.
 constexpr int kDecodeRole = Qt::UserRole;
+// A slot separator row in the Rx Frequency pane keeps its base text here.
+constexpr int kHeaderRole = Qt::UserRole + 1;
 constexpr double kMilesPerKm = 0.621371;
 
 // Map categories, most specific last: a station takes the highest that applies.
@@ -289,14 +292,17 @@ QSplitter::handle { background: transparent; }
     m_clearChip->setObjectName(QStringLiteral("ft8ClearChip"));
     m_clearChip->setText(tr("Clear"));
     m_clearChip->setProperty("chip", true);
-    m_clearChip->setContextMenuPolicy(Qt::CustomContextMenu);   // right-click erases the QSO pane
+    m_clearChip->setContextMenuPolicy(Qt::CustomContextMenu);   // right-click erases the Rx Frequency pane
     connect(m_clearChip, &QToolButton::clicked, this, [this] { onEraseClicked(false); });
     connect(m_clearChip, &QToolButton::customContextMenuRequested, this, [this] { onEraseClicked(true); });
     QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_clearChip});
 
     m_qso = makeTable(bodyWidget());
-    QWidget* qsoCard = makeCard(tr("QSO"), &m_qsoSub, m_qso);
-    m_qsoSub->setText(tr("to me and from me"));
+    QWidget* qsoCard = makeCard(tr("Rx Frequency"), &m_qsoSub, m_qso);
+    updateRxSubtitle();
+    m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
+    m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
+    connect(m_waterfall, &Ft8WaterfallWidget::rxOffsetClicked, this, &Ft8PocDialog::onRxOffsetClicked);
 
     auto* top = new QSplitter(Qt::Horizontal, bodyWidget());
     top->addWidget(waterfallCard);
@@ -640,9 +646,30 @@ void Ft8PocDialog::applyWaterfallConfig(const Ft8PocConfig& cfg)
 {
     m_model->setConfig(cfg);
     m_waterfall->setConfig(m_model->config().waterfall);
+    m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
+    m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
+    updateRxSubtitle();
     syncDisplayControls();
     m_pendingSave = m_model->config();
     m_saveTimer->start();
+}
+
+// A click on the waterfall sets the Rx offset now; the save waits like the
+// Display panel's. Rows already shown stay where they are (WSJT-X does not
+// re-filter either): the next decodes follow the new offset.
+void Ft8PocDialog::onRxOffsetClicked(int hz)
+{
+    Ft8PocConfig cfg = m_model->config();
+    cfg.decoder.rxOffsetHz = hz;
+    applyWaterfallConfig(cfg);
+}
+
+void Ft8PocDialog::updateRxSubtitle()
+{
+    QString text = tr("%1 Hz \u00b1%2, and messages to me")
+                       .arg(m_model->config().decoder.rxOffsetHz).arg(Ft8RxPaneRule::kTolHz);
+    if (!m_qsoLastFrom.isEmpty()) text += tr(" \u00b7 last from %1").arg(m_qsoLastFrom);
+    m_qsoSub->setText(text);
 }
 
 void Ft8PocDialog::setMapNear(bool near)
@@ -693,7 +720,7 @@ void Ft8PocDialog::onSlotStarted(int slotUtc, const QString& band, double dialMh
     if (!band.isEmpty()) {
         if (m_model->config().display.eraseOnBandChange && !m_lastBand.isEmpty() && band != m_lastBand) {
             eraseActivityTable();
-            m_qso->setRowCount(0);
+            eraseQso();
         }
         m_lastBand = band;
     }
@@ -708,6 +735,30 @@ void Ft8PocDialog::onSlotStarted(int slotUtc, const QString& band, double dialMh
     m_topSlot = slotUtc;
     presentHeader(slotUtc);
     keepTopSlotInView();
+}
+
+// The Rx Frequency pane's separator, once per slot, when the slot's first row
+// arrives (WSJT-X's right window gets its spacer the same way). It follows the
+// Decode Lists settings like Band activity's.
+void Ft8PocDialog::addQsoHeader(const Ft8PocDecode& d)
+{
+    if (d.slotUtc == m_qsoHeaderSlot) return;
+    m_qsoHeaderSlot = d.slotUtc;
+    const QString base = QStringLiteral("%1 \u00b7 FT8 \u00b7 %2").arg(hhmmss(d.slotUtc), d.band);
+    const int row = addRow(m_qso, m_qso->rowCount(), {base}, token("color.accent.warning"), true);
+    m_qso->item(row, 0)->setData(kHeaderRole, base);
+    presentQsoHeaders();
+}
+
+void Ft8PocDialog::presentQsoHeaders()
+{
+    const Ft8PocConfig::Display& dp = m_model->config().display;
+    for (int r = 0; r < m_qso->rowCount(); ++r) {
+        QTableWidgetItem* item = m_qso->item(r, 0);
+        if (!item || !item->data(kHeaderRole).isValid()) continue;
+        item->setText(dp.insertBlank && dp.detailedBlank ? item->data(kHeaderRole).toString() : QString());
+        m_qso->setRowHidden(r, !dp.insertBlank);
+    }
 }
 
 // A slot's separator row, as the settings want it: WSJT-X's "blank line
@@ -785,11 +836,19 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     auto hit = m_headers.find(d.slotUtc);
     if (hit != m_headers.end()) ++hit->decodes;
 
-    if (toMe || fromMe) {
-        const int qrow = addRow(m_qso, m_qso->rowCount(), cells, toMe ? token("color.accent.danger") : QColor(), false);
+    // The Rx Frequency pane: WSJT-X's rule (for us, or within 10 Hz of the Rx
+    // offset), and also what I sent, as before.
+    if (fromMe || Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz)) {
+        addQsoHeader(d);
+        const int qrow = addRow(m_qso, m_qso->rowCount(), cells, toMe ? token("color.accent.danger")
+                                                                  : msg.cq ? token("color.accent.success")
+                                                                           : QColor(), false);
         m_qso->item(qrow, 0)->setData(kDecodeRole, QVariant::fromValue(d));
         while (m_qso->rowCount() > kMaxQsoRows) m_qso->removeRow(0);
-        if (toMe) m_qsoSub->setText(tr("to me and from me · last from %1").arg(msg.from));
+        if (toMe) {
+            m_qsoLastFrom = msg.from;
+            updateRxSubtitle();
+        }
     }
 
     if (!msg.hasSender()) return;
@@ -920,9 +979,10 @@ void Ft8PocDialog::applyDisplayConfig()
         refreshDecodeRows(t);
     }
     for (auto it = m_headers.cbegin(); it != m_headers.cend(); ++it) presentHeader(it.key());
+    presentQsoHeaders();
     m_clearChip->setToolTip(dp.alternateErase
-        ? tr("Click: erase Band activity. Right-click: erase the QSO pane. Double-click: both.")
-        : tr("Click: erase the QSO pane. Double-click: both panes."));
+        ? tr("Click: erase Band activity. Right-click: erase the Rx Frequency pane. Double-click: both.")
+        : tr("Click: erase the Rx Frequency pane. Double-click: both panes."));
     keepTopSlotInView();
 }
 
@@ -976,11 +1036,13 @@ void Ft8PocDialog::eraseActivity()
 void Ft8PocDialog::eraseQso()
 {
     m_qso->setRowCount(0);
-    m_qsoSub->setText(tr("to me and from me"));
+    m_qsoHeaderSlot = -1;
+    m_qsoLastFrom.clear();
+    updateRxSubtitle();
 }
 
 // WSJT-X's Erase button (mainwindow.cpp on_EraseButton_clicked): Band activity
-// is its left window, the QSO pane its right. Alternate behaviour (the
+// is its left window, the Rx Frequency pane its right. Alternate behaviour (the
 // default): click erases Band activity, right-click the QSO pane, a second
 // click within half a second both. Otherwise a click erases the QSO pane and a
 // double-click both.

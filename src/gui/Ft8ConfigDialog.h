@@ -60,6 +60,8 @@ private:
     QLabel* m_gridError{nullptr};
     QButtonGroup* m_depth{nullptr};
     QCheckBox* m_enableAp{nullptr};
+    QSpinBox* m_rxOffset{nullptr};
+    QCheckBox* m_disableClicks{nullptr};
     QLineEdit* m_jt9Path{nullptr};
     QSpinBox* m_startHz{nullptr};
     QSpinBox* m_endHz{nullptr};

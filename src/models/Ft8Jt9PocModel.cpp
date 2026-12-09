@@ -450,7 +450,7 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     pr.ndiskdat = false;
     pr.ntrperiod = 15;
     pr.nQSOProgress = 0;
-    pr.nfqso = 1500;
+    pr.nfqso = d.config.decoder.rxOffsetHz;   // the Rx offset: jt9 favours decodes near it
     pr.nftx = 1500;
     pr.newdat = true;
     pr.npts8 = stage * 1920 / 16;

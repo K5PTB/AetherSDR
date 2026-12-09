@@ -66,6 +66,34 @@ void okReturnsTheEdits()
     check(c.waterfall.startHz == 200 && c.waterfall.endHz == 2900, "the frequency range comes back");
 }
 
+void rxOffsetAndClicksRoundTrip()
+{
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* rx = find<QSpinBox>(d, "ft8CfgRxOffset");
+        auto* off = find<QCheckBox>(d, "ft8CfgDisableClicks");
+        check(rx && rx->isEnabled() && rx->value() == 1500, "Rx offset is enabled, WSJT-X's 1500");
+        check(off && off->isEnabled() && !off->isChecked(), "Disable clicks is enabled and off");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config() == configured(), "the defaults round trip");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QSpinBox>(d, "ft8CfgRxOffset")->setValue(2210);
+        find<QCheckBox>(d, "ft8CfgDisableClicks")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config().decoder.rxOffsetHz == 2210
+                  && d.config().decoder.disableWaterfallClicks,
+              "the Rx offset and Disable clicks come back");
+    }
+    {   // The spin box follows the waterfall range.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QSpinBox>(d, "ft8CfgStartHz")->setValue(1700);
+        auto* rx = find<QSpinBox>(d, "ft8CfgRxOffset");
+        check(rx->minimum() == 1700 && rx->value() == 1700, "a higher Start pulls the Rx offset up");
+    }
+}
+
 void decodeListsAndDisplayRoundTrip()
 {
     {   // WSJT-X's defaults are shown, and come back unchanged.
@@ -240,6 +268,7 @@ int main(int argc, char** argv)
 
     okReturnsTheEdits();
     decodeListsAndDisplayRoundTrip();
+    rxOffsetAndClicksRoundTrip();
     cancelKeepsTheInput();
     badInputBlocksOk();
     notYetControlsAreDisabled();

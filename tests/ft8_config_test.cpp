@@ -40,6 +40,8 @@ int testDefaults()
         || !w.showLabels || w.labelKinds != "all" || w.labelFontPx != 11)
         return fail("waterfall defaults");
     if (c.decoder.hideAp || c.decoder.reduceFalseDecodes) return fail("decoder display defaults");
+    // WSJT-X: RxFreq 1500 (mainwindow.cpp:1872), DisableClicksOnWaterfall false (:1999).
+    if (c.decoder.rxOffsetHz != 1500 || c.decoder.disableWaterfallClicks) return fail("Rx offset defaults");
     // WSJT-X v3.0.2's stored defaults (Configuration.cpp ~2468-2636).
     const auto& d = c.display;
     if (d.decodesFromTop || !d.insertBlank || !d.detailedBlank || !d.showDxcc || d.principalPrefix
@@ -69,6 +71,8 @@ int testRoundTrip()
     c.waterfall.labelFontPx = 13;
     c.decoder.hideAp = true;
     c.decoder.reduceFalseDecodes = true;
+    c.decoder.rxOffsetHz = 1234;
+    c.decoder.disableWaterfallClicks = true;
     c.display = {true, false, false, false, true, true, true, true, true, true, false,
                  QStringLiteral("Courier"), 12};
 
@@ -152,6 +156,20 @@ int testNormalize()
     g.station.myGrid = QStringLiteral("em13q");
     g.normalize();
     if (g.station.myGrid != "EM13") return fail("a 5 character grid is cut to 4");
+
+    // The Rx offset stays inside the waterfall's range, whichever field moves.
+    Ft8PocConfig rx;
+    rx.decoder.rxOffsetHz = 50;
+    rx.normalize();
+    if (rx.decoder.rxOffsetHz != 100) return fail("Rx offset clamps up to the waterfall start");
+    rx.decoder.rxOffsetHz = 5000;
+    rx.normalize();
+    if (rx.decoder.rxOffsetHz != 3100) return fail("Rx offset clamps down to the waterfall end");
+    rx.decoder.rxOffsetHz = 1500;
+    rx.waterfall.startHz = 2000;
+    rx.waterfall.endHz = 3000;
+    rx.normalize();
+    if (rx.decoder.rxOffsetHz != 2000) return fail("a narrowed range pulls the Rx offset in");
 
     // fromDocument normalizes what it reads.
     const Ft8PocConfig r = Ft8PocConfig::fromDocument(

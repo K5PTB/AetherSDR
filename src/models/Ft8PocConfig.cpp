@@ -80,6 +80,7 @@ void Ft8PocConfig::normalize()
     w.startHz = std::clamp(int(std::lround(w.startHz / 50.0)) * 50, 0, kMaxEndHz - kMinSpanHz);
     w.endHz = std::clamp(w.endHz, w.startHz + kMinSpanHz, kMaxEndHz);
     w.timeSpanS = std::clamp(int(std::lround(w.timeSpanS / 15.0)) * 15, 60, 600);
+    decoder.rxOffsetHz = std::clamp(decoder.rxOffsetHz, w.startHz, w.endHz);
     if (!kPalettes.contains(w.palette)) w.palette = QStringLiteral("glacier");
     if (w.levelMode != QLatin1String("manual")) w.levelMode = QStringLiteral("auto");
     w.autoOffsetDb = std::clamp(w.autoOffsetDb, 0, 20);
@@ -108,6 +109,9 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     c.decoder.jt9Path = stringOr(dc, "jt9Path", c.decoder.jt9Path);
     c.decoder.hideAp = boolOr(dc, "hideAp", c.decoder.hideAp);
     c.decoder.reduceFalseDecodes = boolOr(dc, "reduceFalseDecodes", c.decoder.reduceFalseDecodes);
+    c.decoder.rxOffsetHz = intOr(dc, "rxOffsetHz", c.decoder.rxOffsetHz);
+    c.decoder.disableWaterfallClicks =
+        boolOr(dc, "disableWaterfallClicks", c.decoder.disableWaterfallClicks);
 
     const QJsonObject dp = set.value(QStringLiteral("display")).toObject();
     Display& d = c.display;
@@ -171,6 +175,8 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     dc.insert(QStringLiteral("jt9Path"), c.decoder.jt9Path);
     dc.insert(QStringLiteral("hideAp"), c.decoder.hideAp);
     dc.insert(QStringLiteral("reduceFalseDecodes"), c.decoder.reduceFalseDecodes);
+    dc.insert(QStringLiteral("rxOffsetHz"), c.decoder.rxOffsetHz);
+    dc.insert(QStringLiteral("disableWaterfallClicks"), c.decoder.disableWaterfallClicks);
     set.insert(QStringLiteral("decoder"), dc);
 
     const Display& d = c.display;

@@ -5,7 +5,9 @@
 // drawn on its signal once jt9 has decoded it. A busy slot has more calls than
 // fit side by side, so labels stack in rows down the slot's traces (calls to
 // me first, then CQs, then the strongest); a signal left without room gets a
-// tick, and hovering over any signal lists the calls on it.
+// tick, and hovering over any signal lists the calls on it. A bracket at the
+// top of the plot marks the Rx audio offset, and a plain left click sets it
+// (WSJT-X's plotter: a click sets the Rx offset).
 
 #include "models/Ft8PocConfig.h"
 
@@ -39,12 +41,28 @@ public:
     // applies to new rows only, as in WSJT-X.
     void setConfig(const Ft8PocConfig::Waterfall& config);
 
+    // The Rx offset marker: a bracket one FT8 signal wide (50 Hz) from `hz`.
+    void setRxOffset(int hz);
+    int rxOffset() const { return m_rxHz; }
+    // When off, a click does nothing (WSJT-X's "Disable clicks on waterfall");
+    // Alt+click still sets the offset, as in WSJT-X.
+    void setClicksEnabled(bool enabled);
+
     QSize sizeHint() const override { return {620, 320}; }
+
+signals:
+    // A plain left click on the plot: the audio offset under the pointer, rounded
+    // to a whole Hz and kept inside the range.
+    // TODO(transmit): WSJT-X's shift-click and right-click set the Tx offset and
+    // Ctrl-click both (plotter.cpp mouseReleaseEvent). There is no transmit yet,
+    // so those clicks do nothing.
+    void rxOffsetClicked(int hz);
 
 protected:
     bool event(QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
 
 private:
     QRect plotRect() const;
@@ -61,6 +79,8 @@ private:
     Ft8PocConfig::Waterfall m_cfg;
     int m_lowHz = 100;
     int m_highHz = 3100;
+    int m_rxHz = 1500;
+    bool m_clicksEnabled = true;
     int m_columns = 960;                      // kColumnHz each
     int m_rows = 750;                         // kRowMs each: 120 s, eight slots
     double m_floorAlpha = 0.05;               // per row

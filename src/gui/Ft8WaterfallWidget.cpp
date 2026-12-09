@@ -5,6 +5,7 @@
 #include <QDateTime>
 #include <QFontDatabase>
 #include <QHelpEvent>
+#include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QTimeZone>
@@ -40,6 +41,7 @@ Ft8WaterfallWidget::Ft8WaterfallWidget(QWidget* parent)
     m_floorAlpha = 1.0 - std::exp(-double(kRowMs) / 1000.0 / m_cfg.floorTrackS);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMinimumSize(320, 160);
+    setCursor(Qt::PointingHandCursor);
     rebuildLut();
     m_image.fill(0);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
@@ -95,6 +97,35 @@ void Ft8WaterfallWidget::setConfig(const Ft8PocConfig::Waterfall& config)
         m_haveFloor = false;
     }
     update();
+}
+
+void Ft8WaterfallWidget::setRxOffset(int hz)
+{
+    if (hz == m_rxHz) return;
+    m_rxHz = hz;
+    update();
+}
+
+void Ft8WaterfallWidget::setClicksEnabled(bool enabled)
+{
+    m_clicksEnabled = enabled;
+    setCursor(enabled ? Qt::PointingHandCursor : Qt::ArrowCursor);
+}
+
+void Ft8WaterfallWidget::mouseReleaseEvent(QMouseEvent* event)
+{
+    // A plain left click only. Shift, Ctrl and the right button are WSJT-X's
+    // Tx offset clicks: nothing to set until there is transmit.
+    const bool plain = event->button() == Qt::LeftButton
+        && !(event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier));
+    const QRect plot = plotRect();
+    if (!plain || !plot.contains(event->position().toPoint())
+        || (!m_clicksEnabled && !(event->modifiers() & Qt::AltModifier))) {
+        QWidget::mouseReleaseEvent(event);
+        return;
+    }
+    const double hz = m_lowHz + (event->position().x() - plot.left()) / plot.width() * (m_highHz - m_lowHz);
+    emit rxOffsetClicked(std::clamp(int(hz + 0.5), m_lowHz, m_highHz));
 }
 
 bool Ft8WaterfallWidget::labelShown(LabelKind kind) const
@@ -232,6 +263,21 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
 
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.drawImage(plot, m_image);
+
+    // The Rx offset: a bracket one signal wide along the top edge of the plot.
+    if (m_rxHz >= m_lowHz && m_rxHz <= m_highHz) {
+        p.save();
+        p.setClipRect(plot);
+        p.setPen(QPen(token("color.accent.success"), 2));
+        const int x0 = int(std::lround(xForHz(m_rxHz)));
+        const int x1 = int(std::lround(xForHz(m_rxHz + kSignalHz)));
+        const int top = plot.top() + 1;
+        p.drawLine(x0, top, x1, top);
+        p.drawLine(x0, top, x0, top + 7);
+        p.drawLine(x1, top, x1, top + 7);
+        p.restore();
+    }
+
     if (m_newestMs == 0) {
         p.setPen(muted);
         p.drawText(plot, Qt::AlignCenter, tr("No audio yet. Press Start."));
