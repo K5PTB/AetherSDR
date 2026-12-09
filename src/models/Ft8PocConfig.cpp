@@ -71,6 +71,9 @@ void Ft8PocConfig::normalize()
     decoder.depth = std::clamp(decoder.depth, 1, 3);
     decoder.jt9Path = decoder.jt9Path.trimmed();
 
+    display.fontFamily = display.fontFamily.trimmed();
+    display.fontPt = display.fontPt == 0 ? 0 : std::clamp(display.fontPt, 6, 48);
+
     Waterfall& w = waterfall;
     // endHz must clear startHz by 500 and stay at or below 3200, so the
     // highest start that can satisfy both is 2700.
@@ -103,6 +106,24 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     c.decoder.depth = intOr(dc, "depth", c.decoder.depth);
     c.decoder.enableAp = boolOr(dc, "enableAp", c.decoder.enableAp);
     c.decoder.jt9Path = stringOr(dc, "jt9Path", c.decoder.jt9Path);
+    c.decoder.hideAp = boolOr(dc, "hideAp", c.decoder.hideAp);
+    c.decoder.reduceFalseDecodes = boolOr(dc, "reduceFalseDecodes", c.decoder.reduceFalseDecodes);
+
+    const QJsonObject dp = set.value(QStringLiteral("display")).toObject();
+    Display& d = c.display;
+    d.decodesFromTop = boolOr(dp, "decodesFromTop", d.decodesFromTop);
+    d.insertBlank = boolOr(dp, "insertBlank", d.insertBlank);
+    d.detailedBlank = boolOr(dp, "detailedBlank", d.detailedBlank);
+    d.showDxcc = boolOr(dp, "showDxcc", d.showDxcc);
+    d.principalPrefix = boolOr(dp, "principalPrefix", d.principalPrefix);
+    d.dxccAllMessages = boolOr(dp, "dxccAllMessages", d.dxccAllMessages);
+    d.miles = boolOr(dp, "miles", d.miles);
+    d.showDistance = boolOr(dp, "showDistance", d.showDistance);
+    d.showAzimuth = boolOr(dp, "showAzimuth", d.showAzimuth);
+    d.eraseOnBandChange = boolOr(dp, "eraseOnBandChange", d.eraseOnBandChange);
+    d.alternateErase = boolOr(dp, "alternateErase", d.alternateErase);
+    d.fontFamily = stringOr(dp, "fontFamily", d.fontFamily);
+    d.fontPt = intOr(dp, "fontPt", d.fontPt);
 
     const QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();
     Waterfall& w = c.waterfall;
@@ -148,7 +169,26 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     dc.insert(QStringLiteral("depth"), c.decoder.depth);
     dc.insert(QStringLiteral("enableAp"), c.decoder.enableAp);
     dc.insert(QStringLiteral("jt9Path"), c.decoder.jt9Path);
+    dc.insert(QStringLiteral("hideAp"), c.decoder.hideAp);
+    dc.insert(QStringLiteral("reduceFalseDecodes"), c.decoder.reduceFalseDecodes);
     set.insert(QStringLiteral("decoder"), dc);
+
+    const Display& d = c.display;
+    QJsonObject dp = set.value(QStringLiteral("display")).toObject();
+    dp.insert(QStringLiteral("decodesFromTop"), d.decodesFromTop);
+    dp.insert(QStringLiteral("insertBlank"), d.insertBlank);
+    dp.insert(QStringLiteral("detailedBlank"), d.detailedBlank);
+    dp.insert(QStringLiteral("showDxcc"), d.showDxcc);
+    dp.insert(QStringLiteral("principalPrefix"), d.principalPrefix);
+    dp.insert(QStringLiteral("dxccAllMessages"), d.dxccAllMessages);
+    dp.insert(QStringLiteral("miles"), d.miles);
+    dp.insert(QStringLiteral("showDistance"), d.showDistance);
+    dp.insert(QStringLiteral("showAzimuth"), d.showAzimuth);
+    dp.insert(QStringLiteral("eraseOnBandChange"), d.eraseOnBandChange);
+    dp.insert(QStringLiteral("alternateErase"), d.alternateErase);
+    dp.insert(QStringLiteral("fontFamily"), d.fontFamily);
+    dp.insert(QStringLiteral("fontPt"), d.fontPt);
+    set.insert(QStringLiteral("display"), dp);
 
     const Waterfall& w = c.waterfall;
     QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();

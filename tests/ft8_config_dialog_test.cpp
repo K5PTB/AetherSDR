@@ -66,6 +66,76 @@ void okReturnsTheEdits()
     check(c.waterfall.startHz == 200 && c.waterfall.endHz == 2900, "the frequency range comes back");
 }
 
+void decodeListsAndDisplayRoundTrip()
+{
+    {   // WSJT-X's defaults are shown, and come back unchanged.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        const char* on[] = {"ft8CfgShowDxcc", "ft8CfgInsertBlank", "ft8CfgDetailedBlank", "ft8CfgAlternateErase"};
+        const char* off[] = {"ft8CfgFromTop", "ft8CfgPrincipalPrefix", "ft8CfgDxccAll", "ft8CfgMiles",
+                             "ft8CfgShowDistance", "ft8CfgShowAzimuth", "ft8CfgEraseOnBand",
+                             "ft8CfgReduceFalse", "ft8CfgHideAp"};
+        bool defaultsOk = true, enabledOk = true;
+        for (const char* n : on) {
+            auto* c = find<QCheckBox>(d, n);
+            defaultsOk &= c && c->isChecked();
+            enabledOk &= c && c->isEnabled();
+        }
+        for (const char* n : off) {
+            auto* c = find<QCheckBox>(d, n);
+            defaultsOk &= c && !c->isChecked();
+            enabledOk &= c && c->isEnabled();
+        }
+        check(defaultsOk, "the Decode Lists and Display defaults are WSJT-X's");
+        check(enabledOk, "the Decode Lists and Display controls are enabled");
+        check(find<QPushButton>(d, "ft8CfgFontButton")->isEnabled(), "the font button is enabled");
+        auto* align = find<QCheckBox>(d, "ft8CfgAlign");
+        check(align->isChecked() && !align->isEnabled()
+                  && align->toolTip() == QLatin1String("Always: AetherSDR shows these in columns"),
+              "Align is shown checked and disabled with its own tooltip");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config() == configured(), "untouched defaults round trip");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        for (const char* n : {"ft8CfgFromTop", "ft8CfgPrincipalPrefix", "ft8CfgDxccAll", "ft8CfgMiles",
+                              "ft8CfgShowDistance", "ft8CfgShowAzimuth", "ft8CfgEraseOnBand", "ft8CfgReduceFalse",
+                              "ft8CfgHideAp"})
+            find<QCheckBox>(d, n)->setChecked(true);
+        for (const char* n : {"ft8CfgInsertBlank", "ft8CfgDetailedBlank", "ft8CfgAlternateErase"})
+            find<QCheckBox>(d, n)->setChecked(false);
+        find<QCheckBox>(d, "ft8CfgShowDxcc")->setChecked(false);
+        check(!find<QCheckBox>(d, "ft8CfgPrincipalPrefix")->isEnabled()
+                  && !find<QCheckBox>(d, "ft8CfgDxccAll")->isEnabled(),
+              "the prefix and all-messages options follow Show DXCC");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8PocConfig c = d.config();
+        check(d.result() == QDialog::Accepted, "OK accepts the display edits");
+        check(c.display.decodesFromTop && c.display.principalPrefix && c.display.dxccAllMessages
+                  && c.display.miles && c.display.showDistance && c.display.showAzimuth
+                  && c.display.eraseOnBandChange && c.decoder.reduceFalseDecodes && c.decoder.hideAp,
+              "the checked display options come back");
+        check(!c.display.insertBlank && !c.display.detailedBlank && !c.display.alternateErase && !c.display.showDxcc,
+              "the unchecked display options come back");
+    }
+    {   // A stored font is kept through OK.
+        Ft8PocConfig in = configured();
+        in.display.fontFamily = QStringLiteral("Courier");
+        in.display.fontPt = 12;
+        Ft8ConfigDialog d(in, QString(), QString());
+        check(find<QLabel>(d, "ft8CfgFontLabel")->text().contains(QLatin1String("Courier")),
+              "the font label names the stored font");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().display.fontFamily == QLatin1String("Courier") && d.config().display.fontPt == 12,
+              "the font comes back through OK");
+    }
+    {   // Cancel discards display edits.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QCheckBox>(d, "ft8CfgMiles")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgCancel")->click();
+        check(!d.config().display.miles, "Cancel discards a display edit");
+    }
+}
+
 void cancelKeepsTheInput()
 {
     const Ft8PocConfig in = configured();
@@ -127,6 +197,17 @@ void notYetControlsAreDisabled()
                                                                        Qt::MatchRecursive))
         pageMarked |= it != nullptr;
     check(pageMarked, "an unbuilt page is listed as \"(not yet)\"");
+    check(d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Decode Lists (not yet)"),
+                                                              Qt::MatchRecursive).isEmpty(),
+          "the Decode Lists page is no longer marked not yet");
+    int disabledOnDecodeLists = 0;
+    for (const char* t : {"Tx messages to Rx frequency window", "Highlight DX Call in message",
+                          "Highlight DX Grid in message", "Show U.S. States in messages with grid",
+                          "Map Grid locator to U.S. State"})
+        for (auto* c : d.findChildren<QCheckBox*>())
+            if (c->text() == QLatin1String(t) && !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet")))
+                ++disabledOnDecodeLists;
+    check(disabledOnDecodeLists == 5, "the transmit and state options stay disabled with the not-yet tooltip");
 }
 
 void prefillRules()
@@ -158,6 +239,7 @@ int main(int argc, char** argv)
     AppSettings::instance().load();
 
     okReturnsTheEdits();
+    decodeListsAndDisplayRoundTrip();
     cancelKeepsTheInput();
     badInputBlocksOk();
     notYetControlsAreDisabled();

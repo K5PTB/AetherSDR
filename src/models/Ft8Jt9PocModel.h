@@ -62,6 +62,7 @@ public:
     void setSlice(SliceModel* slice);
     SliceModel* slice() const;
     QString outputDir() const;
+    QString jt9Path() const;  // the jt9 program in use: the configured path or the platform default
     QString myCall() const;   // the configured call, as given to jt9
     // The radio's GPS grid when AutoGrid is set and the radio has one, else
     // the configured grid.

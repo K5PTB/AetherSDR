@@ -12,6 +12,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
+#include <QFontDialog>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -277,6 +278,14 @@ QGroupBox* notYetGroup(const NyGroup& g)
     return box;
 }
 
+// One unbuilt control among built ones.
+QWidget* notYetControl(const NyItem& it)
+{
+    QWidget* w = nyWidget(it);
+    markNotYet(w);
+    return w;
+}
+
 QWidget* notYetPage(const std::vector<NyGroup>& groups)
 {
     QList<QWidget*> parts;
@@ -298,9 +307,6 @@ const std::vector<NyGroup>& decoderNotYet()
             {'c', "Wideband DX Call search", "1"},
             {'c', "Hide FT8 dupe messages", "1"},
             {'N', "WSJT-X uses these only with the multithreaded decoder."}}},
-        {"Display", {
-            {'c', "Reduce false decodes"},
-            {'c', "Hide AP information"}}},
     };
     return g;
 }
@@ -321,27 +327,6 @@ struct NyPage {
 const std::vector<NyPage>& notYetPages()
 {
     static const std::vector<NyPage> pages = {
-        {"RECEIVE", "Decode Lists", "decode list display dxcc grid worked before blank line font distance miles azimuth state", {
-            {"Display", {
-                {'c', "Show DXCC, grid, and worked-before status"},
-                {'c', "Blank line between decoding periods"},
-                {'c', "Show blank line with time stamp"},
-                {'c', "Start new period decodes at top"},
-                {'c', "Show principal prefix instead of country name"},
-                {'c', "Tx messages to Rx frequency window"},
-                {'c', "Highlight DX Call in message"},
-                {'c', "Highlight DX Grid in message"},
-                {'c', "Show DXCC for all messages"},
-                {'c', "Display distance in miles"},
-                {'b', "Decoded Text Font..."}}},
-            {"Additional features", {
-                {'c', "Show distance in messages with grid"},
-                {'c', "Show azimuth in messages with grid"},
-                {'c', "Show U.S. States in messages with grid"},
-                {'c', "Map Grid locator to U.S. State"},
-                {'c', "Align DXCC/distance/azimuth"},
-                {'c', "Erase decodes after band change"},
-                {'c', "Alternate Erase button behavior"}}}}},
         {"RECEIVE", "Colors", "colors highlight lotw rescan adif dxcc", {
             {"Highlighting", {
                 {'T', "", "Rule|Foreground|Background", kHighlightRules},
@@ -533,6 +518,9 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
                             buildStationPage(radioCall, gpsGrid), false);
     m_decoderPage = addPage(receive, tr("Decoder"), QStringLiteral("decode depth fast normal deep ap jt9 program thread"),
                             buildDecoderPage(), false);
+    m_decodeListsPage = addPage(receive, tr("Decode Lists"),
+                                QStringLiteral("decode list display dxcc grid worked before blank line font distance miles azimuth state erase"),
+                                buildDecodeListsPage(), false);
     // Waterfall sits among the unbuilt receive pages, after Decoder and Decode Lists.
     bool waterfallAdded = false;
     for (const NyPage& p : notYetPages()) {
@@ -686,9 +674,126 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     fv->addWidget(hint(tr("jt9 decodes the range the Waterfall page sets (Start to End), as WSJT-X "
                           "decodes the span its Wide Graph shows.")));
 
-    QList<QWidget*> parts = {decode, program, freq};
+    QVBoxLayout* dv = nullptr;
+    QGroupBox* display = makeGroup(tr("Display"), &dv);
+    m_reduceFalse = new QCheckBox(tr("Reduce false decodes"));
+    m_reduceFalse->setObjectName(QStringLiteral("ft8CfgReduceFalse"));
+    m_reduceFalse->setToolTip(tr("Hide decodes that WSJT-X's rules judge likely false: odd message shapes "
+                                 "at low SNR, and callsigns not in ALLCALL7.TXT below -20 dB. They stay "
+                                 "in decodes.tsv."));
+    m_reduceFalse->setChecked(m_result.decoder.reduceFalseDecodes);
+    dv->addWidget(m_reduceFalse);
+    m_hideAp = new QCheckBox(tr("Hide AP information"));
+    m_hideAp->setObjectName(QStringLiteral("ft8CfgHideAp"));
+    m_hideAp->setToolTip(tr("Show decoded messages without the a1..a9 tag and the '?'. "
+                            "decodes.tsv keeps jt9's line."));
+    m_hideAp->setChecked(m_result.decoder.hideAp);
+    dv->addWidget(m_hideAp);
+
+    QList<QWidget*> parts = {decode, program, freq, display};
     for (const NyGroup& g : decoderNotYet()) parts.append(notYetGroup(g));
     return scrollPage(parts);
+}
+
+QWidget* Ft8ConfigDialog::buildDecodeListsPage()
+{
+    const Ft8PocConfig::Display& d = m_result.display;
+    auto check = [](const char* name, const QString& text, bool on, const QString& tip = QString()) {
+        auto* c = new QCheckBox(text);
+        c->setObjectName(QLatin1String(name));
+        c->setChecked(on);
+        if (!tip.isEmpty()) c->setToolTip(tip);
+        return c;
+    };
+
+    QVBoxLayout* v = nullptr;
+    QGroupBox* display = makeGroup(tr("Display"), &v);
+    m_showDxcc = check("ft8CfgShowDxcc", tr("Show DXCC, grid, and worked-before status"), d.showDxcc,
+                       tr("Show the Country column. Worked-before status comes with highlighting."));
+    m_insertBlank = check("ft8CfgInsertBlank", tr("Blank line between decoding periods"), d.insertBlank,
+                          tr("A separator row between periods in Band activity."));
+    m_detailedBlank = check("ft8CfgDetailedBlank", tr("Show blank line with time stamp"), d.detailedBlank,
+                            tr("The separator row shows the period's time, band and decode counts."));
+    m_fromTop = check("ft8CfgFromTop", tr("Start new period decodes at top"), d.decodesFromTop,
+                      tr("A new period's decodes start at the top of Band activity and do not scroll off "
+                         "it, so a decode can be read while decoding goes on."));
+    m_principalPrefix = check("ft8CfgPrincipalPrefix", tr("Show principal prefix instead of country name"),
+                              d.principalPrefix);
+    m_dxccAll = check("ft8CfgDxccAll", tr("Show DXCC for all messages"), d.dxccAllMessages,
+                      tr("Otherwise the country is shown on CQ messages only."));
+    m_miles = check("ft8CfgMiles", tr("Display distance in miles"), d.miles,
+                    tr("Show distance to the DX station in miles rather than kilometers."));
+    for (QWidget* w : {static_cast<QWidget*>(m_showDxcc), static_cast<QWidget*>(m_insertBlank),
+                       static_cast<QWidget*>(m_detailedBlank), static_cast<QWidget*>(m_fromTop)})
+        v->addWidget(w);
+    v->addWidget(notYetControl({'c', "Tx messages to Rx frequency window", "1"}));
+    v->addWidget(notYetControl({'c', "Highlight DX Call in message", "1"}));
+    v->addWidget(notYetControl({'c', "Highlight DX Grid in message", "1"}));
+    for (QWidget* w : {static_cast<QWidget*>(m_principalPrefix), static_cast<QWidget*>(m_dxccAll),
+                       static_cast<QWidget*>(m_miles)})
+        v->addWidget(w);
+    // WSJT-X: both follow the DXCC check box.
+    auto syncDxcc = [this](bool on) {
+        m_principalPrefix->setEnabled(on);
+        m_dxccAll->setEnabled(on);
+    };
+    connect(m_showDxcc, &QCheckBox::toggled, this, syncDxcc);
+    syncDxcc(m_showDxcc->isChecked());
+
+    m_font = QFont(d.fontFamily);
+    if (d.fontPt > 0) m_font.setPointSize(d.fontPt);
+    m_fontFamily = d.fontFamily;
+    m_fontPt = d.fontPt;
+    m_fontButton = plainButton(tr("Decoded Text Font..."));
+    m_fontButton->setObjectName(QStringLiteral("ft8CfgFontButton"));
+    m_fontLabel = hint(QString());
+    m_fontLabel->setObjectName(QStringLiteral("ft8CfgFontLabel"));
+    auto showFont = [this] {
+        m_fontLabel->setText(m_fontFamily.isEmpty() && m_fontPt == 0
+                                 ? tr("Default")
+                                 : tr("%1, %2").arg(m_fontFamily.isEmpty() ? tr("default family") : m_fontFamily)
+                                       .arg(m_fontPt == 0 ? tr("default size") : QString::number(m_fontPt)));
+    };
+    showFont();
+    connect(m_fontButton, &QPushButton::clicked, this, [this, showFont] {
+        bool ok = false;
+        const QFont f = QFontDialog::getFont(&ok, m_font, this, tr("Decoded Text Font"));
+        if (!ok) return;
+        m_font = f;
+        m_fontFamily = f.family();
+        m_fontPt = f.pointSize() > 0 ? f.pointSize() : 0;
+        showFont();
+    });
+    auto* fontRow = new QHBoxLayout;
+    fontRow->addWidget(m_fontButton);
+    fontRow->addWidget(m_fontLabel, 1);
+    v->addLayout(fontRow);
+
+    QVBoxLayout* av = nullptr;
+    QGroupBox* extra = makeGroup(tr("Additional features"), &av);
+    m_showDistance = check("ft8CfgShowDistance", tr("Show distance in messages with grid"), d.showDistance,
+                           tr("If a station sends a locator, show the distance in Band activity."));
+    m_showAzimuth = check("ft8CfgShowAzimuth", tr("Show azimuth in messages with grid"), d.showAzimuth,
+                          tr("If a station sends a locator, show the bearing to it in Band activity."));
+    av->addWidget(m_showDistance);
+    av->addWidget(m_showAzimuth);
+    av->addWidget(notYetControl({'c', "Show U.S. States in messages with grid", "1"}));
+    av->addWidget(notYetControl({'c', "Map Grid locator to U.S. State", "1"}));
+    auto* align = new QCheckBox(tr("Align DXCC/distance/azimuth"));
+    align->setObjectName(QStringLiteral("ft8CfgAlign"));
+    align->setChecked(true);
+    align->setEnabled(false);
+    align->setToolTip(tr("Always: AetherSDR shows these in columns"));
+    av->addWidget(align);
+    m_eraseOnBand = check("ft8CfgEraseOnBand", tr("Erase decodes after band change"), d.eraseOnBandChange,
+                          tr("Erase Band activity and the QSO pane when the band changes."));
+    m_alternateErase = check("ft8CfgAlternateErase", tr("Alternate Erase button behavior"), d.alternateErase,
+                             tr("Clear chip: click erases Band activity, right-click the QSO pane, "
+                                "double-click both. Unchecked: click erases the QSO pane, "
+                                "double-click both."));
+    av->addWidget(m_eraseOnBand);
+    av->addWidget(m_alternateErase);
+    return scrollPage({display, extra});
 }
 
 QWidget* Ft8ConfigDialog::buildWaterfallPage()
@@ -755,6 +860,22 @@ void Ft8ConfigDialog::onOk()
     c.decoder.jt9Path = m_jt9Path->text();
     c.waterfall.startHz = m_startHz->value();
     c.waterfall.endHz = m_endHz->value();
+    c.decoder.hideAp = m_hideAp->isChecked();
+    c.decoder.reduceFalseDecodes = m_reduceFalse->isChecked();
+    Ft8PocConfig::Display& d = c.display;
+    d.showDxcc = m_showDxcc->isChecked();
+    d.insertBlank = m_insertBlank->isChecked();
+    d.detailedBlank = m_detailedBlank->isChecked();
+    d.decodesFromTop = m_fromTop->isChecked();
+    d.principalPrefix = m_principalPrefix->isChecked();
+    d.dxccAllMessages = m_dxccAll->isChecked();
+    d.miles = m_miles->isChecked();
+    d.showDistance = m_showDistance->isChecked();
+    d.showAzimuth = m_showAzimuth->isChecked();
+    d.eraseOnBandChange = m_eraseOnBand->isChecked();
+    d.alternateErase = m_alternateErase->isChecked();
+    d.fontFamily = m_fontFamily;
+    d.fontPt = m_fontPt;
     c.normalize();
     m_result = c;
     accept();
