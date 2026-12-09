@@ -113,6 +113,14 @@ private:
     QLabel* m_rangeError{nullptr};
     QCheckBox* m_reduceFalse{nullptr};
     QCheckBox* m_hideAp{nullptr};
+    QCheckBox* m_mtEnabled{nullptr};
+    QComboBox* m_mtThreads{nullptr};
+    QComboBox* m_mtCycles{nullptr};
+    QComboBox* m_mtSensitivity{nullptr};
+    QComboBox* m_mtStart{nullptr};
+    QComboBox* m_mtRxSens{nullptr};
+    QCheckBox* m_mtWideDx{nullptr};
+    QCheckBox* m_mtHideDupes{nullptr};
     // Decode Lists
     QCheckBox* m_showDxcc{nullptr};
     QCheckBox* m_insertBlank{nullptr};

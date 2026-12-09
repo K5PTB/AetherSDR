@@ -23,6 +23,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QFormLayout>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
@@ -326,16 +327,6 @@ QWidget* notYetPage(const std::vector<NyGroup>& groups)
 const std::vector<NyGroup>& decoderNotYet()
 {
     static const std::vector<NyGroup> g = {
-        {"Multithreaded FT8 decoder", {
-            {'c', "Use multithreaded FT8 decoder"},
-            {'m', "Number of threads", "*Auto|1|2|3|4|5|6|7|8|9|10|11|12"},
-            {'m', "Decoding cycles", "1|2|*3"},
-            {'m', "Decoder sensitivity", "Minimum|Use low thresholds|*Use subpass"},
-            {'m', "Decoder start", "2-Stage|3-Stage|Early|*Normal|Late"},
-            {'m', "QSO RX freq sensitivity", "Low|Medium|*High"},
-            {'c', "Wideband DX Call search", "1"},
-            {'c', "Hide FT8 dupe messages", "1"},
-            {'N', "WSJT-X uses these only with the multithreaded decoder."}}},
     };
     return g;
 }
@@ -838,7 +829,58 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     m_hideAp->setChecked(m_result.decoder.hideAp);
     dv->addWidget(m_hideAp);
 
-    QList<QWidget*> parts = {decode, program, freq, display};
+    // WSJT-X's Decode menu: the multithreaded FT8 decoder and its Parameters submenu.
+    QVBoxLayout* mv = nullptr;
+    QGroupBox* multi = makeGroup(tr("Multithreaded FT8 decoder"), &mv);
+    const Ft8MultithreadSettings& mt = m_result.decoder.multithread;
+    m_mtEnabled = new QCheckBox(tr("Use multithreaded FT8 decoder"));
+    m_mtEnabled->setObjectName(QStringLiteral("ft8CfgMtEnabled"));
+    m_mtEnabled->setChecked(mt.enabled);
+    mv->addWidget(m_mtEnabled);
+    auto* form = new QFormLayout;
+    m_mtThreads = makeCombo({tr("Auto"), QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("3"),
+                             QStringLiteral("4"), QStringLiteral("5"), QStringLiteral("6"), QStringLiteral("7"),
+                             QStringLiteral("8"), QStringLiteral("9"), QStringLiteral("10"), QStringLiteral("11"),
+                             QStringLiteral("12")}, mt.threads);
+    m_mtThreads->setObjectName(QStringLiteral("ft8CfgMtThreads"));
+    form->addRow(tr("Number of threads"), m_mtThreads);
+    m_mtCycles = makeCombo({QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("3")}, mt.cycles - 1);
+    m_mtCycles->setObjectName(QStringLiteral("ft8CfgMtCycles"));
+    form->addRow(tr("Decoding cycles"), m_mtCycles);
+    m_mtSensitivity = makeCombo({tr("Minimum"), tr("Use low thresholds"), tr("Use subpass")}, mt.sensitivity - 1);
+    m_mtSensitivity->setObjectName(QStringLiteral("ft8CfgMtSensitivity"));
+    form->addRow(tr("Decoder sensitivity"), m_mtSensitivity);
+    m_mtStart = makeCombo({tr("2-Stage"), tr("3-Stage"), tr("Early"), tr("Normal"), tr("Late")}, mt.decoderStart);
+    m_mtStart->setObjectName(QStringLiteral("ft8CfgMtStart"));
+    m_mtStart->setToolTip(tr("When jt9 decodes in the slot: 2-Stage at 11.8 and 14.1 s, 3-Stage at 11.8, "
+                             "13.2 and 14.4 s, Early 13.8 s, Normal 14.1 s, Late 14.4 s."));
+    form->addRow(tr("Decoder start"), m_mtStart);
+    m_mtRxSens = makeCombo({tr("Low"), tr("Medium"), tr("High")}, mt.rxFreqSensitivity - 1);
+    m_mtRxSens->setObjectName(QStringLiteral("ft8CfgMtRxSens"));
+    form->addRow(tr("QSO RX freq sensitivity"), m_mtRxSens);
+    mv->addLayout(form);
+    m_mtWideDx = new QCheckBox(tr("Wideband DX Call search"));
+    m_mtWideDx->setObjectName(QStringLiteral("ft8CfgMtWideDx"));
+    m_mtWideDx->setChecked(mt.wideDxSearch);
+    mv->addWidget(m_mtWideDx);
+    m_mtHideDupes = new QCheckBox(tr("Hide FT8 dupe messages"));
+    m_mtHideDupes->setObjectName(QStringLiteral("ft8CfgMtHideDupes"));
+    m_mtHideDupes->setChecked(mt.hideDupes);
+    mv->addWidget(m_mtHideDupes);
+    mv->addWidget(hint(tr("WSJT-X uses these only with the multithreaded decoder, which needs the jt9 "
+                          "from WSJT-X 3.0.2 or later (3.0.0's fails live). Takes effect at the next slot.")));
+    const auto syncMt = [this] {
+        const bool on = m_mtEnabled->isChecked();
+        for (QWidget* w : {static_cast<QWidget*>(m_mtThreads), static_cast<QWidget*>(m_mtCycles),
+                           static_cast<QWidget*>(m_mtSensitivity), static_cast<QWidget*>(m_mtStart),
+                           static_cast<QWidget*>(m_mtRxSens), static_cast<QWidget*>(m_mtWideDx),
+                           static_cast<QWidget*>(m_mtHideDupes)})
+            w->setEnabled(on);
+    };
+    connect(m_mtEnabled, &QCheckBox::toggled, this, syncMt);
+    syncMt();
+
+    QList<QWidget*> parts = {decode, program, freq, display, multi};
     for (const NyGroup& g : decoderNotYet()) parts.append(notYetGroup(g));
     return scrollPage(parts);
 }
@@ -2117,6 +2159,14 @@ void Ft8ConfigDialog::onOk()
     c.decoder.rxOffsetHz = m_rxOffset->value();
     c.decoder.disableWaterfallClicks = m_disableClicks->isChecked();
     c.decoder.hideAp = m_hideAp->isChecked();
+    c.decoder.multithread.enabled = m_mtEnabled->isChecked();
+    c.decoder.multithread.threads = m_mtThreads->currentIndex();
+    c.decoder.multithread.cycles = m_mtCycles->currentIndex() + 1;
+    c.decoder.multithread.sensitivity = m_mtSensitivity->currentIndex() + 1;
+    c.decoder.multithread.decoderStart = m_mtStart->currentIndex();
+    c.decoder.multithread.rxFreqSensitivity = m_mtRxSens->currentIndex() + 1;
+    c.decoder.multithread.wideDxSearch = m_mtWideDx->isChecked();
+    c.decoder.multithread.hideDupes = m_mtHideDupes->isChecked();
     c.decoder.reduceFalseDecodes = m_reduceFalse->isChecked();
     c.highlight.rules = m_rules;
     Ft8PocConfig::Filters& fl = c.filters;

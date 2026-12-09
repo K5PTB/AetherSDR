@@ -99,19 +99,24 @@ QTableWidget* makeTable(QWidget* parent)
     t->setWordWrap(false);
     t->verticalHeader()->setVisible(false);
     t->verticalHeader()->setDefaultSectionSize(20);
-    t->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    // Fixed widths, set from the font in applyDisplayConfig(). ResizeToContents
+    // re-measured every row on every insert: with Band activity's thousands of
+    // rows and ~35 decodes a stage, that stalled the event loop for seconds,
+    // late enough to skip the next slot (the watchdog logged 3.4 s stalls).
+    t->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     t->horizontalHeader()->setSectionResizeMode(ColMessage, QHeaderView::Stretch);
     return t;
 }
 
 } // namespace
 
-// The slot clock: where the clock is in the 15 s slot, with ticks at the three
-// decode stages (11.8, 13.5 and 14.4 s).
+// The slot clock: where the clock is in the 15 s slot, with ticks at the decode
+// stages (11.8, 13.5 and 14.4 s for the standard decoder; the model's schedule).
 class Ft8SlotClock : public QWidget {
 public:
     explicit Ft8SlotClock(QWidget* parent) : QWidget(parent) { setMinimumSize(220, 30); }
     void setRunning(bool running) { m_running = running; update(); }
+    void setStages(const QVector<double>& seconds) { m_stages = seconds; update(); }
     QSize sizeHint() const override { return {280, 30}; }
 
 protected:
@@ -130,7 +135,7 @@ protected:
         p.setBrush(m_running ? token("color.canon.cyan") : token("color.canon.muted"));
         p.drawRoundedRect(fill, 4, 4);
         p.setPen(QPen(token("color.canon.ink"), 1));
-        for (double stage : {11.8, 13.5, 14.4}) {
+        for (double stage : m_stages) {
             const double x = bar.left() + bar.width() * stage / 15.0;
             p.drawLine(QPointF(x, bar.top() - 3), QPointF(x, bar.bottom()));
         }
@@ -148,6 +153,7 @@ protected:
 
 private:
     bool m_running = false;
+    QVector<double> m_stages{11.8, 13.5, 14.4};
 };
 
 Ft8PocDialog::Ft8PocDialog(Ft8Jt9PocModel* model, DxccColorProvider* dxcc, QWidget* parent)
@@ -366,6 +372,7 @@ QSplitter::handle { background: transparent; }
     }
     stripLayout->addWidget(m_mode);
     m_clock = new Ft8SlotClock(strip);
+    m_clock->setStages(m_model->stageSeconds());
     stripLayout->addWidget(m_clock);
     auto* statusCol = new QVBoxLayout;
     statusCol->setSpacing(2);
@@ -524,6 +531,7 @@ void Ft8PocDialog::openSettings()
     cfg.save();                              // 1
     applyWaterfallConfig(cfg);               // 2, 3 (and the panel)
     applyDisplayConfig();                    // the Decode Lists and Display settings
+    m_clock->setStages(m_model->stageSeconds());   // the decoder's stages
     rerenderFromKept();                      // the Filters
     m_saveTimer->stop();                     // the whole config is on disk now
     m_myCall = Ft8Message::baseCall(m_model->myCall());   // 5
@@ -1168,6 +1176,17 @@ void Ft8PocDialog::applyDisplayConfig()
     for (QTableWidget* t : {m_activity, m_qso}) {
         t->setStyleSheet(sheet);
         t->verticalHeader()->setDefaultSectionSize(rowHeight);
+        // Column widths from the font in force, once, not per row (see makeTable).
+        t->ensurePolished();
+        const QFontMetrics fm(t->font());
+        const auto chars = [&fm](int n) { return fm.horizontalAdvance(QString(n, QLatin1Char('0'))) + 14; };
+        t->setColumnWidth(ColUtc, chars(6));
+        t->setColumnWidth(ColDb, chars(4));
+        t->setColumnWidth(ColDt, chars(5));
+        t->setColumnWidth(ColHz, chars(5));
+        t->setColumnWidth(ColCountry, chars(16));
+        t->setColumnWidth(ColDist, chars(6));
+        t->setColumnWidth(ColAz, chars(5));
         t->setColumnHidden(ColCountry, !dp.showDxcc);
         t->setColumnHidden(ColDist, !dp.showDistance);
         t->setColumnHidden(ColAz, !dp.showAzimuth);

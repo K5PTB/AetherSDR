@@ -3,6 +3,7 @@
 // compact JSON document under one AppSettings key (the AprsSettings pattern),
 // written whole, so a later version's named sets and fields survive this one.
 
+#include "Ft8MultithreadSettings.h"
 #include "models/Ft8FrequencyList.h"
 
 #include <QJsonObject>
@@ -40,6 +41,9 @@ struct Ft8PocConfig {
         int rxOffsetHz = 1500;
         // WSJT-X's "DisableClicksOnWaterfall" (default off): a click then does not set the Rx offset.
         bool disableWaterfallClicks = false;
+        // The Decode menu's multithreaded FT8 decoder and its parameters (WSJT-X's
+        // defaults; needs jt9 3.0.2 or later). Ft8StageSchedule.h turns them into stages.
+        Ft8MultithreadSettings multithread;
         bool operator==(const Decoder&) const = default;
     } decoder;
 

@@ -89,6 +89,9 @@ public:
     // .wav under "Save decoded". The file work is queued on the writer thread.
     void saveDecode(const Ft8PocDecode& decode);
 
+    // When jt9 decodes in a slot under the current settings, in seconds from the slot
+    // start (11.8, 13.5, 14.4 for the standard decoder; see Ft8StageSchedule.h).
+    QVector<double> stageSeconds() const;
     const Ft8PocConfig& config() const;
     // Takes effect at the next stage (the jt9 path at the next start()).
     void setConfig(const Ft8PocConfig& config);
