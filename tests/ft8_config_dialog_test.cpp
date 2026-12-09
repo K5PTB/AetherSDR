@@ -649,6 +649,87 @@ void prefillRules()
     }
 }
 
+void networkPageRoundTrip()
+{
+    auto navOf = [](Ft8ConfigDialog& d) { return d.findChildren<QTreeWidget*>().value(0); };
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        check(navOf(d)->findItems(QStringLiteral("Network Services (not yet)"), Qt::MatchRecursive).isEmpty()
+                  && !navOf(d)->findItems(QStringLiteral("Network Services"), Qt::MatchRecursive).isEmpty(),
+              "the Network Services page is built: listed without \"(not yet)\"");
+        auto* server = find<QLineEdit>(d, "ft8CfgUdpServer");
+        auto* port = find<QSpinBox>(d, "ft8CfgUdpPort");
+        auto* accept = find<QCheckBox>(d, "ft8CfgUdpAccept");
+        check(server && server->text() == QLatin1String("127.0.0.1") && port && port->value() == 2237
+                  && find<QSpinBox>(d, "ft8CfgUdpTtl")->value() == 1 && accept && !accept->isChecked()
+                  && server->isEnabled() && port->isEnabled() && accept->isEnabled(),
+              "WSJT-X's defaults are shown, enabled");
+        check(!find<QSpinBox>(d, "ft8CfgUdpTtl")->isEnabled() && !find<QListWidget>(d, "ft8CfgUdpInterfaces")->isEnabled(),
+              "the hop count and interfaces follow a multicast address: off for 127.0.0.1");
+        check(!find<QCheckBox>(d, "ft8CfgUdpNotify")->isEnabled() && !find<QCheckBox>(d, "ft8CfgUdpRestore")->isEnabled(),
+              "the two window options need Accept UDP requests");
+        bool pskNotYet = false;
+        for (auto* c : d.findChildren<QCheckBox*>())
+            pskNotYet |= c->text() == QLatin1String("Enable PSK Reporter Spotting") && !c->isEnabled()
+                         && c->toolTip().contains(QLatin1String("Not yet"));
+        check(pskNotYet, "PSK Reporter stays not yet");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().network == Ft8PocConfig::Network(), "OK without edits returns the defaults");
+    }
+    {
+        Ft8PocConfig in = configured();
+        in.network.udpServer = QStringLiteral("224.0.0.1");
+        in.network.udpInterfaces = {QStringLiteral("lo0"), QStringLiteral("no-such-if0")};
+        Ft8ConfigDialog d(in, QString(), QString());
+        check(find<QSpinBox>(d, "ft8CfgUdpTtl")->isEnabled() && find<QListWidget>(d, "ft8CfgUdpInterfaces")->isEnabled(),
+              "a multicast address enables the interfaces and the hop count");
+        auto* list = find<QListWidget>(d, "ft8CfgUdpInterfaces");
+        bool keptMissing = false;
+        for (int i = 0; i < list->count(); ++i)
+            keptMissing |= list->item(i)->data(Qt::UserRole).toString() == QLatin1String("no-such-if0")
+                           && list->item(i)->checkState() == Qt::Checked;
+        check(keptMissing, "a chosen interface that is not up now stays listed and checked");
+        find<QLineEdit>(d, "ft8CfgUdpServer")->setText(QStringLiteral(" 192.168.1.20 "));
+        find<QSpinBox>(d, "ft8CfgUdpPort")->setValue(2238);
+        find<QSpinBox>(d, "ft8CfgUdpTtl")->setValue(2);
+        find<QCheckBox>(d, "ft8CfgUdpAccept")->setChecked(true);
+        check(find<QCheckBox>(d, "ft8CfgUdpNotify")->isEnabled(), "Accept UDP requests enables the window options");
+        find<QCheckBox>(d, "ft8CfgUdpNotify")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgUdpRestore")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8PocConfig::Network n = d.config().network;
+        check(d.result() == QDialog::Accepted && n.udpServer == QLatin1String("192.168.1.20") && n.udpPort == 2238
+                  && n.udpTtl == 2 && n.acceptRequests && n.notify && n.restoreWindow
+                  && n.udpInterfaces.contains(QLatin1String("no-such-if0")),
+              "the edits come back, and the unavailable interface is kept");
+    }
+    {   // An interface that exists can be chosen and unchosen.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* list = find<QListWidget>(d, "ft8CfgUdpInterfaces");
+        if (list->count() > 0) {
+            const QString name = list->item(0)->data(Qt::UserRole).toString();
+            list->item(0)->setCheckState(Qt::Checked);
+            find<QPushButton>(d, "ft8CfgOk")->click();
+            check(d.config().network.udpInterfaces == QStringList({name}), "a checked interface comes back by name");
+        } else {
+            std::printf("[skip] no multicast-capable interface on this machine\n");
+        }
+    }
+    for (const char* bad : {"255.255.255.255", "not a host!", "-bad"}) {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QLineEdit>(d, "ft8CfgUdpServer")->setText(QString::fromLatin1(bad));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgNetworkError")->text().isEmpty(),
+              bad);
+    }
+    {   // An empty server is allowed: the UDP server is off.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QLineEdit>(d, "ft8CfgUdpServer")->setText(QString());
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config().network.udpServer.isEmpty(), "an empty server is allowed (off)");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -666,6 +747,7 @@ int main(int argc, char** argv)
     notYetControlsAreDisabled();
     colorsPageRoundTrip();
     savingPageRoundTrip();
+    networkPageRoundTrip();
     filtersPageRoundTrip();
     frequenciesAndRegionRoundTrip();
     territoryGuide();

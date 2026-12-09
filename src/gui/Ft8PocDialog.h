@@ -8,10 +8,13 @@
 
 #include "CanonWindow.h"
 #include "models/Ft8FalseDecodeFilter.h"
+#include "models/Ft8Highlighter.h"
 #include "models/Ft8Jt9PocModel.h"
 #include "models/Ft8PocConfig.h"
 
 #include <QHash>
+
+#include <limits>
 
 class QComboBox;
 class QHideEvent;
@@ -30,6 +33,7 @@ class CtyDatParser;
 class DxccColorProvider;
 class Ft8LotwUsers;
 class Ft8SlotClock;
+class Ft8UdpServer;
 class Ft8WaterfallWidget;
 class MapDisplayWidget;
 struct Ft8Highlight;
@@ -78,6 +82,13 @@ private:
     void flushSave();
     void refreshMap();
     void setMapNear(bool near);
+
+    // The WSJT-X UDP server (Network Services page): Status from the tool's state, requests back.
+    void sendUdpStatus();
+    void onUdpClear(int window);
+    void onUdpHighlight(const QString& call, const QColor& background, const QColor& foreground, bool lastOnly);
+    void onUdpLocation(const QString& grid);
+    void onUdpAccepted(int type);
 
     // Decode Lists settings: the tables' columns, font, rows and separators.
     void applyDisplayConfig();
@@ -154,6 +165,8 @@ private:
     QString m_qsoLastFrom;            // the last station to call me, for the subtitle
     QToolButton* m_clearChip{nullptr};
     QToolButton* m_cqChip{nullptr};   // "CQ only" (WSJT-X's cbCQonly)
+    Ft8UdpServer* m_udp{nullptr};     // lives and dies with the dialog; runs while decoding
+    QList<Ft8ExternalHighlight> m_external;   // HighlightCallsign requests, the top-priority rule
     QVector<Ft8PocDecode> m_kept;     // every shown-or-hidden decode of the last ~30 min, in arrival order
     int m_subSlot = -1;               // the slot the Band activity subtitle counts
     Ft8FalseDecodeFilter m_fdr;       // "Reduce false decodes"
@@ -182,7 +195,8 @@ private:
     struct Station {
         double lat = 0, lon = 0;
         qint64 heardMs = 0;    // slot start of the last decode
-        int priority = -1;     // the best highlight rule's index in the list; -1: none applies
+        static constexpr int kNoRule = std::numeric_limits<int>::max();
+        int priority = kNoRule;   // the best highlight rule's index in the list; kNoRule: none applies
         QString rule;          // its key
         QColor color;          // its marker colour (invalid: the plain marker)
         QString lastMessage;

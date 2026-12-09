@@ -133,6 +133,7 @@ struct Ft8Jt9PocModel::Impl {
     RadioModel& radio;
     std::unique_ptr<DecoderAudioModel> audio;
     QPointer<SliceModel> slice;
+    QString sessionGrid;   // a UDP Location request; this run of the program only
 
     QSharedMemory shm{QSharedMemory::legacyNativeKey(kKey)};
     QProcess proc;
@@ -278,8 +279,13 @@ bool Ft8Jt9PocModel::isTransmitting() const { return m->radio.transmitModel().is
 
 QString Ft8Jt9PocModel::myCall() const { return m->config.station.myCall; }
 
+void Ft8Jt9PocModel::setSessionGrid(const QString& grid) { m->sessionGrid = grid.trimmed(); }
+
+bool Ft8Jt9PocModel::isDecoding() const { return m->busy; }
+
 QString Ft8Jt9PocModel::myGrid() const
 {
+    if (!m->sessionGrid.isEmpty()) return m->sessionGrid.left(6).toUpper();
     QString grid;
     if (m->config.station.autoGrid) grid = m->radio.gpsGrid().trimmed();
     if (grid.isEmpty()) grid = m->config.station.myGrid;
@@ -562,6 +568,7 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     d.busyStart = (nowMs() - d.slotStartMs) / 1000.0;
     d.busyDecodes = 0;
     d.toJt9(stage, 1, -1);
+    emit decodingChanged(true);
 }
 
 void Ft8Jt9PocModel::finishStage()
@@ -576,6 +583,7 @@ void Ft8Jt9PocModel::finishStage()
         .arg(d.busyStart, 0, 'f', 2).arg(done, 0, 'f', 2);
     d.toJt9(d.busyStage, -1, 1);   // decodeDone(): we saw it finish
     d.busy = false;
+    emit decodingChanged(false);
     if (d.busyStage == kStages[2]) {   // the slot's last stage: its decode count is final
         const auto it = d.saves.find(d.busySlotStartMs);
         if (it != d.saves.end()) it->second.decodesDone = true;

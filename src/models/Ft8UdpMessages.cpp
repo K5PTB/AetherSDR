@@ -1,0 +1,151 @@
+#include "Ft8UdpMessages.h"
+
+#include <QDataStream>
+#include <QIODevice>
+#include <QRegularExpression>
+
+namespace AetherSDR::Ft8Udp {
+
+namespace {
+
+// A string field. An empty QString would serialise as a *null* byte array (length 0xffffffff),
+// which every WSJT-X reader accepts but a hand-written one may not; an empty field is sent as
+// length 0 instead.
+QByteArray utf8(const QString& s)
+{
+    const QByteArray a = s.toUtf8();
+    return a.isNull() ? QByteArray("") : a;
+}
+
+// The header every message starts with (NetworkMessage::Builder).
+void header(QDataStream& ds, Type type, const QString& id, quint32 schema)
+{
+    ds.setByteOrder(QDataStream::BigEndian);
+    ds.setVersion(QDataStream::Qt_5_4);   // schema 2 (Qt 5.2) and 3 write these fields alike
+    ds << kMagic << schema << quint32(type) << utf8(id);
+}
+
+} // namespace
+
+QByteArray heartbeat(const QString& id, quint32 schema, const QString& version, const QString& revision)
+{
+    QByteArray out;
+    QDataStream ds(&out, QIODevice::WriteOnly);
+    header(ds, Heartbeat, id, schema);
+    ds << kMaxSchema << utf8(version) << utf8(revision);   // the maximum schema we accept
+    return out;
+}
+
+QByteArray status(const QString& id, quint32 schema, const StatusFields& s)
+{
+    QByteArray out;
+    QDataStream ds(&out, QIODevice::WriteOnly);
+    header(ds, Status, id, schema);
+    ds << s.dialHz << utf8(s.mode) << utf8(s.dxCall) << utf8(s.report) << utf8(s.txMode)
+       << s.txEnabled << s.transmitting << s.decoding << s.rxDf << s.txDf << utf8(s.deCall)
+       << utf8(s.deGrid) << utf8(s.dxGrid) << s.txWatchdog << utf8(s.subMode) << s.fastMode
+       << s.specialOp << s.frequencyTolerance << s.trPeriod << utf8(s.configurationName)
+       << utf8(s.txMessage);
+    return out;
+}
+
+QByteArray decode(const QString& id, quint32 schema, const DecodeFields& d)
+{
+    QByteArray out;
+    QDataStream ds(&out, QIODevice::WriteOnly);
+    header(ds, Decode, id, schema);
+    ds.setFloatingPointPrecision(QDataStream::DoublePrecision);
+    ds << d.isNew << d.timeMs << d.snr << d.deltaTime << d.deltaFreq << utf8(d.mode)
+       << utf8(d.message) << d.lowConfidence << d.offAir;
+    return out;
+}
+
+QByteArray clear(const QString& id, quint32 schema)
+{
+    QByteArray out;
+    QDataStream ds(&out, QIODevice::WriteOnly);
+    header(ds, Clear, id, schema);   // the Window byte is for a server's request only
+    return out;
+}
+
+QByteArray close(const QString& id, quint32 schema)
+{
+    QByteArray out;
+    QDataStream ds(&out, QIODevice::WriteOnly);
+    header(ds, Close, id, schema);
+    return out;
+}
+
+bool parse(const QByteArray& datagram, Request* out)
+{
+    QDataStream ds(datagram);
+    ds.setByteOrder(QDataStream::BigEndian);
+    quint32 magic = 0, schema = 0, type = 0;
+    QByteArray id;
+    ds >> magic >> schema >> type >> id;
+    if (ds.status() != QDataStream::Ok || magic != kMagic || schema > kMaxSchema) return false;
+    ds.setVersion(QDataStream::Qt_5_4);
+
+    Request r;
+    r.schema = schema;
+    r.rawType = type;
+    r.type = type < MaximumType ? Type(type) : MaximumType;
+    r.id = QString::fromUtf8(id);
+    switch (r.type) {
+    case Clear:
+        ds >> r.clearWindow;
+        break;
+    case Location: {
+        QByteArray location;
+        ds >> location;
+        r.location = QString::fromUtf8(location);
+        break;
+    }
+    case HighlightCallsign: {
+        QByteArray call;
+        ds >> call >> r.background >> r.foreground >> r.lastPeriodOnly;
+        r.call = QString::fromUtf8(call);
+        break;
+    }
+    default:
+        break;
+    }
+    *out = r;
+    return true;
+}
+
+Disposition dispositionOf(Type type)
+{
+    switch (type) {
+    case Replay: case Clear: case HighlightCallsign: case Location:
+        return Disposition::Accept;
+    case Reply: case HaltTx: case FreeText: case Close: case SwitchConfiguration: case Configure:
+    case AnnotationInfo:
+        return Disposition::Refuse;
+    default:
+        return Disposition::Ignore;
+    }
+}
+
+QString typeName(quint32 rawType)
+{
+    static const char* const names[] = {
+        "Heartbeat", "Status", "Decode", "Clear", "Reply", "QSO Logged", "Close", "Replay", "Halt Tx",
+        "Free Text", "WSPR Decode", "Location", "Logged ADIF", "Highlight Callsign", "Switch Configuration",
+        "Configure", "Annotation Info"};
+    return rawType < MaximumType ? QString::fromLatin1(names[rawType]) : QStringLiteral("type %1").arg(rawType);
+}
+
+QString validLocation(const QString& location)
+{
+    QString grid = location.trimmed();
+    if (grid.size() > 6) {
+        if (!grid.toUpper().startsWith(QLatin1String("GRID:"))) return {};
+        grid = grid.mid(5).trimmed();
+    }
+    static const QRegularExpression re(QStringLiteral("^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?$"));
+    if (!re.match(grid).hasMatch()) return {};
+    return grid.toUpper();   // the config keeps grids upper case
+}
+
+} // namespace AetherSDR::Ft8Udp

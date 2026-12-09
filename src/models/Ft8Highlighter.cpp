@@ -43,11 +43,45 @@ double luminance(const QColor& c)
 
 } // namespace
 
+void Ft8Highlighter::applyExternal(QList<Ft8ExternalHighlight>& list, const QString& word,
+                                   const QColor& background, const QColor& foreground, bool lastPeriodOnly,
+                                   qint64 slotStartMs)
+{
+    if (word.isEmpty() || word == QLatin1String(" ") || word == QLatin1String("0")) return;
+    if (word == QLatin1String("CLEARALL!")) {
+        list.clear();
+        return;
+    }
+    list.removeIf([&](const Ft8ExternalHighlight& h) {
+        return h.word == word || (h.lastPeriodOnly && h.slotStartMs < slotStartMs);
+    });
+    const QColor colour = background.isValid() ? background : foreground;
+    if (!colour.isValid()) return;   // an invalid colour cancels
+    list.append({word, colour.name(QColor::HexRgb), lastPeriodOnly, slotStartMs});
+    while (list.size() > kMaxExternal) list.removeFirst();
+}
+
 Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8PocConfig::Highlight& cfg,
                                       const Ft8HighlightContext& ctx)
 {
     Ft8Highlight out;
     const QStringList words = message.toUpper().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (ctx.external && !ctx.external->isEmpty()) {
+        // Whole words, with or without the <> of a hashed call; the newest request wins.
+        QStringList bare;
+        for (const QString& w : message.split(QLatin1Char(' '), Qt::SkipEmptyParts))
+            bare.append(Ft8Message::bareCall(w).isEmpty() ? w : Ft8Message::bareCall(w));
+        for (auto it = ctx.external->crbegin(); it != ctx.external->crend(); ++it) {
+            if (it->lastPeriodOnly && it->slotStartMs != ctx.slotStartMs) continue;
+            if (!bare.contains(it->word)) continue;
+            out.matched = true;
+            out.external = true;
+            out.key = kExternalKey;
+            out.priority = kExternalPriority;
+            out.color = it->color;
+            return out;
+        }
+    }
     const Ft8Message msg = Ft8Message::parse(message.toUpper());
 
     // Which messages get the worked-before, LoTW and CQ rules (displaytext.cpp:505-511).

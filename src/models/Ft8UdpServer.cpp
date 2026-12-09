@@ -1,0 +1,314 @@
+#include "Ft8UdpServer.h"
+
+#include "models/Ft8Jt9PocModel.h"
+
+#include <QCoreApplication>
+#include <QHostInfo>
+#include <QLoggingCategory>
+#include <QNetworkDatagram>
+#include <QNetworkInterface>
+#include <QTimer>
+#include <QUdpSocket>
+
+#include <algorithm>
+
+Q_DECLARE_LOGGING_CATEGORY(lcFt8Poc)
+
+namespace AetherSDR {
+
+Ft8UdpServer::Ft8UdpServer(QObject* parent)
+    : QObject(parent), m_id(defaultId()), m_revision(QStringLiteral("FT8 PoC"))
+{
+    m_version = QCoreApplication::applicationVersion().isEmpty() ? QStringLiteral("dev")
+                                                                 : QCoreApplication::applicationVersion();
+    m_heartbeat = new QTimer(this);
+    m_heartbeat->setInterval(Ft8Udp::kHeartbeatSeconds * 1000);
+    connect(m_heartbeat, &QTimer::timeout, this, &Ft8UdpServer::sendHeartbeat);
+}
+
+Ft8UdpServer::~Ft8UdpServer()
+{
+    stop();
+}
+
+QString Ft8UdpServer::defaultId() { return QStringLiteral("AetherSDR-FT8"); }
+
+void Ft8UdpServer::setVersion(const QString& version, const QString& revision)
+{
+    m_version = version;
+    m_revision = revision;
+}
+
+quint16 Ft8UdpServer::localPort() const { return m_socket ? m_socket->localPort() : 0; }
+
+void Ft8UdpServer::setConfig(const Ft8PocConfig::Network& config)
+{
+    const bool moved = config.udpServer != m_config.udpServer || config.udpPort != m_config.udpPort;
+    m_config = config;
+    if (!m_running) return;
+    if (moved) {
+        // Tell the old server we are leaving, then start afresh on the new one.
+        stop();
+        start();
+        return;
+    }
+    if (m_socket && m_server.isMulticast())
+        m_socket->setSocketOption(QAbstractSocket::MulticastTtlOption, m_config.udpTtl);
+}
+
+bool Ft8UdpServer::start()
+{
+    if (m_running) return true;
+    if (m_config.udpServer.isEmpty() || m_config.udpPort == 0) return false;   // off, not an error
+    m_server = QHostAddress(m_config.udpServer);
+    if (m_server.isNull()) {
+        // A host name: look it up, queueing what is sent meanwhile (MessageClient::impl::set_server).
+        m_running = true;
+        m_lookupId = QHostInfo::lookupHost(m_config.udpServer, this, [this](const QHostInfo& info) {
+            if (info.lookupId() != m_lookupId) return;
+            m_lookupId = -1;
+            if (info.error() != QHostInfo::NoError || info.addresses().isEmpty()) {
+                emit error(tr("UDP server DNS lookup failed: %1").arg(info.errorString()));
+                m_pending.clear();
+                m_running = false;
+                return;
+            }
+            m_server = info.addresses().first();
+            open();
+        });
+        return true;
+    }
+    m_running = true;
+    open();
+    return m_running;
+}
+
+void Ft8UdpServer::open()
+{
+    if (m_server.isBroadcast()) {
+        emit error(tr("IPv4 broadcast not supported for the UDP server; use the loop-back address, a "
+                      "server host address or a multicast group address"));
+        m_pending.clear();
+        m_running = false;
+        return;
+    }
+    if (!m_socket) {
+        m_socket = new QUdpSocket(this);
+        connect(m_socket, &QUdpSocket::readyRead, this, &Ft8UdpServer::onReadyRead);
+    }
+    // An ephemeral port on any interface: replies come back to it from the server we send to.
+    const QHostAddress any = m_server.protocol() == QAbstractSocket::IPv6Protocol ? QHostAddress::AnyIPv6
+                                                                                  : QHostAddress::AnyIPv4;
+    if (!m_socket->bind(any)) {
+        emit error(tr("UDP server socket: %1").arg(m_socket->errorString()));
+        m_pending.clear();
+        m_running = false;
+        return;
+    }
+    m_socket->setSocketOption(QAbstractSocket::MulticastTtlOption, m_config.udpTtl);
+    m_schema = Ft8Udp::kFirstSchema;
+    m_lastStatus.clear();
+    sendHeartbeat();   // lets a server negotiate the schema
+    m_heartbeat->start();
+    while (!m_pending.isEmpty()) sendNow(m_pending.dequeue());
+    if (m_haveStatus) setStatus(m_status);
+}
+
+void Ft8UdpServer::stop()
+{
+    if (!m_running) return;
+    if (m_socket && m_socket->state() == QAbstractSocket::BoundState) sendNow(Ft8Udp::close(m_id, m_schema));
+    m_running = false;
+    m_heartbeat->stop();
+    m_pending.clear();
+    m_decodes.clear();
+    m_lastStatus.clear();
+    if (m_lookupId != -1) {
+        QHostInfo::abortHostLookup(m_lookupId);
+        m_lookupId = -1;
+    }
+    closeSocket();
+}
+
+void Ft8UdpServer::closeSocket()
+{
+    if (!m_socket) return;
+    m_socket->close();
+    m_socket->deleteLater();
+    m_socket = nullptr;
+}
+
+void Ft8UdpServer::sendHeartbeat()
+{
+    // Heartbeats always go out, even when identical (MessageClient::impl::heartbeat).
+    send(Ft8Udp::heartbeat(m_id, m_schema, m_version, m_revision));
+}
+
+void Ft8UdpServer::send(const QByteArray& datagram)
+{
+    if (!m_running) return;
+    if (m_server.isNull() || !m_socket) {
+        if (m_pending.size() < 100) m_pending.enqueue(datagram);   // the lookup is still running
+        return;
+    }
+    sendNow(datagram);
+}
+
+// The loopback interface when none is chosen (WSJT-X's default selection), else the named ones.
+QList<QNetworkInterface> Ft8UdpServer::outgoingInterfaces() const
+{
+    QList<QNetworkInterface> out;
+    if (m_config.udpInterfaces.isEmpty()) {
+        for (const QNetworkInterface& i : QNetworkInterface::allInterfaces()) {
+            const auto need = QNetworkInterface::IsUp | QNetworkInterface::CanMulticast | QNetworkInterface::IsLoopBack;
+            if ((i.flags() & need) == need) out.append(i);
+        }
+        return out;
+    }
+    for (const QString& name : m_config.udpInterfaces) {
+        const QNetworkInterface i = QNetworkInterface::interfaceFromName(name);
+        if (i.isValid()) out.append(i);
+    }
+    return out;
+}
+
+void Ft8UdpServer::sendNow(const QByteArray& datagram)
+{
+    if (!m_socket || m_server.isNull()) return;
+    if (m_server.isMulticast()) {
+        for (const QNetworkInterface& i : outgoingInterfaces()) {
+            m_socket->setMulticastInterface(i);
+            m_socket->writeDatagram(datagram, m_server, quint16(m_config.udpPort));
+        }
+    } else {
+        m_socket->writeDatagram(datagram, m_server, quint16(m_config.udpPort));
+    }
+}
+
+void Ft8UdpServer::setStatus(const Ft8Udp::StatusFields& status)
+{
+    m_status = status;
+    m_haveStatus = true;
+    if (!m_running) return;
+    // A Status identical to the last one is not sent again (MessageClient::send_message).
+    const QByteArray bytes = Ft8Udp::status(m_id, m_schema, status);
+    if (bytes == m_lastStatus) return;
+    m_lastStatus = bytes;
+    send(bytes);
+}
+
+Ft8Udp::DecodeFields Ft8UdpServer::fieldsFor(const Ft8PocDecode& d)
+{
+    Ft8Udp::DecodeFields f;
+    f.isNew = true;
+    const int h = d.slotUtc / 10000, m = d.slotUtc / 100 % 100, s = d.slotUtc % 100;
+    f.timeMs = quint32(((h * 60 + m) * 60 + s) * 1000);
+    f.snr = d.snr;
+    f.deltaTime = double(float(d.dt));   // WSJT-X sends a float
+    f.deltaFreq = quint32(std::max(d.hz, 0));
+    f.mode = QStringLiteral("~");        // FT8's mode character in the decode line
+    f.message = d.message;
+    // jt9 marks a low-confidence decode with '?' where the AP tag would be.
+    if (d.raw.trimmed().endsWith(QLatin1Char('?'))) {
+        f.lowConfidence = true;
+        while (f.message.endsWith(QLatin1Char('?')) || f.message.endsWith(QLatin1Char(' ')))
+            f.message.chop(1);
+    }
+    f.offAir = false;
+    return f;
+}
+
+void Ft8UdpServer::postDecode(const Ft8PocDecode& decode)
+{
+    if (!m_running) return;
+    const Ft8Udp::DecodeFields f = fieldsFor(decode);
+    m_decodes.append(f);
+    if (m_decodes.size() > kMaxKeptDecodes) m_decodes.removeFirst();
+    send(Ft8Udp::decode(m_id, m_schema, f));
+}
+
+void Ft8UdpServer::postClear()
+{
+    m_decodes.clear();
+    if (m_running) send(Ft8Udp::clear(m_id, m_schema));
+}
+
+void Ft8UdpServer::replay()
+{
+    for (Ft8Udp::DecodeFields f : m_decodes) {
+        f.isNew = false;
+        send(Ft8Udp::decode(m_id, m_schema, f));
+    }
+    // "After all the old decodes have been broadcast a Status message is also broadcast."
+    m_lastStatus.clear();
+    if (m_haveStatus) setStatus(m_status);
+}
+
+void Ft8UdpServer::onReadyRead()
+{
+    while (m_socket && m_socket->hasPendingDatagrams()) {
+        const QNetworkDatagram dg = m_socket->receiveDatagram();
+        handle(dg.data());
+    }
+}
+
+void Ft8UdpServer::handle(const QByteArray& datagram)
+{
+    Ft8Udp::Request r;
+    if (!Ft8Udp::parse(datagram, &r)) return;
+    // A server's message names the schema in use; never go higher than it (MessageClient::parse_message).
+    if (r.schema > m_schema) {
+        m_schema = r.schema;
+        m_lastStatus.clear();
+    }
+    using Ft8Udp::Disposition;
+    const Disposition how = Ft8Udp::dispositionOf(r.type);
+    if (how == Disposition::Ignore) return;
+    // A multicast group is shared with other programs, and every request names its target.
+    // (WSJT-X does not look at the id; ignoring other ids keeps a Clear meant for WSJT-X from
+    // clearing us.)
+    if (r.id != m_id) {
+        qCDebug(lcFt8Poc) << "UDP request" << Ft8Udp::typeName(r.rawType) << "for" << r.id << "is not for us";
+        return;
+    }
+    if (!m_config.acceptRequests) {
+        qCInfo(lcFt8Poc) << "UDP request" << Ft8Udp::typeName(r.rawType) << "ignored: Accept UDP requests is off";
+        return;
+    }
+    if (how == Disposition::Refuse) {
+        const QString why = tr("%1 refused: this tool does not transmit or reconfigure on a request")
+                                .arg(Ft8Udp::typeName(r.rawType));
+        qCWarning(lcFt8Poc).noquote() << "UDP request" << why;
+        emit requestRefused(int(r.type), why);
+        return;
+    }
+    switch (r.type) {
+    case Ft8Udp::Replay:
+        replay();
+        break;
+    case Ft8Udp::Clear:
+        // 0 Band Activity (the default), 1 Rx Frequency, 2 both; anything else is read as WSJT-X does
+        // (window + 1 as a bit set), which erases nothing for a larger value.
+        emit clearRequested(int(r.clearWindow));
+        break;
+    case Ft8Udp::HighlightCallsign:
+        if (r.call.isEmpty()) return;   // WSJT-X drops it too (MessageClient.cpp)
+        emit highlightRequested(r.call, r.background, r.foreground, r.lastPeriodOnly);
+        break;
+    case Ft8Udp::Location: {
+        const QString grid = Ft8Udp::validLocation(r.location);
+        if (grid.isEmpty()) {
+            qCInfo(lcFt8Poc) << "UDP Location ignored: not a grid:" << r.location;
+            return;
+        }
+        emit locationRequested(grid);
+        break;
+    }
+    default:
+        return;
+    }
+    qCInfo(lcFt8Poc) << "UDP request accepted:" << Ft8Udp::typeName(r.rawType);
+    emit requestAccepted(int(r.type));
+}
+
+} // namespace AetherSDR

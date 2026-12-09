@@ -71,6 +71,11 @@ public:
     // The radio's GPS grid when AutoGrid is set and the radio has one, else
     // the configured grid.
     QString myGrid() const;
+    // A UDP Location request: a grid used for this session only, over both the configured grid and
+    // the radio's (WSJT-X's "dynamic grid", Configuration::set_location). Empty clears it.
+    void setSessionGrid(const QString& grid);
+    // A jt9 decode stage is running (WSJT-X's "decoding" flag).
+    bool isDecoding() const;
 
     // The radio's own callsign and GPS grid: only suggestions for the settings
     // window's empty fields, never used to decode.
@@ -90,6 +95,7 @@ public:
 
 signals:
     void runningChanged(bool running);
+    void decodingChanged(bool decoding);
     void statusChanged(const QString& text);
     void slotStarted(int slotUtc, const QString& band, double dialMhz, bool decoding);
     void decoded(const AetherSDR::Ft8PocDecode& decode);

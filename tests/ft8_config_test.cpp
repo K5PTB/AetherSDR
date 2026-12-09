@@ -546,6 +546,46 @@ int testSaving()
     return 0;
 }
 
+// Item 6: the Network section, at WSJT-X's defaults (Configuration.cpp:2663-2672).
+int testNetwork()
+{
+    using namespace AetherSDR;
+    const Ft8PocConfig d;
+    if (d.network.udpServer != "127.0.0.1" || d.network.udpPort != 2237 || !d.network.udpInterfaces.isEmpty()
+        || d.network.udpTtl != 1 || d.network.acceptRequests || d.network.notify || d.network.restoreWindow)
+        return fail("Network defaults: 127.0.0.1:2237, loopback, TTL 1, requests not accepted");
+
+    Ft8PocConfig c;
+    c.network.udpServer = "  224.0.0.1 ";
+    c.network.udpPort = 70000;
+    c.network.udpTtl = 400;
+    c.network.udpInterfaces = {" en0 ", "", "lo0", "en0"};
+    c.network.acceptRequests = true;
+    c.network.notify = true;
+    c.network.restoreWindow = true;
+    c.normalize();
+    if (c.network.udpServer != "224.0.0.1") return fail("the server is trimmed");
+    if (c.network.udpPort != 65534 || c.network.udpTtl != 255) return fail("port and TTL are clamped to WSJT-X's maximums");
+    if (c.network.udpInterfaces != QStringList({"en0", "lo0"})) return fail("interfaces are trimmed and unique");
+    c.network.udpPort = -5;
+    c.network.udpTtl = -1;
+    c.normalize();
+    if (c.network.udpPort != 0 || c.network.udpTtl != 0) return fail("negative values clamp to 0");
+    c.network.udpPort = 2238;
+    c.network.udpTtl = 3;
+    const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c));
+    if (!(back == c)) return fail("the Network section round trips");
+
+    const Ft8PocConfig bad = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"network":{"udpServer":5,"udpPort":"x","udpInterfaces":[1,"en1",null],"acceptRequests":"yes"}}}})"));
+    if (bad.network.udpServer != "127.0.0.1" || bad.network.udpPort != 2237 || bad.network.acceptRequests)
+        return fail("wrong types read as the defaults");
+    if (bad.network.udpInterfaces != QStringList({"en1"})) return fail("only string interface names are read");
+    const QJsonObject kept = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"network":{"future":1}}}})"), c);
+    if (kept["sets"].toObject()["Default"].toObject()["network"].toObject()["future"].toInt() != 1)
+        return fail("unknown keys in the network section survive");
+    return 0;
+}
+
 int main()
 {
     if (int rc = testDefaults()) return rc;
@@ -554,6 +594,7 @@ int main()
     if (int rc = testFilters()) return rc;
     if (int rc = testFrequencies()) return rc;
     if (int rc = testSaving()) return rc;
+    if (int rc = testNetwork()) return rc;
     if (int rc = testNormalize()) return rc;
     if (int rc = testUnknownKeysSurvive()) return rc;
     if (int rc = testBadInput()) return rc;
