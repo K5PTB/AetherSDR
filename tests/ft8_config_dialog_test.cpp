@@ -246,7 +246,11 @@ void notYetControlsAreDisabled()
 
 void colorsPageRoundTrip()
 {
-    Ft8ConfigDialog d(configured(), QString(), QString());
+    // Two rules start with a colour of their own; "Default" restores only the selected one.
+    Ft8PocConfig start = configured();
+    start.highlight.rules[7].color = QStringLiteral("#123456");   // New DXCC
+    start.highlight.rules[8].color = QStringLiteral("#654321");   // New DXCC on Band
+    Ft8ConfigDialog d(start, QString(), QString());
     auto* table = find<QTableWidget>(d, "ft8CfgRules");
     check(table && table->rowCount() == 16, "the Colors page lists the 16 rules");
     check(table->item(0, 0)->text() == QLatin1String("My Call in message")
@@ -263,12 +267,17 @@ void colorsPageRoundTrip()
               && find<QSpinBox>(d, "ft8CfgLotwDays")->value() == 365,
           "the options show WSJT-X's defaults");
 
-    // Disable the first rule, move the third up, clear a colour, set an option.
+    check(table->columnCount() == 2 && table->item(7, 1)->background().color() == QColor(0x12, 0x34, 0x56),
+          "each rule row has one colour swatch");
+    check(find<QPushButton>(d, "ft8CfgRuleColor")->isEnabled() && find<QPushButton>(d, "ft8CfgRuleDefault")->isEnabled(),
+          "the Color and Default buttons are enabled");
+
+    // Disable the first rule, move the third up, restore a colour, set an option.
     table->item(0, 0)->setCheckState(Qt::Unchecked);
     table->selectRow(2);   // "New Continent on Band"
     find<QPushButton>(d, "ft8CfgRuleUp")->click();
     table->selectRow(7);   // "New DXCC"
-    find<QPushButton>(d, "ft8CfgRuleBgClear")->click();
+    find<QPushButton>(d, "ft8CfgRuleDefault")->click();
     find<QCheckBox>(d, "ft8CfgHlByMode")->setChecked(true);
     find<QCheckBox>(d, "ft8CfgHlOnlyFields")->setChecked(true);
     find<QCheckBox>(d, "ft8CfgHl73")->setChecked(false);
@@ -279,7 +288,10 @@ void colorsPageRoundTrip()
     check(!h.rules[0].enabled && h.rules[0].key == QLatin1String("myCall"), "OK returns a disabled rule");
     check(h.rules[1].key == QLatin1String("continentBand") && h.rules[2].key == QLatin1String("continent"),
           "OK returns the moved rule order");
-    check(h.rules[7].key == QLatin1String("dxcc") && h.rules[7].background.isEmpty(), "OK returns a cleared colour");
+    check(h.rules[7].key == QLatin1String("dxcc") && h.rules[7].color == QLatin1String("#ff00ff"),
+          "OK returns the rule's Default 1 colour after Default");
+    check(h.rules[8].key == QLatin1String("dxccBand") && h.rules[8].color == QLatin1String("#654321"),
+          "Default leaves the other rules' colours alone");
     check(h.byMode && h.onlyFields && !h.also73 && h.lotwUrl == QLatin1String("http://example.invalid/lotw.csv")
               && h.lotwDays == 30,
           "OK returns the options, the LoTW URL and the age");

@@ -91,9 +91,9 @@ constexpr RuleName kRuleNames[] = {
 
 using Rule = Ft8PocConfig::Highlight::Rule;
 
-Rule rule(const char* key, bool enabled, const char* fg, const char* bg)
+Rule rule(const char* key, bool enabled, const char* color)
 {
-    return {QString::fromLatin1(key), enabled, QString::fromLatin1(fg), QString::fromLatin1(bg)};
+    return {QString::fromLatin1(key), enabled, QString::fromLatin1(color)};
 }
 
 QJsonArray rulesToJson(const QList<Rule>& rules)
@@ -102,12 +102,12 @@ QJsonArray rulesToJson(const QList<Rule>& rules)
     for (const Rule& r : rules)
         a.append(QJsonObject{{QStringLiteral("key"), r.key},
                              {QStringLiteral("enabled"), r.enabled},
-                             {QStringLiteral("foreground"), r.foreground},
-                             {QStringLiteral("background"), r.background}});
+                             {QStringLiteral("color"), r.color}});
     return a;
 }
 
-// The stored list as it is, in its order; normalize() repairs it.
+// The stored list as it is, in its order; normalize() repairs it. A rule from
+// the two-colour format (no "color") takes its background, else its foreground.
 QList<Rule> rulesFromJson(const QJsonArray& a, const QList<Rule>& fallback)
 {
     if (a.isEmpty()) return fallback;
@@ -117,8 +117,9 @@ QList<Rule> rulesFromJson(const QJsonArray& a, const QList<Rule>& fallback)
         Rule r;
         r.key = stringOr(o, "key", QString());
         r.enabled = boolOr(o, "enabled", false);
-        r.foreground = stringOr(o, "foreground", QString());
-        r.background = stringOr(o, "background", QString());
+        r.color = colourOrEmpty(stringOr(o, "color", QString()));
+        if (r.color.isEmpty()) r.color = colourOrEmpty(stringOr(o, "background", QString()));
+        if (r.color.isEmpty()) r.color = colourOrEmpty(stringOr(o, "foreground", QString()));
         out.append(r);
     }
     return out;
@@ -132,47 +133,48 @@ QString activeName(const QJsonObject& doc)
 
 } // namespace
 
+// Each colour is the WSJT-X background, or its foreground where there is none.
 QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme1()
 {
     return {
-        rule("myCall", true, "", "#ff6666"),
-        rule("continent", true, "", "#ff0063"),
-        rule("continentBand", true, "", "#ff99c2"),
-        rule("cqZone", true, "", "#ffbf00"),
-        rule("cqZoneBand", true, "", "#ffe499"),
-        rule("ituZone", false, "", "#a6ff00"),
-        rule("ituZoneBand", false, "", "#ddff99"),
-        rule("dxcc", true, "", "#ff00ff"),
-        rule("dxccBand", true, "", "#ffaaff"),
-        rule("grid", false, "", "#ff8000"),
-        rule("gridBand", false, "", "#ffcc99"),
-        rule("call", false, "", "#00ffff"),
-        rule("callBand", false, "", "#99ffff"),
-        rule("lotw", false, "#990000", ""),
-        rule("cq", true, "", "#66ff66"),
-        rule("tx", true, "", "#ffff00"),
+        rule("myCall", true, "#ff6666"),
+        rule("continent", true, "#ff0063"),
+        rule("continentBand", true, "#ff99c2"),
+        rule("cqZone", true, "#ffbf00"),
+        rule("cqZoneBand", true, "#ffe499"),
+        rule("ituZone", false, "#a6ff00"),
+        rule("ituZoneBand", false, "#ddff99"),
+        rule("dxcc", true, "#ff00ff"),
+        rule("dxccBand", true, "#ffaaff"),
+        rule("grid", false, "#ff8000"),
+        rule("gridBand", false, "#ffcc99"),
+        rule("call", false, "#00ffff"),
+        rule("callBand", false, "#99ffff"),
+        rule("lotw", false, "#990000"),
+        rule("cq", true, "#66ff66"),
+        rule("tx", true, "#ffff00"),
     };
 }
 
 QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme2()
 {
     return {
-        rule("lotw", true, "#000000", ""),
-        rule("myCall", true, "#aa0000", "#00ffff"),
-        rule("continent", true, "#aa0000", "#ff50ff"),
-        rule("continentBand", true, "#aa0000", "#ff82ff"),
-        rule("dxcc", true, "#aa0000", "#ffff00"),
-        rule("dxccBand", true, "#aa0000", "#ffff9b"),
-        rule("cqZone", true, "#aa0000", "#aaaa00"),
-        rule("cqZoneBand", true, "#aa0000", "#aaaa7f"),
-        rule("ituZone", true, "#aa0000", "#37bdff"),
-        rule("ituZoneBand", true, "#aa0000", "#91deff"),
-        rule("grid", true, "#aa0000", "#ffa880"),
-        rule("gridBand", true, "#aa0000", "#ffcd9b"),
-        rule("call", true, "#aa0000", "#64ff64"),
-        rule("callBand", true, "#aa0000", "#b4ffb4"),
-        rule("cq", true, "#aa0000", "#c3c3c3"),
-        rule("tx", true, "#000000", "#ffa5c6"),
+        rule("lotw", true, "#000000"),
+        rule("myCall", true, "#00ffff"),
+        rule("continent", true, "#ff50ff"),
+        rule("continentBand", true, "#ff82ff"),
+        rule("dxcc", true, "#ffff00"),
+        rule("dxccBand", true, "#ffff9b"),
+        rule("cqZone", true, "#aaaa00"),
+        rule("cqZoneBand", true, "#aaaa7f"),
+        rule("ituZone", true, "#37bdff"),
+        rule("ituZoneBand", true, "#91deff"),
+        rule("grid", true, "#ffa880"),
+        rule("gridBand", true, "#ffcd9b"),
+        rule("call", true, "#64ff64"),
+        rule("callBand", true, "#b4ffb4"),
+        rule("cq", true, "#c3c3c3"),
+        rule("tx", true, "#ffa5c6"),
     };
 }
 
@@ -191,6 +193,13 @@ QString Ft8PocConfig::Highlight::ruleName(const QString& key)
     for (const RuleName& r : kRuleNames)
         if (key == QLatin1String(r.key)) return QObject::tr(r.name);
     return key;
+}
+
+QString Ft8PocConfig::Highlight::defaultColor(const QString& key)
+{
+    for (const Rule& r : scheme1())
+        if (r.key == key) return r.color;
+    return QString();
 }
 
 void Ft8PocConfig::normalize()
@@ -213,8 +222,8 @@ void Ft8PocConfig::normalize()
         for (Rule r : highlight.rules) {
             if (!Highlight::ruleKeys().contains(r.key) || seen.contains(r.key)) continue;
             seen.append(r.key);
-            r.foreground = colourOrEmpty(r.foreground);
-            r.background = colourOrEmpty(r.background);
+            r.color = colourOrEmpty(r.color);
+            if (r.color.isEmpty()) r.color = Highlight::defaultColor(r.key);
             fixed.append(r);
         }
         for (const Rule& r : Highlight::scheme1())

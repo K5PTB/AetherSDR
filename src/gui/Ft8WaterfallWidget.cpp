@@ -1,6 +1,7 @@
 #include "Ft8WaterfallWidget.h"
 
 #include "core/ThemeManager.h"
+#include "models/Ft8Highlighter.h"
 
 #include <QDateTime>
 #include <QFontDatabase>
@@ -314,7 +315,11 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     const int rowH = fm.height() + 1;
     const QColor back = [] { QColor c = token("color.canon.ground"); c.setAlpha(190); return c; }();
     const QColor plain = token("color.canon.cyan");
-    const auto colorFor = [&plain](const Label& l) { return l.color.isValid() ? l.color : plain; };
+    // The rule's colour, made readable on the label's box (the theme's ground).
+    const QColor ground = token("color.canon.ground");
+    const auto colorFor = [&plain, &ground](const Label& l) {
+        return l.color.isValid() ? Ft8Highlighter::readable(l.color, ground) : plain;
+    };
 
     std::map<qint64, std::vector<const Label*>> bySlot;
     for (const Label& l : m_labels)

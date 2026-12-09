@@ -49,8 +49,8 @@ private:
     QWidget* buildWaterfallPage();
     QWidget* buildColorsPage();
     void refreshRuleTable(int select);
-    void chooseRuleColor(bool foreground);
-    void clearRuleColor(bool foreground);
+    void chooseRuleColor();
+    void defaultRuleColor();
     void moveRule(int delta);
     QTreeWidgetItem* addPage(QTreeWidgetItem* category, const QString& name,
                              const QString& keywords, QWidget* content, bool notYet);

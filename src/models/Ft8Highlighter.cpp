@@ -8,29 +8,28 @@
 #include <QSet>
 #include <QStringList>
 
+#include <algorithm>
+#include <cmath>
+
 namespace AetherSDR {
 
 namespace {
 
-// WSJT-X's set_colours(): over the enabled rules among `types`, in priority
-// order, the foreground is the first one set, the background likewise, and the
-// first rule that applies is the result.
-void compose(const QList<Ft8PocConfig::Highlight::Rule>& rules, const QSet<QString>& types, Ft8Highlight& out)
+// The first enabled rule among `types`, in priority order, decides alone.
+void pick(const QList<Ft8PocConfig::Highlight::Rule>& rules, const QSet<QString>& types, Ft8Highlight& out)
 {
     for (int i = 0; i < rules.size(); ++i) {
         const auto& r = rules[i];
         if (!r.enabled || !types.contains(r.key)) continue;
-        if (!out.matched) {
-            out.matched = true;
-            out.key = r.key;
-            out.priority = i;
-        }
-        if (out.foreground.isEmpty()) out.foreground = r.foreground;
-        if (out.background.isEmpty()) out.background = r.background;
+        out.matched = true;
+        out.key = r.key;
+        out.priority = i;
+        out.color = r.color;
+        return;
     }
 }
 
-// A rule applied over what is already composed: its own colours replace, where set.
+// A rule applied over what is already picked: it takes over when enabled.
 void overlay(const QList<Ft8PocConfig::Highlight::Rule>& rules, const QString& key, Ft8Highlight& out)
 {
     for (int i = 0; i < rules.size(); ++i) {
@@ -39,9 +38,18 @@ void overlay(const QList<Ft8PocConfig::Highlight::Rule>& rules, const QString& k
         out.matched = true;
         out.key = r.key;
         out.priority = i;
-        if (!r.foreground.isEmpty()) out.foreground = r.foreground;
-        if (!r.background.isEmpty()) out.background = r.background;
+        out.color = r.color;
     }
+}
+
+double linear(double c)
+{
+    return c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+double luminance(const QColor& c)
+{
+    return 0.2126 * linear(c.redF()) + 0.7152 * linear(c.greenF()) + 0.0722 * linear(c.blueF());
 }
 
 } // namespace
@@ -65,7 +73,7 @@ Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8PocConfig
             // displayDXCCEntity off (displaytext.cpp:559-570): CQ, and LoTW for a CQer.
             types.insert(QStringLiteral("cq"));
             if (lotw && msg.cq) types.insert(QStringLiteral("lotw"));
-            compose(cfg.rules, types, out);
+            pick(cfg.rules, types, out);
         } else if (call.size() >= 3) {
             // appendWorkedB4 (displaytext.cpp:286-455).
             const QString mode = cfg.byMode ? ctx.modeGroup : QString();
@@ -105,7 +113,7 @@ Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8PocConfig
                 types.insert(QStringLiteral("ituZoneBand"));
             if (lotw) types.insert(QStringLiteral("lotw"));
             types.insert(QStringLiteral("cq"));
-            compose(cfg.rules, types, out);
+            pick(cfg.rules, types, out);
         }
     }
 
@@ -123,6 +131,34 @@ Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8PocConfig
         if (mentioned) overlay(cfg.rules, words.first().contains(mine) ? QStringLiteral("myCall") : QStringLiteral("tx"), out);
     }
     return out;
+}
+
+double Ft8Highlighter::contrastRatio(const QColor& a, const QColor& b)
+{
+    const double la = luminance(a), lb = luminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+QColor Ft8Highlighter::readable(const QColor& color, const QColor& background)
+{
+    if (!color.isValid() || !background.isValid() || contrastRatio(color, background) >= kMinContrast) return color;
+    const double h = color.hslHueF(), s = color.hslSaturationF(), l0 = color.lightnessF();
+    // Away from the background first; the other way if that cannot reach it.
+    const double bgL = background.lightnessF();
+    const int first = l0 >= bgL ? 1 : -1;
+    QColor best = color;
+    double bestRatio = contrastRatio(color, background);
+    for (int dir : {first, -first}) {
+        for (int step = 1; step <= 100; ++step) {
+            const double l = std::clamp(l0 + dir * step / 100.0, 0.0, 1.0);
+            const QColor c = QColor::fromHslF(h < 0 ? 0.0 : h, s, l);
+            const double ratio = contrastRatio(c, background);
+            if (ratio >= kMinContrast) return c;
+            if (ratio > bestRatio) { bestRatio = ratio; best = c; }
+            if (l <= 0.0 || l >= 1.0) break;
+        }
+    }
+    return best;
 }
 
 QString Ft8Highlighter::countryName(const QString& entity, bool includeWae)

@@ -7,6 +7,7 @@
 #include "core/AppSettings.h"
 #include "core/DxccColorProvider.h"
 #include "core/ThemeManager.h"
+#include "models/Ft8Highlighter.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
 
@@ -805,25 +806,14 @@ QWidget* Ft8ConfigDialog::buildDecodeListsPage()
 
 namespace {
 
-enum RuleColumn { ColRule, ColForeground, ColBackground, ColRuleCount };
+enum RuleColumn { ColRule, ColColor, ColRuleCount };
 
-// A rule's own colours as a cell: text and background, black or white text
-// where only a background is set (the table's own text colour may not read on it).
-void paintRuleItem(QTableWidgetItem* item, const QString& fg, const QString& bg)
+// A rule's name drawn in its colour, made readable on the table's surface (the
+// colour itself is stored as chosen).
+void paintRuleName(QTableWidgetItem* item, const QString& color)
 {
-    if (bg.isEmpty() && fg.isEmpty()) {
-        item->setData(Qt::ForegroundRole, QVariant());
-        item->setData(Qt::BackgroundRole, QVariant());
-        return;
-    }
-    if (!bg.isEmpty()) {
-        const QColor b(bg);
-        item->setBackground(b);
-        item->setForeground(fg.isEmpty() ? QColor(b.lightnessF() > 0.5 ? Qt::black : Qt::white) : QColor(fg));
-    } else {
-        item->setData(Qt::BackgroundRole, QVariant());
-        item->setForeground(QColor(fg));
-    }
+    const QColor surface = ThemeManager::instance().color(QStringLiteral("color.canon.nested"));
+    item->setForeground(Ft8Highlighter::readable(QColor(color), surface));
 }
 
 } // namespace
@@ -835,12 +825,13 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
 
     QVBoxLayout* v = nullptr;
     QGroupBox* box = makeGroup(tr("Highlighting"), &v);
-    v->addWidget(hint(tr("The first enabled rule that applies to a message sets its colours "
-                         "(WSJT-X's order). Used in the decode lists, on the map and on the waterfall labels.")));
+    v->addWidget(hint(tr("The first enabled rule that applies to a message sets its colour "
+                         "(WSJT-X's order). The same colour colours the text in the decode lists, the "
+                         "markers on the map and the waterfall labels, adjusted where needed to read on each.")));
 
     m_ruleTable = new QTableWidget(0, ColRuleCount);
     m_ruleTable->setObjectName(QStringLiteral("ft8CfgRules"));
-    m_ruleTable->setHorizontalHeaderLabels({tr("Highlight Type"), tr("Foreground"), tr("Background")});
+    m_ruleTable->setHorizontalHeaderLabels({tr("Highlight Type"), tr("Color")});
     m_ruleTable->horizontalHeader()->setStretchLastSection(true);
     m_ruleTable->horizontalHeader()->setSectionResizeMode(ColRule, QHeaderView::Stretch);
     m_ruleTable->verticalHeader()->setVisible(false);
@@ -857,19 +848,16 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
 
     auto* edit = new QHBoxLayout;
     const struct { const char* name; const char* text; } buttons[] = {
-        {"ft8CfgRuleFg", "Foreground..."},      {"ft8CfgRuleBg", "Background..."},
-        {"ft8CfgRuleFgClear", "Clear foreground"}, {"ft8CfgRuleBgClear", "Clear background"},
-        {"ft8CfgRuleUp", "Move up"},            {"ft8CfgRuleDown", "Move down"},
+        {"ft8CfgRuleColor", "Color..."}, {"ft8CfgRuleDefault", "Default"},
+        {"ft8CfgRuleUp", "Move up"},     {"ft8CfgRuleDown", "Move down"},
     };
     for (const auto& b : buttons) {
         QPushButton* btn = plainButton(tr(b.text));
         btn->setObjectName(QLatin1String(b.name));
         edit->addWidget(btn);
         const QString n = QLatin1String(b.name);
-        if (n == QLatin1String("ft8CfgRuleFg")) connect(btn, &QPushButton::clicked, this, [this] { chooseRuleColor(true); });
-        else if (n == QLatin1String("ft8CfgRuleBg")) connect(btn, &QPushButton::clicked, this, [this] { chooseRuleColor(false); });
-        else if (n == QLatin1String("ft8CfgRuleFgClear")) connect(btn, &QPushButton::clicked, this, [this] { clearRuleColor(true); });
-        else if (n == QLatin1String("ft8CfgRuleBgClear")) connect(btn, &QPushButton::clicked, this, [this] { clearRuleColor(false); });
+        if (n == QLatin1String("ft8CfgRuleColor")) connect(btn, &QPushButton::clicked, this, [this] { chooseRuleColor(); });
+        else if (n == QLatin1String("ft8CfgRuleDefault")) connect(btn, &QPushButton::clicked, this, [this] { defaultRuleColor(); });
         else if (n == QLatin1String("ft8CfgRuleUp")) connect(btn, &QPushButton::clicked, this, [this] { moveRule(-1); });
         else connect(btn, &QPushButton::clicked, this, [this] { moveRule(1); });
     }
@@ -987,36 +975,32 @@ void Ft8ConfigDialog::refreshRuleTable(int select)
         auto* name = new QTableWidgetItem(Ft8PocConfig::Highlight::ruleName(rule.key));
         name->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
         name->setCheckState(rule.enabled ? Qt::Checked : Qt::Unchecked);
-        paintRuleItem(name, rule.foreground, rule.background);   // the name in its own colours
+        paintRuleName(name, rule.color);   // the name in its (readable) colour
         m_ruleTable->setItem(r, ColRule, name);
-        for (int c : {ColForeground, ColBackground}) {
-            const QString& colour = c == ColForeground ? rule.foreground : rule.background;
-            auto* cell = new QTableWidgetItem(colour.isEmpty() ? tr("unset") : colour);
-            cell->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-            if (!colour.isEmpty()) paintRuleItem(cell, c == ColForeground ? colour : QString(), c == ColForeground ? QString() : colour);
-            m_ruleTable->setItem(r, c, cell);
-        }
+        auto* swatch = new QTableWidgetItem;
+        swatch->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        swatch->setBackground(QColor(rule.color));
+        swatch->setToolTip(rule.color);
+        m_ruleTable->setItem(r, ColColor, swatch);
     }
     if (select >= 0 && select < m_rules.size()) m_ruleTable->selectRow(select);
 }
 
-void Ft8ConfigDialog::chooseRuleColor(bool foreground)
+void Ft8ConfigDialog::chooseRuleColor()
 {
     const int row = m_ruleTable->currentRow();
     if (row < 0 || row >= m_rules.size()) return;
-    QString& slot = foreground ? m_rules[row].foreground : m_rules[row].background;
-    const QColor c = QColorDialog::getColor(slot.isEmpty() ? QColor(Qt::white) : QColor(slot), this,
-                                            foreground ? tr("Foreground") : tr("Background"));
+    const QColor c = QColorDialog::getColor(QColor(m_rules[row].color), this, tr("Rule colour"));
     if (!c.isValid()) return;
-    slot = c.name(QColor::HexRgb);
+    m_rules[row].color = c.name(QColor::HexRgb);
     refreshRuleTable(row);
 }
 
-void Ft8ConfigDialog::clearRuleColor(bool foreground)
+void Ft8ConfigDialog::defaultRuleColor()
 {
     const int row = m_ruleTable->currentRow();
     if (row < 0 || row >= m_rules.size()) return;
-    (foreground ? m_rules[row].foreground : m_rules[row].background).clear();
+    m_rules[row].color = Ft8PocConfig::Highlight::defaultColor(m_rules[row].key);
     refreshRuleTable(row);
 }
 
