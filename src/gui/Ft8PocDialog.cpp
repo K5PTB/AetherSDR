@@ -20,11 +20,13 @@
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
 #include "models/Ft8RxPaneRule.h"
+#include "models/Ft8PskReporterSpotter.h"
 #include "models/Ft8UdpServer.h"
 #include "models/SliceModel.h"
 
 #include <QButtonGroup>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QCheckBox>
 #include <QDateTime>
 #include <QFontMetrics>
@@ -402,6 +404,15 @@ QSplitter::handle { background: transparent; }
     connect(m_udp, &Ft8UdpServer::error, m_status, &QLabel::setText);
     connect(m_model, &Ft8Jt9PocModel::decodingChanged, this, &Ft8PocDialog::sendUdpStatus);
 
+    m_psk = new Ft8PskReporterSpotter(this);
+    m_psk->setConfig(m_model->config().pskReporter);
+    {
+        const QString version = QCoreApplication::applicationVersion().isEmpty()
+                                    ? QStringLiteral("dev") : QCoreApplication::applicationVersion();
+        m_psk->setProgramInfo(QStringLiteral("AetherSDR %1 FT8 (jt9)").arg(version));
+    }
+    connect(m_psk, &Ft8PskReporterSpotter::error, m_status, &QLabel::setText);
+
     m_timer = new QTimer(this);
     m_timer->setInterval(250);
     connect(m_timer, &QTimer::timeout, this, &Ft8PocDialog::tick);
@@ -516,6 +527,8 @@ void Ft8PocDialog::openSettings()
     applyMyGrid();                           // 4: the map home and the call/grid row
     rebuildBandCombo();                      // the Frequencies page and the IARU region
     m_udp->setConfig(m_model->config().network);   // the UDP server: a new address restarts it
+    m_psk->setConfig(m_model->config().pskReporter);
+    updatePskStation(m_lastBand);                  // a new call, grid or antenna
     tick();
 }
 
@@ -852,8 +865,11 @@ void Ft8PocDialog::onRunningChanged(bool running)
     if (running) {
         sendUdpStatus();
         m_udp->start();
+        updatePskStation(m_lastBand);
+        m_psk->start();
     } else {
         m_udp->stop();
+        m_psk->stop();   // sends what is queued
     }
     m_startBtn->setText(running ? tr("Stop") : tr("Start"));
     m_mode->setEnabled(!running);
@@ -867,6 +883,10 @@ void Ft8PocDialog::onSlotStarted(int slotUtc, const QString& band, double dialMh
     refreshSlice();
     refreshMap();   // ages stations out
     if (!band.isEmpty()) {
+        if (band != m_lastBand) {
+            m_psk->flush();   // WSJT-X uploads the queued spots before a band change
+            updatePskStation(band);
+        }
         if (m_model->config().display.eraseOnBandChange && !m_lastBand.isEmpty() && band != m_lastBand) {
             eraseActivityTable();
             eraseQso();
@@ -969,6 +989,7 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     if (reduce && d.snr < -20) m_fdr.loadAllCallFor(m_model->jt9Path());
     if (m_fdr.shouldDrop(d.raw, reduce)) return;
     m_model->saveDecode(d);   // ALL.TXT, as WSJT-X writes it: before the display filters
+    m_psk->addDecode(d, m_mode->currentText());   // WSJT-X posts every decode, shown or filtered out
     const Ft8Message msg = Ft8Message::parse(d.message);
     const bool toMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.to) == m_myCall;
     const bool fromMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.from) == m_myCall;
@@ -1351,6 +1372,14 @@ void Ft8PocDialog::onEraseClicked(bool rightClick)
 
 // The Status message from the tool's state; the server sends it only when it changed, so this is
 // called wherever the state might have (the clock tick, decoding starting and stopping).
+// WSJT-X's pskSetLocal: my call and grid, and the antenna described for the band in Station Information.
+void Ft8PocDialog::updatePskStation(const QString& band)
+{
+    m_psk->setLocalStation(m_model->myCall(), m_model->myGrid(),
+                           Ft8PskReporterSpotter::antennaForBand(m_model->config().frequencies.stations, band),
+                           QStringLiteral("N/A (AetherSDR)"));
+}
+
 void Ft8PocDialog::sendUdpStatus()
 {
     Ft8Udp::StatusFields s;

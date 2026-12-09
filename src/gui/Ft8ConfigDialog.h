@@ -176,6 +176,10 @@ private:
     QCheckBox* m_acceptUdp{nullptr};
     QCheckBox* m_notifyUdp{nullptr};
     QCheckBox* m_restoreUdp{nullptr};
+    QCheckBox* m_pskEnabled{nullptr};
+    QCheckBox* m_pskTcp{nullptr};
+    QString m_pskHost;    // the hidden PSK Reporter host and port, passed through
+    int m_pskPort = 0;
     QLabel* m_networkError{nullptr};
     QFont m_font;
     QString m_fontFamily;

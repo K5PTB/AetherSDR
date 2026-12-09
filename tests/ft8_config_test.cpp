@@ -586,6 +586,34 @@ int testNetwork()
     return 0;
 }
 
+// Item 7: the PskReporter section, at WSJT-X's defaults (Configuration.cpp:2498-2499, PSKReporter.cpp:34-35).
+int testPskReporter()
+{
+    using namespace AetherSDR;
+    const Ft8PocConfig d;
+    if (d.pskReporter.enabled || d.pskReporter.tcp || d.pskReporter.host != "report.pskreporter.info"
+        || d.pskReporter.port != 4739)
+        return fail("PskReporter defaults: off, UDP, report.pskreporter.info:4739");
+    Ft8PocConfig c;
+    c.pskReporter.enabled = true;
+    c.pskReporter.tcp = true;
+    c.pskReporter.host = "127.0.0.1";
+    c.pskReporter.port = 14739;
+    const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c));
+    if (!(back == c)) return fail("the PskReporter section round trips, hidden host and port included");
+    c.pskReporter.host = "   ";
+    c.pskReporter.port = 70000;
+    c.normalize();
+    if (c.pskReporter.host != "report.pskreporter.info" || c.pskReporter.port != 4739)
+        return fail("an empty host or an impossible port normalizes to the defaults");
+    const Ft8PocConfig bad = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"pskReporter":{"enabled":"yes","host":5,"port":"x"}}}})"));
+    if (bad.pskReporter != Ft8PocConfig::PskReporter()) return fail("wrong types read as the defaults");
+    const QJsonObject kept = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"pskReporter":{"future":1}}}})"), c);
+    if (kept["sets"].toObject()["Default"].toObject()["pskReporter"].toObject()["future"].toInt() != 1)
+        return fail("unknown keys in the pskReporter section survive");
+    return 0;
+}
+
 int main()
 {
     if (int rc = testDefaults()) return rc;
@@ -595,6 +623,7 @@ int main()
     if (int rc = testFrequencies()) return rc;
     if (int rc = testSaving()) return rc;
     if (int rc = testNetwork()) return rc;
+    if (int rc = testPskReporter()) return rc;
     if (int rc = testNormalize()) return rc;
     if (int rc = testUnknownKeysSurvive()) return rc;
     if (int rc = testBadInput()) return rc;

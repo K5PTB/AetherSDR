@@ -5790,6 +5790,15 @@ target_link_libraries(ft8_udp_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Ne
 add_test(NAME ft8_udp_test COMMAND ft8_udp_test)
 set_tests_properties(ft8_udp_test PROPERTIES TIMEOUT 60)
 
+# FT8 PoC PSK Reporter spotting (Ft8PskReporterIpfix, Ft8PskReporterSpotter): the IPFIX packets against
+# WSJT-X's templates, the spot rules, de-duplication, batching and timing with an injected clock.
+# LOCAL ONLY: localhost sockets, never report.pskreporter.info.
+add_executable(ft8_pskreporter_test tests/ft8_pskreporter_test.cpp)
+target_include_directories(ft8_pskreporter_test PRIVATE src)
+target_link_libraries(ft8_pskreporter_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Network)
+add_test(NAME ft8_pskreporter_test COMMAND ft8_pskreporter_test)
+set_tests_properties(ft8_pskreporter_test PROPERTIES TIMEOUT 60)
+
 # FT8 PoC working-frequencies list (Ft8FrequencyList): the seeding from WSJT-X's
 # default list, the region / mode / date filters, the band selector's order, labels.
 add_executable(ft8_frequency_list_test tests/ft8_frequency_list_test.cpp)

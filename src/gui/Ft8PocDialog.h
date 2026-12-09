@@ -32,6 +32,7 @@ namespace AetherSDR {
 class CtyDatParser;
 class DxccColorProvider;
 class Ft8LotwUsers;
+class Ft8PskReporterSpotter;
 class Ft8SlotClock;
 class Ft8UdpServer;
 class Ft8WaterfallWidget;
@@ -84,6 +85,7 @@ private:
     void setMapNear(bool near);
 
     // The WSJT-X UDP server (Network Services page): Status from the tool's state, requests back.
+    void updatePskStation(const QString& band);
     void sendUdpStatus();
     void onUdpClear(int window);
     void onUdpHighlight(const QString& call, const QColor& background, const QColor& foreground, bool lastOnly);
@@ -165,6 +167,7 @@ private:
     QString m_qsoLastFrom;            // the last station to call me, for the subtitle
     QToolButton* m_clearChip{nullptr};
     QToolButton* m_cqChip{nullptr};   // "CQ only" (WSJT-X's cbCQonly)
+    Ft8PskReporterSpotter* m_psk{nullptr};   // PSK Reporter spotting; runs while decoding
     Ft8UdpServer* m_udp{nullptr};     // lives and dies with the dialog; runs while decoding
     QList<Ft8ExternalHighlight> m_external;   // HighlightCallsign requests, the top-priority rule
     QVector<Ft8PocDecode> m_kept;     // every shown-or-hidden decode of the last ~30 min, in arrival order
