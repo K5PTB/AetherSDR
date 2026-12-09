@@ -9,9 +9,13 @@
 #include "models/Ft8PocConfig.h"
 
 #include <QFont>
+#include <QHash>
+
+#include <array>
 
 class QButtonGroup;
 class QCheckBox;
+class QListWidget;
 class QTableWidget;
 class QLabel;
 class QPushButton;
@@ -48,6 +52,8 @@ private:
     QWidget* buildDecodeListsPage();
     QWidget* buildWaterfallPage();
     QWidget* buildColorsPage();
+    QWidget* buildFiltersPage();
+    void syncFilterHighlights();
     void refreshRuleTable(int select);
     void chooseRuleColor();
     void defaultRuleColor();
@@ -65,6 +71,7 @@ private:
     QTreeWidgetItem* m_decodeListsPage{nullptr};
     QTreeWidgetItem* m_waterfallPage{nullptr};
     QTreeWidgetItem* m_colorsPage{nullptr};
+    QTreeWidgetItem* m_filtersPage{nullptr};
 
     QLineEdit* m_myCall{nullptr};
     QLineEdit* m_myGrid{nullptr};
@@ -106,6 +113,24 @@ private:
     QCheckBox* m_hl73{nullptr};
     QLineEdit* m_lotwUrl{nullptr};
     QSpinBox* m_lotwDays{nullptr};
+    // Filters
+    QCheckBox* m_hideListOn{nullptr};
+    QCheckBox* m_showOnlyOn{nullptr};
+    QCheckBox* m_alwaysPassOn{nullptr};
+    QListWidget* m_hideList{nullptr};
+    QListWidget* m_showOnly{nullptr};
+    QListWidget* m_alwaysPass{nullptr};
+    QListWidget* m_ignoreList{nullptr};
+    QCheckBox* m_callingOnly{nullptr};
+    QCheckBox* m_twoDays{nullptr};
+    QCheckBox* m_cqOnly{nullptr};
+    QCheckBox* m_hideWorkedBand{nullptr};
+    QCheckBox* m_hideWorkedToday{nullptr};
+    QCheckBox* m_hideIgnored{nullptr};
+    std::array<QLineEdit*, 4> m_territory{};
+    std::array<QCheckBox*, 4> m_hideTerritory{};
+    QHash<QString, QCheckBox*> m_hideContinents;   // by continent code
+    QHash<QString, QCheckBox*> m_filterHl;         // the highlight items, by rule key
     QFont m_font;
     QString m_fontFamily;
     int m_fontPt = 0;

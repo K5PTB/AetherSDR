@@ -2,6 +2,7 @@
 
 #include "core/CtyDatParser.h"
 #include "core/DxccWorkedStatus.h"
+#include "models/Ft8DecodeFilter.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
 
@@ -30,18 +31,6 @@ void pick(const QList<Ft8PocConfig::Highlight::Rule>& rules, const QSet<QString>
 }
 
 // A rule applied over what is already picked: it takes over when enabled.
-void overlay(const QList<Ft8PocConfig::Highlight::Rule>& rules, const QString& key, Ft8Highlight& out)
-{
-    for (int i = 0; i < rules.size(); ++i) {
-        const auto& r = rules[i];
-        if (!r.enabled || r.key != key) continue;
-        out.matched = true;
-        out.key = r.key;
-        out.priority = i;
-        out.color = r.color;
-    }
-}
-
 double linear(double c)
 {
     return c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
@@ -65,15 +54,14 @@ Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8PocConfig
     const bool cqLike = words.contains(QStringLiteral("CQ")) || words.contains(QStringLiteral("CQDX"))
                         || words.contains(QStringLiteral("QRZ"));
     const bool is73 = words.contains(QStringLiteral("73")) || words.contains(QStringLiteral("RR73"));
+    QSet<QString> types;   // every rule key that applies; the first enabled one in priority order wins
     if (cqLike || (cfg.also73 && is73)) {
-        QSet<QString> types;
         const QString call = msg.from;
         const bool lotw = ctx.lotw && !call.isEmpty() && ctx.lotw->isUser(call, cfg.lotwDays, ctx.today);
         if (!ctx.workedBeforeRules) {
             // displayDXCCEntity off (displaytext.cpp:559-570): CQ, and LoTW for a CQer.
             types.insert(QStringLiteral("cq"));
             if (lotw && msg.cq) types.insert(QStringLiteral("lotw"));
-            pick(cfg.rules, types, out);
         } else if (call.size() >= 3) {
             // appendWorkedB4 (displaytext.cpp:286-455).
             const QString mode = cfg.byMode ? ctx.modeGroup : QString();
@@ -113,13 +101,23 @@ Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8PocConfig
                 types.insert(QStringLiteral("ituZoneBand"));
             if (lotw) types.insert(QStringLiteral("lotw"));
             types.insert(QStringLiteral("cq"));
-            pick(cfg.rules, types, out);
         }
     }
-
+    if (ctx.filters) {
+        Ft8FilterContext fc;
+        fc.band = ctx.band;
+        fc.mode = cfg.byMode ? ctx.modeGroup : QString();
+        fc.worked = ctx.worked;
+        fc.cty = ctx.cty;
+        fc.also73 = cfg.also73;
+        fc.today = ctx.today;
+        types.unite(Ft8DecodeFilter::highlightKeys(message, *ctx.filters, fc));
+    }
     // My call (displaytext.cpp:620-648): a message to me is "My Call"; one that
     // only mentions me is "Transmitted message" (which, for a receive-only
-    // tool, is not yet ever our own).
+    // tool, is not yet ever our own). They are ordinary matches, judged by the
+    // rule order like every other rule (Paul, 2026-12-09): a Filters menu rule
+    // placed above them, such as "worked before", wins even on a message to me.
     if (!ctx.myCall.isEmpty() && !words.isEmpty()) {
         const QString mine = ctx.myCall.toUpper();
         const QString base = Ft8Message::baseCall(mine);
@@ -128,8 +126,9 @@ Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8PocConfig
             const QString bare = Ft8Message::bareCall(w);
             if (bare == mine || (mine.contains(QLatin1Char('/')) && bare == base)) mentioned = true;
         }
-        if (mentioned) overlay(cfg.rules, words.first().contains(mine) ? QStringLiteral("myCall") : QStringLiteral("tx"), out);
+        if (mentioned) types.insert(words.first().contains(mine) ? QStringLiteral("myCall") : QStringLiteral("tx"));
     }
+    pick(cfg.rules, types, out);
     return out;
 }
 

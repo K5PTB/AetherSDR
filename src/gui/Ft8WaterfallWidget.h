@@ -38,6 +38,7 @@ public:
     void addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind,
                   const QColor& color = QColor());
     void clear();
+    void clearLabels();   // the callsign labels only, the image stays
     // Range, time span, palette, levels and label options. A change of range
     // or span clears the image (the labels stay). A palette recolours the whole
     // history at once (the image holds colormap indices); a levels change

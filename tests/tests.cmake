@@ -5781,6 +5781,13 @@ target_include_directories(ft8_highlighter_test PRIVATE src)
 target_link_libraries(ft8_highlighter_test PRIVATE aethercore Qt6::Core Qt6::Gui)
 add_test(NAME ft8_highlighter_test COMMAND ft8_highlighter_test)
 
+# FT8 PoC Filters (Ft8DecodeFilter): every hide rule, always pass, show only,
+# calling station only, territories, CQ only and the highlight facts. Pure.
+add_executable(ft8_decode_filter_test tests/ft8_decode_filter_test.cpp)
+target_include_directories(ft8_decode_filter_test PRIVATE src)
+target_link_libraries(ft8_decode_filter_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_decode_filter_test COMMAND ft8_decode_filter_test)
+
 # DxccWorkedStatus: the original query() and the worked-before indexes.
 add_executable(dxcc_worked_status_test tests/dxcc_worked_status_test.cpp)
 target_include_directories(dxcc_worked_status_test PRIVATE src)

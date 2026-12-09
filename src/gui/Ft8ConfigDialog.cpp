@@ -35,6 +35,8 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace AetherSDR {
@@ -327,20 +329,6 @@ struct NyPage {
 const std::vector<NyPage>& notYetPages()
 {
     static const std::vector<NyPage> pages = {
-        {"RECEIVE", "Filters", "filter hide show callsign keyword band activity ignore continent", {
-            {"Band Activity filters", {
-                {'L', "Hide messages containing the following callsigns or keywords"},
-                {'L', "Show only messages containing the following callsigns or keywords"},
-                {'L', "Always pass messages with the following keywords"},
-                {'c', "Apply filters only to the callsigns of the calling stations"}}},
-            {"Hide", {
-                {'c', "CQ only"},
-                {'c', "stations worked before on band"},
-                {'c', "stations worked today or yesterday"},
-                {'c', "stations from Ignore List"},
-                {'c', "Europe"}, {'c', "North America"}, {'c', "South America"}, {'c', "Asia"},
-                {'c', "Africa"}, {'c', "Oceania"}, {'c', "Antarctica"},
-                {'c', "Territory 1"}, {'c', "Territory 2"}, {'c', "Territory 3"}, {'c', "Territory 4"}}}}},
         {"RECEIVE", "Alerts", "alert audio sound voice new dxcc wanted", {
             {"Audio Alerts", {
                 {'c', "My Call"}, {'c', "CQ in message"}, {'c', "DX Call or DX Grid in message"},
@@ -515,6 +503,9 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
     m_colorsPage = addPage(receive, tr("Colors"),
                            QStringLiteral("colors highlight lotw rescan adif dxcc"),
                            buildColorsPage(), false);
+    m_filtersPage = addPage(receive, tr("Filters"),
+                            QStringLiteral("filter hide show callsign keyword band activity ignore continent territory whitelist blacklist always pass cq only worked"),
+                            buildFiltersPage(), false);
     // The unbuilt pages follow, in navigation order.
     for (const NyPage& p : notYetPages()) {
         QTreeWidgetItem* cat = QLatin1String(p.category) == QLatin1String("RECEIVE") ? receive
@@ -844,6 +835,7 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
         if (item->column() != ColRule) return;
         const int row = item->row();
         if (row >= 0 && row < m_rules.size()) m_rules[row].enabled = item->checkState() == Qt::Checked;
+        syncFilterHighlights();
     });
 
     auto* edit = new QHBoxLayout;
@@ -984,6 +976,18 @@ void Ft8ConfigDialog::refreshRuleTable(int select)
         m_ruleTable->setItem(r, ColColor, swatch);
     }
     if (select >= 0 && select < m_rules.size()) m_ruleTable->selectRow(select);
+    syncFilterHighlights();
+}
+
+// The Filters page's highlight check boxes show the same enabled flags as the Colors table.
+void Ft8ConfigDialog::syncFilterHighlights()
+{
+    for (auto it = m_filterHl.cbegin(); it != m_filterHl.cend(); ++it)
+        for (const Ft8PocConfig::Highlight::Rule& r : m_rules)
+            if (r.key == it.key()) {
+                const QSignalBlocker block(it.value());
+                it.value()->setChecked(r.enabled);
+            }
 }
 
 void Ft8ConfigDialog::chooseRuleColor()
@@ -1011,6 +1015,190 @@ void Ft8ConfigDialog::moveRule(int delta)
     if (row < 0 || to < 0 || to >= m_rules.size()) return;
     m_rules.move(row, to);
     refreshRuleTable(to);
+}
+
+// ---- the Filters page -----------------------------------------------------------
+
+namespace {
+
+// An editable list with Add and Delete (WSJT-X has twelve fixed line edits). Entries are
+// upper case, as WSJT-X's editingFinished does.
+struct ListEditor {
+    QWidget* widget = nullptr;
+    QListWidget* list = nullptr;
+};
+
+ListEditor makeListEditor(const char* name, const QStringList& entries)
+{
+    ListEditor e;
+    e.widget = new QWidget;
+    auto* h = new QHBoxLayout(e.widget);
+    h->setContentsMargins(0, 0, 0, 0);
+    e.list = new QListWidget;
+    e.list->setObjectName(QLatin1String(name));
+    e.list->setMaximumHeight(96);
+    e.list->setMinimumWidth(220);
+    for (const QString& s : entries) {
+        auto* item = new QListWidgetItem(s, e.list);
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+    }
+    QListWidget* list = e.list;
+    QObject::connect(list, &QListWidget::itemChanged, list, [list](QListWidgetItem* item) {
+        const QString up = item->text().toUpper();
+        if (up == item->text()) return;
+        const QSignalBlocker block(list);
+        item->setText(up);
+    });
+    auto* buttons = new QVBoxLayout;
+    QPushButton* add = plainButton(QObject::tr("Add"));
+    add->setObjectName(QLatin1String(name) + QStringLiteral("Add"));
+    QPushButton* del = plainButton(QObject::tr("Delete"));
+    del->setObjectName(QLatin1String(name) + QStringLiteral("Delete"));
+    buttons->addWidget(add);
+    buttons->addWidget(del);
+    buttons->addStretch(1);
+    QObject::connect(add, &QPushButton::clicked, list, [list] {
+        auto* item = new QListWidgetItem(QString(), list);
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+        list->setCurrentItem(item);
+        list->editItem(item);
+    });
+    QObject::connect(del, &QPushButton::clicked, list, [list] { delete list->takeItem(list->currentRow()); });
+    h->addWidget(list, 1);
+    h->addLayout(buttons);
+    return e;
+}
+
+QStringList listEntries(const QListWidget* list)
+{
+    QStringList out;
+    for (int i = 0; i < list->count(); ++i) out.append(list->item(i)->text());
+    return out;   // normalize() trims, drops empty and repeated entries
+}
+
+} // namespace
+
+QWidget* Ft8ConfigDialog::buildFiltersPage()
+{
+    const Ft8PocConfig::Filters& f = m_result.filters;
+    auto check = [](const char* name, const QString& text, bool on, const QString& tip = QString()) {
+        auto* c = new QCheckBox(text);
+        c->setObjectName(QLatin1String(name));
+        c->setChecked(on);
+        if (!tip.isEmpty()) c->setToolTip(tip);
+        return c;
+    };
+
+    QVBoxLayout* lv = nullptr;
+    QGroupBox* lists = makeGroup(tr("Band Activity filters"), &lv);
+    lv->addWidget(hint(tr("Filters for the Band activity list, the map and the waterfall labels. "
+                          "The Rx Frequency pane is never filtered. Entries are callsigns or keywords.")));
+    m_hideListOn = check("ft8CfgHideListOn", tr("Hide messages containing the following callsigns or keywords"),
+                         f.hideListOn);
+    m_hideList = makeListEditor("ft8CfgHideList", f.hideList).list;
+    m_showOnlyOn = check("ft8CfgShowOnlyOn", tr("Show only messages containing the following callsigns or keywords"),
+                         f.showOnlyOn,
+                         tr("With the list empty, nothing is shown (as in WSJT-X)."));
+    m_showOnly = makeListEditor("ft8CfgShowOnlyList", f.showOnly).list;
+    m_alwaysPassOn = check("ft8CfgAlwaysPassOn", tr("Always pass messages with the following keywords"), f.alwaysPassOn,
+                           tr("Passes the lists, the territories, worked before on band and the continents. "
+                              "Worked today and the Ignore List still hide (as in WSJT-X)."));
+    m_alwaysPass = makeListEditor("ft8CfgAlwaysPassList", f.alwaysPass).list;
+    for (const auto& pair : {std::pair<QCheckBox*, QListWidget*>{m_hideListOn, m_hideList},
+                       {m_showOnlyOn, m_showOnly}, {m_alwaysPassOn, m_alwaysPass}}) {
+        lv->addWidget(pair.first);
+        lv->addWidget(pair.second->parentWidget());
+    }
+    m_callingOnly = check("ft8CfgCallingOnly", tr("Apply filters only to the callsigns of the calling stations"),
+                          f.callingOnly,
+                          tr("Match the sender's call (the message's second word) from its start, not the whole message."));
+    lv->addWidget(m_callingOnly);
+    m_twoDays = check("ft8CfgTwoDays",
+                      tr("Quick filters: \"worked today and yesterday\" instead of \"worked today\" (UTC)"), f.twoDays);
+    lv->addWidget(m_twoDays);
+    lv->addWidget(notYetControl({'c', "Use filters for Wait and Pounce, CQ: First, etc. only"}));
+
+    QVBoxLayout* tv = nullptr;
+    QGroupBox* territories = makeGroup(tr("Territories 1-4"), &tv);
+    tv->addWidget(hint(tr("Text found in the country name, written as WSJT-X abbreviates it "
+                          "(Is., N., S., E., W., C., Rep., U.S.A., Fr., ...). Case matters.")));
+    for (int i = 0; i < 4; ++i) {
+        m_territory[size_t(i)] = new QLineEdit(f.territory[size_t(i)]);
+        m_territory[size_t(i)]->setObjectName(QStringLiteral("ft8CfgTerritory%1").arg(i + 1));
+        m_territory[size_t(i)]->setMinimumWidth(220);
+        tv->addWidget(formRow(tr("Territory %1").arg(i + 1), m_territory[size_t(i)]));
+    }
+
+    QVBoxLayout* sv = nullptr;
+    QGroupBox* show = makeGroup(tr("Show"), &sv);
+    m_cqOnly = check("ft8CfgCqOnly", tr("CQ only"), f.cqOnly,
+                     tr("Only CQ, CQDX and QRZ messages (and 73 / RR73 when those are highlighted). "
+                        "Also the CQ only chip on the Band activity card."));
+    sv->addWidget(m_cqOnly);
+
+    QVBoxLayout* hv = nullptr;
+    QGroupBox* hide = makeGroup(tr("Hide stations"), &hv);
+    m_hideWorkedBand = check("ft8CfgHideWorkedBand", tr("worked before on band"), f.hideWorkedBand,
+                             tr("From the ADIF log chosen in the DX Cluster window's settings."));
+    m_hideWorkedToday = check("ft8CfgHideWorkedToday", tr("worked today or yesterday"), f.hideWorkedToday,
+                              tr("Today; with the quick filter above also yesterday. UTC dates of the ADIF log."));
+    m_hideIgnored = check("ft8CfgHideIgnored", tr("from the Ignore List"), f.hideIgnored);
+    for (QCheckBox* c : {m_hideWorkedBand, m_hideWorkedToday, m_hideIgnored}) hv->addWidget(c);
+    const char* continentNames[] = {"Europe", "North America", "South America", "Asia", "Africa", "Oceania", "Antarctica"};
+    for (int i = 0; i < Ft8PocConfig::Filters::continents().size(); ++i) {
+        const QString code = Ft8PocConfig::Filters::continents()[i];
+        QCheckBox* c = check(qPrintable(QStringLiteral("ft8CfgHideContinent%1").arg(code)), tr(continentNames[i]),
+                             f.hideContinents.contains(code));
+        m_hideContinents.insert(code, c);
+        hv->addWidget(c);
+    }
+    for (int i = 0; i < 4; ++i) {
+        m_hideTerritory[size_t(i)] = check(qPrintable(QStringLiteral("ft8CfgHideTerritory%1").arg(i + 1)),
+                                           tr("Territory %1").arg(i + 1), f.hideTerritory[size_t(i)]);
+        hv->addWidget(m_hideTerritory[size_t(i)]);
+    }
+
+    QVBoxLayout* hlv = nullptr;
+    QGroupBox* highlight = makeGroup(tr("Highlight stations"), &hlv);
+    hlv->addWidget(hint(tr("Each is a rule on the Colors page, which sets its colour and place in the order.")));
+    const struct { const char* key; const char* text; } hl[] = {
+        {"workedBand", "callsigns worked before on band"},
+        {"workedToday", "callsigns worked today or yesterday"},
+        {"ignored", "callsigns from the Ignore List"},
+        {"territory1", "stations from Territory 1"}, {"territory2", "stations from Territory 2"},
+        {"territory3", "stations from Territory 3"}, {"territory4", "stations from Territory 4"},
+        {"whitelist", "Whitelist entries"},
+    };
+    for (const auto& h : hl) {
+        const QString key = QLatin1String(h.key);
+        auto* c = check(qPrintable(QStringLiteral("ft8CfgHl_%1").arg(key)), tr(h.text), false);
+        m_filterHl.insert(key, c);
+        hlv->addWidget(c);
+        connect(c, &QCheckBox::toggled, this, [this, key](bool on) {
+            for (int i = 0; i < m_rules.size(); ++i)
+                if (m_rules[i].key == key) {
+                    m_rules[i].enabled = on;
+                    refreshRuleTable(std::max(0, m_ruleTable->currentRow()));
+                    return;
+                }
+        });
+    }
+    syncFilterHighlights();
+
+    QVBoxLayout* iv = nullptr;
+    QGroupBox* ignore = makeGroup(tr("Ignore List"), &iv);
+    iv->addWidget(hint(tr("Callsigns to hide or highlight with the items above. WSJT-X fills this "
+                          "from its main window (a file); here it is edited on this page.")));
+    m_ignoreList = makeListEditor("ft8CfgIgnoreList", f.ignoreList).list;
+    iv->addWidget(m_ignoreList->parentWidget());
+
+    QVBoxLayout* nv = nullptr;
+    QGroupBox* ignoreNy = makeGroup(tr("Ignore stations \u2014 not yet"), &nv);
+    nv->addWidget(hint(tr("Ignoring affects auto-sequencing and Wait and Pounce, which need transmit.")));
+    for (const char* t : {"worked before on band", "worked today or yesterday", "from the Ignore List"})
+        nv->addWidget(notYetControl({'c', t}));
+
+    return scrollPage({lists, territories, show, hide, highlight, ignore, ignoreNy});
 }
 
 QWidget* Ft8ConfigDialog::buildWaterfallPage()
@@ -1086,6 +1274,27 @@ void Ft8ConfigDialog::onOk()
     c.decoder.hideAp = m_hideAp->isChecked();
     c.decoder.reduceFalseDecodes = m_reduceFalse->isChecked();
     c.highlight.rules = m_rules;
+    Ft8PocConfig::Filters& fl = c.filters;
+    fl.hideListOn = m_hideListOn->isChecked();
+    fl.hideList = listEntries(m_hideList);
+    fl.showOnlyOn = m_showOnlyOn->isChecked();
+    fl.showOnly = listEntries(m_showOnly);
+    fl.alwaysPassOn = m_alwaysPassOn->isChecked();
+    fl.alwaysPass = listEntries(m_alwaysPass);
+    fl.callingOnly = m_callingOnly->isChecked();
+    fl.twoDays = m_twoDays->isChecked();
+    for (size_t i = 0; i < 4; ++i) {
+        fl.territory[i] = m_territory[i]->text();
+        fl.hideTerritory[i] = m_hideTerritory[i]->isChecked();
+    }
+    fl.cqOnly = m_cqOnly->isChecked();
+    fl.hideWorkedBand = m_hideWorkedBand->isChecked();
+    fl.hideWorkedToday = m_hideWorkedToday->isChecked();
+    fl.hideIgnored = m_hideIgnored->isChecked();
+    fl.hideContinents.clear();
+    for (auto it = m_hideContinents.cbegin(); it != m_hideContinents.cend(); ++it)
+        if (it.value()->isChecked()) fl.hideContinents.append(it.key());
+    fl.ignoreList = listEntries(m_ignoreList);
     c.highlight.byMode = m_hlByMode->isChecked();
     c.highlight.includeWae = m_hlWae->isChecked();
     c.highlight.onlyFields = m_hlOnlyFields->isChecked();
