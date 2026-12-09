@@ -14,6 +14,7 @@
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
 #include "models/Ft8Saver.h"
+#include "models/Ft8UdpServer.h"
 
 #include <QAbstractButton>
 #include <QButtonGroup>
@@ -34,8 +35,10 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QLineEdit>
+#include <QHostAddress>
 #include <QLocale>
 #include <QListWidget>
+#include <QNetworkInterface>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
@@ -369,6 +372,13 @@ struct NyPage {
     std::vector<NyGroup> groups;
 };
 
+// Network Services' PSK Reporter group, unbuilt until item 7; its UDP Server group works.
+const NyGroup& pskReporterNotYet()
+{
+    static const NyGroup g = {"PSK Reporter", {{'c', "Enable PSK Reporter Spotting"}, {'c', "Use TCP/IP connection"}}};
+    return g;
+}
+
 // Every page that has nothing working yet, in navigation order.
 const std::vector<NyPage>& notYetPages()
 {
@@ -406,13 +416,6 @@ const std::vector<NyPage>& notYetPages()
             {"Secondary UDP Server (deprecated)", {
                 {'c', "Enable logged contact ADIF broadcast"}, {'t', "Server name or IP address", "127.0.0.1"},
                 {'n', "Server port number", "1|65535|2333"}}}}},
-        {"REPORTING", "Network Services", "psk reporter udp server multicast network", {
-            {"PSK Reporter", {{'c', "Enable PSK Reporter Spotting"}, {'c', "Use TCP/IP connection"}}},
-            {"UDP Server", {
-                {'t', "UDP Server", "127.0.0.1"}, {'n', "UDP Server port number", "1|65535|2237"},
-                {'t', "Outgoing interfaces"}, {'n', "Multicast TTL", "0|255|1"},
-                {'c', "Accept UDP requests"}, {'c', "Notify on accepted UDP request"},
-                {'c', "Accepted UDP request restores window"}}}}},
     };
     return pages;
 }
@@ -664,6 +667,10 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
                                                                                        : reporting;
         addPage(cat, tr(p.name), QString::fromLatin1(p.keywords), notYetPage(p.groups), true);
     }
+
+    m_networkPage = addPage(reporting, tr("Network Services"),
+                            QStringLiteral("network services udp server port multicast ttl interface accept requests notify gridtracker jtalert psk reporter"),
+                            buildNetworkPage(), false);
 
     connect(m_nav, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
         if (!item || item->data(0, Qt::UserRole).isNull()) return;
@@ -1819,6 +1826,111 @@ QWidget* Ft8ConfigDialog::buildSavingPage()
     return scrollPage({save, allTxt, dir, logDir});
 }
 
+// REPORTING > Network Services. The UDP Server group is WSJT-X's (Configuration.ui): the address
+// and port of a program such as GridTracker or JTAlert, and what it may ask of us. The outgoing
+// interfaces and the hop count matter only for a multicast address, so they follow it.
+QWidget* Ft8ConfigDialog::buildNetworkPage()
+{
+    const Ft8PocConfig::Network& nw = m_result.network;
+
+    QVBoxLayout* uv = nullptr;
+    QGroupBox* udp = makeGroup(tr("UDP Server"), &uv);
+    m_udpServer = new QLineEdit(nw.udpServer);
+    m_udpServer->setObjectName(QStringLiteral("ft8CfgUdpServer"));
+    m_udpServer->setMinimumWidth(260);
+    m_udpServer->setPlaceholderText(QStringLiteral("127.0.0.1"));
+    m_udpServer->setToolTip(tr("Hostname or IPv4 address of the program that receives the decodes. "
+                               "A multicast group such as 224.0.0.1 reaches every program listening on it."));
+    uv->addWidget(formRow(tr("UDP Server:"), m_udpServer));
+    m_udpPort = new QSpinBox;
+    m_udpPort->setObjectName(QStringLiteral("ft8CfgUdpPort"));
+    m_udpPort->setRange(0, 65534);
+    m_udpPort->setValue(nw.udpPort);
+    m_udpPort->setToolTip(tr("The service port of the UDP server. If this is zero no updates will be sent."));
+    uv->addWidget(formRow(tr("UDP Server port number:"), m_udpPort));
+
+    m_udpInterfaces = new QListWidget;
+    m_udpInterfaces->setObjectName(QStringLiteral("ft8CfgUdpInterfaces"));
+    m_udpInterfaces->setMaximumHeight(96);
+    m_udpInterfaces->setToolTip(tr("The interfaces a multicast group is sent on. None checked: the loopback interface."));
+    QStringList shown;
+    for (const QNetworkInterface& i : QNetworkInterface::allInterfaces()) {
+        const auto need = QNetworkInterface::IsUp | QNetworkInterface::CanMulticast;
+        if ((i.flags() & need) != need) continue;
+        auto* item = new QListWidgetItem(i.humanReadableName() == i.name() ? i.name()
+                                                                           : QStringLiteral("%1 (%2)").arg(i.humanReadableName(), i.name()));
+        item->setData(Qt::UserRole, i.name());
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setCheckState(nw.udpInterfaces.contains(i.name()) ? Qt::Checked : Qt::Unchecked);
+        m_udpInterfaces->addItem(item);
+        shown.append(i.name());
+    }
+    // A chosen interface that is not up now stays chosen (and listed, so it can be unchecked).
+    for (const QString& name : nw.udpInterfaces) {
+        if (shown.contains(name)) continue;
+        auto* item = new QListWidgetItem(tr("%1 (not available now)").arg(name));
+        item->setData(Qt::UserRole, name);
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setCheckState(Qt::Checked);
+        m_udpInterfaces->addItem(item);
+    }
+    uv->addWidget(formRow(tr("Outgoing interfaces:"), m_udpInterfaces));
+    m_udpTtl = new QSpinBox;
+    m_udpTtl->setObjectName(QStringLiteral("ft8CfgUdpTtl"));
+    m_udpTtl->setRange(0, 255);
+    m_udpTtl->setValue(nw.udpTtl);
+    m_udpTtl->setToolTip(tr("The number of router hops multicast datagrams may make. Almost everyone "
+                            "should set this to 1 to keep outgoing multicast traffic within the local subnet."));
+    uv->addWidget(formRow(tr("Multicast TTL:"), m_udpTtl));
+
+    m_acceptUdp = new QCheckBox(tr("Accept UDP requests"));
+    m_acceptUdp->setObjectName(QStringLiteral("ft8CfgUdpAccept"));
+    m_acceptUdp->setChecked(nw.acceptRequests);
+    m_acceptUdp->setToolTip(tr("Accept certain requests back from a UDP server that receives decodes: Replay, "
+                               "Clear, Highlight Callsign and Location. Requests that would transmit or "
+                               "reconfigure (Reply, Halt Tx, Free Text, Configure, Switch Configuration) are refused."));
+    uv->addWidget(m_acceptUdp);
+    m_notifyUdp = new QCheckBox(tr("Notify on accepted UDP request"));
+    m_notifyUdp->setObjectName(QStringLiteral("ft8CfgUdpNotify"));
+    m_notifyUdp->setChecked(nw.notify);
+    m_notifyUdp->setToolTip(tr("Bring the FT8 window forward when a Replay, Clear or Location request is accepted."));
+    uv->addWidget(m_notifyUdp);
+    m_restoreUdp = new QCheckBox(tr("Accepted UDP request restores window"));
+    m_restoreUdp->setObjectName(QStringLiteral("ft8CfgUdpRestore"));
+    m_restoreUdp->setChecked(nw.restoreWindow);
+    m_restoreUdp->setToolTip(tr("Restore the FT8 window from minimized when a Replay, Clear or Location request is accepted."));
+    uv->addWidget(m_restoreUdp);
+    uv->addWidget(hint(tr("The tool sends as \"%1\" while it is decoding: a Heartbeat, the Status, each decode "
+                          "that Band activity shows, and Close when it stops. To feed AetherSDR's own WSJT-X "
+                          "spot listener, set the server to the group it listens on (224.0.0.1 by default).")
+                          .arg(Ft8UdpServer::defaultId())));
+    m_networkError = errorLabel("ft8CfgNetworkError");
+    uv->addWidget(m_networkError);
+    connect(m_udpServer, &QLineEdit::textChanged, this, &Ft8ConfigDialog::syncNetworkControls);
+    connect(m_acceptUdp, &QCheckBox::toggled, this, &Ft8ConfigDialog::syncNetworkControls);
+    syncNetworkControls();
+
+    QVBoxLayout* pv = nullptr;
+    QGroupBox* psk = makeGroup(tr("PSK Reporter") + QString::fromUtf8(" \xe2\x80\x94 not yet"), &pv);
+    for (const NyItem& it : pskReporterNotYet().items) {
+        QWidget* w = nyWidget(it);
+        markNotYet(w);
+        pv->addWidget(w);
+    }
+    return scrollPage({udp, psk});
+}
+
+// The interfaces and the hop count are for a multicast group; the two window options need requests.
+void Ft8ConfigDialog::syncNetworkControls()
+{
+    const QHostAddress address(m_udpServer->text().trimmed());
+    const bool multicast = address.isNull() || address.isMulticast();   // a host name might resolve to one
+    m_udpInterfaces->setEnabled(multicast);
+    m_udpTtl->setEnabled(multicast);
+    m_notifyUdp->setEnabled(m_acceptUdp->isChecked());
+    m_restoreUdp->setEnabled(m_acceptUdp->isChecked());
+}
+
 // "matches N entities" under each Territory field, from the same country list.
 void Ft8ConfigDialog::updateTerritoryCounts()
 {
@@ -1855,7 +1967,7 @@ bool Ft8ConfigDialog::fail(QTreeWidgetItem* page, QLabel* error, const QString& 
 
 void Ft8ConfigDialog::onOk()
 {
-    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError}) e->clear();
+    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError, m_networkError}) e->clear();
 
     const QString call = m_myCall->text().trimmed().toUpper();
     const QString grid = m_myGrid->text().trimmed().toUpper();
@@ -1880,6 +1992,24 @@ void Ft8ConfigDialog::onOk()
         }
     }
 
+    // The UDP server: an address or a host name, empty for none; never the IPv4 broadcast address
+    // (WSJT-X: "IPv4 broadcast not supported").
+    const QString udpServer = m_udpServer->text().trimmed();
+    if (!udpServer.isEmpty()) {
+        static const QRegularExpression hostName(QStringLiteral(R"(^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$)"));
+        const QHostAddress address(udpServer);
+        if (address.isNull() && !hostName.match(udpServer).hasMatch()) {
+            fail(m_networkPage, m_networkError, tr("Not an address or a host name"), m_udpServer);
+            return;
+        }
+        if (address.isBroadcast()) {
+            fail(m_networkPage, m_networkError,
+                 tr("IPv4 broadcast is not supported: use the loopback address, a server address or a multicast group"),
+                 m_udpServer);
+            return;
+        }
+    }
+
     QList<Ft8FrequencyItem> frequencies;
     QList<Ft8StationItem> stations;
     QString tableError;
@@ -1897,6 +2027,16 @@ void Ft8ConfigDialog::onOk()
     c.saving.allTxt = Ft8PocConfig::Saving::AllTxt(m_allTxt->checkedId());
     c.saving.saveDir = m_saveDir->text();
     c.saving.allTxtDir = m_allTxtDir->text();
+    c.network.udpServer = udpServer;
+    c.network.udpPort = m_udpPort->value();
+    c.network.udpInterfaces.clear();
+    for (int i = 0; i < m_udpInterfaces->count(); ++i)
+        if (m_udpInterfaces->item(i)->checkState() == Qt::Checked)
+            c.network.udpInterfaces.append(m_udpInterfaces->item(i)->data(Qt::UserRole).toString());
+    c.network.udpTtl = m_udpTtl->value();
+    c.network.acceptRequests = m_acceptUdp->isChecked();
+    c.network.notify = m_notifyUdp->isChecked();
+    c.network.restoreWindow = m_restoreUdp->isChecked();
     c.station.myCall = call;
     c.station.myGrid = grid;
     c.station.autoGrid = m_autoGrid->isChecked();

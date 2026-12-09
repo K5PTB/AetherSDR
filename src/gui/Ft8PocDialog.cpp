@@ -20,6 +20,7 @@
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
 #include "models/Ft8RxPaneRule.h"
+#include "models/Ft8UdpServer.h"
 #include "models/SliceModel.h"
 
 #include <QButtonGroup>
@@ -392,6 +393,15 @@ QSplitter::handle { background: transparent; }
         m_waterfall->addLine(utcMs, db, Ft8Jt9PocModel::kSpecBinHz);
     });
 
+    m_udp = new Ft8UdpServer(this);
+    m_udp->setConfig(m_model->config().network);
+    connect(m_udp, &Ft8UdpServer::clearRequested, this, &Ft8PocDialog::onUdpClear);
+    connect(m_udp, &Ft8UdpServer::highlightRequested, this, &Ft8PocDialog::onUdpHighlight);
+    connect(m_udp, &Ft8UdpServer::locationRequested, this, &Ft8PocDialog::onUdpLocation);
+    connect(m_udp, &Ft8UdpServer::requestAccepted, this, &Ft8PocDialog::onUdpAccepted);
+    connect(m_udp, &Ft8UdpServer::error, m_status, &QLabel::setText);
+    connect(m_model, &Ft8Jt9PocModel::decodingChanged, this, &Ft8PocDialog::sendUdpStatus);
+
     m_timer = new QTimer(this);
     m_timer->setInterval(250);
     connect(m_timer, &QTimer::timeout, this, &Ft8PocDialog::tick);
@@ -478,6 +488,7 @@ void Ft8PocDialog::tick()
               .arg(token("color.accent.warning").name(), tr("My Call not set"))
         : tr("My Call <b>%1</b>%2").arg(call, grid.isEmpty() ? QString() : QStringLiteral(" \u00b7 ") + grid));
     m_clock->update();
+    sendUdpStatus();
 }
 
 void Ft8PocDialog::applyMyGrid()
@@ -504,6 +515,7 @@ void Ft8PocDialog::openSettings()
     m_myCall = Ft8Message::baseCall(m_model->myCall());   // 5
     applyMyGrid();                           // 4: the map home and the call/grid row
     rebuildBandCombo();                      // the Frequencies page and the IARU region
+    m_udp->setConfig(m_model->config().network);   // the UDP server: a new address restarts it
     tick();
 }
 
@@ -810,11 +822,13 @@ void Ft8PocDialog::refreshMap()
         mk.label = it.key();
         mk.tooltip = QStringLiteral("%1  %2 dB\n%3").arg(it.key()).arg(it->snr).arg(it->lastMessage);
         mk.color = it->color.isValid() ? Ft8Highlighter::readable(it->color, mapBackground) : plain;
-        if (it->priority < 0) {
+        if (it->priority == Station::kNoRule) {
             anyOther = true;
         } else if (!seen.contains(it->rule)) {
             seen.append(it->rule);
-            legend.append({Ft8PocConfig::Highlight::ruleName(it->rule), mk.color});
+            legend.append({it->rule == Ft8Highlighter::kExternalKey ? tr("UDP highlight")
+                                                                    : Ft8PocConfig::Highlight::ruleName(it->rule),
+                           mk.color});
         }
         mk.pathEnabled = false;
         markers.append(mk);
@@ -834,6 +848,13 @@ void Ft8PocDialog::refreshMap()
 
 void Ft8PocDialog::onRunningChanged(bool running)
 {
+    // The UDP server runs while the tool decodes: Heartbeat and Status at Start, Close at Stop.
+    if (running) {
+        sendUdpStatus();
+        m_udp->start();
+    } else {
+        m_udp->stop();
+    }
     m_startBtn->setText(running ? tr("Stop") : tr("Start"));
     m_mode->setEnabled(!running);
     m_clock->setRunning(running);
@@ -965,6 +986,7 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
         const int row = addRow(m_activity, endOfSlot(d.slotUtc), cells, QColor(), false, !fromTop);
         applyHighlight(m_activity, row, hl);
         m_activity->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
+        m_udp->postDecode(d);   // what Band activity shows is what a UDP server hears
         trimActivity();
         keepTopSlotInView();
         auto hit = m_headers.find(d.slotUtc);
@@ -1007,7 +1029,7 @@ void Ft8PocDialog::noteDecode(const Ft8PocDecode& d, const Ft8Message& msg, cons
         if (!hasGrid) return;
         st = m_stations.insert(msg.from, Station{});
     } else if (st->heardMs != d.slotStartMs) {
-        st->priority = -1;   // a new slot: what it is doing now
+        st->priority = Station::kNoRule;   // a new slot: what it is doing now
         st->rule.clear();
         st->color = QColor();
     }
@@ -1016,7 +1038,7 @@ void Ft8PocDialog::noteDecode(const Ft8PocDecode& d, const Ft8Message& msg, cons
         st->lon = lon;
     }
     // The highest-priority rule (lowest index) seen from it in this slot.
-    if (hl.matched && (st->priority < 0 || hl.priority < st->priority)) {
+    if (hl.matched && hl.priority < st->priority) {
         st->priority = hl.priority;
         st->rule = hl.key;
         st->color = QColor(hl.color);
@@ -1163,6 +1185,8 @@ Ft8Highlight Ft8PocDialog::highlightFor(const Ft8PocDecode& d) const
     ctx.workedBeforeRules = cfg.display.showDxcc;
     ctx.filters = &cfg.filters;
     ctx.today = QDateTime::currentDateTimeUtc().date();   // the log's QSO dates are UTC
+    ctx.external = &m_external;
+    ctx.slotStartMs = d.slotStartMs;
     return Ft8Highlighter::classify(d.message, cfg.highlight, ctx);
 }
 
@@ -1278,6 +1302,7 @@ void Ft8PocDialog::eraseActivityTable()
     m_subSlot = -1;
     m_kept.clear();
     m_activitySub->clear();
+    m_udp->postClear();   // WSJT-X: DisplayText::erased -> band_activity_cleared -> Clear
 }
 
 // The Clear chip's Band activity erase also drops what the map and the
@@ -1320,6 +1345,64 @@ void Ft8PocDialog::onEraseClicked(bool rightClick)
         if (again) eraseActivity();
     }
     m_msErase = ms;
+}
+
+// ---- the WSJT-X UDP server -------------------------------------------------------
+
+// The Status message from the tool's state; the server sends it only when it changed, so this is
+// called wherever the state might have (the clock tick, decoding starting and stopping).
+void Ft8PocDialog::sendUdpStatus()
+{
+    Ft8Udp::StatusFields s;
+    if (SliceModel* slice = m_model->slice()) s.dialHz = quint64(std::llround(slice->frequency() * 1.0e6));
+    s.decoding = m_model->isDecoding();
+    s.rxDf = s.txDf = quint32(std::max(m_model->config().decoder.rxOffsetHz, 0));
+    s.deCall = m_model->myCall();
+    s.deGrid = m_model->myGrid();
+    m_udp->setStatus(s);
+}
+
+// WSJT-X's clear_decodes handler (mainwindow.cpp:667): 0 Band Activity, 1 Rx Frequency, 2 both.
+void Ft8PocDialog::onUdpClear(int window)
+{
+    if (window == 0 || window == 2) eraseActivity();
+    if (window == 1 || window == 2) eraseQso();
+}
+
+// A HighlightCallsign request is a rule above all others (Ft8Highlighter); every view is drawn again.
+void Ft8PocDialog::onUdpHighlight(const QString& call, const QColor& background, const QColor& foreground,
+                                  bool lastOnly)
+{
+    // "The last period" is the newest one with decodes.
+    const qint64 slot = m_kept.isEmpty() ? 0 : m_kept.last().slotStartMs;
+    Ft8Highlighter::applyExternal(m_external, call, background, foreground, lastOnly, slot);
+    rerenderFromKept();
+}
+
+// WSJT-X MainWindow::locationChange: the grid for this session, over the configured one.
+void Ft8PocDialog::onUdpLocation(const QString& grid)
+{
+    m_model->setSessionGrid(grid);
+    applyMyGrid();
+    tick();
+}
+
+// "Notify on accepted UDP request" and "Accepted UDP request restores window". WSJT-X applies them
+// only to Reply and Configure (mainwindow.cpp:13318, 15443), which this tool refuses; here they
+// follow the one-off requests that are accepted, not the HighlightCallsign stream.
+void Ft8PocDialog::onUdpAccepted(int type)
+{
+    if (type == Ft8Udp::HighlightCallsign) return;
+    const Ft8PocConfig::Network& nw = m_model->config().network;
+    if (nw.notify) {
+        show();
+        raise();
+        activateWindow();
+    }
+    if (nw.restoreWindow && isMinimized()) {
+        showNormal();
+        raise();
+    }
 }
 
 } // namespace AetherSDR

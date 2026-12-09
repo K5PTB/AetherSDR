@@ -61,6 +61,8 @@ private:
     QWidget* buildFrequenciesPage();
     QWidget* buildTransmitPage();
     QWidget* buildSavingPage();
+    QWidget* buildNetworkPage();
+    void syncNetworkControls();
     void addFrequencyRow(const Ft8FrequencyItem& item);
     void applyFrequencyFilter();
     void addStationRow(const Ft8StationItem& item);
@@ -90,6 +92,7 @@ private:
     QTreeWidgetItem* m_filtersPage{nullptr};
     QTreeWidgetItem* m_frequenciesPage{nullptr};
     QTreeWidgetItem* m_savingPage{nullptr};
+    QTreeWidgetItem* m_networkPage{nullptr};
 
     QLineEdit* m_myCall{nullptr};
     QLineEdit* m_myGrid{nullptr};
@@ -165,6 +168,15 @@ private:
     QLineEdit* m_saveDir{nullptr};
     QLineEdit* m_allTxtDir{nullptr};
     QLabel* m_saveError{nullptr};
+    // Network Services
+    QLineEdit* m_udpServer{nullptr};
+    QSpinBox* m_udpPort{nullptr};
+    QListWidget* m_udpInterfaces{nullptr};
+    QSpinBox* m_udpTtl{nullptr};
+    QCheckBox* m_acceptUdp{nullptr};
+    QCheckBox* m_notifyUdp{nullptr};
+    QCheckBox* m_restoreUdp{nullptr};
+    QLabel* m_networkError{nullptr};
     QFont m_font;
     QString m_fontFamily;
     int m_fontPt = 0;

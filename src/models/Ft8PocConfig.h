@@ -182,6 +182,21 @@ struct Ft8PocConfig {
         bool operator==(const Saving&) const = default;
     } saving;
 
+    // The Network Services page's UDP server (WSJT-X's Settings > Reporting > UDP Server).
+    // Stored defaults are WSJT-X v3.0.2's (Configuration.cpp:2663-2672): 127.0.0.1 port 2237, the
+    // loopback interface, a hop count of 1, requests not accepted. Set the server to a multicast
+    // group such as 224.0.0.1 to reach other listeners (and AetherSDR's own WSJT-X spot listener).
+    struct Network {
+        QString udpServer = QStringLiteral("127.0.0.1");   // "UDPServer": an address or a host name; empty: off
+        int udpPort = 2237;                // "UDPServerPort": 0 sends nothing
+        QStringList udpInterfaces;         // "UDPInterface": outgoing interfaces for a multicast group; empty: loopback
+        int udpTtl = 1;                    // "UDPTTL": multicast hop count
+        bool acceptRequests = false;       // "AcceptUDPRequests"
+        bool notify = false;               // "udpWindowToFront": an accepted request brings the window forward
+        bool restoreWindow = false;        // "udpWindowRestore": ... and restores it when minimised
+        bool operator==(const Network&) const = default;
+    } network;
+
     // Clamps every field to its documented range and cases call and grid.
     void normalize();
     bool operator==(const Ft8PocConfig&) const = default;

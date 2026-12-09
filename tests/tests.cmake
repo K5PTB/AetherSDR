@@ -5781,6 +5781,15 @@ target_include_directories(ft8_saver_test PRIVATE src)
 target_link_libraries(ft8_saver_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_saver_test COMMAND ft8_saver_test)
 
+# FT8 PoC WSJT-X UDP server (Ft8UdpMessages, Ft8UdpServer): each message against NetworkMessage.hpp's
+# layout, the requests accepted and refused, AetherSDR's WsjtxClient reading the output.
+# Localhost sockets only: nothing is sent to a multicast group or another host.
+add_executable(ft8_udp_test tests/ft8_udp_test.cpp)
+target_include_directories(ft8_udp_test PRIVATE src)
+target_link_libraries(ft8_udp_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Network)
+add_test(NAME ft8_udp_test COMMAND ft8_udp_test)
+set_tests_properties(ft8_udp_test PROPERTIES TIMEOUT 60)
+
 # FT8 PoC working-frequencies list (Ft8FrequencyList): the seeding from WSJT-X's
 # default list, the region / mode / date filters, the band selector's order, labels.
 add_executable(ft8_frequency_list_test tests/ft8_frequency_list_test.cpp)

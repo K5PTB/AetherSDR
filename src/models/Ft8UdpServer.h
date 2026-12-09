@@ -1,0 +1,111 @@
+#pragma once
+// FT8 PoC (local branch poc/ft8-jt9): the FT8 tool as a WSJT-X "client" on the UDP protocol that
+// GridTracker, JTAlert and the like speak (~/wsjtx/Network/MessageClient.cpp is the reference).
+// Out: Heartbeat every 15 s, Status when it changes, Decode for each shown decode, Clear when
+// Band Activity is erased, Close when the tool stops. In (only with "Accept UDP requests"):
+// Replay, Clear, HighlightCallsign and Location. Anything that would transmit, reconfigure or
+// close the program is refused with a log line; those wait for transmit.
+//
+// A multicast server (224.0.0.1 for one) is reached on each selected interface with the
+// configured hop count. If the server is the group AetherSDR's own WsjtxClient listens on, our
+// decodes show up there as panadapter spots: the client only reads Decode messages with the
+// "new" flag set, plus Status for the dial, and ignores Clear, so a Replay never spots twice.
+
+#include "models/Ft8PocConfig.h"
+#include "models/Ft8UdpMessages.h"
+
+#include <QColor>
+#include <QHostAddress>
+#include <QList>
+#include <QObject>
+#include <QQueue>
+#include <QString>
+
+class QNetworkInterface;
+class QTimer;
+class QUdpSocket;
+
+namespace AetherSDR {
+
+struct Ft8PocDecode;
+
+class Ft8UdpServer : public QObject {
+    Q_OBJECT
+public:
+    static constexpr int kMaxKeptDecodes = 5000;   // a Replay's worth
+
+    explicit Ft8UdpServer(QObject* parent = nullptr);
+    ~Ft8UdpServer() override;   // sends Close if still running
+
+    // The id in every message ("AetherSDR-FT8" is what GridTracker and JTAlert show).
+    static QString defaultId();
+    void setId(const QString& id) { m_id = id; }
+    QString id() const { return m_id; }
+    void setVersion(const QString& version, const QString& revision);
+
+    // Takes effect now when running (the socket is reopened if the server changed).
+    void setConfig(const Ft8PocConfig::Network& config);
+    const Ft8PocConfig::Network& config() const { return m_config; }
+
+    // Opens the socket and sends the first Heartbeat and the current Status. Returns false (and
+    // emits error) when there is nowhere to send: no server, port 0, a broadcast address.
+    bool start();
+    // Sends Close and closes the socket. The decodes kept for Replay are forgotten.
+    void stop();
+    bool isRunning() const { return m_running; }
+    quint16 localPort() const;
+    quint32 schema() const { return m_schema; }
+
+    // Sent when it differs from the last Status.
+    void setStatus(const Ft8Udp::StatusFields& status);
+    // A decode that is shown: Decode (new), and kept for Replay.
+    void postDecode(const Ft8PocDecode& decode);
+    // Band Activity was erased: Clear, and the decodes kept for Replay are dropped.
+    void postClear();
+
+    // The Decode message for a model decode (public so the layout test can feed it).
+    static Ft8Udp::DecodeFields fieldsFor(const Ft8PocDecode& decode);
+
+signals:
+    // Each accepted request, after it has been acted on if the server does it (Replay), else for
+    // the owner to do: Clear (window 0 Band Activity, 1 Rx Frequency, 2 both), HighlightCallsign
+    // (as sent: both colours invalid cancels, "CLEARALL!" clears the list) and Location (a valid grid).
+    void clearRequested(int window);
+    void highlightRequested(const QString& call, const QColor& background, const QColor& foreground,
+                            bool lastPeriodOnly);
+    void locationRequested(const QString& grid);
+    // Any request that was accepted (for "Notify on accepted UDP request").
+    void requestAccepted(int type);
+    // A request that would transmit or reconfigure, or was not wanted: it was not acted on.
+    void requestRefused(int type, const QString& reason);
+    void error(const QString& text);
+
+private:
+    void open();
+    void closeSocket();
+    void sendHeartbeat();
+    void send(const QByteArray& datagram);
+    void sendNow(const QByteArray& datagram);
+    void onReadyRead();
+    void handle(const QByteArray& datagram);
+    void replay();
+    QList<QNetworkInterface> outgoingInterfaces() const;
+
+    QString m_id;
+    QString m_version;
+    QString m_revision;
+    Ft8PocConfig::Network m_config;
+    QUdpSocket* m_socket = nullptr;
+    QTimer* m_heartbeat = nullptr;
+    QHostAddress m_server;
+    int m_lookupId = -1;
+    QQueue<QByteArray> m_pending;   // sent before a host-name lookup finished
+    bool m_running = false;
+    quint32 m_schema = Ft8Udp::kFirstSchema;
+    Ft8Udp::StatusFields m_status;
+    bool m_haveStatus = false;
+    QByteArray m_lastStatus;
+    QList<Ft8Udp::DecodeFields> m_decodes;
+};
+
+} // namespace AetherSDR

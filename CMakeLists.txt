@@ -1332,6 +1332,8 @@ set(MODEL_SOURCES
     src/models/Ft8Highlighter.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8LotwUsers.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8Saver.cpp # FT8 PoC (local branch poc/ft8-jt9)
+    src/models/Ft8UdpMessages.cpp # FT8 PoC (local branch poc/ft8-jt9)
+    src/models/Ft8UdpServer.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8Jt9PocModel.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Data2gReceiveModel.cpp
     src/models/Data2gSessionModel.cpp

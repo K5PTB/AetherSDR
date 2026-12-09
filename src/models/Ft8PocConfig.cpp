@@ -376,6 +376,16 @@ void Ft8PocConfig::normalize()
     saving.saveDir = saving.saveDir.trimmed();
     saving.allTxtDir = saving.allTxtDir.trimmed();
 
+    network.udpServer = network.udpServer.trimmed();
+    network.udpPort = std::clamp(network.udpPort, 0, 65534);   // WSJT-X's spin box maximum
+    network.udpTtl = std::clamp(network.udpTtl, 0, 255);
+    QStringList interfaces;
+    for (const QString& name : network.udpInterfaces) {
+        const QString n = name.trimmed();
+        if (!n.isEmpty() && !interfaces.contains(n)) interfaces.append(n);
+    }
+    network.udpInterfaces = interfaces;
+
     Waterfall& w = waterfall;
     // endHz must clear startHz by 500 and stay at or below 3200, so the
     // highest start that can satisfy both is 2700.
@@ -503,6 +513,17 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     else if (splitMode == QLatin1String("disabled")) c.saving.allTxt = Saving::AllTxt::Disabled;
     c.saving.saveDir = stringOr(sv, "saveDir", c.saving.saveDir);
     c.saving.allTxtDir = stringOr(sv, "allTxtDir", c.saving.allTxtDir);
+
+    const QJsonObject nw = set.value(QStringLiteral("network")).toObject();
+    c.network.udpServer = stringOr(nw, "udpServer", c.network.udpServer);
+    c.network.udpPort = intOr(nw, "udpPort", c.network.udpPort);
+    c.network.udpInterfaces.clear();
+    for (const QJsonValue& v : nw.value(QStringLiteral("udpInterfaces")).toArray())
+        if (v.isString()) c.network.udpInterfaces.append(v.toString());
+    c.network.udpTtl = intOr(nw, "udpTtl", c.network.udpTtl);
+    c.network.acceptRequests = boolOr(nw, "acceptRequests", c.network.acceptRequests);
+    c.network.notify = boolOr(nw, "notify", c.network.notify);
+    c.network.restoreWindow = boolOr(nw, "restoreWindow", c.network.restoreWindow);
 
     const QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();
     Waterfall& w = c.waterfall;
@@ -649,6 +670,16 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     sv.insert(QStringLiteral("saveDir"), c.saving.saveDir);
     sv.insert(QStringLiteral("allTxtDir"), c.saving.allTxtDir);
     set.insert(QStringLiteral("saving"), sv);
+
+    QJsonObject nw = set.value(QStringLiteral("network")).toObject();
+    nw.insert(QStringLiteral("udpServer"), c.network.udpServer);
+    nw.insert(QStringLiteral("udpPort"), c.network.udpPort);
+    nw.insert(QStringLiteral("udpInterfaces"), QJsonArray::fromStringList(c.network.udpInterfaces));
+    nw.insert(QStringLiteral("udpTtl"), c.network.udpTtl);
+    nw.insert(QStringLiteral("acceptRequests"), c.network.acceptRequests);
+    nw.insert(QStringLiteral("notify"), c.network.notify);
+    nw.insert(QStringLiteral("restoreWindow"), c.network.restoreWindow);
+    set.insert(QStringLiteral("network"), nw);
 
     const Waterfall& w = c.waterfall;
     QJsonObject wf = set.value(QStringLiteral("waterfall")).toObject();
