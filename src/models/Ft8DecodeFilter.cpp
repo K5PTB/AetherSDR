@@ -7,6 +7,8 @@
 #include <QRegularExpression>
 #include <QStringList>
 
+#include <algorithm>
+
 namespace AetherSDR {
 
 namespace {
@@ -62,19 +64,49 @@ QString Ft8DecodeFilter::callingWord(const QString& message)
     return tw[1];
 }
 
+const QList<QPair<QString, QString>>& Ft8DecodeFilter::abbreviations()
+{
+    // mainwindow.cpp 6579-6598, in WSJT-X's order.
+    static const QList<QPair<QString, QString>> list = {
+        {QStringLiteral("Islands"), QStringLiteral("Is.")}, {QStringLiteral("Island"), QStringLiteral("Is.")},
+        {QStringLiteral("North "), QStringLiteral("N. ")}, {QStringLiteral("Northern "), QStringLiteral("N. ")},
+        {QStringLiteral("South "), QStringLiteral("S. ")}, {QStringLiteral("East "), QStringLiteral("E. ")},
+        {QStringLiteral("Eastern "), QStringLiteral("E. ")}, {QStringLiteral("West "), QStringLiteral("W. ")},
+        {QStringLiteral("Western "), QStringLiteral("W. ")}, {QStringLiteral("Central "), QStringLiteral("C. ")},
+        {QStringLiteral(" and "), QStringLiteral(" & ")}, {QStringLiteral("Republic"), QStringLiteral("Rep.")},
+        {QStringLiteral("United States of America"), QStringLiteral("U.S.A.")},
+        {QStringLiteral("United States"), QStringLiteral("U.S.A.")},
+        {QStringLiteral("Fed. Rep. of "), QString()}, {QStringLiteral("French "), QStringLiteral("Fr.")},
+        {QStringLiteral("Asiatic"), QStringLiteral("AS")}, {QStringLiteral("European"), QStringLiteral("EU")},
+        {QStringLiteral("African"), QStringLiteral("AF")},
+    };
+    return list;
+}
+
 QString Ft8DecodeFilter::territoryName(const QString& entityName)
 {
     QString n = entityName;
-    // mainwindow.cpp 6579-6598, in WSJT-X's order.
-    static const QList<QPair<const char*, const char*>> abbreviations = {
-        {"Islands", "Is."}, {"Island", "Is."}, {"North ", "N. "}, {"Northern ", "N. "},
-        {"South ", "S. "}, {"East ", "E. "}, {"Eastern ", "E. "}, {"West ", "W. "},
-        {"Western ", "W. "}, {"Central ", "C. "}, {" and ", " & "}, {"Republic", "Rep."},
-        {"United States of America", "U.S.A."}, {"United States", "U.S.A."},
-        {"Fed. Rep. of ", ""}, {"French ", "Fr."}, {"Asiatic", "AS"}, {"European", "EU"},
-        {"African", "AF"},
-    };
-    for (const auto& a : abbreviations) n.replace(QLatin1String(a.first), QLatin1String(a.second));
+    for (const auto& a : abbreviations()) n.replace(a.first, a.second);
+    return n;
+}
+
+QList<Ft8DecodeFilter::CountryName> Ft8DecodeFilter::countryNames(const CtyDatParser& cty)
+{
+    QList<CountryName> out;
+    for (const DxccEntity& e : cty.entities()) out.append({territoryName(e.name), e.primaryPrefix, e.continent});
+    std::sort(out.begin(), out.end(), [](const CountryName& a, const CountryName& b) {
+        const int c = a.name.compare(b.name, Qt::CaseInsensitive);
+        return c != 0 ? c < 0 : a.prefix < b.prefix;
+    });
+    return out;
+}
+
+int Ft8DecodeFilter::territoryMatches(const CtyDatParser& cty, const QString& territory)
+{
+    if (territory.isEmpty()) return 0;
+    int n = 0;
+    for (const DxccEntity& e : cty.entities())
+        if (inTerritory(e.name, territory)) ++n;
     return n;
 }
 

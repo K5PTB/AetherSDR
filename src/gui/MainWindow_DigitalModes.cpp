@@ -8,12 +8,16 @@
 #include "DvkPanel.h"
 #include "VoiceModeGate.h"
 #include "core/ThemeManager.h"
+#include "models/BandSettings.h"
+#include "models/XvtrPolicy.h"
 #include "models/VoiceKeyerController.h"
 
 #include <QActionGroup>
 #include <QDesktopServices>
 #include <QDir>
 #include <QMenu>
+#include <QPointer>
+#include <QStatusBar>
 #include <QUrl>
 #include "DStarAvailabilityGate.h"
 #include "core/AppActivity.h"
@@ -243,10 +247,66 @@ void MainWindow::showFt8PocDialog()
         m_ft8Poc = std::make_unique<Ft8Jt9PocModel>(m_radioModel);
         m_ft8Poc->setSlice(activeSlice());
     }
-    if (!m_ft8PocDialog)
+    if (!m_ft8PocDialog) {
         m_ft8PocDialog = new Ft8PocDialog(m_ft8Poc.get(), &m_dxccProvider, this);
+        connect(m_ft8PocDialog, &Ft8PocDialog::tuneRequested, this, &MainWindow::tuneFt8Slice);
+    }
     m_ft8PocDialog->refreshSlice();
     m_ft8PocDialog->showAndActivate();
+}
+
+// The FT8 tool's band selector: tune its slice to a dial frequency and set the
+// mode (DIGU). The same path as a net tune (tuneToNet): the lock and SWR-sweep
+// guards, the transverter refusal and applyTuneRequest(). Never transmits.
+void MainWindow::tuneFt8Slice(double mhz, const QString& mode)
+{
+    if (!m_ft8Poc || mhz <= 0.0) return;
+    // A tune moves the dial under a transmission.
+    if (m_radioModel.transmitModel().isTransmitting()) {
+        statusBar()->showMessage(tr("Not tuning while transmitting"), 3000);
+        return;
+    }
+    SliceModel* slice = m_ft8Poc->slice();
+    if (!slice || m_radioModel.slice(slice->sliceId()) != slice) {
+        statusBar()->showMessage(tr("No slice to tune for FT8"), 3000);
+        return;
+    }
+    if (slice->isLocked()) {
+        slice->notifyTuneBlockedByLock();
+        statusBar()->showMessage(tr("Unlock the slice to tune it for FT8"), 3000);
+        return;
+    }
+
+    // As in tuneToNet(): a band above 54 MHz may be transverter-only, and an
+    // AbsoluteJump skips the band-stack check that would refuse it (#3930).
+    if (mhz > 54.0 || slice->frequency() > 54.0) {
+        const QString targetBand = BandSettings::bandForFrequency(mhz);
+        const QString currentBand = BandSettings::bandForFrequency(slice->frequency());
+        if (targetBand != currentBand) {
+            const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
+            const RadioCapabilities backendCaps = m_radioModel.backendCapabilities();
+            const auto admissibility = XvtrPolicy::evaluateBandTune(
+                m_radioModel.usesFlexCommandPlane(), targetBand, mhz,
+                backendCaps.tuningMinHz, backendCaps.tuningMaxHz, xvtrs,
+                m_radioModel.capabilities());
+            if (!admissibility.supported) {
+                statusBar()->showMessage(
+                    tr("Can't tune %1 \u2014 %2").arg(targetBand, bandTuneRefusalText(admissibility, targetBand)),
+                    5000);
+                return;
+            }
+        }
+    }
+
+    const int sliceId = slice->sliceId();
+    const QPointer<MainWindow> alive(this);
+    const QPointer<SliceModel> original(slice);
+    const RadioControlSession session = m_radioModel.controlSession();
+    applyTuneRequest(slice, mhz, TuneIntent::AbsoluteJump, "ft8-band");
+    if (!alive || !original || !m_radioModel.controlSessionCurrent(session)
+        || m_radioModel.slice(sliceId) != original)
+        return;
+    if (!mode.isEmpty() && slice->mode() != mode) slice->setMode(mode);
 }
 
 void MainWindow::startKissTncOnStartupIfConfigured()

@@ -20,6 +20,8 @@
 #include "models/Ft8PocConfig.h"
 
 #include <QDate>
+#include <QList>
+#include <QPair>
 #include <QSet>
 #include <QString>
 
@@ -58,6 +60,23 @@ public:
     // abbreviations ("Islands" -> "Is.", "United States" -> "U.S.A.", ...).
     static QString territoryName(const QString& entityName);
     static bool inTerritory(const QString& entityName, const QString& territory);
+
+    // WSJT-X's abbreviations, in the order territoryName() applies them, as
+    // {text, replacement} pairs (some carry a trailing space: "North " -> "N. ").
+    static const QList<QPair<QString, QString>>& abbreviations();
+
+    // The country names as the Territory fields are matched against them (every
+    // entity of cty.dat, territoryName() applied), with the entity's primary
+    // prefix and continent, sorted by name.
+    struct CountryName {
+        QString name;
+        QString prefix;
+        QString continent;
+    };
+    static QList<CountryName> countryNames(const CtyDatParser& cty);
+
+    // How many entities a territory text matches (0 for an empty text).
+    static int territoryMatches(const CtyDatParser& cty, const QString& territory);
 
     // CQ, CQDX or QRZ as a word (or 73 / RR73 when `also73`): WSJT-X's "CQ only" keeps these.
     static bool isCqMessage(const QString& message, bool also73);

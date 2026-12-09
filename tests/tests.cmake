@@ -5774,6 +5774,13 @@ target_include_directories(ft8_config_test PRIVATE src)
 target_link_libraries(ft8_config_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_config_test COMMAND ft8_config_test)
 
+# FT8 PoC working-frequencies list (Ft8FrequencyList): the seeding from WSJT-X's
+# default list, the region / mode / date filters, the band selector's order, labels.
+add_executable(ft8_frequency_list_test tests/ft8_frequency_list_test.cpp)
+target_include_directories(ft8_frequency_list_test PRIVATE src)
+target_link_libraries(ft8_frequency_list_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_frequency_list_test COMMAND ft8_frequency_list_test)
+
 # FT8 PoC highlighting (Ft8Highlighter, Ft8LotwUsers): a case per rule, the
 # priority order, WSJT-X's colour composition and options. No network.
 add_executable(ft8_highlighter_test tests/ft8_highlighter_test.cpp)

@@ -1325,6 +1325,7 @@ set(MODEL_SOURCES
     src/models/DecoderAudioModel.cpp
     src/models/Ax25ReceiveModel.cpp
     src/models/TuningIndicatorModel.cpp # CW tuning indicator (#1494)
+    src/models/Ft8FrequencyList.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8PocConfig.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8FalseDecodeFilter.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8DecodeFilter.cpp # FT8 PoC (local branch poc/ft8-jt9)

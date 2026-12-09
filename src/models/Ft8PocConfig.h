@@ -3,6 +3,8 @@
 // compact JSON document under one AppSettings key (the AprsSettings pattern),
 // written whole, so a later version's named sets and fields survive this one.
 
+#include "models/Ft8FrequencyList.h"
+
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -23,6 +25,7 @@ struct Ft8PocConfig {
         QString myCall;          // upper case
         QString myGrid;          // 4 or 6 characters, upper case
         bool autoGrid = false;   // use the radio's GPS grid when it has one
+        int iaruRegion = 0;      // WSJT-X "Region": 0 All, 1, 2, 3; filters the band selector
         bool operator==(const Station&) const = default;
     } station;
 
@@ -145,6 +148,23 @@ struct Ft8PocConfig {
         // The seven continents WSJT-X can hide, in its menu's order.
         static const QStringList& continents();
     } filters;
+
+    // The Frequencies page (WSJT-X's Settings > Frequencies). The working list is
+    // WSJT-X v3.0.2's built-in one until it is edited: it is stored only when it
+    // differs from the defaults (toDocument), and "Reset to WSJT-X defaults" makes
+    // it equal again. Station Information is stored for PSK Reporter's antenna field.
+    struct Frequencies {
+        QList<Ft8FrequencyItem> list = Ft8FrequencyList::defaults();
+        QList<Ft8StationItem> stations;   // WSJT-X's default: none
+        bool operator==(const Frequencies&) const = default;
+    } frequencies;
+
+    // The Transmit page's one receive-side setting so far.
+    struct Transmit {
+        bool monitorLastUsed = false;   // "MonitorLastUsed": Start tunes to the last dial used
+        qint64 lastDialHz = 0;          // the dial when the tool last stopped; 0: none yet
+        bool operator==(const Transmit&) const = default;
+    } transmit;
 
     // Clamps every field to its documented range and cases call and grid.
     void normalize();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QList>
 #include <QString>
 #include <QHash>
 #include <QSet>
@@ -41,6 +42,9 @@ public:
     // Convenience: resolve a callsign straight to its entity (longest-prefix
     // match), or nullptr when nothing matches.
     const DxccEntity* entityForCallsign(const QString& callsign) const;
+
+    // Every entity, in no particular order.
+    QList<DxccEntity> entities() const { return m_entityByPrefix.values(); }
 
     int entityCount() const { return m_entityByPrefix.size(); }
     bool isLoaded()   const { return !m_entityByPrefix.isEmpty(); }

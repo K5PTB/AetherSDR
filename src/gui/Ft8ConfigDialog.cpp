@@ -5,8 +5,11 @@
 #include "FramelessResizer.h"
 #include "ModemChrome.h"
 #include "core/AppSettings.h"
+#include "core/CtyDatParser.h"
 #include "core/DxccColorProvider.h"
 #include "core/ThemeManager.h"
+#include "models/Ft8DecodeFilter.h"
+#include "models/Ft8FrequencyList.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
@@ -21,8 +24,13 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QApplication>
+#include <QIcon>
 #include <QLabel>
+#include <QPainter>
+#include <QPixmap>
 #include <QLineEdit>
+#include <QLocale>
 #include <QListWidget>
 #include <QPushButton>
 #include <QRadioButton>
@@ -31,11 +39,14 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QTimeZone>
 #include <QTableWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -82,6 +93,7 @@ QTableWidget, QListWidget {
     border: 1px solid {{color.canon.line}};
     border-radius: 6px;
 }
+QTableWidget#ft8CfgRules::item:selected { background: {{color.canon.control}}; color: {{color.canon.ink}}; }
 QHeaderView::section { color: {{color.canon.muted}}; background: {{color.canon.control}}; border: none; padding: 3px 6px; }
 /* Combo drop-down lists in the window's colours, not the platform's white;
    selection stays the platform highlight, never the accent. */
@@ -318,6 +330,33 @@ const std::vector<NyGroup>& decoderNotYet()
     return g;
 }
 
+// The Transmit page's groups. Only "Monitor returns to last used frequency" works so far (a
+// receive-side setting); buildTransmitPage() swaps it in, the rest is "not yet".
+// WSJT-X shows that one's stored default (Configuration.cpp:2497) as off.
+const std::vector<NyGroup>& transmitNotYet()
+{
+    static const std::vector<NyGroup> g = {
+            {"Behavior", {
+                {'n', "Tx watchdog (min)", "1|99|6"}, {'c', "Tune watchdog"},
+                {'c', "Disable Tx after sending 73", "1"},
+                {'c', "Double-click on call sets Tx enable", "1"},
+                {'c', "Calling CQ forces Call 1st", "1"},
+                {'c', "Allow Tx frequency changes while transmitting"},
+                {'c', "CW ID after 73"}, {'n', "ID Interval (min)", "0|99|0"},
+                {'c', "Monitor off at startup"}, {'c', "Monitor returns to last used frequency", "1"},
+                {'c', "Set Rx frequency to Tx frequency after QSO"},
+                {'c', "Clear DX Call after QSO"}, {'c', "Clear DX Grid after QSO"},
+                {'c', "Enable Wait features"}, {'c', "Single decode"},
+                {'c', "Turn progress bar red while transmitting"},
+                {'c', "Alternate F1-F6 bindings"}}},
+            {"Sequencing", {
+                {'c', "Auto Seq", "1"}, {'c', "Call 1st", "1"}, {'c', "Hold Tx Freq"},
+                {'c', "Tx even/1st", "1"}}},
+            {"Tx delay", {{'t', "Tx delay (s)", "0.2"}}},
+            {"Remember power settings by band", {{'c', "Transmit"}, {'c', "Tune"}}}};
+    return g;
+}
+
 struct NyPage {
     const char* category;
     const char* name;
@@ -339,28 +378,6 @@ const std::vector<NyPage>& notYetPages()
                 {'c', "New CQ Zone on Band"}, {'c', "New ITU Zone"}, {'c', "New ITU Zone on Band"}}},
             {"Controls", {
                 {'c', "Enable Audio Alerts"}, {'m', "Voices", "*Default"}, {'b', "Test"}}}}},
-        {"OPERATING", "Frequencies", "frequency band mode antenna offset working", {
-            {"Working Frequencies", {{'T', "", "Band|Mode|Frequency (MHz)"}}},
-            {"Station Information", {{'T', "", "Band|Offset|Antenna description"}}}}},
-        {"OPERATING", "Transmit", "transmit tx watchdog tune cw id sequencing delay power", {
-            {"Behavior", {
-                {'n', "Tx watchdog (min)", "1|99|6"}, {'c', "Tune watchdog"},
-                {'c', "Disable Tx after sending 73", "1"},
-                {'c', "Double-click on call sets Tx enable", "1"},
-                {'c', "Calling CQ forces Call 1st", "1"},
-                {'c', "Allow Tx frequency changes while transmitting"},
-                {'c', "CW ID after 73"}, {'n', "ID Interval (min)", "0|99|0"},
-                {'c', "Monitor off at startup"}, {'c', "Monitor returns to last used frequency", "1"},
-                {'c', "Set Rx frequency to Tx frequency after QSO"},
-                {'c', "Clear DX Call after QSO"}, {'c', "Clear DX Grid after QSO"},
-                {'c', "Enable Wait features"}, {'c', "Single decode"},
-                {'c', "Turn progress bar red while transmitting"},
-                {'c', "Alternate F1-F6 bindings"}}},
-            {"Sequencing", {
-                {'c', "Auto Seq", "1"}, {'c', "Call 1st", "1"}, {'c', "Hold Tx Freq"},
-                {'c', "Tx even/1st", "1"}}},
-            {"Tx delay", {{'t', "Tx delay (s)", "0.2"}}},
-            {"Remember power settings by band", {{'c', "Transmit"}, {'c', "Tune"}}}}},
         {"OPERATING", "Tx Macros", "macro message free text", {
             {"Tx Macros", {{'L', ""}}}}},
         {"OPERATING", "Special Operating Activity", "special activity contest field day fox hound otp roundup", {
@@ -402,6 +419,132 @@ const std::vector<NyPage>& notYetPages()
     return pages;
 }
 
+// The Filters page's "Country names...": every cty.dat entity as the Territory fields match it,
+// searchable, with WSJT-X's abbreviations listed. Short-lived: a pick fills a field and the
+// window stays open for the next. Styled like the settings window.
+class CountryNamesDialog : public CanonWindow {
+public:
+    using UseFn = std::function<void(int territory, const QString& name)>;
+
+    CountryNamesDialog(const CtyDatParser* cty, UseFn use, QWidget* parent)
+        : CanonWindow(QObject::tr("Country names"), parent)
+    {
+        setObjectName(QStringLiteral("Ft8CountryNamesDialog"));
+        theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
+        setGeometryKey(QStringLiteral("Ft8CountryNamesDialogGeometry"));
+        setAttribute(Qt::WA_DeleteOnClose);
+        FramelessResizer::install(this);
+        setMinimumSize(520, 460);
+        resize(600, 640);
+        applyCanonSheet(bodyWidget(), [] {
+            return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
+                   + ft8ConfigRules() + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules();
+        });
+
+        auto* layout = new QVBoxLayout(bodyWidget());
+        layout->setContentsMargins(22, 18, 22, 20);
+        layout->setSpacing(10);
+        layout->addWidget(makeCanonHeader(QObject::tr("Country names")));
+        layout->addWidget(hint(QObject::tr(
+            "A Territory matches stations whose country name contains its text, anywhere in it "
+            "and with the case as written. Names are abbreviated first, as in the list below; "
+            "pick one to use it, or type any part of one (for example Is. for every island entity).")));
+
+        auto* search = new QLineEdit;
+        search->setObjectName(QStringLiteral("ft8CfgCountrySearch"));
+        search->setPlaceholderText(QObject::tr("Search names, prefixes and continents"));
+        search->setClearButtonEnabled(true);
+        layout->addWidget(search);
+
+        m_table = new QTableWidget(0, 3);
+        m_table->setObjectName(QStringLiteral("ft8CfgCountryTable"));
+        m_table->setHorizontalHeaderLabels({QObject::tr("Country name"), QObject::tr("Prefix"), QObject::tr("Continent")});
+        m_table->horizontalHeader()->setStretchLastSection(true);
+        m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+        m_table->verticalHeader()->setVisible(false);
+        m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+        m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        if (cty && cty->isLoaded()) {
+            const QList<Ft8DecodeFilter::CountryName> names = Ft8DecodeFilter::countryNames(*cty);
+            m_table->setRowCount(int(names.size()));
+            for (int r = 0; r < names.size(); ++r) {
+                m_table->setItem(r, 0, new QTableWidgetItem(names[r].name));
+                m_table->setItem(r, 1, new QTableWidgetItem(names[r].prefix));
+                m_table->setItem(r, 2, new QTableWidgetItem(names[r].continent));
+            }
+        } else {
+            layout->addWidget(hint(QObject::tr("The country list (cty.dat) is not loaded.")));
+        }
+
+        auto* abbrevs = new QTableWidget(0, 2);
+        abbrevs->setObjectName(QStringLiteral("ft8CfgAbbrevTable"));
+        abbrevs->setHorizontalHeaderLabels({QObject::tr("Text in the name"), QObject::tr("Becomes")});
+        abbrevs->horizontalHeader()->setStretchLastSection(true);
+        abbrevs->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+        abbrevs->verticalHeader()->setVisible(false);
+        abbrevs->setSelectionMode(QAbstractItemView::NoSelection);
+        abbrevs->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        const auto& pairs = Ft8DecodeFilter::abbreviations();
+        abbrevs->setRowCount(int(pairs.size()));
+        for (int r = 0; r < pairs.size(); ++r) {
+            abbrevs->setItem(r, 0, new QTableWidgetItem(QStringLiteral("\"%1\"").arg(pairs[r].first)));
+            abbrevs->setItem(r, 1, new QTableWidgetItem(pairs[r].second.isEmpty()
+                                                            ? QObject::tr("(removed)")
+                                                            : QStringLiteral("\"%1\"").arg(pairs[r].second)));
+        }
+
+        auto* split = new QSplitter(Qt::Vertical);
+        split->setChildrenCollapsible(false);
+        split->addWidget(m_table);
+        auto* abbrevBox = new QWidget;
+        auto* av = new QVBoxLayout(abbrevBox);
+        av->setContentsMargins(0, 0, 0, 0);
+        av->addWidget(new QLabel(QObject::tr("Abbreviations, applied in this order")));
+        av->addWidget(abbrevs, 1);
+        split->addWidget(abbrevBox);
+        split->setStretchFactor(0, 3);
+        split->setStretchFactor(1, 1);
+        layout->addWidget(split, 1);
+
+        auto* buttons = new QHBoxLayout;
+        for (int i = 1; i <= 4; ++i) {
+            QPushButton* b = plainButton(QObject::tr("Use for Territory %1").arg(i));
+            b->setObjectName(QStringLiteral("ft8CfgCountryUse%1").arg(i));
+            b->setEnabled(false);
+            m_use[size_t(i - 1)] = b;
+            buttons->addWidget(b);
+            QObject::connect(b, &QPushButton::clicked, this, [this, i, use] {
+                const int row = m_table->currentRow();
+                if (row >= 0 && use) use(i, m_table->item(row, 0)->text());
+            });
+        }
+        buttons->addStretch(1);
+        QPushButton* close = plainButton(QObject::tr("Close"));
+        close->setObjectName(QStringLiteral("ft8CfgCountryClose"));
+        QObject::connect(close, &QPushButton::clicked, this, &QWidget::close);
+        buttons->addWidget(close);
+        layout->addLayout(buttons);
+
+        QObject::connect(m_table, &QTableWidget::itemSelectionChanged, this, [this] {
+            for (QPushButton* b : m_use) b->setEnabled(m_table->currentRow() >= 0 && !m_table->selectedItems().isEmpty());
+        });
+        QObject::connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {
+            const QString needle = text.trimmed();
+            for (int r = 0; r < m_table->rowCount(); ++r) {
+                bool match = needle.isEmpty();
+                for (int c = 0; c < 3 && !match; ++c)
+                    match = m_table->item(r, c)->text().contains(needle, Qt::CaseInsensitive);
+                m_table->setRowHidden(r, !match);
+            }
+        });
+    }
+
+private:
+    QTableWidget* m_table{nullptr};
+    std::array<QPushButton*, 4> m_use{};
+};
+
 bool gridOk(const QString& g)
 {
     if (g.isEmpty()) return true;
@@ -415,11 +558,12 @@ bool gridOk(const QString& g)
 
 Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& radioCall,
                                  const QString& gpsGrid, QWidget* parent,
-                                 DxccColorProvider* dxcc, Ft8LotwUsers* lotw)
+                                 DxccColorProvider* dxcc, Ft8LotwUsers* lotw, const CtyDatParser* cty)
     : CanonWindow(QStringLiteral("FT8 Settings"), parent)
     , m_result(current)
     , m_dxcc(dxcc)
     , m_lotw(lotw)
+    , m_cty(cty ? cty : (dxcc ? dxcc->ctyParser() : nullptr))
 {
     setObjectName(QStringLiteral("Ft8ConfigDialog"));
     theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
@@ -490,7 +634,7 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
     QTreeWidgetItem* operating = addCategory("OPERATING");
     QTreeWidgetItem* reporting = addCategory("REPORTING");
 
-    m_stationPage = addPage(station, tr("Station"), QStringLiteral("call grid autogrid iaru region compound"),
+    m_stationPage = addPage(station, tr("Station"), QStringLiteral("call grid autogrid iaru region compound band selector"),
                             buildStationPage(radioCall, gpsGrid), false);
     m_decoderPage = addPage(receive, tr("Decoder"), QStringLiteral("decode depth fast normal deep ap jt9 program thread"),
                             buildDecoderPage(), false);
@@ -506,6 +650,12 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
     m_filtersPage = addPage(receive, tr("Filters"),
                             QStringLiteral("filter hide show callsign keyword band activity ignore continent territory whitelist blacklist always pass cq only worked"),
                             buildFiltersPage(), false);
+    m_frequenciesPage = addPage(operating, tr("Frequencies"),
+                                QStringLiteral("frequency frequencies band mode antenna offset working station information transverter reset defaults"),
+                                buildFrequenciesPage(), false);
+    addPage(operating, tr("Transmit"),
+            QStringLiteral("transmit tx watchdog tune cw id sequencing delay power monitor last used frequency"),
+            buildTransmitPage(), false);
     // The unbuilt pages follow, in navigation order.
     for (const NyPage& p : notYetPages()) {
         QTreeWidgetItem* cat = QLatin1String(p.category) == QLatin1String("RECEIVE") ? receive
@@ -601,11 +751,16 @@ QWidget* Ft8ConfigDialog::buildStationPage(const QString& radioCall, const QStri
     m_autoGrid->setChecked(s.autoGrid);
     v->addWidget(m_autoGrid);
 
-    NyGroup region{"Region and message generation", {
-        {'m', "IARU Region", "*All|Region 1|Region 2|Region 3"},
-        {'m', "Message generation for type 2 compound callsign holders",
-         "*Full call in Tx1|Full call in Tx3|Full call in Tx5 only"}}};
-    return scrollPage({details, notYetGroup(region)});
+    QVBoxLayout* rv = nullptr;
+    QGroupBox* region = makeGroup(tr("Region and message generation"), &rv);
+    m_region = makeCombo(Ft8FrequencyList::regionNames(), s.iaruRegion);
+    m_region->setObjectName(QStringLiteral("ft8CfgRegion"));
+    m_region->setToolTip(tr("Which working frequencies the band selector offers: those for this IARU "
+                            "region and those for all regions"));
+    rv->addWidget(formRow(tr("IARU Region"), m_region));
+    rv->addWidget(notYetControl({'m', "Message generation for type 2 compound callsign holders",
+                                 "*Full call in Tx1|Full call in Tx3|Full call in Tx5 only"}));
+    return scrollPage({details, region});
 }
 
 QWidget* Ft8ConfigDialog::buildDecoderPage()
@@ -807,6 +962,21 @@ void paintRuleName(QTableWidgetItem* item, const QString& color)
     item->setForeground(Ft8Highlighter::readable(QColor(color), surface));
 }
 
+// A rule's colour as a small rounded swatch with a thin border, drawn as the item's icon.
+QIcon swatchIcon(const QColor& color)
+{
+    const qreal dpr = qApp->devicePixelRatio();
+    QPixmap pm(QSize(40, 16) * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(ThemeManager::instance().color(QStringLiteral("color.canon.lineHi")), 1));
+    p.setBrush(color);
+    p.drawRoundedRect(QRectF(0.5, 0.5, 39, 15), 3, 3);
+    return QIcon(pm);
+}
+
 } // namespace
 
 QWidget* Ft8ConfigDialog::buildColorsPage()
@@ -830,6 +1000,7 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
     m_ruleTable->setSelectionMode(QAbstractItemView::SingleSelection);
     m_ruleTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_ruleTable->setMinimumHeight(360);
+    m_ruleTable->setIconSize(QSize(40, 16));
     v->addWidget(m_ruleTable);
     connect(m_ruleTable, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
         if (item->column() != ColRule) return;
@@ -971,7 +1142,7 @@ void Ft8ConfigDialog::refreshRuleTable(int select)
         m_ruleTable->setItem(r, ColRule, name);
         auto* swatch = new QTableWidgetItem;
         swatch->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        swatch->setBackground(QColor(rule.color));
+        swatch->setData(Qt::DecorationRole, swatchIcon(QColor(rule.color)));   // never the background: selection covers that
         swatch->setToolTip(rule.color);
         m_ruleTable->setItem(r, ColColor, swatch);
     }
@@ -1120,14 +1291,28 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
 
     QVBoxLayout* tv = nullptr;
     QGroupBox* territories = makeGroup(tr("Territories 1-4"), &tv);
-    tv->addWidget(hint(tr("Text found in the country name, written as WSJT-X abbreviates it "
-                          "(Is., N., S., E., W., C., Rep., U.S.A., Fr., ...). Case matters.")));
+    tv->addWidget(hint(tr("A territory matches stations whose country name contains this text, e.g. "
+                          "'Germany', 'Is.' (every island entity), 'U.S.A.', 'EU'. Case matters. "
+                          "Names are abbreviated as listed under Country names...")));
     for (int i = 0; i < 4; ++i) {
         m_territory[size_t(i)] = new QLineEdit(f.territory[size_t(i)]);
         m_territory[size_t(i)]->setObjectName(QStringLiteral("ft8CfgTerritory%1").arg(i + 1));
         m_territory[size_t(i)]->setMinimumWidth(220);
-        tv->addWidget(formRow(tr("Territory %1").arg(i + 1), m_territory[size_t(i)]));
+        auto* count = new QLabel;
+        count->setObjectName(QStringLiteral("ft8CfgHint"));
+        m_territoryCount[size_t(i)] = count;
+        tv->addWidget(formRow(tr("Territory %1").arg(i + 1), m_territory[size_t(i)], count));
+        connect(m_territory[size_t(i)], &QLineEdit::textChanged, this, [this] { updateTerritoryCounts(); });
     }
+    QPushButton* names = plainButton(tr("Country names..."));
+    names->setObjectName(QStringLiteral("ft8CfgCountryNames"));
+    names->setToolTip(tr("Every country name as it is matched, with its prefix and continent"));
+    connect(names, &QPushButton::clicked, this, [this] { showCountryNames(); });
+    auto* namesRow = new QHBoxLayout;
+    namesRow->addWidget(names);
+    namesRow->addStretch(1);
+    tv->addLayout(namesRow);
+    updateTerritoryCounts();
 
     QVBoxLayout* sv = nullptr;
     QGroupBox* show = makeGroup(tr("Show"), &sv);
@@ -1232,6 +1417,333 @@ QWidget* Ft8ConfigDialog::buildWaterfallPage()
     return scrollPage({freq, note});
 }
 
+// ---- the Frequencies and Transmit pages -------------------------------------------
+
+namespace {
+
+enum FrequencyColumn { ColMode, ColFrequency, ColRegion, ColDescription, ColSource, ColStart, ColEnd,
+                       ColPreferred, ColFrequencyCount };
+enum StationColumn { ColBand, ColOffset, ColAntenna, ColStationCount };
+
+constexpr const char* kDateFormat = "yyyy-MM-dd HH:mm:ss";
+
+QString dateText(const QDateTime& t)
+{
+    return t.isValid() ? t.toUTC().toString(QLatin1String(kDateFormat)) : QString();
+}
+
+// A UTC date and time as the table shows it; the time (or seconds) may be left off.
+// Empty is no date (ok, invalid).
+QDateTime parseDate(const QString& text, bool* ok)
+{
+    *ok = true;
+    const QString t = text.trimmed();
+    if (t.isEmpty()) return QDateTime();
+    for (const char* format : {kDateFormat, "yyyy-MM-dd HH:mm", "yyyy-MM-dd"}) {
+        QDateTime d = QDateTime::fromString(t, QLatin1String(format));
+        if (d.isValid()) {
+            d.setTimeZone(QTimeZone::utc());
+            return d;
+        }
+    }
+    *ok = false;
+    return QDateTime();
+}
+
+// "14.074" or "14,074" (MHz) to Hz, rounded to the hertz.
+bool parseMhz(const QString& text, qint64* hz)
+{
+    bool ok = false;
+    const double mhz = QLocale::c().toDouble(QString(text).replace(QLatin1Char(','), QLatin1Char('.')).trimmed(), &ok);
+    if (!ok || !std::isfinite(mhz) || std::abs(mhz) > 1.0e6) return false;
+    *hz = qint64(std::llround(mhz * 1.0e6));
+    return true;
+}
+
+QString mhzText(qint64 hz)
+{
+    return QString::number(double(hz) / 1.0e6, 'f', 6);
+}
+
+QComboBox* tableCombo(const QStringList& options, const QString& current)
+{
+    auto* c = new QComboBox;
+    c->addItems(options);
+    c->setCurrentText(current);
+    c->setFocusPolicy(Qt::StrongFocus);
+    return c;
+}
+
+QTableWidget* makeEditTable(const char* name, const QStringList& headers)
+{
+    auto* t = new QTableWidget(0, int(headers.size()));
+    t->setObjectName(QLatin1String(name));
+    t->setHorizontalHeaderLabels(headers);
+    t->horizontalHeader()->setStretchLastSection(true);
+    t->setSelectionBehavior(QAbstractItemView::SelectRows);
+    t->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    return t;
+}
+
+// The rows to delete: the selected ones, else the current one.
+QList<int> rowsToDelete(const QTableWidget* t)
+{
+    QList<int> rows;
+    for (const QModelIndex& i : t->selectionModel()->selectedRows()) rows.append(i.row());
+    if (rows.isEmpty() && t->currentRow() >= 0) rows.append(t->currentRow());
+    std::sort(rows.begin(), rows.end(), std::greater<int>());
+    return rows;
+}
+
+} // namespace
+
+QWidget* Ft8ConfigDialog::buildFrequenciesPage()
+{
+    QVBoxLayout* v = nullptr;
+    QGroupBox* working = makeGroup(tr("Working Frequencies"), &v);
+    v->addWidget(hint(tr("WSJT-X's built-in list until you change it. The band selector offers the "
+                         "FT8 rows for the IARU region (Station page): the preferred ones first, then "
+                         "the others. Frequencies are dial frequencies in MHz; dates are UTC.")));
+
+    m_freqFilter = new QComboBox;
+    m_freqFilter->setObjectName(QStringLiteral("ft8CfgFreqFilter"));
+    m_freqFilter->addItem(tr("All modes"), QString());
+    for (const QString& m : Ft8FrequencyList::modes()) m_freqFilter->addItem(m, m);
+    m_freqFilter->setCurrentIndex(m_freqFilter->findData(QStringLiteral("FT8")));
+    m_freqFilter->setToolTip(tr("Show only the rows of one mode"));
+    v->addWidget(formRow(tr("Show"), m_freqFilter));
+
+    m_freqTable = makeEditTable("ft8CfgFreqTable",
+        {tr("Mode"), tr("Frequency (MHz)"), tr("Region"), tr("Description"), tr("Source"),
+         tr("Start (UTC)"), tr("End (UTC)"), tr("Preferred")});
+    m_freqTable->setMinimumHeight(300);
+    m_freqTable->horizontalHeader()->setSectionResizeMode(ColDescription, QHeaderView::Stretch);
+    m_freqTable->horizontalHeader()->setStretchLastSection(false);
+    m_freqTable->horizontalHeader()->setSectionResizeMode(ColSource, QHeaderView::ResizeToContents);
+    m_freqTable->setColumnWidth(ColMode, 90);
+    m_freqTable->setColumnWidth(ColFrequency, 120);
+    m_freqTable->setColumnWidth(ColRegion, 100);
+    m_freqTable->setColumnWidth(ColStart, 150);
+    m_freqTable->setColumnWidth(ColEnd, 150);
+    m_freqTable->horizontalHeaderItem(ColPreferred)->setToolTip(
+        tr("A preferred row is in the band selector's first group"));
+    for (const Ft8FrequencyItem& i : m_result.frequencies.list) addFrequencyRow(i);
+    applyFrequencyFilter();
+    v->addWidget(m_freqTable);
+
+    auto* buttons = new QHBoxLayout;
+    QPushButton* add = plainButton(tr("Add"));
+    add->setObjectName(QStringLiteral("ft8CfgFreqAdd"));
+    QPushButton* del = plainButton(tr("Delete"));
+    del->setObjectName(QStringLiteral("ft8CfgFreqDelete"));
+    QPushButton* reset = plainButton(tr("Reset to WSJT-X defaults"));
+    reset->setObjectName(QStringLiteral("ft8CfgFreqReset"));
+    reset->setToolTip(tr("Replace the whole list with WSJT-X's built-in one (applied when you press OK)"));
+    buttons->addWidget(add);
+    buttons->addWidget(del);
+    buttons->addStretch(1);
+    buttons->addWidget(reset);
+    v->addLayout(buttons);
+    m_freqError = errorLabel("ft8CfgFreqError");
+    v->addWidget(m_freqError);
+    connect(m_freqFilter, &QComboBox::currentIndexChanged, this, [this] { applyFrequencyFilter(); });
+    connect(add, &QPushButton::clicked, this, [this] {
+        Ft8FrequencyItem item;
+        item.mode = m_freqFilter->currentData().toString().isEmpty() ? QStringLiteral("FT8")
+                                                                      : m_freqFilter->currentData().toString();
+        addFrequencyRow(item);
+        applyFrequencyFilter();
+        const int row = m_freqTable->rowCount() - 1;
+        m_freqTable->setCurrentCell(row, ColFrequency);
+        m_freqTable->scrollToItem(m_freqTable->item(row, ColFrequency));
+        m_freqTable->editItem(m_freqTable->item(row, ColFrequency));
+    });
+    connect(del, &QPushButton::clicked, this, [this] {
+        for (int row : rowsToDelete(m_freqTable)) m_freqTable->removeRow(row);
+    });
+    connect(reset, &QPushButton::clicked, this, [this] {
+        m_freqTable->setRowCount(0);
+        for (const Ft8FrequencyItem& i : Ft8FrequencyList::defaults()) addFrequencyRow(i);
+        applyFrequencyFilter();
+    });
+
+    QVBoxLayout* sv = nullptr;
+    QGroupBox* stationBox = makeGroup(tr("Station Information"), &sv);
+    sv->addWidget(hint(tr("Per band: a transverter offset and the antenna in use. Kept for PSK Reporter's "
+                          "antenna field; the offset is not used yet, as this radio tunes natively.")));
+    m_stationTable = makeEditTable("ft8CfgStationTable", {tr("Band"), tr("Offset (MHz)"), tr("Antenna description")});
+    m_stationTable->setMinimumHeight(140);
+    m_stationTable->setColumnWidth(ColBand, 100);
+    m_stationTable->setColumnWidth(ColOffset, 130);
+    m_stationTable->horizontalHeaderItem(ColOffset)->setToolTip(
+        tr("A transverter offset. Not yet used: this radio tunes natively"));
+    for (const Ft8StationItem& st : m_result.frequencies.stations) addStationRow(st);
+    sv->addWidget(m_stationTable);
+    auto* stationButtons = new QHBoxLayout;
+    QPushButton* addStation = plainButton(tr("Add"));
+    addStation->setObjectName(QStringLiteral("ft8CfgStationAdd"));
+    QPushButton* delStation = plainButton(tr("Delete"));
+    delStation->setObjectName(QStringLiteral("ft8CfgStationDelete"));
+    stationButtons->addWidget(addStation);
+    stationButtons->addWidget(delStation);
+    stationButtons->addStretch(1);
+    sv->addLayout(stationButtons);
+    connect(addStation, &QPushButton::clicked, this, [this] {
+        addStationRow({QStringLiteral("20m"), 0, QString()});
+        const int row = m_stationTable->rowCount() - 1;
+        m_stationTable->setCurrentCell(row, ColAntenna);
+        m_stationTable->editItem(m_stationTable->item(row, ColAntenna));
+    });
+    connect(delStation, &QPushButton::clicked, this, [this] {
+        for (int row : rowsToDelete(m_stationTable)) m_stationTable->removeRow(row);
+    });
+
+    return scrollPage({working, stationBox});
+}
+
+void Ft8ConfigDialog::addFrequencyRow(const Ft8FrequencyItem& item)
+{
+    const int row = m_freqTable->rowCount();
+    m_freqTable->insertRow(row);
+    m_freqTable->setCellWidget(row, ColMode, tableCombo(Ft8FrequencyList::modes(), item.mode));
+    m_freqTable->setItem(row, ColFrequency, new QTableWidgetItem(item.hz > 0 ? mhzText(item.hz) : QString()));
+    m_freqTable->setCellWidget(row, ColRegion, tableCombo(Ft8FrequencyList::regionNames(),
+                                                          Ft8FrequencyList::regionName(item.region)));
+    m_freqTable->setItem(row, ColDescription, new QTableWidgetItem(item.description));
+    m_freqTable->setItem(row, ColSource, new QTableWidgetItem(item.source));
+    m_freqTable->setItem(row, ColStart, new QTableWidgetItem(dateText(item.start)));
+    m_freqTable->setItem(row, ColEnd, new QTableWidgetItem(dateText(item.end)));
+    auto* preferred = new QTableWidgetItem;
+    preferred->setFlags((preferred->flags() | Qt::ItemIsUserCheckable) & ~Qt::ItemIsEditable);
+    preferred->setCheckState(item.preferred ? Qt::Checked : Qt::Unchecked);
+    m_freqTable->setItem(row, ColPreferred, preferred);
+}
+
+// Hides the rows of other modes than the "Show" choice (rows are filtered here, never dropped).
+void Ft8ConfigDialog::applyFrequencyFilter()
+{
+    const QString mode = m_freqFilter->currentData().toString();
+    for (int r = 0; r < m_freqTable->rowCount(); ++r) {
+        const auto* combo = qobject_cast<QComboBox*>(m_freqTable->cellWidget(r, ColMode));
+        m_freqTable->setRowHidden(r, !mode.isEmpty() && combo && combo->currentText() != mode);
+    }
+}
+
+void Ft8ConfigDialog::addStationRow(const Ft8StationItem& item)
+{
+    const int row = m_stationTable->rowCount();
+    m_stationTable->insertRow(row);
+    QStringList bands = Ft8FrequencyList::bandNames();
+    if (!item.band.isEmpty() && !bands.contains(item.band)) bands.prepend(item.band);   // kept as stored
+    m_stationTable->setCellWidget(row, ColBand, tableCombo(bands, item.band));
+    auto* offset = new QTableWidgetItem(mhzText(item.offsetHz));
+    offset->setToolTip(tr("A transverter offset. Not yet used: this radio tunes natively"));
+    m_stationTable->setItem(row, ColOffset, offset);
+    m_stationTable->setItem(row, ColAntenna, new QTableWidgetItem(item.antenna));
+}
+
+bool Ft8ConfigDialog::readFrequencies(QList<Ft8FrequencyItem>* out, QString* error) const
+{
+    out->clear();
+    for (int r = 0; r < m_freqTable->rowCount(); ++r) {
+        const QString where = tr("Frequencies, row %1: ").arg(r + 1);
+        Ft8FrequencyItem i;
+        i.mode = qobject_cast<QComboBox*>(m_freqTable->cellWidget(r, ColMode))->currentText();
+        if (!parseMhz(m_freqTable->item(r, ColFrequency)->text(), &i.hz) || i.hz <= 0) {
+            *error = where + tr("the frequency must be a number of MHz above 0");
+            return false;
+        }
+        i.region = qobject_cast<QComboBox*>(m_freqTable->cellWidget(r, ColRegion))->currentIndex();
+        i.description = m_freqTable->item(r, ColDescription)->text();
+        i.source = m_freqTable->item(r, ColSource)->text();
+        bool startOk = false, endOk = false;
+        i.start = parseDate(m_freqTable->item(r, ColStart)->text(), &startOk);
+        i.end = parseDate(m_freqTable->item(r, ColEnd)->text(), &endOk);
+        if (!startOk || !endOk) {
+            *error = where + tr("a date is written yyyy-MM-dd HH:mm (UTC), or left empty");
+            return false;
+        }
+        if (i.start.isValid() && i.end.isValid() && !(i.start < i.end)) {
+            *error = where + tr("the start must be before the end");
+            return false;
+        }
+        i.preferred = m_freqTable->item(r, ColPreferred)->checkState() == Qt::Checked;
+        out->append(i);
+    }
+    return true;
+}
+
+bool Ft8ConfigDialog::readStations(QList<Ft8StationItem>* out, QString* error) const
+{
+    out->clear();
+    for (int r = 0; r < m_stationTable->rowCount(); ++r) {
+        Ft8StationItem st;
+        st.band = qobject_cast<QComboBox*>(m_stationTable->cellWidget(r, ColBand))->currentText();
+        if (!parseMhz(m_stationTable->item(r, ColOffset)->text(), &st.offsetHz)) {
+            *error = tr("Station Information, row %1: the offset must be a number of MHz").arg(r + 1);
+            return false;
+        }
+        st.antenna = m_stationTable->item(r, ColAntenna)->text();
+        out->append(st);
+    }
+    return true;
+}
+
+// WSJT-X's Transmit page, of which one setting is receive-side and works: "Monitor returns to
+// last used frequency" (mainwindow.cpp on_monitorButton_clicked): Start tunes back to the dial
+// the tool last used. The rest are transmit settings and stay "not yet".
+QWidget* Ft8ConfigDialog::buildTransmitPage()
+{
+    QList<QWidget*> parts;
+    for (const NyGroup& g : transmitNotYet()) {
+        if (QLatin1String(g.title) != QLatin1String("Behavior")) {
+            parts.append(notYetGroup(g));
+            continue;
+        }
+        QVBoxLayout* v = nullptr;
+        QGroupBox* box = makeGroup(tr(g.title), &v);
+        for (const NyItem& it : g.items) {
+            if (QLatin1String(it.label) == QLatin1String("Monitor returns to last used frequency")) {
+                m_monitorLast = new QCheckBox(tr(it.label));
+                m_monitorLast->setObjectName(QStringLiteral("ft8CfgMonitorLast"));
+                m_monitorLast->setToolTip(tr("Start tunes the slice back to the dial frequency the FT8 tool "
+                                             "last used (and sets DIGU)"));
+                m_monitorLast->setChecked(m_result.transmit.monitorLastUsed);
+                v->addWidget(m_monitorLast);
+            } else {
+                v->addWidget(notYetControl(it));
+            }
+        }
+        parts.append(box);
+    }
+    return scrollPage(parts);
+}
+
+// "matches N entities" under each Territory field, from the same country list.
+void Ft8ConfigDialog::updateTerritoryCounts()
+{
+    for (size_t i = 0; i < 4; ++i) {
+        const QString text = m_territory[i]->text();
+        QString note;
+        if (text.isEmpty()) note = tr("empty: matches nothing");
+        else if (!m_cty || !m_cty->isLoaded()) note = tr("no country list loaded");
+        else {
+            const int n = Ft8DecodeFilter::territoryMatches(*m_cty, text);
+            note = n == 0 ? tr("matches no entity") : n == 1 ? tr("matches 1 entity") : tr("matches %1 entities").arg(n);
+        }
+        m_territoryCount[i]->setText(note);
+    }
+}
+
+void Ft8ConfigDialog::showCountryNames()
+{
+    auto* d = new CountryNamesDialog(m_cty, [this](int territory, const QString& name) {
+        m_territory[size_t(territory - 1)]->setText(name);
+    }, this);
+    d->show();
+    d->raise();
+}
+
 // Selects the page, shows the reason next to the field and keeps the window open.
 bool Ft8ConfigDialog::fail(QTreeWidgetItem* page, QLabel* error, const QString& text, QWidget* field)
 {
@@ -1243,7 +1755,7 @@ bool Ft8ConfigDialog::fail(QTreeWidgetItem* page, QLabel* error, const QString& 
 
 void Ft8ConfigDialog::onOk()
 {
-    for (QLabel* e : {m_callError, m_gridError, m_rangeError}) e->clear();
+    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError}) e->clear();
 
     const QString call = m_myCall->text().trimmed().toUpper();
     const QString grid = m_myGrid->text().trimmed().toUpper();
@@ -1260,10 +1772,22 @@ void Ft8ConfigDialog::onOk()
         return;
     }
 
+    QList<Ft8FrequencyItem> frequencies;
+    QList<Ft8StationItem> stations;
+    QString tableError;
+    if (!readFrequencies(&frequencies, &tableError) || !readStations(&stations, &tableError)) {
+        fail(m_frequenciesPage, m_freqError, tableError, m_freqTable);
+        return;
+    }
+
     Ft8PocConfig c = m_result;
+    c.frequencies.list = frequencies;
+    c.frequencies.stations = stations;
+    c.transmit.monitorLastUsed = m_monitorLast->isChecked();
     c.station.myCall = call;
     c.station.myGrid = grid;
     c.station.autoGrid = m_autoGrid->isChecked();
+    c.station.iaruRegion = m_region->currentIndex();
     c.decoder.depth = m_depth->checkedId();
     c.decoder.enableAp = m_enableAp->isChecked();
     c.decoder.jt9Path = m_jt9Path->text();

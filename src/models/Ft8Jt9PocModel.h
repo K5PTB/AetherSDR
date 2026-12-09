@@ -72,6 +72,8 @@ public:
     // window's empty fields, never used to decode.
     QString radioCallsign() const;
     QString radioGpsGrid() const;
+    // The radio is transmitting (the band selector is ignored then).
+    bool isTransmitting() const;
 
     const Ft8PocConfig& config() const;
     // Takes effect at the next stage (the jt9 path at the next start()).

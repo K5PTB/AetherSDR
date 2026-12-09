@@ -44,6 +44,12 @@ public:
 
     void refreshSlice();
 
+signals:
+    // The band selector (or "Monitor returns to last used frequency") wants the
+    // FT8 tool's slice on this dial frequency (MHz) and mode. MainWindow tunes it
+    // through its usual tune path; the dialog never touches the slice itself.
+    void tuneRequested(double mhz, const QString& mode);
+
 protected:
     void hideEvent(QHideEvent* event) override;
 
@@ -57,6 +63,12 @@ private:
     void tick();
     void applyMyGrid();
     void openSettings();
+    // The band selector: the preferred FT8 rows for the IARU region, then the others.
+    void rebuildBandCombo();
+    void syncBandCombo(SliceModel* slice);
+    void onBandActivated(int index);
+    void onStartClicked();
+    void rememberDial();
     // The waterfall's live look controls: the Display panel and the Calls chip.
     QFrame* buildDisplayPanel();
     void showDisplayPanel();
@@ -106,6 +118,10 @@ private:
 
     QLabel* m_info{nullptr};          // dial, band, slice, UTC
     QLabel* m_callLabel{nullptr};
+    QComboBox* m_band{nullptr};       // the band selector
+    QList<Ft8FrequencyItem> m_bandEntries;   // what the selector offers, in its order
+    double m_bandPendingMhz = 0;      // a selection the slice has not echoed yet
+    qint64 m_bandPendingMs = 0;
     Ft8WaterfallWidget* m_waterfall{nullptr};
     QLabel* m_waterfallSub{nullptr};
     QToolButton* m_callsChip{nullptr};
