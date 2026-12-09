@@ -116,6 +116,10 @@ public:
     // or empty. While set, RF gain, preamp and attenuator are greyed with it as
     // the reason; it wins over Auto and the attenuator's own unavailable text.
     void setReceiveControlsLockedReason(const QString& sentenceWithPercentOne);
+    // Grey, with the reason, what the connected radio does not offer: +RX
+    // (false addReceiveSlice) and the SWR sweep's Start and Limit range (false
+    // clientTune). True restores; idempotent.
+    void setOfferedControls(bool addReceiveSlice, bool clientTune);
     // Whether the connected backend drives its own receive RF gain
     // (IRadioBackend::autoRfGainControl). False HIDES the Auto checkbox beside
     // the RF Gain slider rather than disabling it: on a family with no such

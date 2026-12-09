@@ -153,6 +153,10 @@ public:
         m_apdConfigurable = v;
         updateApdVisibility();
     }
+    // Grey (with the reason) what the connected radio does not offer: the tune
+    // carrier (Tune button and Tune power) and the TX profile list. True restores.
+    void setClientTuneOffered(bool offered, const QString& reason);
+    void setProfilesOffered(bool offered, const QString& reason);
     void setRadioSideDspAvailable(bool v)
     {
         m_radioHasSideDsp = v;
@@ -165,6 +169,9 @@ private:
             m_apdRow->setVisible(m_apdConfigurable && m_radioHasSideDsp);
         }
     }
+    void updateTuneButton();
+    bool m_clientTuneOffered{true};
+    QString m_clientTuneReason;
     bool m_apdConfigurable{false};
     // Defaults TRUE so a widget built before any backend reports keeps its
     // pre-existing state; apdConfigurable's own false default is what actually

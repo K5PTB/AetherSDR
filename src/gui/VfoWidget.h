@@ -880,6 +880,7 @@ private:
     bool         m_mnModeOk{true};
     // RIT/XIT tab
     QList<QWidget*> m_ritControls;
+    QList<QWidget*> m_xitControls;
     QPushButton* m_ritBtn{nullptr};
     QPushButton* m_xitBtn{nullptr};
     ScrollableLabel* m_ritLabel{nullptr};

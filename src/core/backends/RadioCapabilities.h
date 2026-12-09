@@ -15,6 +15,7 @@
 #include <QFlags>
 #include <QList>
 #include <QMap>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -1071,6 +1072,16 @@ struct RadioCapabilities {
     // enable %1" on an X6200 that is not paired. A backend announces a change with
     // capabilitiesChanged(). Empty: they can be changed.
     QString receiveControlsLockedReason;
+
+    // Controls a radio does not offer to AetherSDR: listed ones are greyed with a reason.
+    // Empty (the default) keeps every control as before. (X6200 controls sweep.)
+    // ReceiveSlices: +RX and Split; TxSliceSelection: the TX slice selector; Profiles: the TX
+    // and microphone profile lists. Listed only by a radio that does not offer them, so the
+    // families whose slice or profile flags are false for other reasons are not greyed.
+    enum class OptionalControl { Xit, ClientTune, SpeechProcessor, CwTransmit, TransverterSetup,
+                                 ReceiveSlices, TxSliceSelection, Profiles };
+    QSet<OptionalControl> unofferedControls;
+    bool offers(OptionalControl control) const { return !unofferedControls.contains(control); }
 
     // The radio computes the waterfall black level per tile and embeds it in the
     // stream (Flex `display panafall set <id> auto_black=1`). Enables the HW step of

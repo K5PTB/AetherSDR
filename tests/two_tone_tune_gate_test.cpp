@@ -27,6 +27,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QMenu>
+#include <QPushButton>
+#include <QSlider>
 
 #include <cstdio>
 #include <memory>
@@ -244,6 +246,53 @@ static void registryKeyingCases()
           "registry: another radio's controller is consumed with no call");
 }
 
+// X6200 controls sweep: the Tune button and Tune power are greyed with the reason when
+// the radio gives AetherSDR no tune carrier, combined with the button's own availability.
+static QPushButton* tuneButton(TxApplet& applet)
+{
+    for (QPushButton* b : applet.findChildren<QPushButton*>()) {
+        if (b->accessibleName() == QLatin1String("Tune")) return b;
+    }
+    return nullptr;
+}
+
+static void clientTuneCases()
+{
+    const QString reason = QStringLiteral("Use TUNE on the radio: AetherSDR cannot start a tune carrier on this radio");
+    Fixture f(true, true);
+    TxApplet applet;
+    applet.setRadioModel(&f.radio);
+    applet.setTransmitModel(&f.radio.transmitModel());
+    QPushButton* tune = tuneButton(applet);
+    QSlider* power = nullptr;
+    for (QSlider* s : applet.findChildren<QSlider*>()) {
+        if (s->accessibleName() == QLatin1String("Tune power")) power = s;
+    }
+    check(tune && power, "client tune: Tune button and Tune power found");
+    if (!tune || !power) return;
+    const QString ownTip = tune->toolTip();
+    check(tune->isEnabled() && power->isEnabled(), "client tune: enabled by default");
+
+    applet.setClientTuneOffered(false, reason);
+    check(!tune->isEnabled() && tune->toolTip() == reason && tune->accessibleDescription() == reason,
+          "client tune: Tune greyed with the reason on both channels");
+    check(!power->isEnabled() && power->accessibleDescription() == reason,
+          "client tune: Tune power greyed with the reason");
+
+    // The model's own unavailability still applies once the radio offers a tune.
+    f.radio.transmitModel().setTuneAvailable(false);
+    applet.setClientTuneOffered(true, QString());
+    check(!tune->isEnabled() && tune->toolTip() != reason && tune->toolTip() != ownTip,
+          "client tune: offered again, the button's own unavailable state returns");
+    check(power->isEnabled() && power->accessibleDescription() != reason,
+          "client tune: Tune power restored");
+    f.radio.transmitModel().setTuneAvailable(true);
+    applet.setClientTuneOffered(false, reason);
+    check(!tune->isEnabled() && tune->toolTip() == reason, "client tune: greyed again");
+    applet.setClientTuneOffered(true, QString());
+    check(tune->isEnabled() && tune->toolTip() == ownTip, "client tune: restored to its own state");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("two-tone-tune-gate-test"));
@@ -256,6 +305,7 @@ int main(int argc, char** argv)
     predicateCases();
     midiCases();
     registryKeyingCases();
+    clientTuneCases();
 
     std::printf("two_tone_tune_gate_test: %s\n", g_failures == 0 ? "PASS" : "FAIL");
     return g_failures == 0 ? 0 : 1;

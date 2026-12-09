@@ -140,6 +140,13 @@ void BandApplet::setDeclaredBands(const QStringList& bands,
     rebuildGrid();
 }
 
+void BandApplet::setTransverterSetupOffered(bool offered)
+{
+    if (m_transverterSetupOffered == offered) return;
+    m_transverterSetupOffered = offered;
+    applyTuningRange();
+}
+
 void BandApplet::setTuningRange(double minMhz, double maxMhz)
 {
     if (qFuzzyCompare(m_tuningMinMhz, minMhz) && qFuzzyCompare(m_tuningMaxMhz, maxMhz))
@@ -298,6 +305,13 @@ void BandApplet::applyTuningRange()
         if (!info.btn) continue;
         const bool reachable = !constrained || info.isXvtrSetup
             || (info.freqMhz >= m_tuningMinMhz && info.freqMhz <= m_tuningMaxMhz);
+        if (info.isXvtrSetup && !m_transverterSetupOffered) {
+            const QString unoffered = tr("No transverter support for this radio");
+            info.btn->setEnabled(false);
+            info.btn->setToolTip(unoffered);
+            info.btn->setAccessibleDescription(unoffered);
+            continue;
+        }
         const QString reason = reachable
             ? QString()
             : tr("Outside this radio's tuning range (%1–%2 MHz)")

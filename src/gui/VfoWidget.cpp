@@ -3110,14 +3110,14 @@ void VfoWidget::buildTabContent()
             m_xitBtn->setToolTip("Transmit Incremental Tuning \u2014 offsets the transmit frequency without moving receive.");
             row->addWidget(m_xitBtn);
 
-            auto* zero = new QPushButton("0");
-            zero->setFixedHeight(22);
-            zero->setStyleSheet(kZeroBtnStyle);
-            connect(zero, &QPushButton::clicked, this, [this] {
+            auto* xitZero = new QPushButton("0");
+            xitZero->setFixedHeight(22);
+            xitZero->setStyleSheet(kZeroBtnStyle);
+            connect(xitZero, &QPushButton::clicked, this, [this] {
                 if (m_slice) m_slice->setXit(m_xitBtn->isChecked(), 0);
             });
             row->addSpacing(2);
-            row->addWidget(zero);
+            row->addWidget(xitZero);
             row->addSpacing(2);
 
             auto* minus = new TriBtn(TriBtn::Left);
@@ -3130,6 +3130,7 @@ void VfoWidget::buildTabContent()
 
             auto* plus = new TriBtn(TriBtn::Right);
             row->addWidget(plus);
+            m_xitControls = {m_xitBtn, xitZero, minus, m_xitLabel, plus};
 
             connect(m_xitBtn, &QPushButton::toggled, this, [this](bool on) {
                 if (!m_updatingFromModel && m_slice) m_slice->setXit(on, m_slice->xitFreq());
@@ -7266,6 +7267,24 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
             [this] { return m_slice && m_slice->receiveSquelchOn(); });
         m_filterAvailability->registerReceiveLock(m_sqlBtn, tr("squelch"));
         m_filterAvailability->registerReceiveLock(m_sqlSlider, tr("squelch"));
+        // Controls the radio does not offer to AetherSDR (X6200 controls sweep).
+        for (QWidget* widget : m_xitControls) {
+            m_filterAvailability->registerRestriction(widget,
+                tr("XIT is not available on this radio from AetherSDR"),
+                [](bool connected, const RadioCapabilities& caps) {
+                    return !connected || caps.offers(RadioCapabilities::OptionalControl::Xit);
+                });
+        }
+        m_filterAvailability->registerRestriction(m_splitBadge,
+            tr("Split needs a second receiver, which this radio does not have"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::ReceiveSlices);
+            });
+        m_filterAvailability->registerRestriction(m_txBadge,
+            tr("This radio's only slice always transmits"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::TxSliceSelection);
+            });
     }
     if (m_radioModel) {
         connect(m_radioModel, &RadioModel::antennaAliasesChanged,

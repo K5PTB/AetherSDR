@@ -8396,6 +8396,32 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         m_appletPanel->txApplet()->setRadioSideDspAvailable(radioSideDsp);
     }
 
+    // ── Controls the radio does not offer to AetherSDR: greyed with a reason ─
+    //
+    // Permissive while disconnected, so a disconnect puts every control back
+    // exactly as it was. The pan menu and the VFO/RX widgets take their own
+    // (applyRadioSideDspToPanDisplay, ControlAvailabilityRegistry).
+    if (m_appletPanel) {
+        const bool clientTune = !connected
+            || caps.offers(RadioCapabilities::OptionalControl::ClientTune);
+        const bool profilesOffered = !connected || caps.offers(RadioCapabilities::OptionalControl::Profiles);
+        if (auto* tx = m_appletPanel->txApplet()) {
+            tx->setClientTuneOffered(clientTune,
+                tr("Use TUNE on the radio: AetherSDR cannot start a tune carrier on this radio"));
+            tx->setProfilesOffered(profilesOffered,
+                tr("This radio has no profiles AetherSDR can load"));
+        }
+        if (auto* cw = m_appletPanel->phoneCwApplet()) {
+            cw->setOfferedControls(profilesOffered,
+                !connected || caps.offers(RadioCapabilities::OptionalControl::SpeechProcessor),
+                !connected || caps.offers(RadioCapabilities::OptionalControl::CwTransmit));
+        }
+        if (auto* band = m_appletPanel->bandApplet()) {
+            band->setTransverterSetupOffered(!connected
+                || caps.offers(RadioCapabilities::OptionalControl::TransverterSetup));
+        }
+    }
+
     // ── APF on the P/CW pane's CW face (#4879) ──────────────────────────────
     //
     // NOT hasRadioSideDsp: Icom declares that true for NR/NB/notch and has no
@@ -8661,6 +8687,14 @@ void MainWindow::applyRadioSideDspToPanDisplay(SpectrumWidget* sw) const
         // whenever disconnected.
         menu->setReceiveControlsLockedReason(m_radioModel.isConnected()
             ? m_radioModel.backendCapabilities().receiveControlsLockedReason : QString());
+        // Greyed when the radio does not offer them; everything on when disconnected.
+        {
+            const bool connected = m_radioModel.isConnected();
+            const RadioCapabilities offered = connected ? m_radioModel.backendCapabilities()
+                                                        : RadioCapabilities{};
+            menu->setOfferedControls(offered.offers(RadioCapabilities::OptionalControl::ReceiveSlices),
+                offered.offers(RadioCapabilities::OptionalControl::ClientTune));
+        }
         // The Black Level button's HW position, which is a radio-side display
         // computation rather than radio-side audio DSP — so it needs its own
         // capability, not a ride on hasRadioSideDsp. (#4606)

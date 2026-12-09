@@ -48,6 +48,10 @@ public:
 
     void setTransmitModel(TransmitModel* model);
     void setTransmitControlsAvailable(bool available);
+    // Grey (with the reason) what the connected radio does not offer to AetherSDR:
+    // the microphone profile list, the speech processor and the CW settings.
+    // All true restores; idempotent.
+    void setOfferedControls(bool profiles, bool speechProcessor, bool cwTransmit);
 
     // Bind the active slice.  TransmitModel is radio-global TX state; APF is a
     // per-slice receive filter, so the CW panel needs the slice itself to drive
@@ -221,6 +225,10 @@ private:
     // disconnected rule: the row shows until a backend says otherwise, so it
     // does not blink out of existence on every Flex disconnect edge.
     bool m_hasAudioPeakingFilter{true};
+    void applyOfferedControls();
+    bool m_profilesOffered{true};
+    bool m_speechProcessorOffered{true};
+    bool m_cwTransmitOffered{true};
 
     // ── Shared state ─────────────────────────────────────────────────────
 

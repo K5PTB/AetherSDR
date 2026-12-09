@@ -1,4 +1,5 @@
 #include "PhoneCwApplet.h"
+#include "CapabilityGrey.h"
 #include "GuardedSlider.h"
 #include "CenterMarkSlider.h"
 #include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
@@ -1138,6 +1139,34 @@ void PhoneCwApplet::setTransmitControlsAvailable(bool available)
         control->setAccessibleDescription(available
             ? control->property("transmitAvailableDescription").toString()
             : tr("Transmit controls are unavailable on this receive-only radio"));
+    }
+    // That loop writes the same widgets; the radio's own reasons go back on top.
+    applyOfferedControls();
+}
+
+// What the connected radio does not offer to AetherSDR. Pitch is greyed with the
+// rest of the CW settings here; APF keeps its own capability.
+void PhoneCwApplet::setOfferedControls(bool profiles, bool speechProcessor, bool cwTransmit)
+{
+    m_profilesOffered = profiles;
+    m_speechProcessorOffered = speechProcessor;
+    m_cwTransmitOffered = cwTransmit;
+    applyOfferedControls();
+}
+
+void PhoneCwApplet::applyOfferedControls()
+{
+    setCapabilityGrey(m_micProfileCombo, !m_profilesOffered,
+                      tr("This radio has no profiles AetherSDR can load"));
+    const QString procReason = tr("This radio has no speech processor AetherSDR can control");
+    setCapabilityGrey(m_procBtn, !m_speechProcessorOffered, procReason);
+    setCapabilityGrey(m_procSlider, !m_speechProcessorOffered, procReason);
+    const QString cwReason = tr("This radio's CW settings are made on the radio");
+    const QList<QWidget*> cwControls{m_speedSlider, m_speedEdit, m_delaySlider, m_delayEdit,
+        m_sidetoneBtn, m_sidetoneSlider, m_sidetoneEdit, m_breakinBtn, m_iambicBtn,
+        m_holdDelayBtn, m_cwPanSlider, m_pitchSlider, m_pitchEdit};
+    for (QWidget* control : cwControls) {
+        setCapabilityGrey(control, !m_cwTransmitOffered, cwReason);
     }
 }
 

@@ -2225,12 +2225,34 @@ void RxApplet::setRadioModel(RadioModel* radioModel)
                 return rxAntennaFieldAvailable(connected, caps, m_slice, virtualAntennas,
                     m_radioModel && m_radioModel->hasStationAntennas());
             });
-        m_filterAvailability->registerRestriction(m_ritContainer,
-            tr("Receive incremental tuning is unavailable in this mode"),
-            [this](bool connected, const RadioCapabilities& caps) {
-                return !connected || !caps.receiveDspControl
-                    || (m_slice && caps.receiveDspControl->supports(
-                        ReceiveDspControl::Feature::Rit, m_slice->mode()));
+        // Each RIT control, not the row's container: the greyed colour and the
+        // reason are set on the widget itself, so a disabled container leaves
+        // its buttons looking live with no reason on hover.
+        for (QWidget* widget : {static_cast<QWidget*>(m_ritOnBtn), static_cast<QWidget*>(m_ritZero),
+                                static_cast<QWidget*>(m_ritMinus), static_cast<QWidget*>(m_ritLabel),
+                                static_cast<QWidget*>(m_ritPlus)}) {
+            m_filterAvailability->registerRestriction(widget,
+                tr("Receive incremental tuning is unavailable in this mode"),
+                [this](bool connected, const RadioCapabilities& caps) {
+                    return !connected || !caps.receiveDspControl
+                        || (m_slice && caps.receiveDspControl->supports(
+                            ReceiveDspControl::Feature::Rit, m_slice->mode()));
+                });
+        }
+        // Controls the radio does not offer to AetherSDR (X6200 controls sweep).
+        for (QWidget* widget : {static_cast<QWidget*>(m_xitOnBtn), static_cast<QWidget*>(m_xitZero),
+                                static_cast<QWidget*>(m_xitMinus), static_cast<QWidget*>(m_xitLabel),
+                                static_cast<QWidget*>(m_xitPlus)}) {
+            m_filterAvailability->registerRestriction(widget,
+                tr("XIT is not available on this radio from AetherSDR"),
+                [](bool connected, const RadioCapabilities& caps) {
+                    return !connected || caps.offers(RadioCapabilities::OptionalControl::Xit);
+                });
+        }
+        m_filterAvailability->registerRestriction(m_txBadge,
+            tr("This radio's only slice always transmits"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::TxSliceSelection);
             });
         m_filterAvailability->registerWidget(m_autoAgcTButton,
             tr("Auto AGC-T requires a connected supported radio, an enabled license, and confirmed slice status"),

@@ -1,4 +1,5 @@
 #include "SpectrumOverlayMenu.h"
+#include "CapabilityGrey.h"
 #include "FrontEndOverloadIndicator.h"
 #include "core/TxKeyingMarker.h"
 #include "ActivePlanBand.h"
@@ -299,7 +300,8 @@ static const QString kMenuBtnNormal =
     "border: 1px solid rgba(255, 255, 255, 40); border-radius: 2px; "
     "color: #c8d8e8; font-size: 11px; font-weight: bold; }"
     "QPushButton:hover { background: rgba(0, 112, 192, 180); "
-    "border: 1px solid #0090e0; }";
+    "border: 1px solid #0090e0; }"
+    "QPushButton:disabled { color: #6a7480; }";
 
 static const QString kMenuBtnActive =
     "QPushButton { background: rgba(0, 112, 192, 180); "
@@ -3270,6 +3272,19 @@ void SpectrumOverlayMenu::applyAutoRfGainToSlider(bool autoOn)
 QString SpectrumOverlayMenu::receiveLockText(const QString& controlName) const
 {
     return m_receiveLockReason.isEmpty() ? QString() : m_receiveLockReason.arg(controlName);
+}
+
+void SpectrumOverlayMenu::setOfferedControls(bool addReceiveSlice, bool clientTune)
+{
+    if (!m_menuBtns.isEmpty()) {
+        setCapabilityGrey(m_menuBtns[kBtnAddRx], !addReceiveSlice,
+                          tr("This radio has one receiver"));
+    }
+    // The sweep is a tune carrier; Clear and Save CSV are local and stay as they are.
+    const QString sweepReason =
+        tr("The SWR sweep needs a tune carrier, which AetherSDR cannot start on this radio");
+    setCapabilityGrey(m_swrStartBtn, !clientTune, sweepReason);
+    setCapabilityGrey(m_swrRangeCheck, !clientTune, sweepReason);
 }
 
 void SpectrumOverlayMenu::setReceiveControlsLockedReason(const QString& sentenceWithPercentOne)
