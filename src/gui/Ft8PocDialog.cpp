@@ -198,6 +198,15 @@ QFrame#ft8DisplayPanel QGroupBox {
 }
 QFrame#ft8DisplayPanel QGroupBox::title { subcontrol-origin: margin; left: 8px; }
 QFrame#ft8DisplayPanel QCheckBox:disabled { color: {{color.control.unavailable}}; }
+/* Drop-down lists of the combos (the Display panel's palette, levels and
+   labels): the panel's colours, not the platform's white. Selection is left to
+   the platform highlight, never the accent. */
+QComboBox QAbstractItemView {
+    color: {{color.canon.ink}};
+    background: {{color.canon.raised}};
+    border: 1px solid {{color.canon.lineHi}};
+    outline: 0;
+}
 QSplitter::handle { background: transparent; }
 )");
     });
