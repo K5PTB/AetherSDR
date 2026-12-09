@@ -214,6 +214,15 @@ RadioCapabilities X6200Backend::capabilities() const
     c.receiveDspControl = dsp;
     // No repeater offset over TCI or the Panel: the FM offset controls are greyed.
     c.hasFmRepeaterOffset = false;
+    // The controls sweep: XIT, a tune carrier from AetherSDR (until the TUNE stage), the speech
+    // processor, the CW transmit settings and transverters are not offered on this radio.
+    c.unofferedControls = {RadioCapabilities::OptionalControl::Xit, RadioCapabilities::OptionalControl::ClientTune,
+                           RadioCapabilities::OptionalControl::SpeechProcessor, RadioCapabilities::OptionalControl::CwTransmit,
+                           RadioCapabilities::OptionalControl::TransverterSetup,
+                           // One receiver: +RX, split and TX-slice selection; no radio profiles.
+                           RadioCapabilities::OptionalControl::ReceiveSlices,
+                           RadioCapabilities::OptionalControl::TxSliceSelection,
+                           RadioCapabilities::OptionalControl::Profiles};
     // Unpaired, the Panel refuses every `set`: the controls are greyed, not hidden.
     if (m_rxLocked) { c.receiveControlsLockedReason = tr("Pair with the radio to enable %1"); }
     return c;

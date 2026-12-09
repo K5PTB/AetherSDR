@@ -43,6 +43,9 @@ public:
     void setDeclaredBands(const QStringList& bands,
                           const QVector<DeclaredBandRange>& ranges = {});
     void setTuningRange(double minMhz, double maxMhz);
+    // False greys the Transverter setup button, with the reason, on a radio that
+    // does not offer transverter setup to AetherSDR. True restores.
+    void setTransverterSetupOffered(bool offered);
 
 signals:
     void bandSelected(const QString& bandName, double freqMhz, const QString& mode,
@@ -70,6 +73,7 @@ private:
     QVector<XvtrBand>     m_xvtrBands;
     QStringList           m_declaredBands;
     QVector<DeclaredBandRange> m_declaredBandRanges;
+    bool                  m_transverterSetupOffered{true};
     double                m_tuningMinMhz{0.0};
     double                m_tuningMaxMhz{0.0};
     QVector<BandBtnInfo>  m_buttons;

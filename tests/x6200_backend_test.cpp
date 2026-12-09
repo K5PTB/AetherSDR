@@ -1640,6 +1640,16 @@ private slots:
         QVERIFY(!caps.receiveDspControl->takesLevel(F::Nr));
         QVERIFY(caps.receiveDspControl->takesLevel(F::Agc));
         QVERIFY(!caps.hasFmRepeaterOffset);                    // the controls sweep: no offset to set
+        for (const auto control : {RadioCapabilities::OptionalControl::Xit,
+                                   RadioCapabilities::OptionalControl::ClientTune,
+                                   RadioCapabilities::OptionalControl::SpeechProcessor,
+                                   RadioCapabilities::OptionalControl::CwTransmit,
+                                   RadioCapabilities::OptionalControl::TransverterSetup,
+                                   RadioCapabilities::OptionalControl::ReceiveSlices,
+                                   RadioCapabilities::OptionalControl::TxSliceSelection,
+                                   RadioCapabilities::OptionalControl::Profiles}) {
+            QVERIFY(!caps.offers(control));
+        }
         QVERIFY(!caps.canCreateSlices);
         QCOMPARE(caps.maxSlices, 1);
         QCOMPARE(caps.receiveControlsLockedReason, QStringLiteral("Pair with the radio to enable %1"));
