@@ -371,7 +371,7 @@ void notYetControlsAreDisabled()
     check(find<QCheckBox>(d, "ft8CfgEnableAp")->isEnabled() && find<QLineEdit>(d, "ft8CfgMyCall")->isEnabled(),
           "the wired controls are enabled");
     bool pageMarked = false;
-    for (auto* it : d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Alerts (not yet)"),
+    for (auto* it : d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Tx Macros (not yet)"),
                                                                        Qt::MatchRecursive))
         pageMarked |= it != nullptr;
     check(pageMarked, "an unbuilt page is listed as \"(not yet)\"");
@@ -402,6 +402,59 @@ void notYetControlsAreDisabled()
             if (c->text() == QLatin1String(t) && !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet")))
                 ++disabledOnDecodeLists;
     check(disabledOnDecodeLists == 5, "the transmit and state options stay disabled with the not-yet tooltip");
+}
+
+void alertsPageRoundTrip()
+{
+    auto navOf = [](Ft8ConfigDialog& d) { return d.findChildren<QTreeWidget*>().value(0); };
+    {   // WSJT-X's defaults: alerts off, every category off; the page is built.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        check(navOf(d)->findItems(QStringLiteral("Alerts (not yet)"), Qt::MatchRecursive).isEmpty()
+                  && !navOf(d)->findItems(QStringLiteral("Alerts"), Qt::MatchRecursive).isEmpty(),
+              "the Alerts page is built: listed without \"(not yet)\"");
+        bool allOffAndEnabled = true;
+        for (const QString& key : Ft8PocConfig::Alerts::categoryKeys()) {
+            auto* c = d.findChild<QCheckBox*>(QStringLiteral("ft8CfgAlert_") + key);
+            allOffAndEnabled &= c && c->isEnabled() && !c->isChecked();
+        }
+        check(allOffAndEnabled, "every wired category is an enabled check box, off by default");
+        auto* on = find<QCheckBox>(d, "ft8CfgAlertsEnabled");
+        auto* test = find<QPushButton>(d, "ft8CfgAlertsTest");
+        check(on && on->isEnabled() && !on->isChecked() && test && test->isEnabled()
+                  && find<QLineEdit>(d, "ft8CfgAlertWanted")->isEnabled(),
+              "Enable Audio Alerts (off), Test and the Wanted list are enabled");
+        int notYet = 0;
+        for (auto* c : d.findChildren<QCheckBox*>())
+            if (!c->isEnabled() && (c->text() == QLatin1String("DX Call or DX Grid in message")
+                                    || c->text() == QLatin1String("Message received")))
+                ++notYet;
+        bool voices = false;
+        for (auto* c : d.findChildren<QComboBox*>())
+            voices |= !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet")) && c->count() == 1
+                      && c->itemText(0) == QLatin1String("Default");
+        check(notYet == 2 && voices, "DX Call, Message received and Voices stay disabled (not yet)");
+        find<QPushButton>(d, "ft8CfgOk")->click();   // Test is never clicked: no sound in tests
+        check(d.config() == configured(), "the Alerts defaults round trip");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QCheckBox>(d, "ft8CfgAlertsEnabled")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgAlert_cq")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgAlert_myCall")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgAlert_dxccBand")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgAlertWanted")->setText(QStringLiteral(" k1abc, vp8;  em13,k1abc"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8PocConfig::Alerts& a = d.config().alerts;
+        check(a.enabled && a.categories == QStringList({"myCall", "dxccBand", "cq"})
+                  && a.wanted == QStringList({"K1ABC", "VP8;", "EM13"}),
+              "OK returns the checked categories in priority order and the Wanted list upper-cased");
+        Ft8ConfigDialog again(d.config(), QString(), QString());
+        check(find<QCheckBox>(again, "ft8CfgAlertsEnabled")->isChecked() && find<QCheckBox>(again, "ft8CfgAlert_cq")->isChecked()
+                  && find<QCheckBox>(again, "ft8CfgAlert_dxccBand")->isChecked()
+                  && !find<QCheckBox>(again, "ft8CfgAlert_grid")->isChecked()
+                  && find<QLineEdit>(again, "ft8CfgAlertWanted")->text() == QLatin1String("K1ABC, VP8;, EM13"),
+              "the controls show the stored alerts");
+    }
 }
 
 void savingPageRoundTrip()
@@ -759,6 +812,7 @@ int main(int argc, char** argv)
     notYetControlsAreDisabled();
     colorsPageRoundTrip();
     savingPageRoundTrip();
+    alertsPageRoundTrip();
     networkPageRoundTrip();
     filtersPageRoundTrip();
     frequenciesAndRegionRoundTrip();

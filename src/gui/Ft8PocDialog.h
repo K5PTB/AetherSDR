@@ -7,6 +7,7 @@
 // Receive only: there are no transmit controls yet.
 
 #include "CanonWindow.h"
+#include "models/Ft8Alerts.h"
 #include "models/Ft8FalseDecodeFilter.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8Jt9PocModel.h"
@@ -32,6 +33,7 @@ namespace AetherSDR {
 class CtyDatParser;
 class DxccColorProvider;
 class Ft8LotwUsers;
+class Ft8AlertPlayer;
 class Ft8PskReporterSpotter;
 class Ft8SlotClock;
 class Ft8UdpServer;
@@ -112,7 +114,10 @@ private:
                bool follow = true);
     QStringList decodeCells(const Ft8PocDecode& d, const Ft8Message& msg) const;
     // The Colors page: one classifier for the tables, the map and the waterfall labels.
+    Ft8HighlightContext highlightContext(const Ft8PocDecode& d) const;
     Ft8Highlight highlightFor(const Ft8PocDecode& d) const;
+    // The alert a decode earns is held until its stage ends (Ft8AlertGate), then played.
+    void playAlert(const QString& category);
     void applyHighlight(QTableWidget* table, int row, const Ft8Highlight& hl);
     void recolorRows();
     void trimActivity();
@@ -167,6 +172,8 @@ private:
     QString m_qsoLastFrom;            // the last station to call me, for the subtitle
     QToolButton* m_clearChip{nullptr};
     QToolButton* m_cqChip{nullptr};   // "CQ only" (WSJT-X's cbCQonly)
+    Ft8AlertGate m_alertGate;
+    Ft8AlertPlayer* m_alertPlayer{nullptr};   // audio alerts, on the default output
     Ft8PskReporterSpotter* m_psk{nullptr};   // PSK Reporter spotting; runs while decoding
     Ft8UdpServer* m_udp{nullptr};     // lives and dies with the dialog; runs while decoding
     QList<Ft8ExternalHighlight> m_external;   // HighlightCallsign requests, the top-priority rule

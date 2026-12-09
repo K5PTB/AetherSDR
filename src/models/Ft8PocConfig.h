@@ -211,6 +211,25 @@ struct Ft8PocConfig {
         bool operator==(const PskReporter&) const = default;
     } pskReporter;
 
+    // The Alerts page (WSJT-X's Settings > Alerts). Stored defaults are WSJT-X v3.0.2's
+    // (Configuration.cpp:2686-2701): audio alerts off and every category off. `categories` holds
+    // the keys of the checked ones, in priority order (categoryKeys()); "DX Call or DX Grid" and
+    // "Message received" have no key until they work. `wanted` is WSJT-X's "Highlight orange" and
+    // "Highlight blue" lists in one: entries are a callsign, a grid, a 2-3 letter prefix ending
+    // in ';' or the directional word of a "CQ DX ..." call.
+    struct Alerts {
+        static constexpr int kMaxWanted = 200;
+        // Every category, highest priority first: the order WSJT-X plays them in (displaytext.cpp
+        // AudioAlerts), with Wanted ahead of the rest as WSJT-X plays it at once
+        // (mainwindow.cpp:7215) rather than on the period timer.
+        static const QStringList& categoryKeys();
+        static QString categoryName(const QString& key);   // WSJT-X's label for it
+        bool enabled = false;              // "alert_Enabled"
+        QStringList categories;            // "alert_CQ", "alert_MyCall", "alert_DXCC" ...
+        QStringList wanted;                // "HighlightOrangeCallsigns" / "HighlightBlueCallsigns"
+        bool operator==(const Alerts&) const = default;
+    } alerts;
+
     // Clamps every field to its documented range and cases call and grid.
     void normalize();
     bool operator==(const Ft8PocConfig&) const = default;

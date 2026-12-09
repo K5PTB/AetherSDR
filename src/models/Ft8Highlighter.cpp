@@ -65,7 +65,6 @@ Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8PocConfig
                                       const Ft8HighlightContext& ctx)
 {
     Ft8Highlight out;
-    const QStringList words = message.toUpper().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     if (ctx.external && !ctx.external->isEmpty()) {
         // Whole words, with or without the <> of a hashed call; the newest request wins.
         QStringList bare;
@@ -82,6 +81,14 @@ Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8PocConfig
             return out;
         }
     }
+    pick(cfg.rules, matchedKeys(message, cfg, ctx), out);
+    return out;
+}
+
+QSet<QString> Ft8Highlighter::matchedKeys(const QString& message, const Ft8PocConfig::Highlight& cfg,
+                                          const Ft8HighlightContext& ctx)
+{
+    const QStringList words = message.toUpper().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     const Ft8Message msg = Ft8Message::parse(message.toUpper());
 
     // Which messages get the worked-before, LoTW and CQ rules (displaytext.cpp:505-511).
@@ -162,8 +169,7 @@ Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8PocConfig
         }
         if (mentioned) types.insert(words.first().contains(mine) ? QStringLiteral("myCall") : QStringLiteral("tx"));
     }
-    pick(cfg.rules, types, out);
-    return out;
+    return types;
 }
 
 double Ft8Highlighter::contrastRatio(const QColor& a, const QColor& b)
