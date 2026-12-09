@@ -28,6 +28,11 @@ struct Ft8PocConfig {
         QString jt9Path;         // empty: the platform default
         bool hideAp = false;     // strip a1..a9 and '?' from the displayed messages
         bool reduceFalseDecodes = false;   // WSJT-X's FDR rules (Ft8FalseDecodeFilter)
+        // The Rx audio offset (WSJT-X's "RxFreq", default 1500): the Rx Frequency pane's
+        // centre and jt9's nfqso. Clamped inside the waterfall's Start..End (WSJT-X: 200..5000).
+        int rxOffsetHz = 1500;
+        // WSJT-X's "DisableClicksOnWaterfall" (default off): a click then does not set the Rx offset.
+        bool disableWaterfallClicks = false;
         bool operator==(const Decoder&) const = default;
     } decoder;
 

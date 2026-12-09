@@ -5781,6 +5781,29 @@ target_include_directories(ft8_false_decode_filter_test PRIVATE src)
 target_link_libraries(ft8_false_decode_filter_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_false_decode_filter_test COMMAND ft8_false_decode_filter_test)
 
+# FT8 PoC Rx Frequency pane rule (Ft8RxPaneRule): for us, or within 10 Hz of
+# the Rx offset. Pure, header only.
+add_executable(ft8_rx_pane_rule_test tests/ft8_rx_pane_rule_test.cpp)
+target_include_directories(ft8_rx_pane_rule_test PRIVATE src)
+target_link_libraries(ft8_rx_pane_rule_test PRIVATE Qt6::Core)
+add_test(NAME ft8_rx_pane_rule_test COMMAND ft8_rx_pane_rule_test)
+
+# FT8 PoC waterfall (Ft8WaterfallWidget): a click maps to the audio offset.
+add_executable(ft8_waterfall_click_test
+    tests/ft8_waterfall_click_test.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_waterfall_click_test PRIVATE src)
+target_link_libraries(ft8_waterfall_click_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ft8_waterfall_click_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_waterfall_click_test COMMAND ft8_waterfall_click_test)
+set_tests_properties(ft8_waterfall_click_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
 # MaidenheadLocator's initial bearing (the FT8 tool's Az column).
 add_executable(maidenhead_bearing_test tests/maidenhead_bearing_test.cpp)
 target_include_directories(maidenhead_bearing_test PRIVATE src)
@@ -12704,6 +12727,7 @@ set(AETHER_SETTINGS_CONSUMERS
     update_settings_test
     ft8_config_test
     ft8_false_decode_filter_test
+    ft8_waterfall_click_test
     maidenhead_bearing_test
     ft8_config_dialog_test
     update_checker_test

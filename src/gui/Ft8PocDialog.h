@@ -73,6 +73,10 @@ private:
     void eraseActivityTable();
     void eraseActivity();
     void eraseQso();
+    void onRxOffsetClicked(int hz);
+    void updateRxSubtitle();
+    void addQsoHeader(const Ft8PocDecode& d);
+    void presentQsoHeaders();
     void keepTopSlotInView();
 
     // Band activity: a header row per slot, decodes under their own slot.
@@ -114,7 +118,9 @@ private:
     QTableWidget* m_activity{nullptr};
     QLabel* m_activitySub{nullptr};
     QTableWidget* m_qso{nullptr};
-    QLabel* m_qsoSub{nullptr};
+    QLabel* m_qsoSub{nullptr};        // the Rx Frequency pane's subtitle
+    int m_qsoHeaderSlot = -1;         // the slot of the pane's newest separator row
+    QString m_qsoLastFrom;            // the last station to call me, for the subtitle
     QToolButton* m_clearChip{nullptr};
     Ft8FalseDecodeFilter m_fdr;       // "Reduce false decodes"
     QString m_lastBand;               // for "Erase decodes after band change"

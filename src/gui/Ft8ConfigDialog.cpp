@@ -650,6 +650,25 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     m_enableAp->setObjectName(QStringLiteral("ft8CfgEnableAp"));
     m_enableAp->setChecked(m_result.decoder.enableAp);
     v->addWidget(m_enableAp);
+    // WSJT-X shows Rx in its main window; here it is a setting too (a click on the waterfall sets it).
+    m_rxOffset = new QSpinBox;
+    m_rxOffset->setObjectName(QStringLiteral("ft8CfgRxOffset"));
+    m_rxOffset->setRange(m_result.waterfall.startHz, m_result.waterfall.endHz);
+    m_rxOffset->setSuffix(tr(" Hz"));
+    m_rxOffset->setValue(m_result.decoder.rxOffsetHz);
+    m_rxOffset->setToolTip(tr("The Rx audio offset: the Rx Frequency pane's centre, and the frequency "
+                              "jt9 favours. A click on the waterfall sets it."));
+    auto* rxRow = new QHBoxLayout;
+    rxRow->addWidget(new QLabel(tr("Rx offset")));
+    rxRow->addWidget(m_rxOffset);
+    rxRow->addStretch(1);
+    v->addLayout(rxRow);
+    m_disableClicks = new QCheckBox(tr("Disable clicks on waterfall"));
+    m_disableClicks->setObjectName(QStringLiteral("ft8CfgDisableClicks"));
+    m_disableClicks->setToolTip(tr("A click on the waterfall no longer sets the Rx offset "
+                                   "(Alt+click still does)."));
+    m_disableClicks->setChecked(m_result.decoder.disableWaterfallClicks);
+    v->addWidget(m_disableClicks);
     v->addWidget(hint(tr("WSJT-X: Decode menu")));
 
     QVBoxLayout* pv = nullptr;
@@ -786,10 +805,10 @@ QWidget* Ft8ConfigDialog::buildDecodeListsPage()
     align->setToolTip(tr("Always: AetherSDR shows these in columns"));
     av->addWidget(align);
     m_eraseOnBand = check("ft8CfgEraseOnBand", tr("Erase decodes after band change"), d.eraseOnBandChange,
-                          tr("Erase Band activity and the QSO pane when the band changes."));
+                          tr("Erase Band activity and the Rx Frequency pane when the band changes."));
     m_alternateErase = check("ft8CfgAlternateErase", tr("Alternate Erase button behavior"), d.alternateErase,
-                             tr("Clear chip: click erases Band activity, right-click the QSO pane, "
-                                "double-click both. Unchecked: click erases the QSO pane, "
+                             tr("Clear chip: click erases Band activity, right-click the Rx Frequency pane, "
+                                "double-click both. Unchecked: click erases the Rx Frequency pane, "
                                 "double-click both."));
     av->addWidget(m_eraseOnBand);
     av->addWidget(m_alternateErase);
@@ -817,6 +836,10 @@ QWidget* Ft8ConfigDialog::buildWaterfallPage()
     v->addWidget(formRow(tr("Start"), m_startHz));
     v->addWidget(formRow(tr("End"), m_endHz, m_rangeError));
     v->addWidget(hint(tr("Also the decode range")));
+    // The Rx offset (Decoder page) stays inside this range.
+    const auto keepRxInRange = [this] { m_rxOffset->setRange(m_startHz->value(), m_endHz->value()); };
+    connect(m_startHz, &QSpinBox::valueChanged, this, keepRxInRange);
+    connect(m_endHz, &QSpinBox::valueChanged, this, keepRxInRange);
 
     auto* note = hint(tr("Palette, levels, time span and callsign labels are on the waterfall card's "
                          "Display panel, and change at once."));
@@ -860,6 +883,8 @@ void Ft8ConfigDialog::onOk()
     c.decoder.jt9Path = m_jt9Path->text();
     c.waterfall.startHz = m_startHz->value();
     c.waterfall.endHz = m_endHz->value();
+    c.decoder.rxOffsetHz = m_rxOffset->value();
+    c.decoder.disableWaterfallClicks = m_disableClicks->isChecked();
     c.decoder.hideAp = m_hideAp->isChecked();
     c.decoder.reduceFalseDecodes = m_reduceFalse->isChecked();
     Ft8PocConfig::Display& d = c.display;
