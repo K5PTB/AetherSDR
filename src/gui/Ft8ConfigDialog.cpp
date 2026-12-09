@@ -75,6 +75,14 @@ QTableWidget, QListWidget {
     border-radius: 6px;
 }
 QHeaderView::section { color: {{color.canon.muted}}; background: {{color.canon.control}}; border: none; padding: 3px 6px; }
+/* Combo drop-down lists in the window's colours, not the platform's white;
+   selection stays the platform highlight, never the accent. */
+QComboBox QAbstractItemView {
+    color: {{color.canon.ink}};
+    background: {{color.canon.raised}};
+    border: 1px solid {{color.canon.lineHi}};
+    outline: 0;
+}
 QSplitter::handle { background: transparent; }
 )");
 }
