@@ -100,7 +100,14 @@ public:
     QString outputDir() const;
     QString jt9Path() const;  // the jt9 program in use: the configured path or the platform default
     // The platform default jt9 (the settings window's Tx Macros check finds ft8code beside it).
+    // The platform's usual install of jt9: the first of the stock locations that exists, else the first
+    // (macOS /Applications/wsjtx.app, Windows %ProgramFiles%\wsjtx\bin and C:\WSJT\wsjtx\bin, Linux
+    // /usr/bin and /usr/local/bin).
     static QString defaultJt9Path();
+    // The multithreaded decoder settings the model acts on: the configured ones, with "on" ignored (the
+    // stored value stays in the config) unless the jt9 in use is from WSJT-X 3.0.2 or later. 3.0.0's
+    // live multithreaded decoder fails; an unknown version gates like an old one.
+    Ft8MultithreadSettings effectiveMultithread() const;
     QString myCall() const;   // the configured call, as given to jt9
     // The radio's GPS grid when AutoGrid is set and the radio has one, else
     // the configured grid.

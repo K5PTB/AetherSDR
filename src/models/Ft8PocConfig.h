@@ -186,6 +186,10 @@ struct Ft8PocConfig {
         bool tuneWatchdog = true;       // "TuneWatchdog" (:2626)
         int tuneWatchdogS = 90;         // "TuneWatchdogTime" (:2627)
         bool disableTxAfter73 = true;   // "73TxDisable" (:2622)
+        // "After73" (:2504) and "IDint" (:2481): stored so a later import keeps them. WSJT-X sends no CW ID
+        // in FT8 or FT4 (mainwindow.cpp:7673), so nothing here is ever acted on.
+        bool cwIdAfter73 = false;
+        int cwIdIntervalMin = 0;
         bool quickCall = true;          // "QuickCall" (:2621): a double-click on a call enables Tx
         bool forceCall1st = false;      // "ForceCallFirst" (:2623)
         bool allowTxQsy = false;        // "TxQSYAllowed" (:2505)

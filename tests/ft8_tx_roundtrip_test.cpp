@@ -1,10 +1,10 @@
-// FT8 PoC: the transmit chain end to end, off the air. Ft8TxEncoder (ft8code /
-// ft4code) -> Ft8TxWaveform -> a 16-bit 12 kHz .wav with noise -> WSJT-X's own
+// FT8 PoC: the transmit chain end to end, off the air. Ft8TxEncoder (ft8code,
+// Ft4Encode for FT4) -> Ft8TxWaveform -> a 16-bit 12 kHz .wav with noise -> WSJT-X's own
 // jt9 decoder in file mode. Each message must come back unchanged, within 3 Hz
 // of the tone-0 frequency. Never touches a radio or an audio device.
 //
 // The decoder half SKIPs (exit 0 with a message) when ~/wsjtx/build-jt9 has no
-// jt9 / ft8code / ft4code. LDPC repairs a single wrong tone and a decoder
+// jt9 / ft8code. LDPC repairs a single wrong tone and a decoder
 // tolerates BT 1 against 2, so the golden-sample check is what pins the shape
 // of the waveform; the decode proves the whole chain interoperates.
 #include "models/Ft8TxEncoder.h"
@@ -175,7 +175,7 @@ int main()
     }
 
     const QString dir = QDir::homePath() + "/wsjtx/build-jt9";
-    for (const char* tool : {"jt9", "ft8code", "ft4code"}) {
+    for (const char* tool : {"jt9", "ft8code"}) {
         if (!QFileInfo(dir + "/" + tool).isExecutable()) {
             std::printf("SKIP: %s not in %s\n", tool, qPrintable(dir));
             return 0;

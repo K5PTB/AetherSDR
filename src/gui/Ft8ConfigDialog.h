@@ -58,7 +58,7 @@ public:
     // The input until OK has been accepted, then the edited, normalized result.
     Ft8PocConfig config() const { return m_result; }
 
-    // The encoder the Tx Macros page checks a macro with. The default runs WSJT-X's ft8code / ft4code
+    // The encoder the Tx Macros page checks a macro with. The default runs WSJT-X's ft8code
     // from the folder of the jt9 in use; a test supplies its own.
     void setMacroEncoder(Ft8MacroEncoder encoder);
     // The last check of the Tx Macros list (OK runs it): one verdict per macro, in list order.
@@ -127,6 +127,7 @@ private:
     QSpinBox* m_rxOffset{nullptr};
     QCheckBox* m_disableClicks{nullptr};
     QLineEdit* m_jt9Path{nullptr};
+    QLabel* m_jt9Version{nullptr};     // the WSJT-X release behind that jt9, read-only
     QSpinBox* m_startHz{nullptr};
     QSpinBox* m_endHz{nullptr};
     QLabel* m_rangeError{nullptr};
@@ -203,6 +204,8 @@ private:
     QCheckBox* m_tuneWatchdog{nullptr};
     QSpinBox* m_tuneWatchdogS{nullptr};
     QCheckBox* m_disableAfter73{nullptr};
+    QCheckBox* m_cwIdAfter73{nullptr};     // disabled: WSJT-X sends no CW ID in FT8 or FT4
+    QSpinBox* m_cwIdInterval{nullptr};
     QCheckBox* m_quickCall{nullptr};
     QCheckBox* m_forceCall1st{nullptr};
     QCheckBox* m_allowTxQsy{nullptr};

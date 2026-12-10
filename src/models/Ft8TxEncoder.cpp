@@ -1,5 +1,7 @@
 #include "Ft8TxEncoder.h"
 
+#include "Ft4Encode.h"
+
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
@@ -14,7 +16,7 @@ namespace {
 constexpr int kToolTimeoutMs = 5000;
 constexpr int kMaxMessageChars = 37;      // genft4 / ft8code message buffer
 
-// ft8code / ft4code print the table with fixed columns:
+// ft8code prints the table with fixed columns:
 //   " 1. " + message (37) + " " + decoded (37) + Err flag + i3.n3 + type name
 constexpr int kDecodedColumn = 42;
 constexpr int kDecodedWidth = 37;
@@ -38,7 +40,6 @@ Ft8TxEncoding Ft8TxEncoder::parseToolOutput(const QString& mode, const QString& 
 {
     const bool ft8 = mode == "FT8";
     if (!ft8 && mode != "FT4") return refuse(QStringLiteral("unknown mode %1").arg(mode));
-    const int channelSymbols = ft8 ? 79 : 105;
     const QString want = normalise(requested);
     const QStringList lines = output.split('\n');
 
@@ -64,29 +65,54 @@ Ft8TxEncoding Ft8TxEncoder::parseToolOutput(const QString& mode, const QString& 
                           .arg(want, mode, decoded));
     }
 
-    // "Channel symbols (N tones):", a header row, then the tone digits.
-    int sym = -1;
-    for (int i = 0; i < lines.size(); ++i) {
-        if (lines[i].startsWith(QLatin1String("Channel symbols"))) { sym = i; break; }
-    }
-    if (sym < 0 || sym + 2 >= lines.size())
-        return refuse(QStringLiteral("the %1 encoder printed no tones").arg(mode));
+    const int i3 = m.captured(1).toInt();
+    const int n3 = m.captured(2).isEmpty() ? -1 : m.captured(2).toInt();
+
     std::vector<int> tones;
-    for (const QChar c : lines[sym + 2]) {
-        if (c.isSpace()) continue;
-        if (c < QLatin1Char('0') || c > QLatin1Char('7'))
-            return refuse(QStringLiteral("unreadable %1 tone line").arg(mode));
-        tones.push_back(c.digitValue());
-    }
-    if (int(tones.size()) != channelSymbols) {
-        return refuse(QStringLiteral("the %1 encoder printed %2 tones, expected %3")
-                          .arg(mode).arg(tones.size()).arg(channelSymbols));
-    }
-    if (!ft8) {
-        if (tones.front() != 0 || tones.back() != 0)
-            return refuse(QStringLiteral("FT4 ramp symbols are not zero"));
-        tones.erase(tones.begin());
-        tones.pop_back();
+    if (ft8) {
+        // "Channel symbols (79 tones):", a header row, then the tone digits.
+        int sym = -1;
+        for (int i = 0; i < lines.size(); ++i) {
+            if (lines[i].startsWith(QLatin1String("Channel symbols"))) { sym = i; break; }
+        }
+        if (sym < 0 || sym + 2 >= lines.size())
+            return refuse(QStringLiteral("the %1 encoder printed no tones").arg(mode));
+        for (const QChar c : lines[sym + 2]) {
+            if (c.isSpace()) continue;
+            if (c < QLatin1Char('0') || c > QLatin1Char('7'))
+                return refuse(QStringLiteral("unreadable %1 tone line").arg(mode));
+            tones.push_back(c.digitValue());
+        }
+        if (tones.size() != 79) {
+            return refuse(QStringLiteral("the %1 encoder printed %2 tones, expected 79")
+                              .arg(mode).arg(tones.size()));
+        }
+    } else {
+        // "Source-encoded message, 77 bits:" then one line of 77 digits.
+        int src = -1;
+        for (int i = 0; i < lines.size(); ++i) {
+            if (lines[i].startsWith(QLatin1String("Source-encoded message"))) { src = i; break; }
+        }
+        if (src < 0 || src + 1 >= lines.size())
+            return refuse(QStringLiteral("the FT8 encoder printed no message bits"));
+        std::vector<int> bits;
+        for (const QChar c : lines[src + 1]) {
+            if (c.isSpace()) continue;
+            if (c != QLatin1Char('0') && c != QLatin1Char('1'))
+                return refuse(QStringLiteral("unreadable message bit line"));
+            bits.push_back(c.digitValue());
+        }
+        if (int(bits.size()) != kFt4MessageBits) {
+            return refuse(QStringLiteral("the FT8 encoder printed %1 message bits, expected 77")
+                              .arg(bits.size()));
+        }
+        // pack77 stores i3 in bits 74-76 and, for i3 0, n3 in bits 71-73.
+        const int bitsI3 = bits[74] * 4 + bits[75] * 2 + bits[76];
+        const int bitsN3 = bits[71] * 4 + bits[72] * 2 + bits[73];
+        if (bitsI3 != i3 || (i3 == 0 && bitsN3 != n3))
+            return refuse(QStringLiteral("the message bits disagree with the message type"));
+        tones = ft4Tones(bits);
+        if (tones.size() != 103) return refuse(QStringLiteral("FT4 tone generation failed"));
     }
     const int maxTone = ft8 ? 7 : 3;
     for (int t : tones)
@@ -96,8 +122,8 @@ Ft8TxEncoding Ft8TxEncoder::parseToolOutput(const QString& mode, const QString& 
     e.ok = true;
     e.tones = std::move(tones);
     e.message = decoded;
-    e.i3 = m.captured(1).toInt();
-    e.n3 = m.captured(2).isEmpty() ? -1 : m.captured(2).toInt();
+    e.i3 = i3;
+    e.n3 = n3;
     e.typeName = m.captured(3).trimmed();
     return e;
 }
@@ -117,12 +143,12 @@ Ft8TxEncoding Ft8TxEncoder::encode(const QString& mode, const QString& message,
     if (msg.startsWith(QLatin1Char('-')))
         return refuse(QStringLiteral("a message cannot start with \"-\""));
 
-    const QString tool = QDir(toolDir).filePath(mode == "FT8" ? "ft8code" : "ft4code");
+    const QString tool = QDir(toolDir).filePath("ft8code");
     const QFileInfo info(tool);
     if (!info.isFile() || !info.isExecutable())
         return refuse(QStringLiteral("%1 not found in %2").arg(info.fileName(), toolDir));
 
-    QTemporaryDir work;   // the tools write nothing, but never run them in the user's folder
+    QTemporaryDir work;   // ft8code writes nothing, but never run it in the user's folder
     QProcess p;
     if (work.isValid()) p.setWorkingDirectory(work.path());
     p.start(tool, {msg});

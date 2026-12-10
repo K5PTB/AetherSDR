@@ -428,6 +428,7 @@ void Ft8PocConfig::normalize()
     {
         Transmit& t = transmit;
         t.watchdogMinutes = std::clamp(t.watchdogMinutes, 0, 99);   // the spin box: 0 is "Disabled"
+        t.cwIdIntervalMin = std::clamp(t.cwIdIntervalMin, 0, 99);   // the ID Interval spin box
         t.tuneWatchdogS = std::clamp(t.tuneWatchdogS, 1, 300);      // WSJT-X allows 0, which stops Tune at once
         t.txDelayS = std::clamp(std::round(t.txDelayS * 10.0) / 10.0, 0.0, 0.5);   // sbTxDelay: one decimal
         t.txOffsetHz = std::clamp(t.txOffsetHz, waterfall.startHz, waterfall.endHz);
@@ -623,6 +624,8 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
         t.tuneWatchdog = boolOr(tx, "tuneWatchdog", t.tuneWatchdog);
         t.tuneWatchdogS = intOr(tx, "tuneWatchdogS", t.tuneWatchdogS);
         t.disableTxAfter73 = boolOr(tx, "disableTxAfter73", t.disableTxAfter73);
+        t.cwIdAfter73 = boolOr(tx, "cwIdAfter73", t.cwIdAfter73);
+        t.cwIdIntervalMin = intOr(tx, "cwIdIntervalMin", t.cwIdIntervalMin);
         t.quickCall = boolOr(tx, "quickCall", t.quickCall);
         t.forceCall1st = boolOr(tx, "forceCall1st", t.forceCall1st);
         t.allowTxQsy = boolOr(tx, "allowTxQsy", t.allowTxQsy);
@@ -873,6 +876,8 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
         tx.insert(QStringLiteral("tuneWatchdog"), t.tuneWatchdog);
         tx.insert(QStringLiteral("tuneWatchdogS"), t.tuneWatchdogS);
         tx.insert(QStringLiteral("disableTxAfter73"), t.disableTxAfter73);
+        tx.insert(QStringLiteral("cwIdAfter73"), t.cwIdAfter73);
+        tx.insert(QStringLiteral("cwIdIntervalMin"), t.cwIdIntervalMin);
         tx.insert(QStringLiteral("quickCall"), t.quickCall);
         tx.insert(QStringLiteral("forceCall1st"), t.forceCall1st);
         tx.insert(QStringLiteral("allowTxQsy"), t.allowTxQsy);

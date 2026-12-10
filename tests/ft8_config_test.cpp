@@ -775,7 +775,7 @@ int testTransmit()
     if (t.monitorOff || t.singleDecode || t.watchdogMinutes != 6 || !t.tuneWatchdog || t.tuneWatchdogS != 90
         || !t.disableTxAfter73 || !t.quickCall || t.forceCall1st || t.allowTxQsy || t.rxToTxAfterQso
         || t.clearDxCall || t.clearDxGrid || !t.progressRed || t.alternateBindings || t.txDelayS != 0.2
-        || t.autoSeq || t.call1st || t.holdTxFreq || t.txFirst || t.sendRR73 || t.txOffsetHz != 1500
+        || t.cwIdAfter73 || t.cwIdIntervalMin != 0 || t.autoSeq || t.call1st || t.holdTxFreq || t.txFirst || t.sendRR73 || t.txOffsetHz != 1500
         || t.macros != QStringList{"TNX 73 GL"})
         return fail("Transmit defaults are WSJT-X's");
 
@@ -785,6 +785,8 @@ int testTransmit()
     x.clearDxCall = x.clearDxGrid = x.alternateBindings = true;
     x.disableTxAfter73 = x.quickCall = x.tuneWatchdog = x.progressRed = false;
     x.watchdogMinutes = 0;
+    x.cwIdAfter73 = true;    // stored for a later import; nothing acts on it
+    x.cwIdIntervalMin = 30;
     x.tuneWatchdogS = 45;
     x.txDelayS = 0.4;
     x.autoSeq = x.call1st = x.holdTxFreq = x.txFirst = x.sendRR73 = true;

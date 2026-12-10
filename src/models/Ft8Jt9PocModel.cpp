@@ -3,6 +3,7 @@
 #include "BandSettings.h"
 #include "DecoderAudioModel.h"
 #include "Ft8Jt9DecData.h"
+#include "Ft8Jt9Version.h"
 #include "Ft8Message.h"
 #include "Ft8ReplayFile.h"
 #include "Ft8StageSchedule.h"
@@ -322,7 +323,7 @@ Ft8Mode Ft8Jt9PocModel::mode() const { return m->mode; }
 QVector<double> Ft8Jt9PocModel::stageSeconds() const
 {
     QVector<double> out;
-    for (const Ft8Stage& st : ft8StageSchedule(m->mode, m->config.decoder.multithread))
+    for (const Ft8Stage& st : ft8StageSchedule(m->mode, effectiveMultithread()))
         out.append(double(st.hsym) * kHsym / kRate);
     return out;
 }
@@ -346,7 +347,7 @@ void Ft8Jt9PocModel::setConfig(const Ft8PocConfig& config)
     d.nextStage = 0;
     d.pending.clear();
     d.skipSlot = true;
-    d.stages = ft8StageSchedule(d.mode, d.config.decoder.multithread);
+    d.stages = ft8StageSchedule(d.mode, effectiveMultithread());
     for (auto it = d.saves.begin(); it != d.saves.end();)   // as stop() does: the slot in progress is not saved
         it = it->second.audioQueued ? std::next(it) : d.saves.erase(it);
 }
@@ -380,7 +381,15 @@ QString Ft8Jt9PocModel::myGrid() const
 
 QString Ft8Jt9PocModel::defaultJt9Path()
 {
-    return QStringLiteral("/Applications/wsjtx.app/Contents/MacOS/jt9");
+    return ft8PickJt9(ft8DefaultJt9Candidates());
+}
+
+Ft8MultithreadSettings Ft8Jt9PocModel::effectiveMultithread() const
+{
+    Ft8MultithreadSettings mt = m->config.decoder.multithread;
+    // The stored "on" is kept in the config and ignored here, not overwritten.
+    if (mt.enabled && !Ft8Jt9Version::detect(jt9Path()).supportsMultithread()) mt.enabled = false;
+    return mt;
 }
 
 QString Ft8Jt9PocModel::jt9Path() const
@@ -398,6 +407,13 @@ bool Ft8Jt9PocModel::start()
     if (!QFileInfo(jt9).isExecutable()) {
         emit statusChanged(tr("jt9 not found at %1. Install WSJT-X 3.0, or set its path in FT8 Settings.").arg(jt9));
         return false;
+    }
+    // Read the jt9's release now (cached), not in the middle of a slot.
+    const Ft8Jt9Version jt9Version = Ft8Jt9Version::detect(jt9);
+    if (d.config.decoder.multithread.enabled && !jt9Version.supportsMultithread()) {
+        emit statusChanged(jt9Version.valid()
+            ? tr("Multithreaded decoder off: this jt9 is WSJT-X %1 and needs 3.0.2 or later.").arg(jt9Version.text())
+            : tr("Multithreaded decoder off: this jt9's WSJT-X version is unknown and it needs 3.0.2 or later."));
     }
 
     d.runDir = QDir::tempPath() + QStringLiteral("/aethersdr-ft8-poc/")
@@ -576,7 +592,7 @@ void Ft8Jt9PocModel::ingest(const float* out, int n, qint64 now, bool replayed)
         }
         d.dialMhz = d.slice ? d.slice->frequency() : 0.0;
         d.band = BandSettings::bandForFrequency(d.dialMhz);
-        d.stages = ft8StageSchedule(d.mode, d.config.decoder.multithread);
+        d.stages = ft8StageSchedule(d.mode, effectiveMultithread());
         if (!d.lastBand.isEmpty() && d.band != d.lastBand) d.bandChanged = true;
         d.lastBand = d.band;
         const bool late = !replayed && now - d.slotStartMs > Ft8ModeInfo::lateStartMs(d.mode);
@@ -684,8 +700,9 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     for (const Ft8Stage& st : d.stages)
         if (st.hsym == stage) info = st;
     d.busyLast = !d.stages.empty() && stage == d.stages.back().hsym;
-    if (ft8 && d.config.decoder.multithread.enabled) {
-        ft8FillMultithreadParams(pr, d.config.decoder.multithread, info, d.dialMhz, myCall(), d.bandChanged);
+    const Ft8MultithreadSettings mt = effectiveMultithread();
+    if (ft8 && mt.enabled) {
+        ft8FillMultithreadParams(pr, mt, info, d.dialMhz, myCall(), d.bandChanged);
         d.bandChanged = false;
     }
     pad(pr.datetime, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MMM-dd hh:mm")));
