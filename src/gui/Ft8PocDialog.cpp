@@ -30,12 +30,19 @@
 #include "models/Ft8RxPaneRule.h"
 #include "models/Ft8PskReporterSpotter.h"
 #include "models/Ft8QsoLogger.h"
+#include "models/Ft8AutomationArgs.h"
+#include "models/Ft8ReplayFile.h"
 #include "models/Ft8Saver.h"
 #include "models/Ft8TxController.h"
 #include "models/Ft8UdpServer.h"
 #include "models/SliceModel.h"
 
 #include <QApplication>
+#include <QFileDialog>
+#include <QJsonArray>
+#include <QRegularExpression>
+#include <QUrl>
+#include <QMenu>
 #include <QButtonGroup>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -116,6 +123,17 @@ Ft8SeqDecode seqDecode(const Ft8PocDecode& d, bool eligible)
     return sd;
 }
 
+// A simulated decode's row says so in its tooltip as well as in its text, so no screenshot of one can pass for a
+// real signal.
+void tagSimulated(QTableWidget* table, int row, const Ft8PocDecode& d)
+{
+    if (!d.simulated) return;
+    const QString tip = QObject::tr("SIM: a simulated decode injected by the automation bridge. It is not a real "
+                                    "signal and it reaches no ALL.TXT, PSK Reporter, UDP client, map or real log.");
+    for (int c = 0; c < table->columnCount(); ++c)
+        if (QTableWidgetItem* item = table->item(row, c)) item->setToolTip(tip);
+}
+
 QTableWidget* makeTable(QWidget* parent)
 {
     auto* t = new QTableWidget(0, ColCount, parent);
@@ -148,6 +166,8 @@ public:
     void setRunning(bool running) { m_running = running; update(); }
     void setStages(const QVector<double>& seconds) { m_stages = seconds; update(); }
     void setMode(Ft8Mode mode) { m_mode = mode; update(); }
+    // Saved files are being decoded: the clock says so instead of the live slot.
+    void setReplay(const QString& text) { m_replay = text; update(); }
     // "Turn progress bar red while transmitting": the fill is the Tx colour while this is on.
     void setTransmitting(bool on) { if (on != m_transmitting) { m_transmitting = on; update(); } }
     QSize sizeHint() const override { return {280, 30}; }
@@ -166,7 +186,7 @@ protected:
         p.setBrush(token("color.canon.control"));
         p.drawRoundedRect(bar, 4, 4);
         QRectF fill = bar;
-        fill.setWidth(bar.width() * s / slotS);
+        fill.setWidth(m_replay.isEmpty() ? bar.width() * s / slotS : 0.0);
         p.setBrush(m_transmitting ? token("color.accent.danger")
                                   : m_running ? token("color.canon.cyan") : token("color.canon.muted"));
         p.drawRoundedRect(fill, 4, 4);
@@ -181,6 +201,10 @@ protected:
         p.setPen(token("color.canon.inkSoft"));
         const QString slot = QDateTime::fromMSecsSinceEpoch(now - now % slotMs, QTimeZone::UTC)
                                  .toString(QStringLiteral("hh:mm:ss"));
+        if (!m_replay.isEmpty()) {
+            p.drawText(QRectF(0, 0, width(), height() - 13), Qt::AlignLeft | Qt::AlignVCenter, m_replay);
+            return;
+        }
         p.drawText(QRectF(0, 0, width(), height() - 13), Qt::AlignLeft | Qt::AlignVCenter,
                    QObject::tr("Slot %1").arg(slot));
         p.drawText(QRectF(0, 0, width(), height() - 13), Qt::AlignRight | Qt::AlignVCenter,
@@ -190,6 +214,7 @@ protected:
 private:
     bool m_running = false;
     bool m_transmitting = false;
+    QString m_replay;
     Ft8Mode m_mode = Ft8Mode::Ft8;
     QVector<double> m_stages{11.8, 13.5, 14.4};
 };
@@ -433,22 +458,21 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     connect(m_qsoPanel, &Ft8QsoPanel::rxOffsetChanged, this, &Ft8PocDialog::onPanelRxOffset);
     connect(m_qsoPanel, &Ft8QsoPanel::engineSettingsChanged, this, &Ft8PocDialog::pushTxSettings);
     connect(m_qsoPanel, &Ft8QsoPanel::settingsRequested, this, &Ft8PocDialog::openSettings);
-    connect(m_qsoPanel, &Ft8QsoPanel::status, m_status, &QLabel::setText);
     connect(m_qsoPanel, &Ft8QsoPanel::logQsoRequested, this, &Ft8PocDialog::onLogQsoRequested);
     // A double-click on a decode arms Tx while QuickCall is on: the bridge gets it as a keying control.
     for (QTableWidget* t : {m_activity, m_qso}) {
-        Ft8QsoPanel::gateDecodeTable(t, [this] { return m_model->config().transmit.quickCall; });
+        Ft8QsoPanel::gateDecodeTable(
+            t, [this] { return m_model->config().transmit.quickCall; },
+            [this](QTableWidget* table, int row, const std::shared_ptr<TxController>& controller) {
+                onDecodeDoubleClicked(table, row, controller);
+            });
     }
     m_activity->setAccessibleName(tr("FT8 Band activity"));
     m_qso->setAccessibleName(tr("FT8 Rx Frequency"));
     m_waterfall->setObjectName(QStringLiteral("ft8Waterfall"));
     m_map->setObjectName(QStringLiteral("ft8Map"));
-    m_startBtn->setObjectName(QStringLiteral("ft8StartBtn"));
-    m_clock->setObjectName(QStringLiteral("ft8SlotClock"));
     m_info->setAccessibleName(tr("FT8 dial and time"));
     m_callLabel->setAccessibleName(tr("FT8 My Call"));
-    m_status->setAccessibleName(tr("FT8 status"));
-    m_output->setAccessibleName(tr("FT8 output folder"));
     m_activitySub->setAccessibleName(tr("FT8 Band activity summary"));
     m_qsoSub->setAccessibleName(tr("FT8 Rx Frequency summary"));
     m_waterfallSub->setAccessibleName(tr("FT8 waterfall summary"));
@@ -471,6 +495,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     stripLayout->setContentsMargins(12, 8, 12, 8);
     stripLayout->setSpacing(10);
     m_startBtn = new QPushButton(tr("Start"), strip);
+    m_startBtn->setObjectName(QStringLiteral("ft8StartBtn"));   // (12e set it before the button existed: a null call)
     m_startBtn->setToolTip(tr("Decode the active slice with WSJT-X's jt9 (receive only)"));
     stripLayout->addWidget(m_startBtn);
     auto* modeLabel = new QLabel(tr("Mode"), strip);
@@ -484,6 +509,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
                           "frequency on the same band, as WSJT-X does."));
     stripLayout->addWidget(m_mode);
     m_clock = new Ft8SlotClock(strip);
+    m_clock->setObjectName(QStringLiteral("ft8SlotClock"));
     m_clock->setMode(m_model->mode());
     m_clock->setStages(m_model->stageSeconds());
     stripLayout->addWidget(m_clock);
@@ -494,10 +520,27 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_status->setWordWrap(true);
     m_output = new QLabel(strip);
     m_output->setObjectName(QStringLiteral("ft8Muted"));
+    // (12e did these two lines, and the panel's status connect, before the labels existed: null calls)
+    m_status->setAccessibleName(tr("FT8 status"));
+    m_output->setAccessibleName(tr("FT8 output folder"));
+    connect(m_qsoPanel, &Ft8QsoPanel::status, m_status, &QLabel::setText);
     m_output->setTextInteractionFlags(Qt::TextSelectableByMouse);
     statusCol->addWidget(m_status);
     statusCol->addWidget(m_output);
     stripLayout->addLayout(statusCol, 1);
+    m_fileBtn = new QToolButton(strip);
+    m_fileBtn->setObjectName(QStringLiteral("ft8FileBtn"));
+    m_fileBtn->setText(tr("File"));
+    m_fileBtn->setPopupMode(QToolButton::InstantPopup);
+    m_fileBtn->setToolTip(tr("Decode saved slot .wav files (WSJT-X's File > Open). Needs Start; Tx is off while it runs."));
+    {
+        auto* menu = new QMenu(m_fileBtn);
+        menu->addAction(tr("Open..."), this, [this] { openReplayFile(false); });
+        menu->addAction(tr("Decode remaining files in directory..."), this, [this] { openReplayFile(true); });
+        menu->addAction(tr("Open folder..."), this, [this] { openReplayFolder(); });
+        m_fileBtn->setMenu(menu);
+    }
+    stripLayout->addWidget(m_fileBtn);
     auto* settingsBtn = new QPushButton(QString::fromUtf8("\xe2\x9a\x99 ") + tr("Settings..."), strip);
     settingsBtn->setObjectName(QStringLiteral("ft8SettingsBtn"));
     settingsBtn->setToolTip(tr("My call and grid, decoder, waterfall range"));
@@ -513,6 +556,11 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     connect(m_model, &Ft8Jt9PocModel::slotStarted, this, &Ft8PocDialog::onSlotStarted);
     connect(m_model, &Ft8Jt9PocModel::decoded, this, &Ft8PocDialog::onDecoded);
     connect(m_model, &Ft8Jt9PocModel::stageFinished, this, &Ft8PocDialog::onStageFinished);
+    connect(m_model, &Ft8Jt9PocModel::replayChanged, this, &Ft8PocDialog::onReplayChanged);
+    connect(m_model, &Ft8Jt9PocModel::replayFinished, this, [this](int files, int decodes, const QString& note) {
+        m_lastReplayNote = note;
+        m_status->setText(tr("Replay finished: %1 file(s), %2 decode(s)").arg(files).arg(decodes));
+    });
     m_alertPlayer = new Ft8AlertPlayer(this);
     connect(m_model, &Ft8Jt9PocModel::stageFinished, this, [this] { playAlert(m_alertGate.finish()); });
     connect(m_model, &Ft8Jt9PocModel::spectrumLine, this, [this](qint64 utcMs, const QVector<float>& db) {
@@ -549,6 +597,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     });
     connect(m_logger, &Ft8QsoLogger::warning, m_status, &QLabel::setText);
     applyLoggingConfig();
+    // WSJT-X reads its own wsjtx_log.adi into worked-before at startup (WorkedBefore.cpp); so does the tool.
+    if (m_dxcc) m_dxcc->loadOwnLog(m_logger->logPath());
 
     m_psk = new Ft8PskReporterSpotter(this);
     m_psk->setConfig(m_model->config().pskReporter);
@@ -675,6 +725,16 @@ void Ft8PocDialog::onDecodeDoubleClicked(QTableWidget* table, int row)
         return;   // a slot separator
     }
     m_qsoPanel->onDecodeDoubleClicked(seqDecode(v.value<Ft8PocDecode>(), true), QGuiApplication::keyboardModifiers());
+}
+
+void Ft8PocDialog::onDecodeDoubleClicked(QTableWidget* table, int row, const std::shared_ptr<TxController>& controller)
+{
+    const QTableWidgetItem* first = table->item(row, 0);
+    const QVariant v = first ? first->data(kDecodeRole) : QVariant();
+    if (!v.isValid()) {
+        return;   // a slot separator
+    }
+    m_qsoPanel->onDecodeDoubleClicked(seqDecode(v.value<Ft8PocDecode>(), true), Qt::NoModifier, controller);
 }
 
 // WSJT-X's keyPressEvent (mainwindow.cpp:3833), for this window only: it sees a key only while it is
@@ -1402,6 +1462,7 @@ QStringList Ft8PocDialog::decodeCells(const Ft8PocDecode& d, const Ft8Message& m
     } else {
         text = d.ap.isEmpty() ? d.message : QStringLiteral("%1  %2").arg(d.message, d.ap);
     }
+    if (d.simulated) text = QStringLiteral("[SIM] ") + text;
     return {hhmmss(d.slotUtc), QStringLiteral("%1").arg(d.snr, 3, 10, QChar(' ')),
             QString::number(d.dt, 'f', 1), QString::number(d.hz), text, country, dist, az};
 }
@@ -1414,9 +1475,13 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     const bool reduce = m_model->config().decoder.reduceFalseDecodes;
     if (reduce && d.snr < -20) m_fdr.loadAllCallFor(m_model->jt9Path());
     if (m_fdr.shouldDrop(d.raw, reduce, Ft8ModeInfo::fromName(d.mode))) return;
-    m_model->saveDecode(d);   // ALL.TXT, as WSJT-X writes it: before the display filters
+    // ALL.TXT, as WSJT-X writes it: before the display filters. A replayed decode is written with its file's
+    // time stamp; a simulated one never (the model refuses it). PSK Reporter likewise never gets either
+    // (the spotter refuses them), and neither does a UDP server (postDecode).
+    m_model->saveDecode(d);
     m_psk->addDecode(d, d.mode);   // WSJT-X posts every decode, shown or filtered out
     const Ft8Message msg = Ft8Message::parse(d.message);
+    if (d.simulated && msg.hasSender()) m_simCalls.insert(Ft8Message::baseCall(msg.from));
     const bool toMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.to) == m_myCall;
     const bool fromMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.from) == m_myCall;
     const QStringList cells = decodeCells(d, msg);
@@ -1425,7 +1490,9 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     m_kept.append(d);
     while (!m_kept.isEmpty() && m_kept.first().slotStartMs < d.slotStartMs - kKeptMs) m_kept.removeFirst();
     const bool hide = filteredOut(d);
-    m_qsoPanel->onDecode(seqDecode(d, !hide));   // auto sequencing and Call 1st see every decode, in jt9's order
+    // Auto sequencing and Call 1st see every decode, in jt9's order. A replayed one is history: it never
+    // reaches the sequencer, so it cannot start a QSO.
+    if (!d.replayed) m_qsoPanel->onDecode(seqDecode(d, !hide));
 
     // Band activity: under the decode's own slot (stage 50 finishes after the
     // next slot has begun).
@@ -1434,6 +1501,7 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
         const int row = addRow(m_activity, endOfSlot(d.slotUtc), cells, QColor(), false, !fromTop);
         applyHighlight(m_activity, row, hl);
         m_activity->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
+        tagSimulated(m_activity, row, d);
         m_udp->postDecode(d);   // what Band activity shows is what a UDP server hears
         trimActivity();
         keepTopSlotInView();
@@ -1448,6 +1516,7 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
         const int qrow = addRow(m_qso, m_qso->rowCount(), cells, QColor(), false);
         applyHighlight(m_qso, qrow, hl);
         m_qso->item(qrow, 0)->setData(kDecodeRole, QVariant::fromValue(d));
+        tagSimulated(m_qso, qrow, d);
         while (m_qso->rowCount() > kMaxQsoRows) m_qso->removeRow(0);
         if (toMe) {
             m_qsoLastFrom = msg.from;
@@ -1466,6 +1535,7 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
 void Ft8PocDialog::noteDecode(const Ft8PocDecode& d, const Ft8Message& msg, const Ft8Highlight& hl, bool toMe)
 {
     if (!msg.hasSender()) return;
+    if (!d.toMap()) return;   // no waterfall label and no map station for a signal that is not there
     const Ft8WaterfallWidget::LabelKind kind = toMe ? Ft8WaterfallWidget::LabelKind::ToMe
                                                : msg.cq ? Ft8WaterfallWidget::LabelKind::Cq
                                                         : Ft8WaterfallWidget::LabelKind::Other;
@@ -1631,6 +1701,7 @@ void Ft8PocDialog::refreshDecodeRows(QTableWidget* table)
         for (int c = 0; c < cells.size(); ++c)
             if (QTableWidgetItem* item = table->item(r, c)) item->setText(cells[c]);
         applyHighlight(table, r, highlightFor(d));
+        tagSimulated(table, r, d);
     }
 }
 
@@ -1714,6 +1785,7 @@ void Ft8PocDialog::rerenderFromKept()
             const int row = addRow(m_activity, endOfSlot(d.slotUtc), decodeCells(d, msg), QColor(), false, false);
             applyHighlight(m_activity, row, hl);
             m_activity->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
+            tagSimulated(m_activity, row, d);
             ++m_headers[s.slotUtc].decodes;
         }
         presentHeader(s.slotUtc);
@@ -1961,6 +2033,7 @@ void Ft8PocDialog::applyLoggingConfig()
     const Ft8PocConfig& cfg = m_model->config();
     m_logger->setConfig(cfg.logging);
     m_logger->setLogDir(Ft8Saver::allTxtDir(cfg.saving));   // next to ALL.TXT, never WSJT-X's own folder
+    if (m_dxcc) m_dxcc->loadOwnLog(m_logger->logPath());   // a new folder's log counts too (a QSO in both counts once)
 }
 
 // logQSOTimer.start(0): after the event that completed the QSO (mainwindow.cpp:1028).
@@ -1981,22 +2054,41 @@ void Ft8PocDialog::startLogging(const Ft8QsoComplete& qso, bool automatic)
     const Ft8LogQso initial = Ft8Log::initialQso(qso, Ft8ModeInfo::name(m_model->mode()), dialHz,
                                                  Ft8FrequencyList::bandName(qint64(dialHz)), m_model->myCall(),
                                                  m_model->myGrid(), cfg.logging);
+    // A QSO with a station heard in a simulated decode is not a QSO: it goes to the test log, never the real one.
+    const bool simulated = m_simCalls.contains(Ft8Message::baseCall(qso.dxCall.toUpper()));
     if (automatic) {
-        onQsoAccepted(initial, cfg.logging.remember, false);
+        onQsoAccepted(initial, cfg.logging.remember, false, simulated);
         return;
     }
-    m_logDialog = new Ft8LogQsoDialog(initial, cfg.logging.remember, m_logger->logPath(), this);
+    m_logDialog = new Ft8LogQsoDialog(
+        initial, cfg.logging.remember, simulated ? m_logger->testLogPath() : m_logger->logPath(), this,
+        simulated ? tr("SIMULATED QSO: this contact used decodes injected by the automation bridge. It goes to the "
+                       "test log (%1), not your log, and is not sent to UDP, Cloudlog or eQSL.")
+                        .arg(m_logger->testLogPath())
+                  : QString());
     connect(m_logDialog, &Ft8LogQsoDialog::qsoAccepted, this,
-            [this](const Ft8LogQso& q, const Ft8PocConfig::Logging::Remember& r) { onQsoAccepted(q, r, true); });
+            [this, simulated](const Ft8LogQso& q, const Ft8PocConfig::Logging::Remember& r) {
+                onQsoAccepted(q, r, true, simulated);
+            });
     m_logDialog->show();
     m_logDialog->raise();
 }
 
 // acceptQSO (mainwindow.cpp:10619): the logger does steps 1-5, the panel step 6.
 void Ft8PocDialog::onQsoAccepted(const Ft8LogQso& q, const Ft8PocConfig::Logging::Remember& remember,
-                                 bool storeRemember)
+                                 bool storeRemember, bool simulated)
 {
     QString error;
+    if (simulated) {
+        // The test log only: no real log, worked-before, UDP, N1MM, Cloudlog or eQSL (Ft8QsoLogger::acceptSimulated).
+        if (m_logger->acceptSimulated(q, &error))
+            m_status->setText(tr("Simulated QSO with %1 written to the test log %2 only").arg(q.call, m_logger->testLogPath()));
+        else
+            m_status->setText(error);
+        m_simCalls.remove(Ft8Message::baseCall(q.call.toUpper()));   // logged: the next QSO with it is judged afresh
+        m_qsoPanel->finishQso();
+        return;
+    }
     if (!m_logger->accept(q, &error)) m_status->setText(error);
     m_qsoPanel->finishQso();
     if (storeRemember && !(remember == m_model->config().logging.remember)) {
@@ -2006,6 +2098,222 @@ void Ft8PocDialog::onQsoAccepted(const Ft8LogQso& q, const Ft8PocConfig::Logging
         m_pendingSave = m_model->config();
         m_saveTimer->start();
     }
+}
+
+// ---- automation support (sprint item 17) ----------------------------------------------------------
+
+namespace {
+
+QString progressName(Ft8QsoProgress p)
+{
+    switch (p) {
+    case Ft8QsoProgress::Calling: return QStringLiteral("Calling");
+    case Ft8QsoProgress::Replying: return QStringLiteral("Replying");
+    case Ft8QsoProgress::Report: return QStringLiteral("Report");
+    case Ft8QsoProgress::RogerReport: return QStringLiteral("RogerReport");
+    case Ft8QsoProgress::Rogers: return QStringLiteral("Rogers");
+    case Ft8QsoProgress::Signoff: return QStringLiteral("Signoff");
+    }
+    return QString();
+}
+
+QString txStateName(Ft8TxController::State s)
+{
+    switch (s) {
+    case Ft8TxController::State::Off: return QStringLiteral("Off");
+    case Ft8TxController::State::Armed: return QStringLiteral("Armed");
+    case Ft8TxController::State::Transmitting: return QStringLiteral("Transmitting");
+    case Ft8TxController::State::Tuning: return QStringLiteral("Tuning");
+    }
+    return QString();
+}
+
+QString stopKindName(Ft8TxController::StopKind k)
+{
+    switch (k) {
+    case Ft8TxController::StopKind::Halt: return QStringLiteral("Halt");
+    case Ft8TxController::StopKind::Fault: return QStringLiteral("Fault");
+    case Ft8TxController::StopKind::Watchdog: return QStringLiteral("Watchdog");
+    case Ft8TxController::StopKind::TuneWatchdog: return QStringLiteral("TuneWatchdog");
+    case Ft8TxController::StopKind::Shutdown: return QStringLiteral("Shutdown");
+    }
+    return QString();
+}
+
+} // namespace
+
+QJsonObject Ft8PocDialog::automationSnapshot(const QString& selectorIn, int limit) const
+{
+    const QString selector = selectorIn.trimmed().toLower();
+    const Ft8PocConfig& cfg = m_model->config();
+    SliceModel* slice = m_model->slice();
+    const bool all = selector.isEmpty();
+    QJsonObject out;
+
+    if (all) {
+        out[QStringLiteral("window")] = QJsonObject{
+            {QStringLiteral("open"), isVisible()},
+            {QStringLiteral("monitoring"), m_model->isRunning()},
+            {QStringLiteral("decoding"), m_model->isDecoding()},
+            {QStringLiteral("replaying"), m_model->isReplaying()},
+            {QStringLiteral("replayText"), m_model->replayText()},
+            {QStringLiteral("lastReplay"), m_lastReplayNote},
+            {QStringLiteral("mode"), Ft8ModeInfo::name(m_model->mode())},
+            {QStringLiteral("dialMhz"), slice ? slice->frequency() : 0.0},
+            {QStringLiteral("band"), slice ? BandSettings::bandForFrequency(slice->frequency()) : QString()},
+            {QStringLiteral("rxOffsetHz"), m_qsoPanel->rxOffset()},
+            {QStringLiteral("txOffsetHz"), m_qsoPanel->txOffset()},
+            {QStringLiteral("myCall"), m_model->myCall()},
+            {QStringLiteral("myGrid"), m_model->myGrid()},
+            {QStringLiteral("mapStations"), m_stations.size()},
+            {QStringLiteral("bandActivityRows"), m_activity->rowCount()},
+        };
+    }
+
+    if (all || selector == QLatin1String("decodes")) {
+        QJsonArray rows;
+        const qsizetype first = std::max<qsizetype>(0, m_kept.size() - limit);
+        for (qsizetype i = first; i < m_kept.size(); ++i) {
+            const Ft8PocDecode& d = m_kept[i];
+            const Ft8Highlight hl = highlightFor(d);
+            rows.append(QJsonObject{
+                {QStringLiteral("slotUtc"), hhmmss(d.slotUtc)},
+                {QStringLiteral("stage"), d.stage},
+                {QStringLiteral("snr"), d.snr},
+                {QStringLiteral("dt"), d.dt},
+                {QStringLiteral("hz"), d.hz},
+                {QStringLiteral("message"), d.message},
+                {QStringLiteral("ap"), d.ap},
+                {QStringLiteral("mode"), d.mode},
+                {QStringLiteral("band"), d.band},
+                {QStringLiteral("highlight"), hl.matched ? QJsonValue(hl.key) : QJsonValue()},
+                {QStringLiteral("filteredOut"), filteredOut(d)},
+                {QStringLiteral("simulated"), d.simulated},
+                {QStringLiteral("replayed"), d.replayed},
+            });
+        }
+        out[QStringLiteral("decodes")] = rows;
+    }
+
+    if (all || selector == QLatin1String("slots")) {
+        QJsonArray rows;
+        const QVector<Ft8SlotRecord> recs = m_model->slotRecords();
+        const qsizetype first = std::max<qsizetype>(0, recs.size() - limit);
+        for (qsizetype i = first; i < recs.size(); ++i) {
+            const Ft8SlotRecord& r = recs[i];
+            QJsonArray stages;
+            for (const Ft8SlotRecord::Stage& st : r.stages)
+                stages.append(QJsonObject{{QStringLiteral("stage"), st.stage}, {QStringLiteral("startS"), st.startS},
+                                          {QStringLiteral("doneS"), st.doneS}, {QStringLiteral("decodes"), st.decodes}});
+            rows.append(QJsonObject{
+                {QStringLiteral("slotUtc"), hhmmss(r.slotUtc)},
+                {QStringLiteral("mode"), r.mode},
+                {QStringLiteral("band"), r.band},
+                {QStringLiteral("decoded"), r.decoded},
+                {QStringLiteral("skipReason"), r.skipReason},
+                {QStringLiteral("stages"), stages},
+                {QStringLiteral("decodes"), r.decodes},
+                {QStringLiteral("replayed"), r.replayed},
+            });
+        }
+        out[QStringLiteral("slots")] = rows;
+    }
+
+    if (all || selector == QLatin1String("qso")) {
+        const Ft8QsoSequencer& q = m_qsoPanel->sequencer();
+        QJsonArray tx;
+        for (const QString& t : q.txSet().tx) tx.append(t);
+        out[QStringLiteral("qso")] = QJsonObject{
+            {QStringLiteral("progress"), progressName(q.progress())},
+            {QStringLiteral("ntx"), q.ntx()},
+            {QStringLiteral("tx"), tx},
+            {QStringLiteral("txMessage"), q.txMessage()},
+            {QStringLiteral("dxCall"), q.dxCall()},
+            {QStringLiteral("dxGrid"), q.dxGrid()},
+            {QStringLiteral("report"), q.report()},
+            {QStringLiteral("rptSent"), q.rptSent()},
+            {QStringLiteral("rptRcvd"), q.rptRcvd()},
+            {QStringLiteral("callingCq"), q.callingCq()},
+            {QStringLiteral("txFirst"), q.txFirst()},
+            {QStringLiteral("txEnabled"), q.txEnabled()},
+        };
+    }
+
+    if (all || selector == QLatin1String("tx")) {
+        QJsonObject t;
+        if (m_txCtl) {
+            t = QJsonObject{
+                {QStringLiteral("state"), txStateName(m_txCtl->state())},
+                {QStringLiteral("enabled"), m_txCtl->isEnabled()},
+                {QStringLiteral("status"), m_txCtl->statusText()},
+                {QStringLiteral("watchdogMinutesLeft"), m_txCtl->watchdogMinutesLeft()},
+                {QStringLiteral("overMessage"), m_txCtl->currentMessage()},
+                {QStringLiteral("overSlotUtc"), m_txCtl->overSlotStartMs() > 0
+                     ? QJsonValue(hhmmss(Ft8ModeInfo::nutc(m_txCtl->overSlotStartMs()))) : QJsonValue()},
+                {QStringLiteral("blocked"), m_txCtl->blockReason()},
+                {QStringLiteral("lastStopReason"), m_txCtl->hasStopped() ? QJsonValue(m_txCtl->lastStopReason()) : QJsonValue()},
+                {QStringLiteral("lastStopKind"), m_txCtl->hasStopped() ? QJsonValue(stopKindName(m_txCtl->lastStopKind())) : QJsonValue()},
+            };
+        } else {
+            t = QJsonObject{{QStringLiteral("state"), QStringLiteral("Off")}, {QStringLiteral("enabled"), false},
+                            {QStringLiteral("status"), tr("Transmit is not available")}};
+        }
+        out[QStringLiteral("tx")] = t;
+    }
+
+    if (all || selector == QLatin1String("config")) {
+        const QJsonObject c = Ft8AutomationArgs::configSnapshot(
+            cfg, m_secrets && !m_secrets->cloudlogApiKey().isEmpty(), m_secrets && !m_secrets->eqslPassword().isEmpty());
+        out[QStringLiteral("config")] = c;
+    }
+    return out;
+}
+
+bool Ft8PocDialog::replayFiles(const QString& path, bool all, QString* error)
+{
+    auto refuse = [&](const QString& why) {
+        if (error) *error = why;
+        return false;
+    };
+    QString why;
+    const QStringList files = Ft8Replay::filesFor(path, all, &why);
+    if (files.isEmpty()) return refuse(why);
+    // Decoding files while the transmitter is armed or on the air would let a replayed signal start a QSO.
+    if (txBusy() || (m_txCtl && m_txCtl->isEnabled())) return refuse(tr("Halt Tx first"));
+    if (!m_model->startReplay(files, &why)) return refuse(why);
+    return true;
+}
+
+bool Ft8PocDialog::injectDecode(const Ft8Jt9PocModel::Injection& injection, QString* error)
+{
+    return m_model->injectDecode(injection, error);
+}
+
+// The model started or finished a replay: Tx is refused for as long as it runs (WSJT-X allows Tx during disk
+// decode; replayed decodes must never start a real QSO), and the slot clock says "Replay".
+void Ft8PocDialog::onReplayChanged(bool on, const QString& text)
+{
+    m_qsoPanel->setReplaying(on);
+    if (m_txCtl) m_txCtl->setBlocked(on ? tr("Replaying files") : QString());
+    m_clock->setReplay(on ? (text.isEmpty() ? tr("Replay") : text) : QString());
+    if (on) m_status->setText(text);
+}
+
+void Ft8PocDialog::openReplayFile(bool all)
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("Open File"), Ft8Saver::saveDir(m_model->config().saving),
+                                                      tr("WSJT Files (*.wav)"));
+    if (path.isEmpty()) return;
+    QString error;
+    if (!replayFiles(path, all, &error)) m_status->setText(tr("Cannot replay: %1").arg(error));
+}
+
+void Ft8PocDialog::openReplayFolder()
+{
+    const QString path = QFileDialog::getExistingDirectory(this, tr("Open Folder"), Ft8Saver::saveDir(m_model->config().saving));
+    if (path.isEmpty()) return;
+    QString error;
+    if (!replayFiles(path, true, &error)) m_status->setText(tr("Cannot replay: %1").arg(error));
 }
 
 } // namespace AetherSDR

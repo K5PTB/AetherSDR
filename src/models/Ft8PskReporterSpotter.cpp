@@ -148,6 +148,9 @@ QString Ft8PskReporterSpotter::antennaForBand(const QList<Ft8StationItem>& stati
 
 bool Ft8PskReporterSpotter::addDecode(const Ft8PocDecode& decode, const QString& mode)
 {
+    // Never a false spot: a decode of a saved file (WSJT-X's pskPost returns on m_diskData,
+    // mainwindow.cpp:7567; we also refuse it when WSJT-X would not) or an injected one.
+    if (!decode.toPskReporter()) return false;
     // Never spot without My Call and My Grid: the report would carry no receiver.
     if (!m_running || !m_config.enabled || m_receiver.callsign.isEmpty() || m_receiver.locator.isEmpty())
         return false;

@@ -4,6 +4,7 @@
 #include "DecoderAudioModel.h"
 #include "Ft8Jt9DecData.h"
 #include "Ft8Message.h"
+#include "Ft8ReplayFile.h"
 #include "Ft8StageSchedule.h"
 #include "Ft8Saver.h"
 #include "RadioModel.h"
@@ -172,11 +173,52 @@ struct Ft8Jt9PocModel::Impl {
     double busyDialMhz = 0.0;
     double busyTrigger = 0.0, busyStart = 0.0;
     int busyDecodes = 0;
+    bool busyReplay = false;   // the stage is a replayed file's
     // Stages whose sample count arrived while jt9 was busy. They run late, in
     // order: skipping the 13.5 s stage would leave ft8_decode's dd1 holding the
     // 11.8 s snapshot, which the 14.4 s stage copies (11.8-13.5 s become silence).
     // jt9 bounds a late 13.5 s stage itself (it bails at 14.3 s by the clock).
     std::vector<std::pair<int, double>> pending;
+
+    // A replay of saved slot files (automation support). While it is on, the live audio is not
+    // decoded; each file is fed through ingest() as if its slot had just been heard, and the
+    // stage schedule, jt9 and everything after it are the live path's.
+    struct Replay {
+        enum class Phase { Idle, Waiting, Decoding };
+        Phase phase = Phase::Idle;
+        QStringList files;
+        int index = 0;             // the file being (or next to be) decoded
+        qint64 nameMs = 0;         // its time stamp: the slot's, and the clock's origin
+        qint64 realStartMs = 0;    // wall clock when it was fed
+        Ft8Mode savedMode = Ft8Mode::Ft8;
+        QString current;           // its file name
+        int decodes = 0;
+        int done = 0;
+        QString notes;             // the mode rule of each file, one per line
+        bool active() const { return phase != Phase::Idle; }
+    } replay;
+    QVector<Ft8SlotRecord> records;
+
+    // The model's clock: the wall clock, or during a replay the file's time stamp plus the real time
+    // since it was fed, so a replayed slot's stage times read like a live one's.
+    qint64 clockMs() const
+    {
+        return replay.phase == Replay::Phase::Decoding ? replay.nameMs + (nowMs() - replay.realStartMs) : nowMs();
+    }
+    // The slot in progress will not be decoded, for `reason` (kept for the first one given).
+    void markSkip(const QString& reason)
+    {
+        skipSlot = true;
+        if (slotIndex < 0 || records.isEmpty() || records.last().slotStartMs != slotStartMs) return;
+        Ft8SlotRecord& r = records.last();
+        if (r.decoded) { r.decoded = false; r.skipReason = reason; }
+    }
+    Ft8SlotRecord* recordFor(qint64 startMs)
+    {
+        for (qsizetype i = records.size() - 1; i >= 0; --i)
+            if (records[i].slotStartMs == startMs) return &records[i];
+        return nullptr;
+    }
 
     Ft8PocConfig config = Ft8PocConfig::load();
     QFile decFile, stageFile;
@@ -239,7 +281,7 @@ Ft8Jt9PocModel::Ft8Jt9PocModel(RadioModel& radio, QObject* parent)
     connect(d.audio.get(), &DecoderAudioModel::sourceReset, this, [this] {
         m->resampler.reset();
         m->spectrogram.history.clear();
-        m->skipSlot = true;   // the slot in progress has a gap or another source
+        m->markSkip(QStringLiteral("gap"));   // the slot in progress has a gap or another source
     });
     connect(d.audio.get(), &DecoderAudioModel::routeStatusChanged, this, [this] {
         qCInfo(lcFt8Poc) << "audio route status" << int(m->audio->routeStatus())
@@ -297,6 +339,7 @@ void Ft8Jt9PocModel::setConfig(const Ft8PocConfig& config)
     // A new mode: the slot in progress is dropped and the next one starts clean. jt9 keeps
     // running (WSJT-X does not restart it either: nmode goes in with each decode). A stage
     // already with jt9 finishes under the mode it started in.
+    d.markSkip(QStringLiteral("mode change"));
     d.mode = mode;
     d.slotIndex = -1;
     d.kin = 0;
@@ -318,7 +361,7 @@ bool Ft8Jt9PocModel::isTransmitting() const { return m->radio.transmitModel().is
 // the slot) can key close to the first decode stage; the engine's own request is the earlier word.
 // Once set, the slot in progress is skipped (skipSlot stays set to the slot's end), and so is the next one
 // if it is still on when that slot starts, exactly as for a radio-reported transmission.
-void Ft8Jt9PocModel::setTxActive(bool on) { m->txActive = on; if (on) m->skipSlot = true; }
+void Ft8Jt9PocModel::setTxActive(bool on) { m->txActive = on; if (on) m->markSkip(QStringLiteral("transmitting")); }
 
 QString Ft8Jt9PocModel::myCall() const { return m->config.station.myCall; }
 
@@ -433,6 +476,7 @@ void Ft8Jt9PocModel::stop()
 {
     Impl& d = *m;
     if (!d.running) return;
+    cancelReplay();
     d.running = false;
     if (d.audio) d.audio->setEnabled(false);
     if (d.proc.state() != QProcess::NotRunning) {
@@ -468,7 +512,8 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
 {
     Impl& d = *m;
     if (!d.running || block.samples.isEmpty()) return;
-    if (block.discontinuity) d.skipSlot = true;
+    if (d.replay.active()) return;   // the radio's audio is not decoded while files are
+    if (block.discontinuity) d.markSkip(QStringLiteral("gap"));
 
     if (!d.resampler)
         d.resampler = std::make_unique<Resampler>(DecoderPcmBlock::kSampleRateHz, kRate, 16384);
@@ -480,7 +525,15 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
     d.spectrogram.feed(out, n, [&](int buffered, const QVector<float>& db) {
         emit spectrumLine(now - qint64(buffered) * 1000 / kRate, db);
     });
+    ingest(out, n, now, false);
+}
 
+// The receive path after the resampler: slot assembly, the stage schedule and jt9. Live audio and a
+// replayed file come through here alike; `now` is the clock the slot is judged by (a replay passes the
+// file's time stamp, which is never "late").
+void Ft8Jt9PocModel::ingest(const float* out, int n, qint64 now, bool replayed)
+{
+    Impl& d = *m;
     const qint64 slotMs = Ft8ModeInfo::slotMs(d.mode);
     const qint64 index = Ft8ModeInfo::slotIndex(now, d.mode);
     if (index != d.slotIndex) {
@@ -512,7 +565,7 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
         }
         // New slot (WSJT-X's Detector resets kin here too).
         d.slotIndex = index;
-        d.slotStartMs = index * slotMs;
+        d.slotStartMs = replayed ? d.replay.nameMs : index * slotMs;   // a replay keeps the file's stamp (FT4 :08)
         d.nutc = Ft8ModeInfo::nutc(d.slotStartMs);
         d.kin = 0;
         d.nextStage = 0;
@@ -526,15 +579,27 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
         d.stages = ft8StageSchedule(d.mode, d.config.decoder.multithread);
         if (!d.lastBand.isEmpty() && d.band != d.lastBand) d.bandChanged = true;
         d.lastBand = d.band;
-        const bool late = now - d.slotStartMs > Ft8ModeInfo::lateStartMs(d.mode);
+        const bool late = !replayed && now - d.slotStartMs > Ft8ModeInfo::lateStartMs(d.mode);
         const bool tx = d.txActive || d.radio.transmitModel().isTransmitting();
         d.skipSlot = late || tx;
-        if (!d.skipSlot && d.config.saving.wav != Ft8PocConfig::Saving::Wav::None) {
+        // A replayed slot's audio is not the receive stream's: it is never saved as a .wav.
+        if (!d.skipSlot && !replayed && d.config.saving.wav != Ft8PocConfig::Saving::Wav::None) {
             Impl::SlotSave save;
             save.dir = Ft8Saver::saveDir(d.config.saving);
             save.mode = d.config.saving.wav;
             d.saves[d.slotStartMs] = save;
         }
+        Ft8SlotRecord rec;
+        rec.slotUtc = d.nutc;
+        rec.slotStartMs = d.slotStartMs;
+        rec.mode = Ft8ModeInfo::name(d.mode);
+        rec.band = d.band;
+        rec.dialMhz = d.dialMhz;
+        rec.decoded = !d.skipSlot;
+        rec.skipReason = tx ? QStringLiteral("transmitting") : late ? QStringLiteral("late") : QString();
+        rec.replayed = replayed;
+        d.records.append(rec);
+        while (d.records.size() > kMaxSlotRecords) d.records.removeFirst();
         if (d.skipSlot) {
             qCInfo(lcFt8Poc).noquote() << slotText(d.nutc) << "not decoded:"
                 << (tx ? QStringLiteral("transmitting")
@@ -542,7 +607,7 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
         }
         emit slotStarted(d.nutc, d.band, d.dialMhz, !d.skipSlot);
     }
-    if (d.txActive || d.radio.transmitModel().isTransmitting()) d.skipSlot = true;
+    if (d.txActive || d.radio.transmitModel().isTransmitting()) d.markSkip(QStringLiteral("transmitting"));
 
     const int take = std::min(n, Ft8ModeInfo::slotSamples(d.mode) - d.kin);
     for (int i = 0; i < take; ++i) {
@@ -555,7 +620,7 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
     while (d.nextStage < int(d.stages.size()) && d.kin >= d.stages[size_t(d.nextStage)].hsym * kHsym) {
         const int stage = d.stages[size_t(d.nextStage++)].hsym;
         if (d.skipSlot) continue;
-        const double trigger = (now - d.slotStartMs) / 1000.0;
+        const double trigger = (d.clockMs() - d.slotStartMs) / 1000.0;
         if (!d.busy) {
             startStage(stage, trigger);
         } else {
@@ -571,6 +636,7 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     Impl& d = *m;
     const Ft8Mode mode = d.mode;
     const bool ft8 = mode == Ft8Mode::Ft8;
+    const bool replay = d.replay.phase == Impl::Replay::Phase::Decoding;
     const int nsamp = std::min(stage * kHsym, Ft8ModeInfo::slotSamples(mode));
     auto& pr = d.dd()->params;
     d.shm.lock();
@@ -595,7 +661,9 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     pr.nagain = false;
     pr.ndepth = d.config.decoder.depth;
     pr.lft8apon = ft8 && d.config.decoder.enableAp;
-    pr.lapcqonly = true;   // WSJT-X sets it when nothing was sent in 300 s: always, receive only
+    // WSJT-X sets it when nothing was sent in 300 s: always, receive only. Disk data turns it off
+    // (mainwindow.cpp:5387-5388); the replay's yymmdd is the file name's (:5565 area, read_wav_file).
+    pr.lapcqonly = !replay;
     pr.napwid = ft8 ? 50 : 0;   // FT8 only (mainwindow.cpp:5472)
     pr.ntxmode = Ft8ModeInfo::jt9Mode(mode);   // nmode 8 (FT8), 5 (FT4); ntxmode follows it (:5469)
     pr.nmode = Ft8ModeInfo::jt9Mode(mode);
@@ -607,7 +675,7 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     pr.nexp_decode = d.config.transmit.singleDecode ? 32 : 0;
     pr.b_even_seq = (d.nutc % 10) == 0;
     pr.b_superfox = false;
-    pr.yymmdd = -1;
+    pr.yymmdd = replay ? int(QDateTime::fromMSecsSinceEpoch(d.slotStartMs, QTimeZone::UTC).toString(QStringLiteral("yyMMdd")).toInt()) : -1;
     pr.lmultift8 = false;
     // The multithreaded decoder's block, on every stage while it is on (an early stage
     // runs the standard decoder with it: lmultift8 false, two cycles).
@@ -638,7 +706,8 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     d.busyBand = d.band;
     d.busyDialMhz = d.dialMhz;
     d.busyTrigger = triggerS;
-    d.busyStart = (nowMs() - d.slotStartMs) / 1000.0;
+    d.busyStart = (d.clockMs() - d.slotStartMs) / 1000.0;
+    d.busyReplay = replay;
     d.busyDecodes = 0;
     d.toJt9(stage, 1, -1);
     emit decodingChanged(true);
@@ -647,7 +716,7 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
 void Ft8Jt9PocModel::finishStage()
 {
     Impl& d = *m;
-    const double done = (nowMs() - d.busySlotStartMs) / 1000.0;
+    const double done = (d.clockMs() - d.busySlotStartMs) / 1000.0;
     d.stageOut << d.busyNutc << '\t' << d.busyStage << '\t' << d.busyTrigger << '\t' << d.busyStart << '\t'
                << done << '\t' << d.busyDecodes << '\t' << QString::number(d.busyDialMhz, 'f', 6) << '\n';
     d.stageOut.flush();
@@ -656,6 +725,11 @@ void Ft8Jt9PocModel::finishStage()
         .arg(d.busyStart, 0, 'f', 2).arg(done, 0, 'f', 2);
     d.toJt9(d.busyStage, -1, 1);   // decodeDone(): we saw it finish
     d.busy = false;
+    if (Ft8SlotRecord* rec = d.recordFor(d.busySlotStartMs)) {
+        rec->stages.append({d.busyStage, d.busyStart, done, d.busyDecodes});
+        rec->decodes += d.busyDecodes;
+    }
+    if (d.busyReplay) d.replay.decodes += d.busyDecodes;
     emit decodingChanged(false);
     if (d.busyLast) {   // the slot's last stage: its decode count is final
         const auto it = d.saves.find(d.busySlotStartMs);
@@ -668,6 +742,15 @@ void Ft8Jt9PocModel::finishStage()
         const auto [stage, trigger] = d.pending.front();
         d.pending.erase(d.pending.begin());
         startStage(stage, trigger);
+        return;
+    }
+    // A replayed file's last stage is done: the next file, or the end.
+    if (d.busyReplay && d.busyLast) {
+        ++d.replay.done;
+        d.replay.phase = Impl::Replay::Phase::Waiting;
+        advanceReplay();
+    } else if (d.replay.phase == Impl::Replay::Phase::Waiting) {
+        advanceReplay();   // a live stage that was running when the replay was asked for
     }
 }
 
@@ -706,6 +789,8 @@ void Ft8Jt9PocModel::removeOldFiles()
 void Ft8Jt9PocModel::saveDecode(const Ft8PocDecode& decode)
 {
     Impl& d = *m;
+    // A simulated decode is never written: not to ALL.TXT, and it is not a decode of the slot's .wav.
+    if (!decode.toAllTxt()) return;
     const auto it = d.saves.find(decode.slotStartMs);
     if (it != d.saves.end()) ++it->second.decodes;
     const QString name = Ft8Saver::allTxtFileName(d.config.saving.allTxt, decode.slotStartMs);
@@ -728,7 +813,7 @@ void Ft8Jt9PocModel::onStdout()
         }
         if (!d.busy) continue;   // a late line after stop/reset
         ++d.busyDecodes;
-        const double t = (nowMs() - d.busySlotStartMs) / 1000.0;
+        const double t = (d.clockMs() - d.busySlotStartMs) / 1000.0;
         d.decOut << d.busyNutc << '\t' << d.busyStage << '\t' << QString::number(t, 'f', 2) << '\t' << line << '\n';
         d.decOut.flush();
         qCInfo(lcFt8Poc).noquote() << d.busyStage << line;
@@ -742,6 +827,7 @@ void Ft8Jt9PocModel::onStdout()
         dec.arrivalS = t;
         dec.band = d.busyBand;
         dec.raw = line;
+        dec.replayed = d.busyReplay;
         Ft8ModeInfo::Line parsed;
         if (Ft8ModeInfo::parseLine(line, &parsed)) {
             dec.snr = parsed.snr;
@@ -754,6 +840,190 @@ void Ft8Jt9PocModel::onStdout()
         }
         emit decoded(dec);
     }
+}
+
+// ---- automation support: replay -----------------------------------------------------------------
+
+bool Ft8Jt9PocModel::isReplaying() const { return m->replay.active(); }
+
+QString Ft8Jt9PocModel::replayText() const
+{
+    const Impl::Replay& r = m->replay;
+    if (!r.active()) return QString();
+    return tr("Replay %1 (%2 of %3)").arg(r.current.isEmpty() ? tr("starting") : r.current)
+        .arg(std::min(r.index + 1, int(r.files.size()))).arg(r.files.size());
+}
+
+QVector<Ft8SlotRecord> Ft8Jt9PocModel::slotRecords() const { return m->records; }
+
+bool Ft8Jt9PocModel::startReplay(const QStringList& files, QString* error)
+{
+    Impl& d = *m;
+    auto refuse = [&](const QString& why) {
+        if (error) *error = why;
+        return false;
+    };
+    if (!d.running) return refuse(tr("FT8 is not running: press Start first"));
+    if (d.replay.active()) return refuse(tr("a replay is already running"));
+    if (files.isEmpty()) return refuse(tr("no files to replay"));
+    if (d.txActive || d.radio.transmitModel().isTransmitting()) return refuse(tr("transmitting"));
+    for (const QString& f : files) {
+        qint64 ms = 0;
+        if (!Ft8Replay::parseName(QFileInfo(f).fileName(), &ms))
+            return refuse(tr("%1: the name is not yyMMdd_hhmmss.wav").arg(QFileInfo(f).fileName()));
+    }
+    d.replay = Impl::Replay();
+    d.replay.files = files;
+    d.replay.savedMode = d.mode;
+    d.replay.phase = Impl::Replay::Phase::Waiting;
+    // The slot in progress is dropped (its audio is not saved): live decoding resumes with a clean slot.
+    d.markSkip(QStringLiteral("replay"));
+    for (auto it = d.saves.begin(); it != d.saves.end();)
+        it = it->second.audioQueued ? std::next(it) : d.saves.erase(it);
+    d.pending.clear();
+    d.slotIndex = -1;
+    d.kin = 0;
+    d.nextStage = 0;
+    emit replayChanged(true, replayText());
+    advanceReplay();
+    return true;
+}
+
+void Ft8Jt9PocModel::cancelReplay()
+{
+    Impl& d = *m;
+    if (!d.replay.active()) return;
+    d.pending.clear();
+    finishReplay(tr("cancelled"));
+}
+
+// Waits for jt9 to be free, then feeds the next file; at the end of the list finishes.
+void Ft8Jt9PocModel::advanceReplay()
+{
+    Impl& d = *m;
+    while (d.replay.phase == Impl::Replay::Phase::Waiting && !d.busy) {
+        if (d.replay.index >= d.replay.files.size()) {
+            finishReplay(QString());
+            return;
+        }
+        const QString path = d.replay.files.at(d.replay.index);
+        Ft8ReplayFile file;
+        QString why;
+        if (!Ft8Replay::load(path, d.replay.savedMode, &file, &why)) {
+            qCWarning(lcFt8Poc).noquote() << "replay:" << why;
+            emit statusChanged(tr("Replay: %1").arg(why));
+            d.replay.notes += why + QLatin1Char('\n');
+            ++d.replay.index;
+            continue;
+        }
+        d.replay.current = file.name;
+        d.replay.notes += QStringLiteral("%1: %2\n").arg(file.name, file.modeRule);
+        d.replay.nameMs = file.nameMs;
+        d.replay.realStartMs = nowMs();
+        // The file's own mode, for this file only (the settings are not touched).
+        d.mode = file.mode;
+        d.slotIndex = -1;
+        d.kin = 0;
+        d.nextStage = 0;
+        d.pending.clear();
+        d.replay.phase = Impl::Replay::Phase::Decoding;
+        ++d.replay.index;
+        emit replayChanged(true, replayText());
+        std::vector<float> samples(file.samples.size());
+        for (size_t i = 0; i < samples.size(); ++i) samples[i] = float(file.samples[i]) / 32767.0f;
+        // The slot's grid: a file stamped :08 (FT4) belongs to the slot that began at :07.5.
+        ingest(samples.data(), int(samples.size()), file.nameMs, true);
+        if (d.skipSlot || !d.busy) {
+            // Nothing was started (the radio is transmitting): this file is done, undecoded.
+            qCWarning(lcFt8Poc).noquote() << "replay:" << file.name << "was not decoded";
+            d.pending.clear();
+            ++d.replay.done;
+            d.replay.phase = Impl::Replay::Phase::Waiting;
+        }
+    }
+}
+
+void Ft8Jt9PocModel::finishReplay(const QString& why)
+{
+    Impl& d = *m;
+    const int files = d.replay.done;
+    const int decodes = d.replay.decodes;
+    const QString notes = d.replay.notes + (why.isEmpty() ? QString() : why);
+    d.mode = d.replay.savedMode;
+    d.replay = Impl::Replay();
+    // Live audio resumes with a clean slot (as setConfig does for a new mode).
+    d.resampler.reset();
+    d.spectrogram.history.clear();
+    d.slotIndex = -1;
+    d.kin = 0;
+    d.nextStage = 0;
+    d.pending.clear();
+    d.skipSlot = true;
+    emit replayChanged(false, QString());
+    emit replayFinished(files, decodes, notes.trimmed());
+}
+
+// ---- automation support: simulated decodes ------------------------------------------------------
+
+bool Ft8Jt9PocModel::injectDecode(const Injection& inj, QString* error)
+{
+    Impl& d = *m;
+    auto refuse = [&](const QString& why) {
+        if (error) *error = why;
+        return false;
+    };
+    const QString message = inj.message.simplified().toUpper();
+    if (message.isEmpty() || message.size() > 37) return refuse(tr("a message is 1 to 37 characters"));
+    for (const QChar c : message)
+        if (c.unicode() < 32 || c.unicode() > 126) return refuse(tr("a message is printable ASCII"));
+    if (d.replay.active()) return refuse(tr("replaying files"));
+    const qint64 slotMs = Ft8ModeInfo::slotMs(d.mode);
+    const qint64 nowT = nowMs();
+    const qint64 thisStart = Ft8ModeInfo::slotStart(nowT, d.mode);
+    Injection clean = inj;
+    clean.message = message;
+    if (clean.hz < 0) clean.hz = d.config.decoder.rxOffsetHz;
+    if (!inj.nextSlot) {
+        deliverInjection(clean, thisStart, d.mode, nowT);
+        return true;
+    }
+    // The next slot's first decode stage is when jt9 would print it (plus a little for jt9's own run).
+    const qint64 nextStart = thisStart + slotMs;
+    const QVector<double> stages = stageSeconds();
+    const qint64 at = nextStart + qint64((stages.isEmpty() ? 11.8 : stages.first()) * 1000.0) + 300;
+    const Ft8Mode mode = d.mode;
+    QTimer::singleShot(int(std::max<qint64>(0, at - nowT)), this, [this, clean, nextStart, mode] {
+        if (m->replay.active() || m->mode != mode) return;   // the world changed under it
+        deliverInjection(clean, nextStart, mode, nowMs());
+    });
+    return true;
+}
+
+// Builds the line jt9 would print and hands it on as a simulated decode.
+void Ft8Jt9PocModel::deliverInjection(const Injection& inj, qint64 slotStartMs, Ft8Mode mode, qint64 nowT)
+{
+    Impl& d = *m;
+    const int nutc = Ft8ModeInfo::nutc(slotStartMs);
+    const QString line = QStringLiteral("%1%2%3%4 %5  %6")
+        .arg(nutc, 6, 10, QChar('0')).arg(inj.snr, 4).arg(inj.dt, 5, 'f', 1).arg(inj.hz, 5)
+        .arg(QLatin1Char(Ft8ModeInfo::lineMark(mode))).arg(inj.message);
+    Ft8PocDecode dec;
+    dec.mode = Ft8ModeInfo::name(mode);
+    dec.slotUtc = nutc;
+    dec.slotStartMs = slotStartMs;
+    const Ft8SlotRecord* rec = d.recordFor(slotStartMs);
+    dec.dialMhz = rec ? rec->dialMhz : (d.slice ? d.slice->frequency() : 0.0);
+    dec.band = rec ? rec->band : BandSettings::bandForFrequency(dec.dialMhz);
+    dec.stage = 0;   // not a jt9 stage
+    dec.arrivalS = double(nowT - slotStartMs) / 1000.0;
+    dec.snr = inj.snr;
+    dec.dt = inj.dt;
+    dec.hz = inj.hz;
+    dec.message = inj.message;
+    dec.raw = line;
+    dec.simulated = true;
+    qCInfo(lcFt8Poc).noquote() << "simulated decode:" << line;
+    emit decoded(dec);
 }
 
 } // namespace AetherSDR

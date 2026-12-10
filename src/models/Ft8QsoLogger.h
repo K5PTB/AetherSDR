@@ -40,6 +40,11 @@ public:
     // Steps 1-5. False when the log file could not be written (the rest still happens, as in WSJT-X);
     // `error` then says why.
     bool accept(const Ft8LogQso& q, QString* error = nullptr);
+    // A QSO made with simulated (injected) decodes: the ADIF record goes to the test log only
+    // (Ft8Log::testLogFilePath). Worked-before, the UDP server, the secondary UDP server and every
+    // upload are left alone.
+    bool acceptSimulated(const Ft8LogQso& q, QString* error = nullptr);
+    QString testLogPath() const { return Ft8Log::testLogFilePath(m_dir); }
 
 signals:
     // Something an operator should read: the file, the secondary server, an upload.

@@ -90,7 +90,7 @@ QDateTimeEdit* timeEdit(const char* object, const QDateTime& t)
 const QList<QPair<QString, QString>>& Ft8LogQsoDialog::propModes() { return modes(); }
 
 Ft8LogQsoDialog::Ft8LogQsoDialog(const Ft8LogQso& q, const Ft8PocConfig::Logging::Remember& r,
-                                 const QString& logPath, QWidget* parent)
+                                 const QString& logPath, QWidget* parent, const QString& notice)
     : CanonWindow(QStringLiteral("Log QSO"), parent), m_initial(q)
 {
     setObjectName(QStringLiteral("Ft8LogQsoDialog"));
@@ -109,6 +109,15 @@ Ft8LogQsoDialog::Ft8LogQsoDialog(const Ft8LogQso& q, const Ft8PocConfig::Logging
     layout->setContentsMargins(22, 18, 22, 20);
     layout->setSpacing(10);
     layout->addWidget(makeCanonHeader(tr("Log QSO")));
+    if (!notice.isEmpty()) {
+        // A warning that stays on screen (a QSO made with simulated decodes, which is not logged for real).
+        auto* warn = new QLabel(notice, this);
+        warn->setObjectName(QStringLiteral("ft8LogNotice"));
+        warn->setWordWrap(true);
+        warn->setStyleSheet(QStringLiteral("color: %1; font-weight: bold;")
+                                .arg(ThemeManager::instance().color(QStringLiteral("color.accent.warning")).name()));
+        layout->addWidget(warn);
+    }
 
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(10);

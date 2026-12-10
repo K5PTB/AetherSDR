@@ -21,7 +21,7 @@ public:
     // `initial` is Ft8Log::initialQso's answer; `remember` holds the Retain boxes' state and values;
     // `logPath` is where OK appends the record (shown in the OK button's tooltip).
     Ft8LogQsoDialog(const Ft8LogQso& initial, const Ft8PocConfig::Logging::Remember& remember,
-                    const QString& logPath, QWidget* parent = nullptr);
+                    const QString& logPath, QWidget* parent = nullptr, const QString& notice = QString());
 
     // What the fields hold now, and the Retain state to store after OK.
     Ft8LogQso qso() const;

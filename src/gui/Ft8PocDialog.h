@@ -17,7 +17,9 @@
 #include "models/Ft8TxController.h"
 
 #include <QHash>
+#include <QJsonObject>
 #include <QPointer>
+#include <QSet>
 
 #include <limits>
 #include <memory>
@@ -69,6 +71,17 @@ public:
     // startup" is set or it is running already.
     void startMonitoringAtOpen();
 
+    // ---- automation support (sprint item 17) ----
+    // The read-only state snapshot behind `get ft8`: selector "" (a summary), decodes, qso, tx, config or
+    // slots; `limit` bounds the decodes and slots listed. Changes nothing.
+    QJsonObject automationSnapshot(const QString& selector, int limit) const;
+    // WSJT-X's File > Open / "Decode remaining files in directory": a file, a folder, or a file and the
+    // ones after it. False with `error` when refused (not running, transmitting, a bad name).
+    bool replayFiles(const QString& path, bool all, QString* error);
+    // `ft8 inject`: a simulated decode through the receive path. It reaches no file, spot, UDP client, map
+    // or real log (Ft8PocDecode::simulated).
+    bool injectDecode(const Ft8Jt9PocModel::Injection& injection, QString* error);
+
 signals:
     // The band selector (or "Monitor returns to last used frequency") wants the
     // FT8 tool's slice on this dial frequency (MHz) and mode. MainWindow tunes it
@@ -109,6 +122,11 @@ private:
     void onPanelTxOffset(int hz);
     void onPanelRxOffset(int hz);
     void onDecodeDoubleClicked(QTableWidget* table, int row);
+    // The bridge's doubleClickRow: the same with the controller the bridge captured (null: no TX permission).
+    void onDecodeDoubleClicked(QTableWidget* table, int row, const std::shared_ptr<TxController>& controller);
+    void onReplayChanged(bool on, const QString& text);
+    void openReplayFile(bool all);
+    void openReplayFolder();
     void rememberDial();
     // The waterfall's live look controls: the Display panel and the Calls chip.
     QFrame* buildDisplayPanel();
@@ -142,7 +160,7 @@ private:
     void onLogQsoRequested(const AetherSDR::Ft8QsoComplete& qso, bool automatic);
     void startLogging(const AetherSDR::Ft8QsoComplete& qso, bool automatic);
     void onQsoAccepted(const AetherSDR::Ft8LogQso& qso, const Ft8PocConfig::Logging::Remember& remember,
-                       bool storeRemember);
+                       bool storeRemember, bool simulated = false);
     void applyLoggingConfig();
 
     // Decode Lists settings: the tables' columns, font, rows and separators.
@@ -246,6 +264,9 @@ private:
     QString m_lastBand;               // for "Erase decodes after band change"
     qint64 m_msErase = 0;             // the last Clear click, for the double-click
     int m_topSlot = -1;               // the newest slot with a header, for "decodes at top"
+    QToolButton* m_fileBtn{nullptr};   // File: Open / Decode remaining files / Open folder
+    QSet<QString> m_simCalls;          // base calls heard in a simulated decode: a QSO with one goes to the test log
+    QString m_lastReplayNote;          // what the last replay did, for `get ft8`
     QPushButton* m_startBtn{nullptr};
     QComboBox* m_mode{nullptr};
     QLabel* m_title{nullptr};          // the header's big title: the mode

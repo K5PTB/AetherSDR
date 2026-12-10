@@ -64,6 +64,9 @@ bool appendToLog(const QString& path, const QByteArray& record, const QDateTime&
                  const QString& version, QString* error);
 QString logFileName();
 QString logFilePath(const QString& dir);
+// Where a QSO made of simulated decodes goes instead: never the real log (automation support).
+QString testLogFileName();
+QString testLogFilePath(const QString& dir);
 
 // What the Log QSO dialog starts with (LogQSO::initLogQSO). `complete` is the sequencer's QSO (or the
 // window's state when the button was pressed), `dialHz` the dial plus the Tx offset.

@@ -248,6 +248,21 @@ public:
     {
         m_kiwiSdrSnapshotHandler = std::move(handler);
     }
+    // FT8/FT4 tool test support (`get ft8`, `ft8 replay`, `ft8 inject`). Supplied by MainWindow, which asks the
+    // open FT8 window; none of them can key the transmitter. The snapshot handler is read-only.
+    void setFt8SnapshotHandler(std::function<QJsonObject(const QString& selector, int limit)> handler)
+    {
+        m_ft8SnapshotHandler = std::move(handler);
+    }
+    void setFt8ReplayHandler(std::function<QJsonObject(const QString& path, bool all)> handler)
+    {
+        m_ft8ReplayHandler = std::move(handler);
+    }
+    void setFt8InjectHandler(
+        std::function<QJsonObject(const QString& message, int snr, double dt, int hz, bool nextSlot)> handler)
+    {
+        m_ft8InjectHandler = std::move(handler);
+    }
     // Status-bar TX-timer state provider (the `txtimer` verb). Supplied by
     // MainWindow, which reads it off the TitleBar widget on the GUI thread.
     void setTxTimerSnapshotHandler(std::function<QJsonObject()> handler)
@@ -731,6 +746,7 @@ private:
     // tail, push subscription, and timeline markers. All diagnostic, no keying.
     QJsonObject doLog(const QString& action, const QString& arg, QLocalSocket* sock);
     QJsonObject doMark(const QString& text);
+    QJsonObject doFt8(const QString& action, const QString& value);
     struct LogEvent;
     static QJsonObject logEventToJson(const LogEvent& e);  // redacts on egress
     // `ping`'s `build` object (#5804). Takes the values rather than reading the
@@ -806,6 +822,9 @@ private:
     std::function<QJsonObject(int, const QString&)> m_memoryActivateHandler;
     std::function<QJsonObject()> m_receiveSyncSnapshotHandler;
     std::function<QJsonObject()> m_kiwiSdrSnapshotHandler;
+    std::function<QJsonObject(const QString&, int)> m_ft8SnapshotHandler;
+    std::function<QJsonObject(const QString&, bool)> m_ft8ReplayHandler;
+    std::function<QJsonObject(const QString&, int, double, int, bool)> m_ft8InjectHandler;
     std::function<QJsonObject()> m_txTimerSnapshotHandler;
     std::function<QJsonObject()> m_serialSnapshotHandler;
     std::function<QJsonObject()> m_titleBarSnapshotHandler;

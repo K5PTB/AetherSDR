@@ -170,6 +170,10 @@ QString Ft8TxController::timeoutProblem() const
 // (PskReporterMapDialog.cpp:2065-2098), with the callsign first.
 QString Ft8TxController::refusal() const
 {
+    // A reason the owner gave (replaying saved files): the first refusal, so the status says it.
+    if (!m_blockReason.isEmpty()) {
+        return m_blockReason;
+    }
     // The operator's own call, from the settings, and nothing else: the radio's callsign is never
     // borrowed (Paul's decision), so a blank or unusable My Call is a refusal, not a fallback.
     if (!plausibleCall(m_settings.myCall)) {
@@ -501,6 +505,9 @@ void Ft8TxController::stopSession(const QString& status, StopKind kind, Outcome 
     if (wasEnabled) {
         emit enabledChanged(false);
     }
+    m_lastStopReason = status;
+    m_lastStopKind = kind;
+    m_hasStopped = true;
     emit stopped(status, kind);
 }
 

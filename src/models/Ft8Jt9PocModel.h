@@ -18,6 +18,7 @@
 #include "Ft8PocConfig.h"
 
 #include <QMetaType>
+#include <QStringList>
 #include <QObject>
 #include <QString>
 #include <QVector>
@@ -44,6 +45,35 @@ struct Ft8PocDecode {
     QString ap;            // a-priori tag (a1..a7), empty if none
     QString band;          // from the slice frequency at the slot start
     QString raw;           // jt9's line as printed
+    // Where it came from (automation support, item 17). A live decode has neither flag.
+    bool replayed = false;    // from a saved .wav (File > Open); never spotted
+    bool simulated = false;   // injected by the automation bridge; reaches no file, spot, map or upload
+
+    // Where a decode may go. One table, so every sink asks the same question (item 17).
+    bool toAllTxt() const { return !simulated; }          // a replayed decode is written, with its file's stamp
+    bool toPskReporter() const { return !simulated && !replayed; }
+    bool toUdpDecode() const { return !simulated; }       // a replayed one goes as off-air and not new
+    bool toMap() const { return !simulated; }             // the map and the waterfall's call labels
+};
+
+// One slot as the model saw it, for the automation snapshot ("get ft8 slots").
+struct Ft8SlotRecord {
+    struct Stage {
+        int stage = 0;
+        double startS = 0;
+        double doneS = 0;
+        int decodes = 0;
+    };
+    int slotUtc = 0;
+    qint64 slotStartMs = 0;
+    QString mode;
+    QString band;
+    double dialMhz = 0;
+    bool decoded = true;        // false: the slot was skipped
+    QString skipReason;         // "late", "transmitting", "gap", "mode change" (empty when decoded)
+    QVector<Stage> stages;
+    int decodes = 0;
+    bool replayed = false;
 };
 
 class Ft8Jt9PocModel final : public QObject {
@@ -92,7 +122,7 @@ public:
     void setTxActive(bool on);
 
     // A decode that is shown (the window calls it for every decode that passes "Reduce false
-    // decodes", as WSJT-X writes ALL.TXT): appends its ALL.TXT line and counts it for the slot's
+    // decodes", as WSJT-X writes ALL.TXT; a simulated decode is never written, whoever calls): appends its ALL.TXT line and counts it for the slot's
     // .wav under "Save decoded". The file work is queued on the writer thread.
     void saveDecode(const Ft8PocDecode& decode);
 
@@ -106,7 +136,31 @@ public:
     // the slot in progress and starts the next one in that mode; jt9 is not restarted.
     void setConfig(const Ft8PocConfig& config);
 
+    // ---- automation support (sprint item 17) ----
+    // Decode saved slot .wav files through the receive path (stage schedule, jt9, everything after it)
+    // as WSJT-X's File > Open does. The live audio is not decoded while it runs. Refused (false, `error`
+    // says why) when the model is not running, a replay is already going, or the radio is transmitting.
+    bool startReplay(const QStringList& files, QString* error = nullptr);
+    void cancelReplay();
+    bool isReplaying() const;
+    QString replayText() const;   // "Replay 261210_120000.wav (1 of 3)"; empty when not replaying
+    // A simulated decode (never reaches ALL.TXT, PSK Reporter, UDP, the map or a real log). `nextSlot`:
+    // delivered when the next slot's first decode stage would print it.
+    struct Injection {
+        QString message;
+        int snr = -10;
+        double dt = 0.0;
+        int hz = -1;              // -1: the Rx offset, where auto sequencing listens
+        bool nextSlot = false;
+    };
+    bool injectDecode(const Injection& injection, QString* error = nullptr);
+    // The last slots, oldest first (at most kMaxSlotRecords).
+    QVector<Ft8SlotRecord> slotRecords() const;
+    static constexpr int kMaxSlotRecords = 100;
+
 signals:
+    void replayChanged(bool on, const QString& text);
+    void replayFinished(int files, int decodes, const QString& note);
     void runningChanged(bool running);
     void decodingChanged(bool decoding);
     void statusChanged(const QString& text);
@@ -118,6 +172,10 @@ signals:
 
 private:
     void onPcm(const DecoderPcmBlock& block);
+    void ingest(const float* samples, int n, qint64 now, bool replayed);
+    void advanceReplay();
+    void finishReplay(const QString& why);
+    void deliverInjection(const Injection& injection, qint64 slotStartMs, Ft8Mode mode, qint64 nowMs);
     void onStdout();
     void startStage(int stage, double triggerS);
     void finishStage();

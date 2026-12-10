@@ -403,6 +403,7 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 | | `get waveforms` | Installed waveform list, WFP state, local D-STAR service/configuration, delivery health/metrics, and recent waveform status reports. |
 | | [`get dax`](#get-dax) | DAX RX channel-ownership table (holders/streams, #3305). |
 | | [`get daxtx`](#get-daxtx) | This client's radio-confirmed DAX TX ownership, audio readiness, pending request, and guard reasons. |
+| | [`get ft8`](#get-ft8) | The FT8/FT4 tool's state: window, decodes, slots, QSO, Tx engine, settings (read-only, no TX permission). |
 | | [`get txtimer`](#get-txtimer) | Status-bar transmit-timer state (visible/running/holding/fading/elapsed). |
 | | [`get serial`](#get-serial) | Serial PTT/CW port — observed open state and the last open failure (#6972). |
 | | [`get titlebar`](#get-titlebar) | Unified 52 px title bar — brand, radio tabs, audio cluster, window chrome. |
@@ -425,6 +426,8 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 | | [`audioCapture <action>`](#audiocapture) | Bounded PCM capture for sync diagnostics. |
 | | [`record <action>`](#record) | Drive the client QSO WAV recorder. |
 | **Identity** | [`station <name>`](#station) | Set this client's MultiFlex station name. |
+| **FT8/FT4 tool** | [`ft8 replay <path> [--all]`](#ft8) | Decode saved slot `.wav` files through the tool's receive path (File > Open). Never keys TX. |
+| | [`ft8 inject "<message>" [--snr N] …`](#ft8) | Inject a simulated decode; it reaches no file, spot, UDP client, map or real log. Never keys TX. |
 | **QRZ lookup** | [`qrz <action>`](#qrz) | Callsign-lookup status / cache probe / lookup / CW-spot simulation. |
 | **Transmit ⚠️** | [`key ptt on\|off` / `key mox`](#key) | Key/unkey via PTT / MOX. |
 | | [`cwx send <text> \| speed <wpm> \| stop`](#cwx) | Drive the CWX CW keyer. |
@@ -833,6 +836,7 @@ connects).
 | `gps` | — | GPS status, normalized `fixState` (`3D`, `2D`, `TIME_ONLY`, `NO_FIX`, `Unknown`), backend-normalized `positionValid`, `timeValid` and `source`, tracked/visible counts, grid, radio-format coordinates, altitude, speed, course, UTC time and date, frequency error, the Flex-hosted `ntpServerAddress`, the radio-owned NTP client state (`ntpClientEnabled`, `ntpClientServer`, `gpsTimeCorrection`, `ntpSyncStatus` — IC-705), and oscillator-reference state. This authenticated diagnostic response contains precise location data; the compact status bar and tooltip do not. |
 | `transmit` | — | TX-chain snapshot: RF/tune power, mic/processor/monitor, VOX/AM/DEXP, TX filter, CW (speed/pitch/break-in/delay/sidetone/iambic mode/paddle swap/CWL/monitor gain+pan), ATU, APD. Validate that a TX/Phone/CW applet control reached the radio model. |
 | `cwx` | — | CWX keyer + queue-drain watch — see [`get cwx`](#get-cwx) |
+| `ft8` | `decodes` / `qso` / `tx` / `config` / `slots` (default: all), property `limit=N` | the FT8/FT4 tool's state, read-only — see [`get ft8`](#get-ft8) |
 | `equalizer` (or `eq`) | — | 8-band RX+TX graphic EQ: `rxEnabled`/`txEnabled` and `rx`/`tx` band maps keyed by label (`63`…`8k`). Validate EQ-applet slider changes. |
 | `meters` | — | `{all:[…]}` — every radio meter with `name`, `value`, `unit`, `low`/`high`, `description`, and **`age_ms`** (staleness): a meter that updates has small `age_ms` and a tracking `value`. The reply also carries a few scalars beside `all`. **`sLevel`** (S-meter, dBm) is **null** in three distinct cases and a client cannot tell them apart from the value: no receiver declares a LEVEL meter; **two or more do**, in which case the scalar has no single answer and `all` is where you name the receiver you mean; or the newest sample is older than the vitals window, which is **1500 ms** and is NOT the 2000 ms window `txMetersFresh` two keys away reports on. If you need a specific receiver's S-meter, read `all` — the scalar is a convenience for the single-receiver case and declines rather than guessing. |
 | `slices` | — | array of all slice snapshots |
@@ -3534,6 +3538,83 @@ settings restore. The operator must initiate any later transmission separately.
 `status` is allowed in observe-only mode; take/release require writable bridge
 access but do not require `AETHER_AUTOMATION_ALLOW_TX` because they never key.
 
+### `get ft8`
+Read the **FT8/FT4 tool** (Tools → FT8/FT4). Needs the window open (it answers `the FT8/FT4 window is
+not open` otherwise). It changes nothing, needs no TX permission and is allowed in observe-only mode.
+
+```
+get ft8 [decodes|qso|tx|config|slots] [limit=N]
+```
+
+No selector returns every part, under `ft8`. `limit=N` (1 to 1000, default 50) bounds the decodes and slots
+listed and may come before or after the selector.
+
+```json
+→ {"cmd":"get","model":"ft8","selector":"decodes","property":"limit=2"}
+← {"ok":true,"model":"ft8","ft8":{"decodes":[
+    {"slotUtc":"12:00:00","stage":50,"snr":7,"dt":-0.0,"hz":1000,"message":"CQ K1ABC FN42","ap":"",
+     "mode":"FT8","band":"20m","highlight":"cq","filteredOut":false,"simulated":false,"replayed":false}]}}
+```
+
+- **`window`**: `open`, `monitoring` (the model is running), `decoding` (a jt9 stage is running), `replaying`,
+  `replayText`, `lastReplay` (the mode rule used for each file and any refusal), `mode`, `dialMhz`, `band`,
+  `rxOffsetHz`, `txOffsetHz`, `myCall`, `myGrid`, `mapStations` (stations on the map), `bandActivityRows`.
+- **`decodes`**: the last N of the last 30 minutes, oldest first: `slotUtc`, `stage` (jt9's; 0 for a simulated
+  decode), `snr`, `dt`, `hz`, `message`, `ap`, `mode`, `band`, `highlight` (the colour rule that applies, or
+  `null`), `filteredOut` (a filter hides it from Band activity and the map), `simulated`, `replayed`.
+- **`slots`**: the last N slots from the model's own records: `slotUtc`, `mode`, `band`, `decoded`, `skipReason`
+  (`late`, `transmitting`, `gap`, `mode change` or `replay`; empty when decoded), `stages` (each with `stage`,
+  `startS`, `doneS`, `decodes`), `decodes`, `replayed`.
+- **`qso`**: the sequencer: `progress` (Calling, Replying, Report, RogerReport, Rogers, Signoff), `ntx`, `tx`
+  (Tx1 to Tx6), `txMessage`, `dxCall`, `dxGrid`, `report`, `rptSent`, `rptRcvd`, `callingCq`, `txFirst`, `txEnabled`.
+- **`tx`**: the Tx engine: `state` (Off, Armed, Transmitting, Tuning), `enabled`, `status`,
+  `watchdogMinutesLeft`, `overMessage`, `overSlotUtc`, `blocked` (the reason Tx is refused, `Replaying files`
+  while a replay runs), `lastStopReason`, `lastStopKind` (Halt, Fault, Watchdog, TuneWatchdog, Shutdown).
+- **`config`**: the effective settings, one object per page. No secret is ever in it: a value under a key naming a
+  password, key or token is withheld, a URL loses its credentials and query, and `secrets` says only `set` or
+  `not set` for the Cloudlog/Wavelog API key and the eQSL password (they live in the keychain).
+
+### `ft8`
+Test driver for the FT8/FT4 tool. Both actions need the window open; neither keys the transmitter or needs
+`AETHER_AUTOMATION_ALLOW_TX`, and both are refused in observe-only mode.
+
+```
+ft8 replay <path> [--all]
+ft8 inject "<message>" [--snr N] [--dt S] [--hz N] [--slot next|this]
+```
+
+**`ft8 replay`** is WSJT-X's File > Open. `<path>` is a saved slot file named `yyMMdd_hhmmss.wav` (what the
+tool saves, 16-bit mono 12 kHz), or a folder (every such file in it, by name). `--all` on a file also replays the
+files after it in its folder (Decode remaining files in directory). The tool must be running (press Start).
+Each file is fed through the same receive path as the radio's audio (slot assembly, the stage schedule, jt9,
+the filters, highlighting, panes, the map and the alerts). The slot time is the file name's (an FT4 slot's `:08` is
+the slot that began at `:07.5`). The mode comes from the sample count (150000 to 200000 samples is FT8, 60000
+to 100000 is FT4, anything else keeps the current mode; `get ft8` `lastReplay` says which rule each file got)
+and the settings are not changed. While it runs the radio's audio is not decoded, the slot clock reads
+`Replay`, and Enable Tx and Tune are refused with `Replaying files` (a replay is refused while Tx is armed).
+Replayed decodes are written to ALL.TXT with the file's time stamp, are sent to a UDP server as old off-air
+decodes, are never spotted to PSK Reporter and never reach the QSO sequencer.
+
+**`ft8 inject`** adds a decode to the slot in progress (`--slot this`, the default) or to the next slot's first decode
+stage (`--slot next`), as if jt9 had printed it: `--snr` (default -10), `--dt` (default 0.0), `--hz` (default: the Rx
+offset, where auto sequencing listens). The message goes through the false-decode filter, the display, the
+sequencer, highlighting and alerts. It is marked simulated everywhere: `[SIM]` in the row and in its tooltip, and
+it reaches no ALL.TXT, PSK Reporter, UDP Decode, map station or waterfall label. A QSO made with a station
+heard in a simulated decode is logged to `SIMULATED_TEST_QSOS_NOT_REAL.adi` beside the real log, the Log QSO
+dialog warns, and no worked-before, QSO Logged / Logged ADIF, N1MM, Cloudlog or eQSL happens. Injecting needs no TX
+permission by itself; a QSO transmits only if Enable Tx is on, which is TX-gated as ever.
+
+```json
+→ ft8 inject "K5PTB W1AW FN31" --snr -8
+← {"ok":true,"simulated":true,"slot":"this"}
+```
+
+**Decode tables.** The Band activity and Rx Frequency tables take two `invoke` actions: `selectRow <n>` (no
+permission) and `doubleClickRow <n>`, the double-click on a decode. `doubleClickRow` needs TX permission exactly
+while QuickCall ("Double-click on call sets Tx enable") is on, because only then can it arm Enable Tx; it arms
+through the controller the bridge captured. With QuickCall off it needs none and arms nothing; without TX
+permission it can never arm. The pointer verbs (`clickAt`, `doubleClick`) are unchanged.
+
 ### `get txtimer`
 Read the status-bar transmit timer's state. The timer sits just left of the
 **PC Audio** button and runs **only** for operator-driven phone/data transmits
@@ -5438,7 +5519,7 @@ socket-free production-router tests; live firmware, visible GUI meters and
 audio devices require separate hardware validation.
 
 <!-- BEGIN GENERATED VERB TABLE (tools/gen_bridge_docs.py) -->
-<!-- Do not edit by hand — run tools/gen_bridge_docs.py. 84 verbs. -->
+<!-- Do not edit by hand — run tools/gen_bridge_docs.py. 85 verbs. -->
 
 | Verb | Aliases | Description |
 |---|---|---|
@@ -5525,6 +5606,7 @@ audio devices require separate hardware validation.
 | `telemetry` | — | telemetry target <ip\|off> — aim a discovered radio's offline health source WITHOUT connecting (read-only) |
 | `log` | — | log <categories\|get\|set\|reset\|tail\|subscribe\|unsubscribe> [args] |
 | `mark` | — | mark <text> — timestamped annotation in the log ring |
+| `ft8` | — | ft8 <replay <path> [--all]\|inject "<message>" [--snr N] [--dt S] [--hz N] [--slot next\|this]> — FT8/FT4 tool test driver: decode saved .wav files, or inject a simulated decode; never keys TX |
 | `qrz` | — | qrz <status\|cached\|lookup\|spottext> [args] |
 
 <!-- END GENERATED VERB TABLE -->

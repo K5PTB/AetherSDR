@@ -1342,6 +1342,8 @@ set(MODEL_SOURCES
     src/models/Ft8AlertPlayer.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8LotwUsers.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8Saver.cpp # FT8 PoC (local branch poc/ft8-jt9)
+    src/models/Ft8ReplayFile.cpp # FT8 PoC automation (local branch poc/ft8-jt9)
+    src/models/Ft8AutomationArgs.cpp # FT8 PoC automation (local branch poc/ft8-jt9)
     src/models/Ft8PskReporterIpfix.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8PskReporterSpotter.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8UdpMessages.cpp # FT8 PoC (local branch poc/ft8-jt9)

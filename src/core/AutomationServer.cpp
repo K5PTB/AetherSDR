@@ -1,4 +1,5 @@
 #include "AutomationServer.h"
+#include "models/Ft8AutomationArgs.h"
 #include "core/DroopCalibration.h"
 #include "core/backends/AutoRfGainControl.h"
 #include "AetherBuildIdentity.h"   // generated at build time; see cmake/AetherBuildIdentity.cmake
@@ -3021,6 +3022,7 @@ const QStringList& getModelNames()
         QStringLiteral("daxtx"),
         QStringLiteral("ntp"),
         QStringLiteral("kiwi"),
+        QStringLiteral("ft8"),
     };
     return kModels;
 }
@@ -4050,6 +4052,14 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
                 return s.doMark(a.value);
             });
 
+        add("ft8", {},
+            "ft8 <replay <path> [--all]|inject \"<message>\" [--snr N] [--dt S] [--hz N] [--slot next|this]> "
+            "— FT8/FT4 tool test driver: decode saved .wav files, or inject a simulated decode; never keys TX",
+            parseActionRest,
+            [](AutomationServer& s, A& a, QLocalSocket*) -> QJsonObject {
+                return s.doFt8(a.action, a.value);
+            });
+
         add("qrz", {}, "qrz <status|cached|lookup|spottext> [args]",
             parseActionRest,
             [](AutomationServer& s, A& a, QLocalSocket*) {
@@ -4267,6 +4277,27 @@ QJsonObject AutomationServer::handleLine(const QByteArray& line, QLocalSocket* s
         a.value = activityText.toString();
     }
     return spec->dispatch(*this, a, sock);
+}
+
+// `ft8 replay` and `ft8 inject`. Neither keys the transmitter or needs TX permission: a replay refuses Tx while it
+// runs, and an injected decode only matters to a QSO the operator (or a TX-gated invoke) has armed.
+QJsonObject AutomationServer::doFt8(const QString& action, const QString& value)
+{
+    const QString verb = action.trimmed().toLower();
+    QString problem;
+    if (verb == QLatin1String("replay")) {
+        Ft8AutomationArgs::Replay r;
+        if (!Ft8AutomationArgs::parseReplay(value, &r, &problem)) return err(problem);
+        if (!m_ft8ReplayHandler) return err(QStringLiteral("the FT8/FT4 window is not open (Tools -> FT8/FT4)"));
+        return m_ft8ReplayHandler(r.path, r.all);
+    }
+    if (verb == QLatin1String("inject")) {
+        Ft8AutomationArgs::Inject i;
+        if (!Ft8AutomationArgs::parseInject(value, &i, &problem)) return err(problem);
+        if (!m_ft8InjectHandler) return err(QStringLiteral("the FT8/FT4 window is not open (Tools -> FT8/FT4)"));
+        return m_ft8InjectHandler(i.message, i.snr, i.dt, i.hz, i.nextSlot);
+    }
+    return err(QStringLiteral("ft8 requires an action (replay|inject)"));
 }
 
 QJsonObject AutomationServer::doDumpTree() const
@@ -6384,6 +6415,38 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         data[QStringLiteral("ok")] = true;
         data[QStringLiteral("model")] = model;
         return data;
+    }
+    if (model == QLatin1String("ft8")) {
+        // The FT8/FT4 tool's state: read-only, no TX permission, allowed in observe-only mode.
+        // get ft8 [decodes|qso|tx|config|slots] [limit=N]
+        if (!m_ft8SnapshotHandler) {
+            return err(QStringLiteral("the FT8/FT4 window is not open (Tools -> FT8/FT4)"));
+        }
+        QString sel = selector;
+        QString lim = property;
+        if (sel.startsWith(QLatin1String("limit="))) std::swap(sel, lim);
+        int limit = 50;
+        if (!lim.isEmpty()) {
+            bool ok = false;
+            limit = lim.startsWith(QLatin1String("limit=")) ? lim.mid(6).toInt(&ok) : 0;
+            if (!ok || limit < 1 || limit > 1000) {
+                return err(QStringLiteral("get ft8: limit=N takes 1..1000"));
+            }
+        }
+        static const QStringList kSel{QString(), QStringLiteral("decodes"), QStringLiteral("qso"),
+                                      QStringLiteral("tx"), QStringLiteral("config"), QStringLiteral("slots")};
+        if (!kSel.contains(sel.toLower())) {
+            return err(QStringLiteral("unknown selector '") + sel
+                       + QStringLiteral("' for ft8 (decodes|qso|tx|config|slots)"));
+        }
+        QJsonObject data = m_ft8SnapshotHandler(sel.toLower(), limit);
+        if (data.contains(QStringLiteral("error"))) {
+            data[QStringLiteral("ok")] = false;
+            return data;
+        }
+        return QJsonObject{{QStringLiteral("ok"), true},
+                           {QStringLiteral("model"), model},
+                           {QStringLiteral("ft8"), data}};
     }
     if (model == QLatin1String("kiwi")
         || model == QLatin1String("kiwisdr")) {

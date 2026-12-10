@@ -427,6 +427,64 @@ void secretsStayOutOfTheConfig()
 
 } // namespace
 
+// Item 17: a QSO made with simulated decodes goes to the test log and nowhere else. Every group is on, and
+// every destination is a localhost fake, so a leak would show as a request or a datagram.
+void simulatedQso()
+{
+    QTemporaryDir dir;
+    UdpPeer server, n1mm;
+    Ft8Fake::HttpServer cloud, eqsl;
+    Ft8Fake::MemoryStore* store = new Ft8Fake::MemoryStore;
+    Ft8LogSecrets secrets{std::shared_ptr<IKiwiSdrCredentialStore>(store)};
+    secrets.setCloudlogApiKey(QStringLiteral("cl-key-123"));
+    secrets.setEqslPassword(QStringLiteral("pw"));
+    Ft8UdpServer udp;
+    Ft8PocConfig::Network nw;
+    nw.udpServer = QStringLiteral("127.0.0.1");
+    nw.udpPort = server.socket.localPort();
+    udp.setConfig(nw);
+    udp.start();
+    waitFor([&] { return server.count(0) >= 1; });
+
+    Ft8QsoLogger logger;
+    logger.setLogDir(dir.path());
+    logger.setUdp(&udp);
+    logger.setSecrets(&secrets);
+    logger.eqsl()->setEndpoint(QUrl(eqsl.url() + QStringLiteral("/qslcard/importADIF.cfm")));
+    int worked = 0;
+    logger.setWorkedSink([&](const Ft8LogQso&) { ++worked; });
+    Ft8PocConfig::Logging cfg;
+    cfg.n1mm = true;
+    cfg.n1mmServer = QStringLiteral("127.0.0.1");
+    cfg.n1mmPort = n1mm.socket.localPort();
+    cfg.cloudlog = true;
+    cfg.cloudlogUrl = cloud.url();
+    cfg.eqsl = true;
+    cfg.eqslUser = QStringLiteral("K5PTB");
+    logger.setConfig(cfg);
+
+    const Ft8LogQso q = sampleQso();
+    check(logger.testLogPath() != logger.logPath() && logger.testLogPath().contains(QLatin1String("SIMULATED")),
+          "the test log is a different file, and its name says it is simulated");
+    check(logger.acceptSimulated(q), "acceptSimulated: the QSO is written");
+    settle();
+    QFile f(logger.testLogPath());
+    f.open(QIODevice::ReadOnly);
+    check(f.readAll().contains("<call:5>K1ABC"), "it is in the test log");
+    check(!QFileInfo::exists(logger.logPath()), "the real log (wsjtx_log.adi) was not created");
+    check(worked == 0, "worked-before did not learn it");
+    check(server.count(5) == 0 && server.count(12) == 0, "no QSO Logged and no Logged ADIF went to the UDP server");
+    check(n1mm.got.isEmpty(), "nothing went to the secondary UDP server");
+    check(cloud.requests.isEmpty() && eqsl.requests.isEmpty(), "no Cloudlog or eQSL upload");
+
+    // The control: the same QSO, real, reaches every one of them, so the checks above can fail.
+    check(logger.accept(q), "the same QSO logged for real...");
+    check(waitFor([&] { return server.count(5) == 1 && server.count(12) == 1 && !n1mm.got.isEmpty()
+                               && cloud.requests.size() == 1 && eqsl.requests.size() == 1; }),
+          "...reaches the UDP server, N1MM, Cloudlog and eQSL");
+    check(QFileInfo::exists(logger.logPath()) && worked == 1, "...and the real log and worked-before");
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -435,6 +493,7 @@ int main(int argc, char** argv)
     dialogDefaults();
     logFile();
     loggerSteps();
+    simulatedQso();
     testApi();
     secretsStayOutOfTheConfig();
     return g_failures ? 1 : 0;

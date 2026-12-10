@@ -114,6 +114,8 @@ bool appendToLog(const QString& path, const QByteArray& record, const QDateTime&
 
 QString logFileName() { return QStringLiteral("wsjtx_log.adi"); }
 QString logFilePath(const QString& dir) { return QDir(dir).absoluteFilePath(logFileName()); }
+QString testLogFileName() { return QStringLiteral("SIMULATED_TEST_QSOS_NOT_REAL.adi"); }
+QString testLogFilePath(const QString& dir) { return QDir(dir).absoluteFilePath(testLogFileName()); }
 
 // logqso.cpp:214-345 (call/grid 229-235, power 237, Rx freq 245, comments 253-262, mode 270, operator 280) without the contest-name comments (no special activity).
 Ft8LogQso initialQso(const Ft8QsoComplete& c, const QString& modeIn, quint64 dialHz, const QString& band,

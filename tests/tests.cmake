@@ -5993,6 +5993,58 @@ target_include_directories(ft8_tx_controller_test PRIVATE src tests)
 target_link_libraries(ft8_tx_controller_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME ft8_tx_controller_test COMMAND ft8_tx_controller_test)
 
+# FT8 PoC window (sprint item 17): a simulated decode in the real Ft8PocDialog, and the `get ft8` snapshot.
+add_executable(ft8_poc_dialog_test
+    tests/ft8_poc_dialog_test.cpp
+    src/gui/Ft8PocDialog.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8LogQsoDialog.cpp
+    src/gui/map/MapProviderNetworkAccessManager.cpp
+    src/gui/map/CityLightsItem.cpp
+    src/gui/map/CityLightsSource.cpp
+    src/gui/map/OperaRadarNetwork.cpp
+    src/gui/map/LibreRadarNetwork.cpp
+    src/gui/map/RegionalRadarComposite.cpp
+    src/gui/map/WeatherRadarController.cpp
+    src/gui/map/WeatherRadarLegend.cpp
+    src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
+    src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
+    src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/map/WeatherRadarPlaybackItem.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_poc_dialog_test PRIVATE src tests)
+target_link_libraries(ft8_poc_dialog_test PRIVATE aetherdesktop_support qgeoview
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Test Qt6::OpenGL Qt6::OpenGLWidgets)
+set_target_properties(ft8_poc_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_poc_dialog_test COMMAND ft8_poc_dialog_test)
+set_tests_properties(ft8_poc_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 120)
+
+# FT8 PoC automation support (sprint item 17): the `ft8` verb's arguments, replay of saved slot files through
+# the model's receive path with WSJT-X's jt9 (two committed synthetic files), simulated decodes, the sinks a
+# decode may reach, and worked-before from our own log. Nothing keys a radio or reaches a real host.
+add_executable(ft8_automation_test
+    tests/ft8_automation_test.cpp
+    src/gui/Ft8QsoPanel.cpp
+)
+target_include_directories(ft8_automation_test PRIVATE src tests)
+target_link_libraries(ft8_automation_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test)
+set_target_properties(ft8_automation_test PROPERTIES AUTOMOC ON)
+target_compile_definitions(ft8_automation_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME ft8_automation_test COMMAND ft8_automation_test)
+set_tests_properties(ft8_automation_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 300)
+
 # Lock view persistence blob — pure JSON parse/serialize, no AppSettings.
 add_executable(view_lock_settings_test tests/view_lock_settings_test.cpp)
 target_include_directories(view_lock_settings_test PRIVATE src)
@@ -7657,6 +7709,12 @@ set_tests_properties(automation_cell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFOR
 
 # #5804: `ping` reports the build identity the aether_build_identity target
 # generates. Socket-free handleLine injection; no listener, no radio.
+# The FT8/FT4 tool's bridge surface (`get ft8`, `ft8 replay`, `ft8 inject`): socket-free handleLine with fake
+# handlers; no radio, nothing can key.
+add_executable(automation_ft8_verb_test tests/automation_ft8_verb_test.cpp)
+target_include_directories(automation_ft8_verb_test PRIVATE src tests)
+target_link_libraries(automation_ft8_verb_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME automation_ft8_verb_test COMMAND automation_ft8_verb_test)
 add_executable(automation_ping_build_identity_test
     tests/automation_ping_build_identity_test.cpp)
 target_include_directories(automation_ping_build_identity_test PRIVATE
@@ -12762,6 +12820,8 @@ set(AETHER_SETTINGS_CONSUMERS
     dax_tx_backend_test
     dax_tx_ownership_test
     ft8_tx_controller_test
+    ft8_automation_test
+    ft8_poc_dialog_test
     dax_tx_media_context_test
     dax_tx_applet_test
     bandstack_cat_controls_test
@@ -13110,6 +13170,7 @@ set(AETHER_AUTOMATION_SERVER_TESTS
     automation_menu_lookup_test
     automation_sensitive_grab_command_test
     automation_ping_build_identity_test
+    automation_ft8_verb_test
     automation_gauge_verb_test
     automation_tracedebug_bins_test
     tracedebug_bins_held_frame_scenario_test
