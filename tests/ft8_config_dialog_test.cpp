@@ -11,6 +11,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QDoubleSpinBox>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -395,13 +396,14 @@ void notYetControlsAreDisabled()
     for (auto* c : d.findChildren<QComboBox*>())
         sawDisabledCombo |= !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet"));
     for (auto* c : d.findChildren<QCheckBox*>())
-        sawDisabledCheck |= !c->isEnabled() && c->text() == QLatin1String("Disable Tx after sending 73");
+        sawDisabledCheck |= !c->isEnabled() && c->text() == QLatin1String("CW ID after 73")
+                                 && c->toolTip().contains(QLatin1String("Not yet"));
     check(sawDisabledCombo, "a sample combo (Message generation) is disabled with the not-yet tooltip");
-    check(sawDisabledCheck, "a sample check box (Disable Tx after sending 73) is disabled");
+    check(sawDisabledCheck, "a sample check box (CW ID after 73) is disabled with the not-yet tooltip");
     check(find<QCheckBox>(d, "ft8CfgEnableAp")->isEnabled() && find<QLineEdit>(d, "ft8CfgMyCall")->isEnabled(),
           "the wired controls are enabled");
     bool pageMarked = false;
-    for (auto* it : d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Tx Macros (not yet)"),
+    for (auto* it : d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Special Operating Activity (not yet)"),
                                                                        Qt::MatchRecursive))
         pageMarked |= it != nullptr;
     check(pageMarked, "an unbuilt page is listed as \"(not yet)\"");
@@ -418,7 +420,7 @@ void notYetControlsAreDisabled()
               && !d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Colors"),
                                                                      Qt::MatchRecursive).isEmpty(),
           "the Colors page is built: listed without \"(not yet)\"");
-    for (const char* page : {"Frequencies", "Transmit"})
+    for (const char* page : {"Frequencies", "Transmit", "Tx Macros"})
         check(d.findChildren<QTreeWidget*>().value(0)->findItems(QString::fromLatin1(page) + QStringLiteral(" (not yet)"),
                                                                   Qt::MatchRecursive).isEmpty()
                   && !d.findChildren<QTreeWidget*>().value(0)->findItems(QString::fromLatin1(page),
@@ -432,6 +434,152 @@ void notYetControlsAreDisabled()
             if (c->text() == QLatin1String(t) && !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet")))
                 ++disabledOnDecodeLists;
     check(disabledOnDecodeLists == 5, "the transmit and state options stay disabled with the not-yet tooltip");
+}
+
+// Item 12e: the Transmit page's live controls at WSJT-X's stored defaults, the four sequencing boxes, the
+// Tx delay and the Tx Macros page.
+void transmitPageRoundTrip()
+{
+    auto cb = [](Ft8ConfigDialog& d, const char* name) { return find<QCheckBox>(d, name); };
+    {   // the defaults, from Configuration.cpp:2486-2685, and a clean round trip
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        check(find<QSpinBox>(d, "ft8CfgTxWatchdog")->value() == 6 && find<QSpinBox>(d, "ft8CfgTxWatchdog")->isEnabled(),
+              "Tx watchdog is live at 6 minutes");
+        check(cb(d, "ft8CfgTuneWatchdog")->isChecked() && find<QSpinBox>(d, "ft8CfgTuneWatchdogS")->value() == 90,
+              "Tune watchdog is on at 90 s");
+        check(cb(d, "ft8CfgDisableAfter73")->isChecked() && cb(d, "ft8CfgQuickCall")->isChecked()
+                  && !cb(d, "ft8CfgForceCall1st")->isChecked(),
+              "73 disable on, quick call on, forced Call 1st OFF (the not-yet table said on)");
+        check(cb(d, "ft8CfgProgressRed")->isChecked(), "the progress bar is red by default (Configuration.cpp:2506)");
+        check(!cb(d, "ft8CfgMonitorOff")->isChecked() && !cb(d, "ft8CfgSingleDecode")->isChecked()
+                  && !cb(d, "ft8CfgAltBindings")->isChecked() && !cb(d, "ft8CfgAllowTxQsy")->isChecked(),
+              "Monitor off, Single decode, alternate bindings and Tx QSY are off");
+        check(find<QDoubleSpinBox>(d, "ft8CfgTxDelay")->value() == 0.2, "Tx delay 0.2 s");
+        bool allLive = true;
+        for (const char* n : {"ft8CfgTxWatchdog", "ft8CfgTuneWatchdog", "ft8CfgDisableAfter73", "ft8CfgQuickCall",
+                              "ft8CfgForceCall1st", "ft8CfgAllowTxQsy", "ft8CfgMonitorOff", "ft8CfgMonitorLast",
+                              "ft8CfgRxToTx", "ft8CfgClearDxCall", "ft8CfgClearDxGrid", "ft8CfgSingleDecode",
+                              "ft8CfgProgressRed", "ft8CfgAltBindings", "ft8CfgSeqAuto", "ft8CfgSeqCall1st",
+                              "ft8CfgSeqHold", "ft8CfgSeqTxFirst", "ft8CfgTxDelay"})
+            allLive = allLive && d.findChild<QWidget*>(QLatin1String(n)) && d.findChild<QWidget*>(QLatin1String(n))->isEnabled();
+        check(allLive, "every wired control on the page is enabled");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config() == configured(), "the Transmit defaults round trip");
+    }
+    {   // an edit of each comes back
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QSpinBox>(d, "ft8CfgTxWatchdog")->setValue(0);
+        cb(d, "ft8CfgTuneWatchdog")->setChecked(false);
+        find<QSpinBox>(d, "ft8CfgTuneWatchdogS")->setValue(30);
+        for (const char* n : {"ft8CfgForceCall1st", "ft8CfgAllowTxQsy", "ft8CfgMonitorOff", "ft8CfgRxToTx",
+                              "ft8CfgClearDxCall", "ft8CfgClearDxGrid", "ft8CfgSingleDecode", "ft8CfgAltBindings",
+                              "ft8CfgSeqAuto", "ft8CfgSeqCall1st", "ft8CfgSeqHold", "ft8CfgSeqTxFirst"})
+            cb(d, n)->setChecked(true);
+        for (const char* n : {"ft8CfgDisableAfter73", "ft8CfgQuickCall", "ft8CfgProgressRed"}) cb(d, n)->setChecked(false);
+        find<QDoubleSpinBox>(d, "ft8CfgTxDelay")->setValue(0.4);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8PocConfig::Transmit& t = d.config().transmit;
+        check(d.result() == QDialog::Accepted && t.watchdogMinutes == 0 && !t.tuneWatchdog && t.tuneWatchdogS == 30
+                  && t.forceCall1st && t.allowTxQsy && t.monitorOff && t.rxToTxAfterQso && t.clearDxCall && t.clearDxGrid
+                  && t.singleDecode && t.alternateBindings && t.autoSeq && t.call1st && t.holdTxFreq && t.txFirst
+                  && !t.disableTxAfter73 && !t.quickCall && !t.progressRed && t.txDelayS == 0.4,
+              "every edited Transmit control comes back");
+    }
+    {   // the window's own boxes are the same setting: what the config holds is what the page shows
+        Ft8PocConfig in = configured();
+        in.transmit.autoSeq = true;
+        in.transmit.txFirst = true;
+        in.transmit.txOffsetHz = 2000;
+        in.transmit.sendRR73 = true;
+        Ft8ConfigDialog d(in, QString(), QString());
+        check(cb(d, "ft8CfgSeqAuto")->isChecked() && cb(d, "ft8CfgSeqTxFirst")->isChecked() && !cb(d, "ft8CfgSeqHold")->isChecked(),
+              "the Sequencing boxes show the window's state");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().transmit.txOffsetHz == 2000 && d.config().transmit.sendRR73,
+              "the window's Tx offset and RR73 pass through OK untouched");
+    }
+    {   // the still-unbuilt items name their reason
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        int named = 0;
+        for (auto* c : d.findChildren<QCheckBox*>()) {
+            if (c->isEnabled()) continue;
+            if (c->text() == QLatin1String("Enable Wait features") && c->toolTip().contains(QLatin1String("12h"))) ++named;
+            if (c->text() == QLatin1String("CW ID after 73") && c->toolTip().contains(QLatin1String("CW keying"))) ++named;
+            if ((c->text() == QLatin1String("Transmit") || c->text() == QLatin1String("Tune"))
+                && c->toolTip().contains(QLatin1String("12g"))) ++named;
+        }
+        check(named == 4, "Enable Wait (12h), CW ID, and the power memory (12g) stay disabled and say why");
+    }
+}
+
+void txMacrosPage()
+{
+    const Ft8MacroEncoder stub = [](const QString&, const QString& text) {
+        Ft8TxEncoding e;
+        if (text.size() > 13) {
+            e.ok = true;
+            e.message = text.left(13);
+            return e;
+        }
+        e.ok = true;
+        e.message = text;
+        return e;
+    };
+    {   // WSJT-X's one default macro; the page is live
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* list = find<QListWidget>(d, "ft8CfgMacros");
+        check(list && list->isEnabled() && list->count() == 1 && list->item(0)->text() == QLatin1String("TNX 73 GL"),
+              "the default macro is TNX 73 GL");
+        d.setMacroEncoder(stub);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().transmit.macros == QStringList{"TNX 73 GL"}, "the default round trips");
+    }
+    {   // add, edit, delete, move
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        d.setMacroEncoder(stub);
+        auto* list = find<QListWidget>(d, "ft8CfgMacros");
+        find<QPushButton>(d, "ft8CfgMacroAdd")->click();
+        list->currentItem()->setText(QStringLiteral("73 es gl"));
+        find<QPushButton>(d, "ft8CfgMacroAdd")->click();
+        list->currentItem()->setText(QStringLiteral("rrr"));
+        check(list->count() == 3 && list->item(1)->text() == QLatin1String("73 ES GL"), "added macros are upper case");
+        list->setCurrentRow(2);
+        find<QPushButton>(d, "ft8CfgMacroUp")->click();
+        check(list->item(1)->text() == QLatin1String("RRR") && list->currentRow() == 1, "move up");
+        find<QPushButton>(d, "ft8CfgMacroDown")->click();
+        find<QPushButton>(d, "ft8CfgMacroDown")->click();   // already last: stays
+        check(list->item(2)->text() == QLatin1String("RRR"), "move down, and not past the end");
+        list->setCurrentRow(0);
+        find<QPushButton>(d, "ft8CfgMacroDelete")->click();
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config().transmit.macros == QStringList({"73 ES GL", "RRR"}),
+              "delete, and the list comes back in order");
+    }
+    {   // a macro that would not go out as written is marked and kept; OK is not refused
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        d.setMacroEncoder(stub);
+        auto* list = find<QListWidget>(d, "ft8CfgMacros");
+        find<QPushButton>(d, "ft8CfgMacroAdd")->click();
+        list->currentItem()->setText(QStringLiteral("THANKS FOR THE QSO"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config().transmit.macros.size() == 2
+                  && d.config().transmit.macros[1] == QLatin1String("THANKS FOR THE QSO"),
+              "an over-long macro is kept, not refused");
+        const QList<Ft8MacroVerdict> v = d.macroVerdicts();
+        check(v.size() == 2 && v[0].ok && !v[1].ok && v[1].reason.contains(QLatin1String("THANKS FOR TH")),
+              "OK encode-checked each macro: the long one would go out cut");
+        check(list->item(1)->toolTip().contains(QLatin1String("Would not go out as written"))
+                  && list->item(0)->toolTip().isEmpty(),
+              "...and the long one is marked in the list, the good one is not");
+    }
+    {   // all deleted stays deleted
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        d.setMacroEncoder(stub);
+        find<QListWidget>(d, "ft8CfgMacros")->setCurrentRow(0);
+        find<QPushButton>(d, "ft8CfgMacroDelete")->click();
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().transmit.macros.isEmpty(), "a list emptied by the operator stays empty");
+    }
 }
 
 void alertsPageRoundTrip()
@@ -843,6 +991,8 @@ int main(int argc, char** argv)
     badInputBlocksOk();
     multithreadRoundTrip();
     notYetControlsAreDisabled();
+    transmitPageRoundTrip();
+    txMacrosPage();
     colorsPageRoundTrip();
     savingPageRoundTrip();
     alertsPageRoundTrip();

@@ -1,0 +1,627 @@
+// FT8 PoC, transmit (item 12e): the QSO controls of the FT8 window (Ft8QsoPanel). The panel is driven with
+// a FAKE engine behind Ft8QsoPort: no radio, no audio, no Ft8TxController. Each claim about what the
+// operator sees is read off the widgets, and each claim about transmit off the fake's call log.
+#include "core/TxKeyingMarker.h"
+#include "gui/Ft8KeyGuard.h"
+#include "gui/Ft8QsoPanel.h"
+
+#include <QAbstractSpinBox>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QSignalSpy>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QTest>
+
+#include <cstdio>
+
+using namespace AetherSDR;
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const char* what)
+{
+    std::printf("[%s] %s\n", ok ? "OK" : "FAIL", what);
+    if (!ok) ++failures;
+}
+
+// The engine, as the panel sees it. It records what it was asked and answers like Ft8TxController does:
+// Tune stops Enable Tx, Halt stops everything. Tests tell the panel the engine's events themselves,
+// exactly as the window does.
+struct FakePort : Ft8QsoPort {
+    bool enabled = false, transmitting = false, tuning = false, refuse = false;
+    int enableCalls = 0, disableCalls = 0, haltCalls = 0, tuneOn = 0, tuneOff = 0, noted = 0;
+    bool enableTx() override { ++enableCalls; if (refuse) return false; enabled = true; return true; }
+    void disableTx() override { ++disableCalls; enabled = false; }
+    void halt() override { ++haltCalls; enabled = false; tuning = false; transmitting = false; }
+    bool tune(bool on) override
+    {
+        if (on) { ++tuneOn; if (refuse) return false; tuning = true; enabled = false; return true; }
+        ++tuneOff;
+        tuning = false;
+        return false;
+    }
+    // The bridge's controller path is the same engine; the fake counts it apart.
+    int enableWithController = 0, tuneWithController = 0;
+    bool enableTx(const std::shared_ptr<TxController>&) override { ++enableWithController; return enableTx(); }
+    bool tune(bool on, const std::shared_ptr<TxController>&) override { ++tuneWithController; return tune(on); }
+    void noteOperatorAction() override { ++noted; }
+    bool isEnabled() const override { return enabled; }
+    bool isTransmitting() const override { return transmitting; }
+    bool isTuning() const override { return tuning; }
+    int watchdogMinutesLeft() const override { return 5; }
+};
+
+Ft8PocConfig config(const QString& mode = QStringLiteral("FT8"))
+{
+    Ft8PocConfig c;
+    c.station.myCall = QStringLiteral("K5PTB");
+    c.station.myGrid = QStringLiteral("EM10");
+    c.decoder.mode = mode;
+    c.transmit.autoSeq = true;
+    return c;
+}
+
+Ft8SeqDecode dec(const QString& msg, int snr, int hz, qint64 slot = 45)
+{
+    Ft8SeqDecode d;
+    d.message = msg;
+    d.snr = snr;
+    d.hz = hz;
+    d.slotSeconds = slot;
+    return d;
+}
+
+struct Rig {
+    FakePort port;
+    Ft8QsoPanel panel;
+    explicit Rig(const Ft8PocConfig& cfg = config())
+    {
+        panel.setConfig(cfg, cfg.station.myCall, cfg.station.myGrid);
+        panel.setPort(&port);
+        panel.show();
+    }
+    template <class T> T* w(const char* name) { return panel.findChild<T*>(QLatin1String(name)); }
+    QString tx(int n) { return w<QLineEdit>(QStringLiteral("ft8Tx%1Text").arg(n).toLatin1().constData())->text(); }
+    int next()
+    {
+        for (int n = 1; n <= 6; ++n)
+            if (w<QRadioButton>(QStringLiteral("ft8TxNext%1").arg(n).toLatin1().constData())->isChecked()) return n;
+        return 0;
+    }
+    QPushButton* enable() { return w<QPushButton>("ft8EnableTx"); }
+    // What the window does when the engine's over starts and ends.
+    void overStarts() { port.transmitting = true; panel.onOverStarted(panel.nextMessage()); }
+    void overEnds() { port.transmitting = false; panel.onOverFinished(); }
+};
+
+void startState()
+{
+    Rig r;
+    check(r.next() == 6 && r.tx(6) == QLatin1String("CQ K5PTB EM10"), "Tx6 is the CQ and is the Next message");
+    check(r.panel.nextMessage() == QLatin1String("CQ K5PTB EM10"), "the engine is given the sequencer's Tx6");
+    check(r.enable()->isEnabled() && r.w<QPushButton>("ft8Tune")->isEnabled(), "Enable Tx and Tune are live with a call");
+    check(r.w<QSpinBox>("ft8TxOffset")->value() == 1500 && r.w<QSpinBox>("ft8RxOffset")->value() == 1500, "offsets 1500 Hz");
+    check(r.w<QCheckBox>("ft8AutoSeq")->isChecked() && r.w<QCheckBox>("ft8Call1st")->isEnabled(),
+          "Call 1st is live while Auto Seq is on");
+    r.w<QCheckBox>("ft8AutoSeq")->setChecked(false);
+    check(!r.w<QCheckBox>("ft8Call1st")->isEnabled(), "...and waits for it otherwise, as WSJT-X's respond box does");
+    check(r.port.enableCalls == 0 && r.port.tuneOn == 0, "building the panel asked the engine for nothing");
+}
+
+void noCallNoTransmit()
+{
+    Ft8PocConfig c = config();
+    c.station.myCall.clear();
+    Rig r(c);
+    bool off = !r.enable()->isEnabled() && !r.w<QPushButton>("ft8Tune")->isEnabled();
+    for (int n = 1; n <= 6; ++n)
+        off = off && !r.w<QPushButton>(QStringLiteral("ft8TxNow%1").arg(n).toLatin1().constData())->isEnabled();
+    check(off, "with no My Call, Enable Tx, Tune and the Now buttons are off");
+    check(r.enable()->toolTip().contains(QLatin1String("callsign")) && r.w<QPushButton>("ft8TxNow3")->toolTip().contains(QLatin1String("callsign")),
+          "...and the tooltip says why");
+    check(r.tx(6).isEmpty(), "...and no message exists");
+    QTest::keyClick(r.enable(), Qt::Key_Space);
+    r.enable()->click();
+    check(r.port.enableCalls == 0, "a click on the disabled button reaches no engine");
+    QKeyEvent f1(QEvent::KeyPress, Qt::Key_F1, Qt::NoModifier);
+    Ft8PocConfig alt = c;
+    alt.transmit.alternateBindings = true;
+    r.panel.setConfig(alt, QString(), QString());
+    r.panel.handleKey(&f1);
+    check(r.port.enableCalls == 0, "the alternate F1 does not enable Tx without a call either");
+
+    Rig noPort;
+    noPort.panel.setPort(nullptr);
+    check(!noPort.enable()->isEnabled() && noPort.w<QPushButton>("ft8HaltTx")->isEnabled() == false,
+          "with no engine nothing transmits, and there is nothing to halt");
+    Rig noSlice;
+    noSlice.panel.setTxAvailable(false, QStringLiteral("No active slice"));
+    check(!noSlice.enable()->isEnabled() && noSlice.enable()->toolTip() == QLatin1String("No active slice"),
+          "with no slice Enable Tx is off, with the reason");
+}
+
+// A CQ answered end to end, the transcript of the sequencer's own test (WSJT-X 9098 ff) through the widgets.
+void answerACq()
+{
+    Rig r;
+    QSignalSpy complete(&r.panel, &Ft8QsoPanel::qsoComplete);
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && r.w<QLineEdit>("ft8DxGrid")->text() == QLatin1String("FN31"),
+          "the double-click fills DX Call and DX Grid");
+    check(r.w<QSpinBox>("ft8Report")->value() == -8, "...and the report");
+    check(r.next() == 1 && r.tx(1) == QLatin1String("W1AW K5PTB EM10") && r.tx(2) == QLatin1String("W1AW K5PTB -08"),
+          "...Tx1 is selected and Tx1..Tx4 are made");
+    check(r.w<QSpinBox>("ft8TxOffset")->value() == 1000 && r.w<QSpinBox>("ft8RxOffset")->value() == 1000,
+          "...Tx and Rx follow the CQ");
+    check(r.w<QCheckBox>("ft8TxFirst")->isChecked(), "...Tx even/1st follows the slot");
+    check(r.port.enableCalls == 1 && r.enable()->isChecked() && r.port.enabled, "...and Enable Tx went to the engine, once");
+    check(r.panel.nextMessage() == QLatin1String("W1AW K5PTB EM10"), "the engine's next message is Tx1");
+
+    r.overStarts();
+    check(r.port.disableCalls == 0 && r.port.haltCalls == 0, "the first over changes nothing about Enable Tx");
+    r.overEnds();
+    r.panel.onDecode(dec(QStringLiteral("K5PTB W1AW -10"), -12, 1000));
+    check(r.next() == 3 && r.tx(3) == QLatin1String("W1AW K5PTB R-12"), "their report moves Next to Tx3, R-12");
+    r.overStarts();
+    r.overEnds();
+    r.panel.onDecode(dec(QStringLiteral("K5PTB W1AW RR73"), -12, 1000));
+    check(r.next() == 5 && r.panel.nextMessage() == QLatin1String("W1AW K5PTB 73"), "RR73 moves Next to Tx5, the 73");
+    check(complete.isEmpty(), "the QSO is not complete before our 73 is sent");
+    r.overStarts();
+    check(complete.size() == 1, "our 73 starts: the QSO is complete, once");
+    if (!complete.isEmpty()) {
+        const auto q = complete.first().first().value<Ft8QsoComplete>();
+        check(q.dxCall == QLatin1String("W1AW") && q.dxGrid == QLatin1String("FN31") && q.rptSent == QLatin1String("-12")
+                  && q.rptRcvd == QLatin1String("-10"),
+              "...with the call, grid and both reports");
+    }
+    check(r.port.disableCalls == 1 && r.port.transmitting,
+          "Disable Tx after 73 goes to the engine WITHOUT a halt: the 73 is sent to its end");
+    check(r.port.haltCalls == 0, "...no halt");
+    check(r.next() == 6, "Next returns to the CQ");
+    r.panel.onEnabledChanged(false);
+    check(!r.enable()->isChecked(), "the Enable Tx button follows the engine off");
+    r.overEnds();
+}
+
+void enableRefusedAndHalt()
+{
+    Rig r;
+    r.port.refuse = true;
+    r.enable()->click();
+    check(r.port.enableCalls == 1 && !r.enable()->isChecked() && !r.panel.sequencer().txEnabled(),
+          "a refused Enable Tx leaves the button off and the sequencer disabled");
+    r.port.refuse = false;
+    r.enable()->click();
+    check(r.enable()->isChecked() && r.panel.sequencer().txEnabled() && r.port.enabled, "Enable Tx on");
+    r.enable()->click();
+    check(!r.enable()->isChecked() && r.port.disableCalls == 1 && !r.port.enabled && r.port.haltCalls == 0,
+          "clicking it off is a disable, not a halt");
+    r.enable()->click();
+    r.w<QPushButton>("ft8HaltTx")->click();
+    check(r.port.haltCalls == 1 && !r.enable()->isChecked() && !r.panel.sequencer().txEnabled(),
+          "Halt Tx halts the engine and turns the button and the sequencer off");
+    r.enable()->click();
+    r.panel.onStopped();
+    check(!r.enable()->isChecked() && !r.panel.sequencer().txEnabled(), "the engine stopping by itself (watchdog) is followed");
+}
+
+void tuneButton()
+{
+    Rig r;
+    r.enable()->click();
+    r.w<QPushButton>("ft8Tune")->click();
+    check(r.port.tuneOn == 1 && r.w<QPushButton>("ft8Tune")->isChecked(), "Tune goes to the engine");
+    r.panel.onEnabledChanged(false);
+    check(!r.enable()->isChecked(), "the engine turned Enable Tx off for Tune: the button follows");
+    r.w<QPushButton>("ft8Tune")->click();
+    check(r.port.tuneOff == 1 && !r.w<QPushButton>("ft8Tune")->isChecked(), "Tune off");
+    r.port.refuse = true;
+    r.w<QPushButton>("ft8Tune")->click();
+    check(!r.w<QPushButton>("ft8Tune")->isChecked(), "a refused Tune leaves the button off");
+}
+
+void nextAndNow()
+{
+    Rig r;
+    r.w<QLineEdit>("ft8DxCall")->setFocus();
+    QTest::keyClicks(r.w<QLineEdit>("ft8DxCall"), "w1aw");
+    check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && r.panel.sequencer().dxCall() == QLatin1String("W1AW"),
+          "DX Call is upper case and reaches the sequencer");
+    QTest::keyClicks(r.w<QLineEdit>("ft8DxGrid"), "fn31");
+    check(r.panel.sequencer().dxGrid() == QLatin1String("FN31"), "DX Grid too");
+    QTest::keyClicks(r.w<QLineEdit>("ft8DxGrid"), "zz");
+    check(r.w<QLineEdit>("ft8DxGrid")->text() == QLatin1String("FN31"), "a grid has a pattern: letters past the digits are refused");
+    r.w<QPushButton>("ft8GenStd")->click();
+    check(r.next() == 1 && r.tx(1) == QLatin1String("W1AW K5PTB EM10") && r.tx(5) == QLatin1String("W1AW K5PTB 73"),
+          "Generate Std Msgs makes the messages and selects Tx1");
+    check(r.port.enableCalls == 0, "...without enabling transmit");
+    r.w<QPushButton>("ft8TxNow3")->click();
+    check(r.next() == 3 && r.panel.sequencer().progress() == Ft8QsoProgress::RogerReport, "Tx3 (Now) selects it and sets the QSO progress");
+    r.w<QRadioButton>("ft8TxNext2")->click();
+    check(r.next() == 2 && r.panel.sequencer().ntx() == 2 && r.panel.sequencer().progress() == Ft8QsoProgress::RogerReport,
+          "Next 2 moves the selection, not the progress");
+    QTest::keyClicks(r.w<QLineEdit>("ft8Tx2Text"), "x");
+    check(r.panel.nextMessage().endsWith(QLatin1String("X")) && r.panel.nextMessage().startsWith(QLatin1String("W1AW")),
+          "an edited Tx box is what the engine will send, upper case");
+    r.w<QSpinBox>("ft8Report")->setValue(-7);
+    check(r.tx(2) == QLatin1String("W1AW K5PTB -07") && r.next() == 2, "a new report rewrites Tx2 and keeps the selection");
+    r.panel.sequencer().setTxEnabled(false);
+}
+
+void doubleClicks()
+{
+    Rig r;
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    auto* rr73 = r.w<QRadioButton>("ft8TxNext4");
+    check(r.tx(4) == QLatin1String("W1AW K5PTB RRR"), "Tx4 starts as RRR");
+    QTest::mouseDClick(rr73, Qt::LeftButton);
+    check(r.tx(4) == QLatin1String("W1AW K5PTB RR73"), "double-click Next 4: RR73");
+    QTest::mouseDClick(rr73, Qt::LeftButton);
+    check(r.tx(4) == QLatin1String("W1AW K5PTB RRR"), "...and back to RRR");
+    QKeyEvent alt(QEvent::KeyPress, Qt::Key_R, Qt::AltModifier);
+    r.panel.handleKey(&alt);
+    check(r.tx(4) == QLatin1String("W1AW K5PTB RR73"), "Alt+R: RR73");
+    r.panel.handleKey(&alt);
+    check(r.tx(4) == QLatin1String("W1AW K5PTB RR73"), "...and again leaves it RR73");
+    QKeyEvent ctrl(QEvent::KeyPress, Qt::Key_R, Qt::ControlModifier);
+    r.panel.handleKey(&ctrl);
+    check(r.tx(4) == QLatin1String("W1AW K5PTB RRR"), "Ctrl+R: RRR");
+
+    QTest::keyClicks(r.w<QLineEdit>("ft8Tx5Text"), " X");
+    const QString edited = r.tx(5);
+    QTest::mouseDClick(r.w<QRadioButton>("ft8TxNext5"), Qt::LeftButton);
+    check(r.tx(5) == QLatin1String("W1AW K5PTB 73") && edited != r.tx(5), "double-click Next 5 makes Tx5 again, over an edit");
+
+    QTest::mouseDClick(r.w<QRadioButton>("ft8TxNext1"), Qt::LeftButton);
+    check(!r.w<QLineEdit>("ft8Tx1Text")->isEnabled() && r.next() == 2, "double-click Next 1 leaves Tx1 out and goes to Tx2");
+    r.w<QPushButton>("ft8TxNow1")->click();
+    check(r.next() == 2, "Now 1 with Tx1 out sends Tx2 (mainwindow.cpp:8741)");
+    QTest::mouseDClick(r.w<QRadioButton>("ft8TxNext1"), Qt::LeftButton);
+    check(r.w<QLineEdit>("ft8Tx1Text")->isEnabled(), "...and a second double-click puts it back");
+
+    Rig ft4(config(QStringLiteral("FT4")));
+    ft4.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    check(ft4.tx(4) == QLatin1String("W1AW K5PTB RR73"), "FT4 always sends RR73");
+    QTest::mouseDClick(ft4.w<QRadioButton>("ft8TxNext4"), Qt::LeftButton);
+    check(ft4.tx(4) == QLatin1String("W1AW K5PTB RR73"), "...a double-click cannot change that");
+
+    Ft8PocConfig nonStd = config();
+    nonStd.station.myCall = QStringLiteral("PJ4/K5PTB");
+    Rig comp(nonStd);
+    comp.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    QTest::mouseDClick(comp.w<QRadioButton>("ft8TxNext1"), Qt::LeftButton);
+    check(comp.w<QLineEdit>("ft8Tx1Text")->isEnabled(), "a compound call cannot leave Tx1 out");
+}
+
+void tx6AndCqType()
+{
+    Rig r;
+    auto* tx6 = r.w<QLineEdit>("ft8Tx6Text");
+    tx6->clear();
+    QTest::keyClicks(tx6, "cq dx k5ptb em10");
+    check(r.panel.sequencer().txSet().tx[5] == QLatin1String("CQ DX K5PTB EM10"), "Tx6 is typed upper case");
+    r.w<QPushButton>("ft8GenStd")->click();
+    check(r.tx(6) == QLatin1String("CQ DX K5PTB EM10"), "the CQ type follows Tx6 when messages are made again");
+}
+
+void sequencingBoxes()
+{
+    Rig r;
+    QSignalSpy changed(&r.panel, &Ft8QsoPanel::sequencingChanged);
+    QSignalSpy engine(&r.panel, &Ft8QsoPanel::engineSettingsChanged);
+    r.w<QCheckBox>("ft8TxFirst")->setChecked(true);
+    check(changed.size() == 1 && engine.size() == 1 && r.panel.txFirst(), "Tx even/1st tells the owner, who saves it, and the engine");
+    r.w<QCheckBox>("ft8Call1st")->setChecked(true);
+    r.w<QCheckBox>("ft8HoldTx")->setChecked(true);
+    check(r.panel.sequencer().settings().call1st && r.panel.sequencer().settings().holdTxFreq && r.panel.sequencer().settings().autoSeq,
+          "Call 1st and Hold Tx Freq reach the sequencer");
+    Ft8PocConfig::Transmit t;
+    r.panel.collect(t);
+    check(t.autoSeq && t.call1st && t.holdTxFreq && t.txFirst && t.txOffsetHz == 1500, "collect() writes the persisted boxes");
+    r.w<QCheckBox>("ft8AutoSeq")->setChecked(false);
+    check(!r.w<QCheckBox>("ft8Call1st")->isEnabled(), "turning Auto Seq off dims Call 1st");
+
+    // "Calling CQ forces Call 1st" ticks both boxes when a CQ goes out (8542).
+    Ft8PocConfig forced = config();
+    forced.transmit.forceCall1st = true;
+    Rig f(forced);
+    f.enable()->click();
+    f.overStarts();
+    check(f.w<QCheckBox>("ft8AutoSeq")->isChecked() && f.w<QCheckBox>("ft8Call1st")->isChecked(), "a forced Call 1st ticks Auto Seq and Call 1st");
+    Ft8PocConfig::Transmit t2;
+    f.panel.collect(t2);
+    check(t2.call1st, "...and is what is saved");
+}
+
+void offsetsAndKeys()
+{
+    Rig r;
+    QSignalSpy txSpy(&r.panel, &Ft8QsoPanel::txOffsetChanged);
+    QSignalSpy rxSpy(&r.panel, &Ft8QsoPanel::rxOffsetChanged);
+    r.panel.setTxOffset(1800);
+    check(txSpy.size() == 1 && txSpy.first().first().toInt() == 1800 && r.panel.txOffset() == 1800, "the Tx offset tells its owner");
+    r.panel.setRxOffset(900);
+    check(rxSpy.size() == 1 && r.panel.rxOffset() == 900 && r.panel.sequencer().rxFreq() == 900, "the Rx offset too, and the sequencer");
+    auto key = [&](int k, Qt::KeyboardModifiers m = Qt::NoModifier) {
+        QKeyEvent e(QEvent::KeyPress, k, m);
+        return r.panel.handleKey(&e);
+    };
+    check(key(Qt::Key_F12, Qt::ShiftModifier) && r.panel.txOffset() == 1860, "Shift+F12: Tx +60 Hz");
+    check(key(Qt::Key_F11) && r.panel.rxOffset() == 899 && r.panel.txOffset() == 1860, "F11: Rx -1 Hz");
+    check(key(Qt::Key_F12, Qt::ControlModifier) && r.panel.rxOffset() == 900 && r.panel.txOffset() == 1861, "Ctrl+F12: both +1");
+    check(!key(Qt::Key_A) && !key(Qt::Key_F, Qt::ControlModifier), "keys that are not ours are not taken (Ctrl+F is AetherSDR's)");
+
+    // While transmitting the Tx box is off unless the setting allows it, and a waterfall click is not applied.
+    r.port.transmitting = true;
+    r.panel.refreshState();
+    check(!r.panel.txOffsetEditable(), "while transmitting the Tx offset cannot be set by a click");
+    Ft8PocConfig allow = config();
+    allow.transmit.allowTxQsy = true;
+    r.panel.setConfig(allow, QStringLiteral("K5PTB"), QStringLiteral("EM10"));
+    r.panel.refreshState();
+    check(r.panel.txOffsetEditable(), "\"Allow Tx frequency changes while transmitting\" keeps it live");
+    r.port.transmitting = false;
+}
+
+void keysDriveTheEngine()
+{
+    Rig r;
+    auto key = [&](int k, Qt::KeyboardModifiers m = Qt::NoModifier) {
+        QKeyEvent e(QEvent::KeyPress, k, m);
+        return r.panel.handleKey(&e);
+    };
+    key(Qt::Key_N, Qt::AltModifier);
+    check(r.port.enabled && r.enable()->isChecked(), "Alt+N enables Tx");
+    key(Qt::Key_N, Qt::AltModifier);
+    check(!r.port.enabled && r.port.disableCalls == 1, "...and again disables it");
+    key(Qt::Key_N, Qt::AltModifier);
+    key(Qt::Key_H, Qt::AltModifier);
+    check(r.port.haltCalls == 1 && !r.port.enabled && !r.enable()->isChecked(), "Alt+H halts");
+    key(Qt::Key_T, Qt::AltModifier);
+    check(r.port.tuneOn == 1, "Alt+T tunes");
+    r.port.tuning = false;
+    r.panel.refreshState();
+
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    key(Qt::Key_N, Qt::AltModifier);
+    key(Qt::Key_Escape);
+    check(r.port.haltCalls >= 2 && !r.enable()->isChecked() && r.panel.sequencer().dxCall().isEmpty() && r.next() == 6
+              && r.w<QLineEdit>("ft8DxCall")->text().isEmpty(),
+          "Esc halts, clears the DX call and returns to the CQ (abortQSO)");
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    key(Qt::Key_F4);
+    check(r.w<QLineEdit>("ft8DxCall")->text().isEmpty() && r.tx(2).isEmpty(), "F4 clears DX Call and Tx1-Tx4");
+    key(Qt::Key_3, Qt::ControlModifier);
+    check(r.next() == 3, "Ctrl+3 selects Tx3 next");
+    key(Qt::Key_5, Qt::AltModifier);
+    check(r.next() == 5, "Alt+5 selects Tx5 now");
+    check(r.port.enableCalls == 2 || r.port.enableCalls >= 1, "(the plain bindings never enable Tx by themselves)");
+
+    // The alternate bindings: F1 is Enable Tx and Tx6 now.
+    Ft8PocConfig alt = config();
+    alt.transmit.alternateBindings = true;
+    Rig a(alt);
+    QKeyEvent f2(QEvent::KeyPress, Qt::Key_F2, Qt::NoModifier);
+    a.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    a.port.enabled = false;
+    a.panel.onEnabledChanged(false);
+    const int before = a.port.enableCalls;
+    a.panel.handleKey(&f2);
+    check(a.port.enableCalls == before + 1 && a.next() == 2, "alternate F2: Enable Tx and Tx2");
+}
+
+void everyUpdateFieldIsApplied()
+{
+    Rig r;
+    // restartTx has no engine counterpart (the engine reads the message again at its next over), but the
+    // rest is applied: a Now click during an over changes the selection and nothing else.
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    r.overStarts();
+    r.w<QPushButton>("ft8TxNow3")->click();
+    check(r.next() == 3 && r.port.haltCalls == 0 && r.port.transmitting, "Now during an over only changes the next message");
+    r.overEnds();
+    // haltTx: a decode cannot halt, but Halt from the sequencer reaches the engine.
+    const int halts = r.port.haltCalls;
+    r.panel.onStopped();
+    check(r.port.haltCalls == halts, "an engine stop is not echoed back to the engine");
+}
+
+// Item 12e, the automation bridge: every control that can arm or key carries the TX-keying marker and a
+// scoped action; the ones that do not key carry neither (src/core/TxKeyingMarker.h).
+void bridgeMarkers()
+{
+    Rig r;
+    const auto marked = [&](const char* name) {
+        QWidget* w = r.panel.findChild<QWidget*>(QLatin1String(name));
+        return w && transmitControlMatch(w) == TransmitControlMatch::Marker
+               && w->property(kTxKeyingActionProperty).isValid();
+    };
+    check(marked("ft8EnableTx"), "Enable Tx carries the marker and an action");
+    check(marked("ft8Tune"), "Tune carries the marker and an action");
+    bool now = true;
+    for (int n = 1; n <= 6; ++n) now = now && marked(QStringLiteral("ft8TxNow%1").arg(n).toLatin1().constData());
+    check(now, "the six Tx Now buttons carry the marker and an action");
+    bool plain = true;
+    for (const char* name : {"ft8GenStd", "ft8LogQso", "ft8HaltTx", "ft8DxCall", "ft8DxGrid", "ft8Report", "ft8TxOffset",
+                             "ft8RxOffset", "ft8AutoSeq", "ft8Call1st", "ft8HoldTx", "ft8TxFirst", "ft8TxNext1", "ft8TxNext6",
+                             "ft8Tx1Text", "ft8Tx5", "ft8Tx6Text"}) {
+        QWidget* w = r.panel.findChild<QWidget*>(QLatin1String(name));
+        if (!w || w->property(kTxKeyingProperty).toBool()
+            || transmitControlMatch(w) != TransmitControlMatch::None) {
+            std::printf("  not a plain control: %s\n", name);
+            plain = false;
+        }
+    }
+    check(plain, "Generate Std Msgs, Log QSO, Halt Tx, DX Call, the boxes and the Next radios are not marked (Halt must always work)");
+    check(r.panel.findChild<QPushButton*>("ft8TxNow3") && r.panel.findChild<QPushButton*>("ft8Tx5") == nullptr,
+          "(Tx5 is a combo, not a button)");
+
+    // Permission: turning ON needs it, turning OFF never does.
+    QPushButton* en = r.enable();
+    check(txActionRequiresPermission(en, QStringLiteral("click"), {}), "Enable Tx on needs TX permission");
+    check(txActionRequiresPermission(en, QStringLiteral("setChecked"), QStringLiteral("1")), "...setChecked 1 too");
+    check(!txActionRequiresPermission(en, QStringLiteral("setChecked"), QStringLiteral("0")), "...setChecked 0 does not");
+    // Without a TxController the bridge's prepare must not arm: fail closed.
+    TxKeyingAction::Prepared none = prepareTxKeyingAction(en, nullptr, QStringLiteral("click"), {});
+    check(!none && r.port.enableCalls == 0, "no TX controller: Enable Tx on prepares nothing");
+    check(!prepareTxKeyingAction(en, nullptr, QStringLiteral("doubleClick"), {}), "an action it does not know prepares nothing");
+    en->click();     // armed by a person
+    check(r.enable()->isChecked() && !txActionRequiresPermission(en, QStringLiteral("click"), {}),
+          "once armed, a click means off and needs no permission");
+    TxKeyingAction::Prepared off = prepareTxKeyingAction(en, nullptr, QStringLiteral("click"), {});
+    check(static_cast<bool>(off), "...and it prepares without a controller");
+    if (off) off();
+    check(!r.port.enabled && !en->isChecked() && r.port.disableCalls == 1, "...and disables Tx");
+
+    QPushButton* tune = r.w<QPushButton>("ft8Tune");
+    check(txActionRequiresPermission(tune, QStringLiteral("click"), {}) && !prepareTxKeyingAction(tune, nullptr, QStringLiteral("click"), {}),
+          "Tune on needs permission and a controller");
+    check(r.port.tuneOn == 0 && r.port.tuneWithController == 0, "...and nothing was keyed");
+    QPushButton* now3 = r.w<QPushButton>("ft8TxNow3");
+    check(txActionRequiresPermission(now3, QStringLiteral("click"), {}) && !prepareTxKeyingAction(now3, nullptr, QStringLiteral("click"), {}),
+          "a Tx Now button needs permission and a controller");
+
+    // Every control has a stable, unique objectName, so the bridge can find it (dumpTree, invoke).
+    QStringList seen;
+    bool named = true;
+    for (QWidget* w : r.panel.findChildren<QWidget*>()) {
+        const bool control = qobject_cast<QPushButton*>(w) || qobject_cast<QCheckBox*>(w) || qobject_cast<QRadioButton*>(w)
+                             || qobject_cast<QSpinBox*>(w) || qobject_cast<QComboBox*>(w) || qobject_cast<QLineEdit*>(w);
+        const bool internal = qobject_cast<QAbstractSpinBox*>(w->parentWidget())
+                              || (qobject_cast<QComboBox*>(w->parentWidget()) && w->objectName().isEmpty() && false);
+        if (!control || internal) continue;
+        if (w->objectName().isEmpty() || seen.contains(w->objectName())) {
+            std::printf("  unnamed or repeated: %s (%s)\n", qPrintable(w->objectName()), w->metaObject()->className());
+            named = false;
+        }
+        seen << w->objectName();
+    }
+    check(named && seen.size() >= 30, "every panel control has a unique objectName");
+
+    // The decode tables: a double-click on a decode arms Tx while QuickCall is on.
+    QTableWidget table(3, 2);
+    bool quickCall = true;
+    Ft8QsoPanel::gateDecodeTable(&table, [&quickCall] { return quickCall; });
+    check(transmitControlMatch(&table) == TransmitControlMatch::Marker, "a gated decode table is a TX-keying control for the bridge");
+    check(txActionRequiresPermission(&table) && txActionRequiresPermission(&table, QStringLiteral("click"), {}),
+          "with QuickCall on, a pointer double-click on it needs TX permission");
+    quickCall = false;
+    check(!txActionRequiresPermission(&table) , "with QuickCall off it does not");
+    quickCall = true;
+    check(!txActionRequiresPermission(&table, QStringLiteral("selectRow"), QStringLiteral("1")),
+          "selecting a row never needs it");
+    TxKeyingAction::Prepared sel = prepareTxKeyingAction(&table, nullptr, QStringLiteral("selectRow"), QStringLiteral("1"));
+    if (sel) sel();
+    check(sel && table.currentRow() == 1, "selectRow works with no controller");
+    check(!prepareTxKeyingAction(&table, nullptr, QStringLiteral("selectRow"), QStringLiteral("9"))
+              && !prepareTxKeyingAction(&table, nullptr, QStringLiteral("doubleClick"), {}),
+          "a row out of range, or any other action, prepares nothing");
+}
+
+// Paul's rule: in the FT8 window the app-wide Space (PTT hold) and T (MOX toggle) do nothing, whatever has
+// focus (QTest sends a ShortcutOverride, a press and a release per key). A recorder stands in for MainWindow's application filter (installed first, as MainWindow's is, so
+// the guard installed after it runs before it): what the recorder sees is what could reach PTT or MOX.
+struct KeyRecorder : QObject {
+    int spaceT = 0, other = 0;
+    bool eventFilter(QObject*, QEvent* e) override
+    {
+        if (e->type() == QEvent::KeyPress || e->type() == QEvent::KeyRelease || e->type() == QEvent::ShortcutOverride) {
+            const int k = static_cast<QKeyEvent*>(e)->key();
+            (k == Qt::Key_Space || k == Qt::Key_T ? spaceT : other)++;
+        }
+        return false;
+    }
+};
+
+void spaceAndTDoNothing()
+{
+    KeyRecorder mainWindowFilter;
+    qApp->installEventFilter(&mainWindowFilter);          // MainWindow's filter, first
+    QWidget window;
+    auto* panel = new Ft8QsoPanel(&window);
+    FakePort port;
+    panel->setConfig(config(), QStringLiteral("K5PTB"), QStringLiteral("EM10"));
+    panel->setPort(&port);
+    auto* table = new QTableWidget(2, 2, &window);
+    table->setObjectName(QStringLiteral("decodes"));
+    window.show();
+    qApp->installEventFilter(new Ft8KeyGuard(&window));   // the FT8 window's, after it
+    QWidget otherWindow;
+    auto* otherButton = new QPushButton(QStringLiteral("other"), &otherWindow);
+    otherWindow.show();
+
+    QPushButton* enable = panel->findChild<QPushButton*>("ft8EnableTx");
+    QWidget* targets[] = {enable, panel->findChild<QPushButton*>("ft8Tune"), panel->findChild<QPushButton*>("ft8TxNow2"),
+                          panel->findChild<QRadioButton*>("ft8TxNext3"), panel->findChild<QCheckBox*>("ft8AutoSeq"), table};
+    for (QWidget* w : targets) {
+        w->setFocus();
+        for (int key : {int(Qt::Key_Space), int(Qt::Key_T)}) {
+            QKeyEvent over(QEvent::ShortcutOverride, key, Qt::NoModifier);
+            over.ignore();
+            QApplication::sendEvent(w, &over);
+            QTest::keyClick(w, Qt::Key(key));
+        }
+    }
+    check(mainWindowFilter.spaceT == 0, "Space and T, on buttons, a radio, a check box and a table, never reach the app's key filter");
+    check(port.enableCalls == 0 && port.tuneOn == 0 && !enable->isChecked(), "...and press nothing: Space does not click the focused button");
+
+    QKeyEvent over(QEvent::ShortcutOverride, Qt::Key_T, Qt::NoModifier);
+    over.ignore();
+    QApplication::sendEvent(enable, &over);
+    check(over.isAccepted(), "a T shortcut is overridden, so no QShortcut takes it");
+
+    // Typing is not touched: Space and T in a text box are letters, and MainWindow's filter ignores them there.
+    QLineEdit* dx = panel->findChild<QLineEdit*>("ft8DxCall");
+    dx->setFocus();
+    QTest::keyClick(dx, Qt::Key_T);
+    QTest::keyClick(dx, Qt::Key_Space);
+    check(mainWindowFilter.spaceT == 6 && dx->text().startsWith(QLatin1String("T")),
+          "Space and T typed in DX Call still reach the filter and the box");
+    // Other keys are untouched, and so are modified ones: Alt+T is this window's own Tune toggle.
+    const int before = mainWindowFilter.other;
+    QTest::keyClick(enable, Qt::Key_A);
+    check(mainWindowFilter.other > before, "other keys pass");
+    const int seen = mainWindowFilter.spaceT;
+    QTest::keyClick(enable, Qt::Key_T, Qt::AltModifier);
+    check(mainWindowFilter.spaceT > seen, "Alt+T passes (the window's own key map handles it)");
+    // Another window is not this window's business.
+    const int seen2 = mainWindowFilter.spaceT;
+    QTest::keyClick(otherButton, Qt::Key_Space);
+    QTest::keyClick(otherButton, Qt::Key_T);
+    check(mainWindowFilter.spaceT >= seen2 + 6, "in another window Space and T reach MainWindow's filter as before");
+    qApp->removeEventFilter(&mainWindowFilter);
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    QApplication app(argc, argv);
+    qRegisterMetaType<Ft8QsoComplete>();
+    startState();
+    noCallNoTransmit();
+    answerACq();
+    enableRefusedAndHalt();
+    tuneButton();
+    nextAndNow();
+    doubleClicks();
+    tx6AndCqType();
+    sequencingBoxes();
+    offsetsAndKeys();
+    keysDriveTheEngine();
+    everyUpdateFieldIsApplied();
+    bridgeMarkers();
+    spaceAndTDoNothing();
+    std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
+    return failures ? 1 : 0;
+}

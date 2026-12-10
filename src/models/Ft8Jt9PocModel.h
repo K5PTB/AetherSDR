@@ -69,6 +69,8 @@ public:
     SliceModel* slice() const;
     QString outputDir() const;
     QString jt9Path() const;  // the jt9 program in use: the configured path or the platform default
+    // The platform default jt9 (the settings window's Tx Macros check finds ft8code beside it).
+    static QString defaultJt9Path();
     QString myCall() const;   // the configured call, as given to jt9
     // The radio's GPS grid when AutoGrid is set and the radio has one, else
     // the configured grid.

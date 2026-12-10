@@ -1,0 +1,31 @@
+#include "Ft8MacroCheck.h"
+
+#include <QObject>
+
+namespace AetherSDR {
+
+QList<Ft8MacroVerdict> ft8CheckMacros(const QStringList& macros, const QString& mode,
+                                      const Ft8MacroEncoder& encoder)
+{
+    QList<Ft8MacroVerdict> out;
+    for (const QString& macro : macros) {
+        Ft8MacroVerdict v;
+        const QString text = Ft8TxEncoder::normalise(macro);
+        if (text.isEmpty()) {
+            v.reason = QObject::tr("empty");
+        } else if (!encoder) {
+            v.reason = QObject::tr("the encoder is not available to check it");
+        } else {
+            const Ft8TxEncoding e = encoder(mode, text);
+            if (e.ok && e.message == text) {
+                v.ok = true;
+            } else {
+                v.reason = e.ok ? QObject::tr("it would be sent as \"%1\"").arg(e.message) : e.error;
+            }
+        }
+        out.append(v);
+    }
+    return out;
+}
+
+} // namespace AetherSDR

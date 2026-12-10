@@ -596,6 +596,97 @@ void gatesAtTheSlot()
     }
 }
 
+// Item 12e (brief section 1b): a retune the FT8 window itself made keeps Enable Tx (WSJT-X band_changed,
+// mainwindow.cpp:12090-12100), a blind QSY disables it, and a dial move nobody announced still stops it.
+void windowRetunes()
+{
+    const qint64 t0 = utcMs(15, 0, 0);
+    const auto slice7 = [](Fixture& f) {
+        applyFlexSliceStatus(f.model, 0, {{QStringLiteral("RF_frequency"), QStringLiteral("14.075000")}});
+        (void)f;
+    };
+    {   // a small QSY inside the new waterfall: the session is re-anchored and keys on the new dial
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        const double oldMhz = kDialMhz;
+        slice7(f);
+        check(f.ctl->windowRetuned(oldMhz, 14.075, 100, 3000), "a QSY that keeps the Tx signal in view keeps Enable Tx");
+        check(f.ctl->isEnabled(), "...still enabled");
+        f.at(t0 + 30000);
+        check(f.ups() == 1 && f.ctl->isEnabled() && f.stops.isEmpty() && f.xmitTime(0) == t0 + 30000,
+              "...and keys at the next slot on the new dial");
+        f.at(t0 + 30000 + 13000);
+        f.ctl->halt();
+    }
+    {   // the same move, announced to the engine in the other order (the anchor first)
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        check(f.ctl->windowRetuned(kDialMhz, 14.075, 100, 3000), "re-anchored before the radio echoes the dial");
+        slice7(f);
+        f.at(t0 + 30000);
+        check(f.ups() == 1 && f.stops.isEmpty(), "keys all the same");
+        f.ctl->halt();
+    }
+    {   // a dial move the window did not make: never announced, still stops at the key
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        slice7(f);
+        f.at(t0 + 30000);
+        check(f.xmits().isEmpty() && !f.ctl->isEnabled() && f.lastStop().contains(QLatin1String("moved")),
+              "an outside dial move still stops the session with no key");
+    }
+    {   // a blind QSY: the old Tx signal (dial + 1500 Hz) is outside the new waterfall
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        applyFlexSliceStatus(f.model, 0, {{QStringLiteral("RF_frequency"), QStringLiteral("7.074000")}});
+        check(!f.ctl->windowRetuned(kDialMhz, 7.074, 100, 3000), "a blind QSY does not keep the session");
+        check(!f.ctl->isEnabled() && f.lastKind == Ft8TxController::StopKind::Halt && f.enabledOff == 1,
+              "...it halts and disables Tx");
+        f.at(t0 + 30000);
+        check(f.xmits().isEmpty(), "...and nothing is keyed");
+        check(f.ctl->windowRetuned(7.074, 7.074, 100, 3000), "with nothing armed a retune is simply fine");
+    }
+    {   // the Tx offset decides: 1500 Hz is outside the window of a retune 2 kHz up, 300 Hz is not
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        check(!f.ctl->windowRetuned(14.074, 14.076, 100, 3000), "a QSY 2 kHz up leaves a 1500 Hz Tx offset below the waterfall");
+        Fixture g;
+        g.clock = t0 + 16000;
+        Ft8TxController::Settings st = g.ctl->settings();
+        st.txFreqHz = 2500;
+        g.ctl->setSettings(st);
+        g.enableAndGrant();
+        applyFlexSliceStatus(g.model, 0, {{QStringLiteral("RF_frequency"), QStringLiteral("14.076000")}});
+        check(g.ctl->windowRetuned(14.074, 14.076, 100, 3000), "...but a 2500 Hz Tx offset is still in view");
+        g.at(t0 + 30000);
+        check(g.ups() == 1, "...and keys");
+        g.ctl->halt();
+    }
+    {   // never during an over: refused, and the anchor stays where it was
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        f.at(t0 + 30000);
+        check(f.ctl->isTransmitting(), "fixture: an over is on the air");
+        check(!f.ctl->setChannel(14.075) && !f.ctl->windowRetuned(14.074, 14.075, 100, 3000),
+              "a retune under a live over is refused");
+        check(f.ctl->isTransmitting() && f.ups() == 1, "...and the over is not touched");
+        f.ctl->halt();
+    }
+    {   // Tune is the same
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.ctl->tune(true);
+        check(!f.ctl->setChannel(14.075), "a retune under Tune is refused");
+        f.ctl->halt();
+    }
+}
+
 void faultsAndWatchdogs()
 {
     const qint64 t0 = utcMs(15, 0, 0);
@@ -892,6 +983,7 @@ int main(int argc, char** argv)
     oddSlotsAndFt4();
     lateStarts();
     gatesAtTheSlot();
+    windowRetunes();
     faultsAndWatchdogs();
     tuneAndClosing();
     wsprBeaconIsNotDisturbed();

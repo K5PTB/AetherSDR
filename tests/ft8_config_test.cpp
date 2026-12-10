@@ -713,6 +713,69 @@ int testMultithread()
     return 0;
 }
 
+// The Transmit page, the Tx Macros and the main window's persisted boxes (item 12e).
+int testTransmit()
+{
+    using Tx = Ft8PocConfig::Transmit;
+    const Ft8PocConfig d;
+    const Tx& t = d.transmit;
+    // WSJT-X's stored defaults (Configuration.cpp:2486-2685, mainwindow.cpp:1714-1963).
+    if (t.monitorOff || t.singleDecode || t.watchdogMinutes != 6 || !t.tuneWatchdog || t.tuneWatchdogS != 90
+        || !t.disableTxAfter73 || !t.quickCall || t.forceCall1st || t.allowTxQsy || t.rxToTxAfterQso
+        || t.clearDxCall || t.clearDxGrid || !t.progressRed || t.alternateBindings || t.txDelayS != 0.2
+        || t.autoSeq || t.call1st || t.holdTxFreq || t.txFirst || t.sendRR73 || t.txOffsetHz != 1500
+        || t.macros != QStringList{"TNX 73 GL"})
+        return fail("Transmit defaults are WSJT-X's");
+
+    Ft8PocConfig c;
+    Tx& x = c.transmit;
+    x.monitorOff = x.singleDecode = x.forceCall1st = x.allowTxQsy = x.rxToTxAfterQso = true;
+    x.clearDxCall = x.clearDxGrid = x.alternateBindings = true;
+    x.disableTxAfter73 = x.quickCall = x.tuneWatchdog = x.progressRed = false;
+    x.watchdogMinutes = 0;
+    x.tuneWatchdogS = 45;
+    x.txDelayS = 0.4;
+    x.autoSeq = x.call1st = x.holdTxFreq = x.txFirst = x.sendRR73 = true;
+    x.txOffsetHz = 2100;
+    x.macros = {"73 GL", "QRZ?"};
+    c.normalize();
+    const QJsonObject doc = Ft8PocConfig::toDocument({}, c);
+    const Ft8PocConfig back = Ft8PocConfig::fromDocument(doc);
+    if (!(back == c)) return fail("every Transmit field round-trips");
+
+    // Macros: absent is the one default; present and empty stays empty; text is upper case and trimmed.
+    QJsonObject nomacro = doc;
+    QJsonObject set = nomacro["sets"].toObject()["Default"].toObject();
+    QJsonObject tx = set["transmit"].toObject();
+    tx.remove("macros");
+    set["transmit"] = tx;
+    QJsonObject sets = nomacro["sets"].toObject();
+    sets["Default"] = set;
+    nomacro["sets"] = sets;
+    if (Ft8PocConfig::fromDocument(nomacro).transmit.macros != QStringList{"TNX 73 GL"})
+        return fail("an absent macro list is WSJT-X's default");
+    Ft8PocConfig none;
+    none.transmit.macros.clear();
+    if (!Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, none)).transmit.macros.isEmpty())
+        return fail("a deleted macro list stays empty");
+    Ft8PocConfig messy;
+    messy.transmit.macros = {"  tnx 73 ", "", "gl"};
+    messy.normalize();
+    if (messy.transmit.macros != QStringList{"TNX 73", "GL"}) return fail("macros are trimmed, upper case, no empty ones");
+
+    // Clamps: the spin boxes' ranges.
+    Ft8PocConfig wild;
+    wild.transmit.watchdogMinutes = 500;
+    wild.transmit.tuneWatchdogS = 0;
+    wild.transmit.txDelayS = 3.0;
+    wild.transmit.txOffsetHz = 9000;
+    wild.normalize();
+    if (wild.transmit.watchdogMinutes != 99 || wild.transmit.tuneWatchdogS != 1 || wild.transmit.txDelayS != 0.5
+        || wild.transmit.txOffsetHz != wild.waterfall.endHz)
+        return fail("Transmit values are clamped to their ranges");
+    return 0;
+}
+
 int main()
 {
     if (int rc = testMultithread()) return rc;
@@ -721,6 +784,7 @@ int main()
     if (int rc = testHighlight()) return rc;
     if (int rc = testFilters()) return rc;
     if (int rc = testFrequencies()) return rc;
+    if (int rc = testTransmit()) return rc;
     if (int rc = testSaving()) return rc;
     if (int rc = testNetwork()) return rc;
     if (int rc = testPskReporter()) return rc;

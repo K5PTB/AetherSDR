@@ -37,6 +37,7 @@
 // RadioModel, FlexBackend and TxCoordinator over an injected command sink that applies the same
 // operation fence as the real writer, so no byte leaves the process.
 
+#include "Ft8BlindQsy.h"
 #include "Ft8Mode.h"
 #include "Ft8TxEncoder.h"
 #include "Ft8TxTiming.h"
@@ -89,6 +90,16 @@ public:
     // The FT8 tool's slice. Transmit refuses unless it is the radio's TX slice, and stops if the
     // dial moves under an armed session (reassertChannel, mirroring reassertBeaconChannel).
     void setSlice(SliceModel* slice);
+    // The FT8 window itself retuned the slice to `mhz` (band selector, mode switch): re-anchor an armed
+    // session to it, so Enable Tx stays on across the QSY (band_changed, mainwindow.cpp:12090-12100).
+    // Refused (false, anchor unchanged) while an over or Tune is on the air. A dial move the window did
+    // not make is never announced here, and still stops the session at the next key (reassertChannel).
+    bool setChannel(double mhz);
+    // The whole decision for a retune the FT8 window made, oldMhz to newMhz, with the waterfall's start
+    // and span in Hz: a "blind" QSY (the old Tx signal falls outside the new waterfall, Ft8BlindQsy.h)
+    // halts and disables Tx; any other re-anchors the session (setChannel). False: the session did not
+    // survive it (blind, or refused because an over or Tune is on the air).
+    bool windowRetuned(double oldMhz, double newMhz, int waterfallStartHz, int waterfallSpanHz);
     // The sequencer's next message, asked for when an over is planned and again at the key.
     void setMessageProvider(std::function<QString()> provider) { m_provider = std::move(provider); }
     // Wall clock in ms since the epoch; tests drive their own.
@@ -101,6 +112,9 @@ public:
     // ---- operator actions: each one resets the Tx watchdog ----
     // Enable Tx. Mirrors scheduleBeacon(): refuses with a status text and returns false, or arms.
     bool enableTx();
+    // The same with a TxController the caller owns (the automation bridge supplies the input identity it
+    // captured): the program is captured from it here.
+    bool enableTx(const std::shared_ptr<TxController>& controller);
     bool enableTx(const std::shared_ptr<TxController>& controller, TxCoordinator::Request program);
     // Halt Tx: stops at once, mid-over, and disables Enable Tx (on_stopTxButton_clicked, mainwindow.cpp:12291).
     void halt();
@@ -110,6 +124,7 @@ public:
     void disableTx();
     // Tune: a steady carrier at the Tx offset until stopped or the Tune watchdog. Stops Enable Tx first.
     bool tune(bool on);
+    bool tune(bool on, const std::shared_ptr<TxController>& controller);
     bool tune(bool on, const std::shared_ptr<TxController>& controller, TxCoordinator::Request program);
     // A key or mouse press anywhere in the tool (the event filter, mainwindow.cpp:4339-4346).
     void noteOperatorAction() { m_watchdog.reset(); }

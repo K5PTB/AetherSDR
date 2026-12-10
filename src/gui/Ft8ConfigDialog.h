@@ -6,6 +6,7 @@
 // Edits a copy: config() is the input until OK, then the validated result.
 
 #include "CanonWindow.h"
+#include "models/Ft8MacroCheck.h"
 #include "models/Ft8PocConfig.h"
 
 #include <QFont>
@@ -16,6 +17,8 @@
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
+class QTimer;
 class QListWidget;
 class QTableWidget;
 class QLabel;
@@ -50,6 +53,12 @@ public:
     // The input until OK has been accepted, then the edited, normalized result.
     Ft8PocConfig config() const { return m_result; }
 
+    // The encoder the Tx Macros page checks a macro with. The default runs WSJT-X's ft8code / ft4code
+    // from the folder of the jt9 in use; a test supplies its own.
+    void setMacroEncoder(Ft8MacroEncoder encoder);
+    // The last check of the Tx Macros list (OK runs it): one verdict per macro, in list order.
+    QList<Ft8MacroVerdict> macroVerdicts() const { return m_macroVerdicts; }
+
 private:
     void onOk();
     bool fail(QTreeWidgetItem* page, QLabel* error, const QString& text, QWidget* field);
@@ -62,6 +71,9 @@ private:
     QWidget* buildAlertsPage();
     QWidget* buildFrequenciesPage();
     QWidget* buildTransmitPage();
+    QWidget* buildMacrosPage();
+    void checkMacros();
+    QStringList macroTexts() const;
     QWidget* buildSavingPage();
     QWidget* buildNetworkPage();
     void syncNetworkControls();
@@ -180,6 +192,32 @@ private:
     QTableWidget* m_stationTable{nullptr};
     QLabel* m_freqError{nullptr};
     QCheckBox* m_monitorLast{nullptr};
+    QSpinBox* m_txWatchdog{nullptr};
+    QCheckBox* m_tuneWatchdog{nullptr};
+    QSpinBox* m_tuneWatchdogS{nullptr};
+    QCheckBox* m_disableAfter73{nullptr};
+    QCheckBox* m_quickCall{nullptr};
+    QCheckBox* m_forceCall1st{nullptr};
+    QCheckBox* m_allowTxQsy{nullptr};
+    QCheckBox* m_monitorOff{nullptr};
+    QCheckBox* m_rxToTx{nullptr};
+    QCheckBox* m_clearDxCall{nullptr};
+    QCheckBox* m_clearDxGrid{nullptr};
+    QCheckBox* m_singleDecode{nullptr};
+    QCheckBox* m_progressRed{nullptr};
+    QCheckBox* m_altBindings{nullptr};
+    QCheckBox* m_seqAuto{nullptr};
+    QCheckBox* m_seqCall1st{nullptr};
+    QCheckBox* m_seqHold{nullptr};
+    QCheckBox* m_seqTxFirst{nullptr};
+    QDoubleSpinBox* m_txDelay{nullptr};
+    // Tx Macros
+    QListWidget* m_macros{nullptr};
+    QLabel* m_macrosNote{nullptr};
+    QTimer* m_macroTimer{nullptr};
+    Ft8MacroEncoder m_macroEncoder;
+    QList<Ft8MacroVerdict> m_macroVerdicts;
+    QTreeWidgetItem* m_macrosPage{nullptr};
     // Saving
     QButtonGroup* m_saveWav{nullptr};      // ids are Saving::Wav
     QButtonGroup* m_allTxt{nullptr};       // ids are Saving::AllTxt

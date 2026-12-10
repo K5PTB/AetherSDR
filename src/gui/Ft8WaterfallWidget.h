@@ -6,8 +6,8 @@
 // fit side by side, so labels stack in rows down the slot's traces (calls to
 // me first, then CQs, then the strongest); a signal left without room gets a
 // tick, and hovering over any signal lists the calls on it. A bracket at the
-// top of the plot marks the Rx audio offset, and a plain left click sets it
-// (WSJT-X's plotter: a click sets the Rx offset).
+// top of the plot marks the Rx audio offset (green), and a red one below it the Tx offset. A plain
+// left click sets Rx; Shift-click or a right click sets Tx; Ctrl-click sets both (WSJT-X's plotter).
 
 #include "models/Ft8Mode.h"
 #include "models/Ft8PocConfig.h"
@@ -54,6 +54,9 @@ public:
     // The Rx offset marker: a bracket one signal wide (50 Hz FT8, 83 Hz FT4) from `hz`.
     void setRxOffset(int hz);
     int rxOffset() const { return m_rxHz; }
+    // The Tx offset marker, a red bracket under the Rx one.
+    void setTxOffset(int hz);
+    int txOffset() const { return m_txHz; }
     // When off, a click does nothing (WSJT-X's "Disable clicks on waterfall");
     // Alt+click still sets the offset, as in WSJT-X.
     void setClicksEnabled(bool enabled);
@@ -61,12 +64,11 @@ public:
     QSize sizeHint() const override { return {620, 320}; }
 
 signals:
-    // A plain left click on the plot: the audio offset under the pointer, rounded
-    // to a whole Hz and kept inside the range.
-    // TODO(transmit): WSJT-X's shift-click and right-click set the Tx offset and
-    // Ctrl-click both (plotter.cpp mouseReleaseEvent). There is no transmit yet,
-    // so those clicks do nothing.
+    // A click on the plot: the audio offset under the pointer, rounded to a whole Hz and kept inside the
+    // range. Plain left: Rx. Shift-left or right: Tx only. Ctrl-left (Command on macOS): Rx and Tx.
     void rxOffsetClicked(int hz);
+    void txOffsetClicked(int hz);
+    void rxTxOffsetClicked(int hz);
 
 protected:
     bool event(QEvent* event) override;
@@ -91,6 +93,7 @@ private:
     int m_lowHz = 100;
     int m_highHz = 3100;
     int m_rxHz = 1500;
+    int m_txHz = 1500;
     bool m_clicksEnabled = true;
     Ft8Mode m_mode = Ft8Mode::Ft8;
     int m_columns = 960;                      // kColumnHz each

@@ -4,9 +4,9 @@
 #include <QSignalSpy>
 #include <QTest>
 
-// The FT8 waterfall's Rx-offset click: a plain left click emits the audio
-// offset under the pointer; shift, Ctrl and right clicks do nothing yet; a
-// disabled waterfall ignores a plain click (Alt+click still works).
+// The FT8 waterfall's offset clicks (CPlotter::mouseReleaseEvent): a plain left click emits the Rx
+// audio offset under the pointer; Shift-click or a right click the Tx offset only; Ctrl-click both;
+// a disabled waterfall ignores them (Alt+click still works).
 
 using AetherSDR::Ft8WaterfallWidget;
 
@@ -19,6 +19,8 @@ private slots:
         m_w->resize(1000, 400);   // plot: x 0..999 over 100..3100 Hz (default range)
         m_w->show();
         m_spy = std::make_unique<QSignalSpy>(m_w.get(), &Ft8WaterfallWidget::rxOffsetClicked);
+        m_txSpy = std::make_unique<QSignalSpy>(m_w.get(), &Ft8WaterfallWidget::txOffsetClicked);
+        m_bothSpy = std::make_unique<QSignalSpy>(m_w.get(), &Ft8WaterfallWidget::rxTxOffsetClicked);
     }
 
     void plainClickEmitsHz()
@@ -51,15 +53,70 @@ private slots:
         axisPress.ignore();
         QApplication::sendEvent(m_w.get(), &axisPress);
         QVERIFY2(!axisPress.isAccepted(), "a press on the axis strip is left to the window");
+        // The right button is a Tx offset click: its press must be accepted for its release to come back.
+        QMouseEvent right(QEvent::MouseButtonPress, at, m_w->mapToGlobal(at), Qt::RightButton, Qt::RightButton,
+                          Qt::NoModifier);
+        right.ignore();
+        QApplication::sendEvent(m_w.get(), &right);
+        QVERIFY2(right.isAccepted(), "a right press in the plot must be accepted so the release comes back");
+        QMouseEvent middle(QEvent::MouseButtonPress, at, m_w->mapToGlobal(at), Qt::MiddleButton, Qt::MiddleButton,
+                           Qt::NoModifier);
+        middle.ignore();
+        QApplication::sendEvent(m_w.get(), &middle);
+        QVERIFY2(!middle.isAccepted(), "other buttons are left to the window");
     }
 
-    void axisAndTx_clicksDoNothing()
+    void axisClickDoesNothing()
     {
         QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, QPoint(500, 5));   // the axis strip
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(500, 5));
+        QTest::mouseClick(m_w.get(), Qt::RightButton, Qt::NoModifier, QPoint(500, 5));
+        QTest::mouseClick(m_w.get(), Qt::MiddleButton, Qt::NoModifier, QPoint(500, 200));
+        QCOMPARE(m_spy->count() + m_txSpy->count() + m_bothSpy->count(), 0);
+    }
+
+    // plotter.cpp:887-916: Shift-click and a right click set Tx only, Ctrl-click sets both (and wins
+    // over Shift), a plain click sets Rx only.
+    void modifiersPickTheOffset()
+    {
         QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(500, 200));
-        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ControlModifier, QPoint(500, 200));
-        QTest::mouseClick(m_w.get(), Qt::RightButton, Qt::NoModifier, QPoint(500, 200));
+        QCOMPARE(m_txSpy->count(), 1);
+        QCOMPARE(m_txSpy->at(0).at(0).toInt(), 1600);
+        QCOMPARE(m_spy->count() + m_bothSpy->count(), 0);
+
+        QTest::mouseClick(m_w.get(), Qt::RightButton, Qt::NoModifier, QPoint(250, 200));
+        QCOMPARE(m_txSpy->count(), 2);
+        QCOMPARE(m_txSpy->at(1).at(0).toInt(), 850);
+        QCOMPARE(m_spy->count() + m_bothSpy->count(), 0);
+
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ControlModifier, QPoint(750, 200));
+        QCOMPARE(m_bothSpy->count(), 1);
+        QCOMPARE(m_bothSpy->at(0).at(0).toInt(), 2350);
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ControlModifier | Qt::ShiftModifier, QPoint(750, 200));
+        QCOMPARE(m_bothSpy->count(), 2);
+        QCOMPARE(m_txSpy->count(), 2);
         QCOMPARE(m_spy->count(), 0);
+
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, QPoint(500, 200));
+        QCOMPARE(m_spy->count(), 1);
+        QCOMPARE(m_txSpy->count() + m_bothSpy->count(), 4);
+    }
+
+    void txOffsetClicksFollowTheDisableSwitch()
+    {
+        m_w->setClicksEnabled(false);
+        QTest::mouseClick(m_w.get(), Qt::RightButton, Qt::NoModifier, QPoint(500, 200));
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ControlModifier, QPoint(500, 200));
+        QCOMPARE(m_txSpy->count() + m_bothSpy->count(), 0);
+        QTest::mouseClick(m_w.get(), Qt::RightButton, Qt::AltModifier, QPoint(500, 200));
+        QCOMPARE(m_txSpy->count(), 1);
+    }
+
+    void txOffsetIsKept()
+    {
+        QCOMPARE(m_w->txOffset(), 1500);
+        m_w->setTxOffset(2000);
+        QCOMPARE(m_w->txOffset(), 2000);
     }
 
     void disabledIgnoresPlainClick()
@@ -77,6 +134,8 @@ private slots:
 private:
     std::unique_ptr<Ft8WaterfallWidget> m_w;
     std::unique_ptr<QSignalSpy> m_spy;
+    std::unique_ptr<QSignalSpy> m_txSpy;
+    std::unique_ptr<QSignalSpy> m_bothSpy;
 };
 
 QTEST_MAIN(Ft8WaterfallClickTest)
