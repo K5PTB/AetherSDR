@@ -6,6 +6,7 @@
 
 #include "core/WsjtxClient.h"
 #include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8Log.h"
 #include "models/Ft8UdpMessages.h"
 #include "models/Ft8UdpServer.h"
 
@@ -15,6 +16,7 @@
 #include <QNetworkDatagram>
 #include <QStandardPaths>
 #include <QThread>
+#include <QTimeZone>
 #include <QUdpSocket>
 
 #include <cstdio>
@@ -257,14 +259,38 @@ void requestParsing()
 
     using D = Ft8Udp::Disposition;
     bool ok = true;
-    for (Ft8Udp::Type t : {Ft8Udp::Replay, Ft8Udp::Clear, Ft8Udp::HighlightCallsign, Ft8Udp::Location})
+    for (Ft8Udp::Type t : {Ft8Udp::Replay, Ft8Udp::Clear, Ft8Udp::HighlightCallsign, Ft8Udp::Location, Ft8Udp::Reply,
+                           Ft8Udp::HaltTx, Ft8Udp::FreeText, Ft8Udp::Configure})
         ok &= Ft8Udp::dispositionOf(t) == D::Accept;
-    check(ok, "Replay, Clear, Highlight Callsign and Location are accepted");
+    check(ok, "Replay, Clear, Highlight Callsign, Location, Reply, Halt Tx, Free Text and Configure are accepted");
     ok = true;
-    for (Ft8Udp::Type t : {Ft8Udp::Reply, Ft8Udp::HaltTx, Ft8Udp::FreeText, Ft8Udp::Close, Ft8Udp::SwitchConfiguration,
-                           Ft8Udp::Configure, Ft8Udp::AnnotationInfo})
+    for (Ft8Udp::Type t : {Ft8Udp::Close, Ft8Udp::SwitchConfiguration, Ft8Udp::AnnotationInfo})
         ok &= Ft8Udp::dispositionOf(t) == D::Refuse;
-    check(ok, "Reply, Halt Tx, Free Text, Close, Switch Configuration, Configure and Annotation Info are refused");
+    check(ok, "Close, Switch Configuration and Annotation Info are refused");
+
+    // The four new requests, written byte by byte from NetworkMessage.hpp (Reply :256, HaltTx :344,
+    // FreeText :353, Configure :488); a QTime is the milliseconds since midnight.
+    check(Ft8Udp::parse(request(4, "AetherSDR-FT8", [](Raw& x) {
+                            x.u32(55515000).i32(-7).f64(0.25).u32(1172).str("~").str("CQ DX K1ABC FN42").b(true).u8(0x0a);
+                        }), &r)
+              && r.type == Ft8Udp::Reply && r.replyTimeMs == 55515000 && r.replySnr == -7 && r.replyDeltaTime == 0.25
+              && r.replyDeltaFreq == 1172 && r.replyMode == QLatin1String("~")
+              && r.replyMessage == QLatin1String("CQ DX K1ABC FN42") && r.replyLowConfidence && r.replyModifiers == 0x0a,
+          "Reply request: time, snr, delta time, delta frequency, mode, message, low confidence, modifiers");
+    check(Ft8Udp::parse(request(8, "AetherSDR-FT8", [](Raw& x) { x.b(true); }), &r) && r.type == Ft8Udp::HaltTx && r.haltAutoOnly,
+          "Halt Tx request: auto only");
+    check(Ft8Udp::parse(request(9, "AetherSDR-FT8", [](Raw& x) { x.str("TNX 73").b(false); }), &r)
+              && r.type == Ft8Udp::FreeText && r.freeText == QLatin1String("TNX 73") && !r.freeTextSend,
+          "Free Text request: text and send");
+    check(Ft8Udp::parse(request(9, "AetherSDR-FT8", [](Raw& x) { x.str("X"); }), &r) && !r.freeTextSend,
+          "...a missing send flag reads as false: QDataStream's bool after a short read, as in WSJT-X's reader (MessageClient.cpp:322)");
+    check(Ft8Udp::parse(request(15, "AetherSDR-FT8", [](Raw& x) {
+                            x.str("FT4").u32(0xffffffff).str("").b(false).u32(0xffffffff).u32(1234).str("W1AW").str("FN31").b(true);
+                        }), &r)
+              && r.type == Ft8Udp::Configure && r.cfgMode == QLatin1String("FT4") && r.cfgFrequencyTolerance == 0xffffffffu
+              && r.cfgTrPeriod == 0xffffffffu && r.cfgRxDf == 1234 && r.cfgDxCall == QLatin1String("W1AW")
+              && r.cfgDxGrid == QLatin1String("FN31") && r.cfgGenerateMessages && !r.cfgFastMode,
+          "Configure request: mode, tolerance, submode, fast mode, T/R period, Rx DF, DX call, DX grid, generate");
     check(Ft8Udp::dispositionOf(Ft8Udp::Heartbeat) == D::Ignore && Ft8Udp::dispositionOf(Ft8Udp::Decode) == D::Ignore
               && Ft8Udp::dispositionOf(Ft8Udp::MaximumType) == D::Ignore,
           "a Heartbeat, a client's own message types and unknown types are not requests");
@@ -390,9 +416,9 @@ void acceptsRequests()
     check(accepted == 3, "three requests were accepted");
 
     // The ones that would transmit or reconfigure.
-    const int type[] = {4, 8, 9, 14, 15, 16, 6};
+    const int type[] = {14, 16, 6};
     for (int t : type) peer.send(request(quint32(t), "AetherSDR-FT8", [](Raw& x) { x.str("X").b(true); }));
-    check(waitFor([&] { return refused == 7; }), "Reply, Halt Tx, Free Text, Switch Configuration, Configure, Annotation Info and Close are refused");
+    check(waitFor([&] { return refused == 3; }), "Switch Configuration, Annotation Info and Close are refused");
     check(accepted == 3 && server.isRunning(), "... and none of them is acted on (Close does not stop the tool)");
 
     // A request for another instance is not ours.
@@ -403,6 +429,117 @@ void acceptsRequests()
 
     // Heartbeats from the server are not requests, but carry the schema.
     check(server.schema() == 3, "the server's schema 3 is adopted (it was 2 before)");
+}
+
+// QSO Logged and Logged ADIF, byte by byte from NetworkMessage.hpp:296 and MessageClient.cpp:658-678.
+void loggedMessages()
+{
+    Ft8Udp::QsoLoggedFields q;
+    q.timeOff = QDateTime(QDate(2026, 12, 10), QTime(15, 24, 30), QTimeZone::UTC);
+    q.dxCall = QStringLiteral("K1ABC");
+    q.dxGrid = QStringLiteral("FN42");
+    q.txFrequencyHz = 14075500;
+    q.mode = QStringLiteral("FT8");
+    q.reportSent = QStringLiteral("-05");
+    q.reportReceived = QStringLiteral("-10");
+    q.txPower = QStringLiteral("50");
+    q.comments = QStringLiteral("hi");
+    q.name = QStringLiteral("Bob");
+    q.timeOn = QDateTime(QDate(2026, 12, 10), QTime(15, 23, 45), QTimeZone::UTC);
+    q.operatorCall = QStringLiteral("K5ABC");
+    q.myCall = QStringLiteral("K5PTB");
+    q.myGrid = QStringLiteral("EM13");
+    q.propMode = QStringLiteral("SAT");
+    q.satellite = QStringLiteral("AO-91");
+    q.satMode = QStringLiteral("B");
+    q.freqRx = QStringLiteral("14.0741");
+    // A QDateTime in the Qt 5.4 stream: the date as its Julian day (qint64), the time in milliseconds
+    // (quint32), then the time spec byte (UTC is 1). 2026-12-10 is Julian day 2461385.
+    const QByteArray expected = Raw(3, 5, "AetherSDR-FT8")
+        .u64(2461385).u32(((15 * 60 + 24) * 60 + 30) * 1000).u8(1)   // Date & Time Off
+        .str("K1ABC").str("FN42").u64(14075500).str("FT8").str("-05").str("-10").str("50").str("hi").str("Bob")
+        .u64(2461385).u32(((15 * 60 + 23) * 60 + 45) * 1000).u8(1)   // Date & Time On
+        .str("K5ABC").str("K5PTB").str("EM13").str("").str("").str("SAT").str("AO-91").str("B").str("14.0741")
+        .bytes;
+    check(Ft8Udp::qsoLogged(QStringLiteral("AetherSDR-FT8"), 3, q) == expected,
+          "QSO Logged: every field in MessageClient::qso_logged's order, the times as UTC date-times");
+    check(Ft8Udp::loggedAdif(QStringLiteral("AetherSDR-FT8"), 3, "<call:1>X <EOR>")
+              == Raw(3, 12, "AetherSDR-FT8").str("<call:1>X <EOR>").bytes,
+          "Logged ADIF: the text as one UTF-8 string");
+
+    Peer peer;
+    Ft8UdpServer server;
+    server.setConfig(configFor(peer, false));
+    server.start();
+    waitFor([&] { return peer.count(0) >= 1; });
+    server.postQsoLogged(q, "<call:5>K1ABC");
+    check(waitFor([&] { return peer.count(5) == 1 && peer.count(12) == 1; }), "the server sends both messages");
+    check(peer.last(12) == Ft8Udp::loggedAdif(QStringLiteral("AetherSDR-FT8"), 2, Ft8Log::loggedAdifText("<call:5>K1ABC")),
+          "...and the ADIF one wraps the record in the header text (MessageClient.cpp:675)");
+}
+
+// Reply, Halt Tx, Free Text and Configure reach the owner only with Accept UDP requests on.
+void actionableRequests()
+{
+    Peer peer;
+    Ft8UdpServer server;
+    server.setConfig(configFor(peer, true));
+    Ft8Udp::Request reply, configure;
+    int replies = 0, configures = 0, haltCount = 0, texts = 0;
+    bool haltAuto = false, sent = false;
+    QString text;
+    QObject::connect(&server, &Ft8UdpServer::replyRequested, [&](const Ft8Udp::Request& r) { reply = r; ++replies; });
+    QObject::connect(&server, &Ft8UdpServer::configureRequested, [&](const Ft8Udp::Request& r) { configure = r; ++configures; });
+    QObject::connect(&server, &Ft8UdpServer::haltTxRequested, [&](bool a) { haltAuto = a; ++haltCount; });
+    QObject::connect(&server, &Ft8UdpServer::freeTextRequested, [&](const QString& t, bool s) { text = t; sent = s; ++texts; });
+    server.start();
+    waitFor([&] { return peer.count(0) >= 1; });
+    peer.send(request(4, "AetherSDR-FT8", [](Raw& x) { x.u32(55515000).i32(-7).f64(0.25).u32(1172).str("~").str("CQ DX K1ABC FN42").b(false).u8(2); }));
+    peer.send(request(8, "AetherSDR-FT8", [](Raw& x) { x.b(true); }));
+    peer.send(request(9, "AetherSDR-FT8", [](Raw& x) { x.str("TNX 73").b(true); }));
+    peer.send(request(15, "AetherSDR-FT8", [](Raw& x) {
+        x.str("").u32(0xffffffff).str("").b(false).u32(0xffffffff).u32(0xffffffff).str("").str("").b(false); }));
+    check(waitFor([&] { return replies == 1 && haltCount == 1 && texts == 1 && configures == 1; }),
+          "each of the four reaches the owner once");
+    check(reply.replyMessage == QLatin1String("CQ DX K1ABC FN42") && reply.replyModifiers == 2 && haltAuto
+              && text == QLatin1String("TNX 73") && sent && configure.cfgRxDf == 0xffffffffu,
+          "...with its fields");
+
+    // A request for another id, or with the setting off, is not passed on.
+    peer.send(request(8, "WSJT-X", [](Raw& x) { x.b(false); }));
+    settle();
+    check(haltCount == 1, "a request for another id is ignored");
+    server.setConfig(configFor(peer, false));
+    peer.send(request(8, "AetherSDR-FT8", [](Raw& x) { x.b(false); }));
+    settle();
+    check(haltCount == 1, "with Accept UDP requests off, nothing is passed on");
+
+    // The decode a Reply names: replyToCQ's search.
+    Ft8PocDecode d = sampleDecode();
+    Ft8Udp::Request r;
+    Ft8Udp::parse(request(4, "AetherSDR-FT8", [](Raw& x) {
+                      x.u32(55515000).i32(-7).f64(0.3).u32(1172).str("~").str("CQ DX K1ABC FN42").b(false).u8(0); }), &r);
+    check(Ft8UdpServer::replyMatches(r, d), "Reply matches the decode with the same time, SNR, DT, offset, mode and text");
+    Ft8Udp::Request other = r;
+    other.replySnr = -8;
+    check(!Ft8UdpServer::replyMatches(other, d), "...not with another SNR");
+    other = r;
+    other.replyMode = QStringLiteral("+");
+    check(!Ft8UdpServer::replyMatches(other, d), "...not in another mode");
+    other = r;
+    other.replyMessage = QStringLiteral("CQ DX K1ABC FN43");
+    check(!Ft8UdpServer::replyMatches(other, d), "...not with another text");
+    other = r;
+    other.replyTimeMs = 55530000;
+    check(!Ft8UdpServer::replyMatches(other, d), "...not at another time");
+    other = r;
+    other.replyDeltaTime = -0.04;
+    d.dt = 0.0;
+    check(Ft8UdpServer::replyMatches(other, d), "a DT of -0.04 and 0.0 are both '0.0' (the -0.0 retry, :13298-13306)");
+    d = sampleDecode();
+    other = r;
+    other.replyMessage = QStringLiteral("CQ DX K1ABC FN42 ? a2");
+    check(Ft8UdpServer::replyMatches(other, d), "an AP tag and a '?' are not part of the text (:13287-13293)");
 }
 
 void ignoresRequestsWhenNotAccepting()
@@ -418,7 +555,8 @@ void ignoresRequestsWhenNotAccepting()
     waitFor([&] { return peer.count(0) >= 1; });
     peer.send(request(3, "AetherSDR-FT8", [](Raw& x) { x.u8(0); }));
     peer.send(request(7, "AetherSDR-FT8"));
-    peer.send(request(4, "AetherSDR-FT8"));
+    peer.send(request(4, "AetherSDR-FT8", [](Raw& x) { x.u32(0).i32(0).f64(0).u32(0).str("~").str("CQ X1X").b(false).u8(0); }));
+    peer.send(request(8, "AetherSDR-FT8", [](Raw& x) { x.b(false); }));
     settle();
     check(events == 0, "with Accept UDP requests off, no request is acted on or even reported");
 
@@ -575,6 +713,8 @@ int main(int argc, char** argv)
     sendsAndCloses();
     notSentWhenOffOrBroadcast();
     acceptsRequests();
+    loggedMessages();
+    actionableRequests();
     ignoresRequestsWhenNotAccepting();
     replay();
     wsjtxClientReadsUs();

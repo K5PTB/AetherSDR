@@ -466,6 +466,19 @@ void Ft8PocConfig::normalize()
         alerts.wanted = wanted;
     }
 
+    {
+        Logging& l = logging;
+        l.opCall = l.opCall.trimmed().toUpper();
+        l.cloudlogUrl = l.cloudlogUrl.trimmed();
+        l.cloudlogStationId = std::clamp(l.cloudlogStationId, 0, 99999);
+        l.eqslUser = l.eqslUser.trimmed();
+        l.eqslNick = l.eqslNick.trimmed();
+        l.n1mmServer = l.n1mmServer.trimmed();
+        l.n1mmPort = std::clamp(l.n1mmPort, 0, 65534);   // WSJT-X's spin box maximum
+        l.remember.txPower = l.remember.txPower.trimmed();
+        l.remember.freqRx = l.remember.freqRx.trimmed();
+    }
+
     pskReporter.host = pskReporter.host.trimmed();
     if (pskReporter.host.isEmpty()) pskReporter.host = QLatin1String(PskReporter::kDefaultHost);
     if (pskReporter.port < 1 || pskReporter.port > 65535) pskReporter.port = PskReporter::kDefaultPort;
@@ -651,6 +664,42 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     c.network.acceptRequests = boolOr(nw, "acceptRequests", c.network.acceptRequests);
     c.network.notify = boolOr(nw, "notify", c.network.notify);
     c.network.restoreWindow = boolOr(nw, "restoreWindow", c.network.restoreWindow);
+
+    const QJsonObject lg = set.value(QStringLiteral("logging")).toObject();
+    {
+        Logging& l = c.logging;
+        l.promptToLog = boolOr(lg, "promptToLog", l.promptToLog);
+        l.autoLog = boolOr(lg, "autoLog", l.autoLog);
+        l.contestingOnly = boolOr(lg, "contestingOnly", l.contestingOnly);
+        l.opCall = stringOr(lg, "opCall", l.opCall);
+        l.logAsRtty = boolOr(lg, "logAsRtty", l.logAsRtty);
+        l.reportInComments = boolOr(lg, "reportInComments", l.reportInComments);
+        l.log4DigitGrids = boolOr(lg, "log4DigitGrids", l.log4DigitGrids);
+        l.zz00 = boolOr(lg, "zz00", l.zz00);
+        l.cloudlog = boolOr(lg, "cloudlog", l.cloudlog);
+        l.cloudlogUrl = stringOr(lg, "cloudlogUrl", l.cloudlogUrl);
+        l.cloudlogStationId = intOr(lg, "cloudlogStationId", l.cloudlogStationId);
+        l.eqsl = boolOr(lg, "eqsl", l.eqsl);
+        l.eqslUser = stringOr(lg, "eqslUser", l.eqslUser);
+        l.eqslNick = stringOr(lg, "eqslNick", l.eqslNick);
+        l.n1mm = boolOr(lg, "n1mm", l.n1mm);
+        l.n1mmServer = stringOr(lg, "n1mmServer", l.n1mmServer);
+        l.n1mmPort = intOr(lg, "n1mmPort", l.n1mmPort);
+        const QJsonObject rm = lg.value(QStringLiteral("remember")).toObject();
+        Logging::Remember& r = l.remember;
+        r.saveTxPower = boolOr(rm, "saveTxPower", r.saveTxPower);
+        r.saveComments = boolOr(rm, "saveComments", r.saveComments);
+        r.savePropMode = boolOr(rm, "savePropMode", r.savePropMode);
+        r.saveSatellite = boolOr(rm, "saveSatellite", r.saveSatellite);
+        r.saveSatMode = boolOr(rm, "saveSatMode", r.saveSatMode);
+        r.saveFreqRx = boolOr(rm, "saveFreqRx", r.saveFreqRx);
+        r.txPower = stringOr(rm, "txPower", r.txPower);
+        r.comments = stringOr(rm, "comments", r.comments);
+        r.propMode = stringOr(rm, "propMode", r.propMode);
+        r.satellite = stringOr(rm, "satellite", r.satellite);
+        r.satMode = stringOr(rm, "satMode", r.satMode);
+        r.freqRx = stringOr(rm, "freqRx", r.freqRx);
+    }
 
     const QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();
     c.pskReporter.enabled = boolOr(pr, "enabled", c.pskReporter.enabled);
@@ -865,6 +914,45 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     nw.insert(QStringLiteral("notify"), c.network.notify);
     nw.insert(QStringLiteral("restoreWindow"), c.network.restoreWindow);
     set.insert(QStringLiteral("network"), nw);
+
+    {
+        // No secret is written here: the API key and the eQSL password are in the keychain.
+        const Logging& l = c.logging;
+        QJsonObject lg = set.value(QStringLiteral("logging")).toObject();
+        lg.insert(QStringLiteral("promptToLog"), l.promptToLog);
+        lg.insert(QStringLiteral("autoLog"), l.autoLog);
+        lg.insert(QStringLiteral("contestingOnly"), l.contestingOnly);
+        lg.insert(QStringLiteral("opCall"), l.opCall);
+        lg.insert(QStringLiteral("logAsRtty"), l.logAsRtty);
+        lg.insert(QStringLiteral("reportInComments"), l.reportInComments);
+        lg.insert(QStringLiteral("log4DigitGrids"), l.log4DigitGrids);
+        lg.insert(QStringLiteral("zz00"), l.zz00);
+        lg.insert(QStringLiteral("cloudlog"), l.cloudlog);
+        lg.insert(QStringLiteral("cloudlogUrl"), l.cloudlogUrl);
+        lg.insert(QStringLiteral("cloudlogStationId"), l.cloudlogStationId);
+        lg.insert(QStringLiteral("eqsl"), l.eqsl);
+        lg.insert(QStringLiteral("eqslUser"), l.eqslUser);
+        lg.insert(QStringLiteral("eqslNick"), l.eqslNick);
+        lg.insert(QStringLiteral("n1mm"), l.n1mm);
+        lg.insert(QStringLiteral("n1mmServer"), l.n1mmServer);
+        lg.insert(QStringLiteral("n1mmPort"), l.n1mmPort);
+        QJsonObject rm = lg.value(QStringLiteral("remember")).toObject();
+        const Logging::Remember& r = l.remember;
+        rm.insert(QStringLiteral("saveTxPower"), r.saveTxPower);
+        rm.insert(QStringLiteral("saveComments"), r.saveComments);
+        rm.insert(QStringLiteral("savePropMode"), r.savePropMode);
+        rm.insert(QStringLiteral("saveSatellite"), r.saveSatellite);
+        rm.insert(QStringLiteral("saveSatMode"), r.saveSatMode);
+        rm.insert(QStringLiteral("saveFreqRx"), r.saveFreqRx);
+        rm.insert(QStringLiteral("txPower"), r.txPower);
+        rm.insert(QStringLiteral("comments"), r.comments);
+        rm.insert(QStringLiteral("propMode"), r.propMode);
+        rm.insert(QStringLiteral("satellite"), r.satellite);
+        rm.insert(QStringLiteral("satMode"), r.satMode);
+        rm.insert(QStringLiteral("freqRx"), r.freqRx);
+        lg.insert(QStringLiteral("remember"), rm);
+        set.insert(QStringLiteral("logging"), lg);
+    }
 
     QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();
     pr.insert(QStringLiteral("enabled"), c.pskReporter.enabled);

@@ -237,6 +237,47 @@ struct Ft8PocConfig {
         bool operator==(const Network&) const = default;
     } network;
 
+    // The Logging page (WSJT-X's Settings > Reporting > Logging, Configuration.cpp:2585-2612, 2653-2672
+    // and the Log QSO dialog's own memory, widgets/logqso.cpp:131-212). Stored defaults are WSJT-X
+    // v3.0.2's. The Cloudlog / Wavelog API key and the eQSL password are NOT here: they live in the
+    // system keychain (Ft8LogSecrets) and never reach this document.
+    struct Logging {
+        bool promptToLog = false;          // "PromptToLog" (:2608)
+        bool autoLog = true;               // "AutoLog" (:2609)
+        bool contestingOnly = true;        // "ContestingOnly" (:2610)
+        QString opCall;                    // "OpCall" (:2662): the operator, when not the station call
+        bool logAsRtty = false;            // "toRTTY" (:2585)
+        bool reportInComments = false;     // "dBtoComments" (:2586)
+        bool log4DigitGrids = false;       // "Log4digitGrids" (:2612)
+        bool zz00 = false;                 // "ZZ00" (:2611): log ZZ00 for a missing grid
+        bool cloudlog = false;             // "CloudLog" (:2653)
+        QString cloudlogUrl;               // "CloudLogApiUrl" (:2654)
+        int cloudlogStationId = 1;         // "CloudLogStationID" (:2656)
+        bool eqsl = false;                 // "EQSLSend" (:2503)
+        QString eqslUser;                  // "EQSLUser" (:2500)
+        QString eqslNick;                  // "EQSLNick" (:2502): the QTH nickname
+        bool n1mm = false;                 // "BroadcastToN1MM" (:2669)
+        QString n1mmServer = QStringLiteral("127.0.0.1");   // "N1MMServer" (:2667)
+        int n1mmPort = 2333;               // "N1MMServerPort" (:2668)
+        // What the Log QSO dialog remembers between QSOs (logqso.cpp loadSettings / storeSettings).
+        struct Remember {
+            bool saveTxPower = false;      // "SaveTxPower"
+            bool saveComments = false;     // "SaveComments"
+            bool savePropMode = false;     // "SavePropMode"
+            bool saveSatellite = false;    // "SaveSatellite"
+            bool saveSatMode = false;      // "SaveSatMode"
+            bool saveFreqRx = false;       // "SaveFreqRx"
+            QString txPower;               // "TxPower"
+            QString comments;              // "LogComments"
+            QString propMode;              // "PropMode": an ADIF id, "SAT" ...
+            QString satellite;             // "Satellite"
+            QString satMode;               // "SatMode"
+            QString freqRx;                // "FreqRx"
+            bool operator==(const Remember&) const = default;
+        } remember;
+        bool operator==(const Logging&) const = default;
+    } logging;
+
     // The Network Services page's PSK Reporter group (WSJT-X's Settings > Reporting). Stored defaults
     // are WSJT-X v3.0.2's (Configuration.cpp:2498-2499, PSKReporter.cpp:34-35): off, UDP, and
     // report.pskreporter.info port 4739. The host and port have no control in the settings window: they

@@ -3,6 +3,7 @@
 #include <QDataStream>
 #include <QIODevice>
 #include <QRegularExpression>
+#include <QTime>
 
 namespace AetherSDR::Ft8Udp {
 
@@ -76,6 +77,29 @@ QByteArray close(const QString& id, quint32 schema)
     return out;
 }
 
+QByteArray qsoLogged(const QString& id, quint32 schema, const QsoLoggedFields& q)
+{
+    QByteArray out;
+    QDataStream ds(&out, QIODevice::WriteOnly);
+    header(ds, QsoLogged, id, schema);
+    // MessageClient::qso_logged (MessageClient.cpp:658-663), the order of its stream.
+    ds << q.timeOff << utf8(q.dxCall) << utf8(q.dxGrid) << q.txFrequencyHz << utf8(q.mode)
+       << utf8(q.reportSent) << utf8(q.reportReceived) << utf8(q.txPower) << utf8(q.comments)
+       << utf8(q.name) << q.timeOn << utf8(q.operatorCall) << utf8(q.myCall) << utf8(q.myGrid)
+       << utf8(q.exchangeSent) << utf8(q.exchangeReceived) << utf8(q.propMode) << utf8(q.satellite)
+       << utf8(q.satMode) << utf8(q.freqRx);
+    return out;
+}
+
+QByteArray loggedAdif(const QString& id, quint32 schema, const QByteArray& text)
+{
+    QByteArray out;
+    QDataStream ds(&out, QIODevice::WriteOnly);
+    header(ds, LoggedAdif, id, schema);
+    ds << text;
+    return out;
+}
+
 bool parse(const QByteArray& datagram, Request* out)
 {
     QDataStream ds(datagram);
@@ -107,6 +131,35 @@ bool parse(const QByteArray& datagram, Request* out)
         r.call = QString::fromUtf8(call);
         break;
     }
+    case Reply: {
+        QTime time;
+        QByteArray mode, message;
+        ds >> time >> r.replySnr >> r.replyDeltaTime >> r.replyDeltaFreq >> mode >> message
+           >> r.replyLowConfidence >> r.replyModifiers;
+        r.replyTimeMs = time.isValid() ? quint32(time.msecsSinceStartOfDay()) : 0;
+        r.replyMode = QString::fromUtf8(mode);
+        r.replyMessage = QString::fromUtf8(message);
+        break;
+    }
+    case HaltTx:
+        ds >> r.haltAutoOnly;
+        break;
+    case FreeText: {
+        QByteArray text;
+        ds >> text >> r.freeTextSend;
+        r.freeText = QString::fromUtf8(text);
+        break;
+    }
+    case Configure: {
+        QByteArray mode, submode, dxCall, dxGrid;
+        ds >> mode >> r.cfgFrequencyTolerance >> submode >> r.cfgFastMode >> r.cfgTrPeriod >> r.cfgRxDf
+           >> dxCall >> dxGrid >> r.cfgGenerateMessages;
+        r.cfgMode = QString::fromUtf8(mode);
+        r.cfgSubmode = QString::fromUtf8(submode);
+        r.cfgDxCall = QString::fromUtf8(dxCall);
+        r.cfgDxGrid = QString::fromUtf8(dxGrid);
+        break;
+    }
     default:
         break;
     }
@@ -118,9 +171,9 @@ Disposition dispositionOf(Type type)
 {
     switch (type) {
     case Replay: case Clear: case HighlightCallsign: case Location:
+    case Reply: case HaltTx: case FreeText: case Configure:
         return Disposition::Accept;
-    case Reply: case HaltTx: case FreeText: case Close: case SwitchConfiguration: case Configure:
-    case AnnotationInfo:
+    case Close: case SwitchConfiguration: case AnnotationInfo:
         return Disposition::Refuse;
     default:
         return Disposition::Ignore;

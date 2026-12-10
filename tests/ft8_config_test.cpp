@@ -621,6 +621,58 @@ int testNetwork()
     return 0;
 }
 
+// Item 12f: the Logging section, at WSJT-X's stored defaults (Configuration.cpp:2585-2612, 2653-2672).
+int testLogging()
+{
+    using namespace AetherSDR;
+    const Ft8PocConfig d;
+    const auto& l = d.logging;
+    if (l.promptToLog || !l.autoLog || !l.contestingOnly || !l.opCall.isEmpty() || l.logAsRtty || l.reportInComments
+        || l.log4DigitGrids || l.zz00)
+        return fail("Logging defaults: PromptToLog off, AutoLog on, ContestingOnly on, the rest off");
+    if (l.cloudlog || !l.cloudlogUrl.isEmpty() || l.cloudlogStationId != 1 || l.eqsl || !l.eqslUser.isEmpty()
+        || !l.eqslNick.isEmpty() || l.n1mm || l.n1mmServer != "127.0.0.1" || l.n1mmPort != 2333)
+        return fail("upload and secondary UDP defaults: off, station 1, 127.0.0.1:2333");
+    if (l.remember != Ft8PocConfig::Logging::Remember()) return fail("nothing is remembered at first");
+
+    Ft8PocConfig c;
+    c.logging.promptToLog = true;
+    c.logging.autoLog = false;
+    c.logging.contestingOnly = false;
+    c.logging.opCall = "  k5abc ";
+    c.logging.logAsRtty = c.logging.reportInComments = c.logging.log4DigitGrids = c.logging.zz00 = true;
+    c.logging.cloudlog = true;
+    c.logging.cloudlogUrl = " https://log.example.org ";
+    c.logging.cloudlogStationId = 123456;
+    c.logging.eqsl = true;
+    c.logging.eqslUser = " K5PTB ";
+    c.logging.eqslNick = " Home ";
+    c.logging.n1mm = true;
+    c.logging.n1mmServer = " 192.168.1.9 ";
+    c.logging.n1mmPort = 70000;
+    c.logging.remember.saveComments = true;
+    c.logging.remember.comments = "hello";
+    c.logging.remember.propMode = "SAT";
+    c.normalize();
+    if (c.logging.opCall != "K5ABC") return fail("Op Call is trimmed and upper case");
+    if (c.logging.cloudlogUrl != "https://log.example.org" || c.logging.eqslUser != "K5PTB" || c.logging.eqslNick != "Home"
+        || c.logging.n1mmServer != "192.168.1.9")
+        return fail("the URL, user, QTH and server are trimmed");
+    if (c.logging.cloudlogStationId != 99999 || c.logging.n1mmPort != 65534) return fail("station id and port are clamped");
+    const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c));
+    if (!(back.logging == c.logging)) return fail("the Logging section round trips");
+
+    const Ft8PocConfig bad = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"logging":{"promptToLog":"yes","autoLog":3,"cloudlogStationId":"x","n1mmServer":5}}}})"));
+    if (bad.logging != Ft8PocConfig::Logging()) return fail("wrong types read as the defaults");
+    const QJsonObject kept = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"logging":{"future":1}}}})"), c);
+    if (kept["sets"].toObject()["Default"].toObject()["logging"].toObject()["future"].toInt() != 1)
+        return fail("unknown keys in the logging section survive");
+    // The two secrets have no field, so nothing of them can be written.
+    const QByteArray json = QJsonDocument(Ft8PocConfig::toDocument({}, c)).toJson();
+    if (json.toLower().contains("apikey") || json.toLower().contains("password")) return fail("no secret key in the document");
+    return 0;
+}
+
 // Item 7: the PskReporter section, at WSJT-X's defaults (Configuration.cpp:2498-2499, PSKReporter.cpp:34-35).
 int testPskReporter()
 {
@@ -787,6 +839,7 @@ int main()
     if (int rc = testTransmit()) return rc;
     if (int rc = testSaving()) return rc;
     if (int rc = testNetwork()) return rc;
+    if (int rc = testLogging()) return rc;
     if (int rc = testPskReporter()) return rc;
     if (int rc = testAlerts()) return rc;
     if (int rc = testNormalize()) return rc;

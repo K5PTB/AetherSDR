@@ -6,9 +6,11 @@
 #include "FramelessResizer.h"
 #include "Ft8ConfigDialog.h"
 #include "Ft8KeyGuard.h"
+#include "Ft8LogQsoDialog.h"
 #include "Ft8QsoPanel.h"
 #include "Ft8WaterfallWidget.h"
 #include "ModemChrome.h"
+#include "core/AdifParser.h"
 #include "core/AppSettings.h"
 #include "core/CtyDatParser.h"
 #include "core/DxccColorProvider.h"
@@ -21,14 +23,19 @@
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8MapSelection.h"
 #include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8FrequencyList.h"
+#include "models/Ft8LogSecrets.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
 #include "models/Ft8RxPaneRule.h"
 #include "models/Ft8PskReporterSpotter.h"
+#include "models/Ft8QsoLogger.h"
+#include "models/Ft8Saver.h"
 #include "models/Ft8TxController.h"
 #include "models/Ft8UdpServer.h"
 #include "models/SliceModel.h"
 
+#include <QApplication>
 #include <QButtonGroup>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -47,6 +54,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
+#include <QLoggingCategory>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSpinBox>
@@ -60,6 +68,8 @@
 
 #include <algorithm>
 #include <cmath>
+
+Q_DECLARE_LOGGING_CATEGORY(lcFt8Poc)
 
 namespace AetherSDR {
 
@@ -424,6 +434,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     connect(m_qsoPanel, &Ft8QsoPanel::engineSettingsChanged, this, &Ft8PocDialog::pushTxSettings);
     connect(m_qsoPanel, &Ft8QsoPanel::settingsRequested, this, &Ft8PocDialog::openSettings);
     connect(m_qsoPanel, &Ft8QsoPanel::status, m_status, &QLabel::setText);
+    connect(m_qsoPanel, &Ft8QsoPanel::logQsoRequested, this, &Ft8PocDialog::onLogQsoRequested);
     // A double-click on a decode arms Tx while QuickCall is on: the bridge gets it as a keying control.
     for (QTableWidget* t : {m_activity, m_qso}) {
         Ft8QsoPanel::gateDecodeTable(t, [this] { return m_model->config().transmit.quickCall; });
@@ -513,9 +524,31 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     connect(m_udp, &Ft8UdpServer::clearRequested, this, &Ft8PocDialog::onUdpClear);
     connect(m_udp, &Ft8UdpServer::highlightRequested, this, &Ft8PocDialog::onUdpHighlight);
     connect(m_udp, &Ft8UdpServer::locationRequested, this, &Ft8PocDialog::onUdpLocation);
-    connect(m_udp, &Ft8UdpServer::requestAccepted, this, &Ft8PocDialog::onUdpAccepted);
+    connect(m_udp, &Ft8UdpServer::replyRequested, this, &Ft8PocDialog::onUdpReply);
+    connect(m_udp, &Ft8UdpServer::haltTxRequested, this, &Ft8PocDialog::onUdpHaltTx);
+    connect(m_udp, &Ft8UdpServer::freeTextRequested, this, &Ft8PocDialog::onUdpFreeText);
+    connect(m_udp, &Ft8UdpServer::configureRequested, this, &Ft8PocDialog::onUdpConfigure);
     connect(m_udp, &Ft8UdpServer::error, m_status, &QLabel::setText);
     connect(m_model, &Ft8Jt9PocModel::decodingChanged, this, &Ft8PocDialog::sendUdpStatus);
+
+    // Logging: the keychain secrets, and what an accepted QSO does (Ft8QsoLogger).
+    m_secrets = new Ft8LogSecrets(createDefaultKiwiSdrCredentialStore(), this);
+    m_secrets->load();
+    m_logger = new Ft8QsoLogger(this);
+    m_logger->setUdp(m_udp);
+    m_logger->setSecrets(m_secrets);
+    m_logger->setWorkedSink([this](const Ft8LogQso& q) {
+        if (!m_dxcc) return;
+        QsoRecord rec;   // what AdifParser would read from the record: FT8 and FT4 are DATA
+        rec.callsign = q.call.toUpper();
+        rec.band = q.band.toLower();
+        rec.modeGroup = QStringLiteral("DATA");
+        rec.gridsquare = q.grid.left(4).toUpper();
+        rec.qsoDate = q.on.date();
+        m_dxcc->addQso(rec);
+    });
+    connect(m_logger, &Ft8QsoLogger::warning, m_status, &QLabel::setText);
+    applyLoggingConfig();
 
     m_psk = new Ft8PskReporterSpotter(this);
     m_psk->setConfig(m_model->config().pskReporter);
@@ -762,7 +795,8 @@ void Ft8PocDialog::applyMyGrid()
 
 void Ft8PocDialog::openSettings()
 {
-    Ft8ConfigDialog dlg(m_model->config(), m_model->radioCallsign(), m_model->radioGpsGrid(), this, m_dxcc, m_lotw);
+    Ft8ConfigDialog dlg(m_model->config(), m_model->radioCallsign(), m_model->radioGpsGrid(), this, m_dxcc, m_lotw,
+                        nullptr, m_secrets);
     if (dlg.exec() != QDialog::Accepted) return;
     const Ft8PocConfig cfg = dlg.config();
     cfg.save();                              // 1
@@ -778,6 +812,7 @@ void Ft8PocDialog::openSettings()
     pushTxSettings();
     rebuildBandCombo();                      // the Frequencies page and the IARU region
     m_udp->setConfig(m_model->config().network);   // the UDP server: a new address restarts it
+    applyLoggingConfig();
     m_psk->setConfig(m_model->config().pskReporter);
     updatePskStation(m_lastBand);                  // a new call, grid or antenna
     tick();
@@ -791,12 +826,17 @@ void Ft8PocDialog::openSettings()
 // slice-lock check there applies.
 void Ft8PocDialog::onModeActivated(int)
 {
-    const QString name = m_mode->currentText();
-    if (name == m_model->config().decoder.mode) return;
+    switchMode(m_mode->currentText());
+}
+
+bool Ft8PocDialog::switchMode(const QString& name)
+{
+    if (name == m_model->config().decoder.mode) return true;
     if (txBusy()) {   // WSJT-X disables the Mode menu while transmitting
         m_mode->setCurrentText(m_model->config().decoder.mode);
-        return;
+        return false;
     }
+    m_mode->setCurrentText(name);
     SliceModel* s = m_model->slice();
     Ft8PocConfig cfg = m_model->config();
     cfg.decoder.mode = name;
@@ -804,10 +844,11 @@ void Ft8PocDialog::onModeActivated(int)
     m_pendingSave = m_model->config();
     m_saveTimer->start();
     applyMode();
-    if (!s || txBusy()) return;
+    if (!s || txBusy()) return true;
     const int entry = Ft8FrequencyList::bestInBand(m_bandEntries, qint64(std::llround(s->frequency() * 1.0e6)));
-    if (entry < 0) return;
+    if (entry < 0) return true;
     requestRetune(double(m_bandEntries[entry].hz) / 1.0e6);
+    return true;
 }
 
 // The one place the window asks for a retune. An armed Enable Tx survives it when the old Tx signal is
@@ -1798,6 +1839,7 @@ void Ft8PocDialog::updatePskStation(const QString& band)
 
 void Ft8PocDialog::sendUdpStatus()
 {
+    if (m_blockUdpStatus) return;   // m_block_udp_status_updates (mainwindow.cpp:13957)
     Ft8Udp::StatusFields s;
     if (SliceModel* slice = m_model->slice()) s.dialHz = quint64(std::llround(slice->frequency() * 1.0e6));
     s.mode = s.txMode = Ft8ModeInfo::name(m_model->mode());
@@ -1843,12 +1885,10 @@ void Ft8PocDialog::onUdpLocation(const QString& grid)
     tick();
 }
 
-// "Notify on accepted UDP request" and "Accepted UDP request restores window". WSJT-X applies them
-// only to Reply and Configure (mainwindow.cpp:13318, 15443), which this tool refuses; here they
-// follow the one-off requests that are accepted, not the HighlightCallsign stream.
-void Ft8PocDialog::onUdpAccepted(int type)
+// "Notify on accepted UDP request" and "Accepted UDP request restores window": WSJT-X applies them to a
+// Reply that found its decode and to a Configure (mainwindow.cpp:13303-13311, 15443-15453).
+void Ft8PocDialog::bringForward()
 {
-    if (type == Ft8Udp::HighlightCallsign) return;
     const Ft8PocConfig::Network& nw = m_model->config().network;
     if (nw.notify) {
         show();
@@ -1858,6 +1898,113 @@ void Ft8PocDialog::onUdpAccepted(int type)
     if (nw.restoreWindow && isMinimized()) {
         showNormal();
         raise();
+    }
+}
+
+// replyToCQ (mainwindow.cpp:13279-13333): the decode the request names must be one of Band activity's lines;
+// then the window comes forward and the panel does what a double-click does (and resets the Tx watchdog).
+void Ft8PocDialog::onUdpReply(const Ft8Udp::Request& r)
+{
+    const Ft8PocDecode* found = nullptr;
+    for (int i = int(m_kept.size()) - 1; i >= 0 && !found; --i) {   // the newest first, as the backward search
+        if (!filteredOut(m_kept[i]) && Ft8UdpServer::replyMatches(r, m_kept[i])) found = &m_kept[i];
+    }
+    if (!found) {
+        qCInfo(lcFt8Poc) << "UDP Reply ignored, decode not found:" << r.replyMessage;
+        return;
+    }
+    bringForward();
+    const Ft8PocDecode decode = *found;   // the panel may change the list
+    m_qsoPanel->onUdpReply(seqDecode(decode, true), Qt::KeyboardModifiers(quint32(r.replyModifiers) << 24));
+    QApplication::alert(this);
+}
+
+void Ft8PocDialog::onUdpHaltTx(bool autoOnly)
+{
+    m_qsoPanel->onUdpHaltTx(autoOnly);
+}
+
+void Ft8PocDialog::onUdpFreeText(const QString& text, bool send)
+{
+    m_qsoPanel->onUdpFreeText(text, send);
+    QApplication::alert(this);
+}
+
+// remote_configure (mainwindow.cpp:15373-15455) as FT8 and FT4 have it. Mode: FT8 and FT4 only (another
+// mode is ignored with a log line, the rest still applies). The frequency tolerance, sub-mode, fast mode and
+// T/R period have no visible widget in these modes (10740-10750), so WSJT-X ignores them too.
+void Ft8PocDialog::onUdpConfigure(const Ft8Udp::Request& r)
+{
+    if (!r.cfgMode.isEmpty() && r.cfgMode != m_model->config().decoder.mode) {
+        if (r.cfgMode == QLatin1String("FT8") || r.cfgMode == QLatin1String("FT4")) {
+            if (!switchMode(r.cfgMode))
+                qCInfo(lcFt8Poc) << "UDP Configure: mode" << r.cfgMode << "not set while transmitting";
+        } else {
+            qCInfo(lcFt8Poc) << "UDP Configure: mode" << r.cfgMode << "is not available here, ignored";
+        }
+    }
+    if (r.cfgRxDf != Ft8Udp::kNotApplicable) {
+        m_blockUdpStatus = true;
+        m_qsoPanel->setRxOffset(int(std::min<quint32>(r.cfgRxDf, 100000)));
+        m_blockUdpStatus = false;
+    }
+    m_qsoPanel->onUdpConfigure(r.cfgDxCall, r.cfgDxGrid, r.cfgGenerateMessages);
+    bringForward();
+    QApplication::alert(this);
+    sendUdpStatus();
+}
+
+// ---- logging -------------------------------------------------------------------------
+
+void Ft8PocDialog::applyLoggingConfig()
+{
+    const Ft8PocConfig& cfg = m_model->config();
+    m_logger->setConfig(cfg.logging);
+    m_logger->setLogDir(Ft8Saver::allTxtDir(cfg.saving));   // next to ALL.TXT, never WSJT-X's own folder
+}
+
+// logQSOTimer.start(0): after the event that completed the QSO (mainwindow.cpp:1028).
+void Ft8PocDialog::onLogQsoRequested(const Ft8QsoComplete& qso, bool automatic)
+{
+    QTimer::singleShot(0, this, [this, qso, automatic] { startLogging(qso, automatic); });
+}
+
+// LogQSO::initLogQSO (logqso.cpp:214): nothing happens while the dialog is already showing; otherwise it is
+// filled and shown, or accepted at once for an automatic log.
+void Ft8PocDialog::startLogging(const Ft8QsoComplete& qso, bool automatic)
+{
+    if (m_logDialog && m_logDialog->isVisible()) return;
+    const Ft8PocConfig& cfg = m_model->config();
+    SliceModel* slice = m_model->slice();
+    // The logged frequency is the dial plus the Tx offset (mainwindow.cpp:10594).
+    const quint64 dialHz = slice ? quint64(std::llround(slice->frequency() * 1.0e6)) + quint64(std::max(qso.txFreq, 0)) : 0;
+    const Ft8LogQso initial = Ft8Log::initialQso(qso, Ft8ModeInfo::name(m_model->mode()), dialHz,
+                                                 Ft8FrequencyList::bandName(qint64(dialHz)), m_model->myCall(),
+                                                 m_model->myGrid(), cfg.logging);
+    if (automatic) {
+        onQsoAccepted(initial, cfg.logging.remember, false);
+        return;
+    }
+    m_logDialog = new Ft8LogQsoDialog(initial, cfg.logging.remember, m_logger->logPath(), this);
+    connect(m_logDialog, &Ft8LogQsoDialog::qsoAccepted, this,
+            [this](const Ft8LogQso& q, const Ft8PocConfig::Logging::Remember& r) { onQsoAccepted(q, r, true); });
+    m_logDialog->show();
+    m_logDialog->raise();
+}
+
+// acceptQSO (mainwindow.cpp:10619): the logger does steps 1-5, the panel step 6.
+void Ft8PocDialog::onQsoAccepted(const Ft8LogQso& q, const Ft8PocConfig::Logging::Remember& remember,
+                                 bool storeRemember)
+{
+    QString error;
+    if (!m_logger->accept(q, &error)) m_status->setText(error);
+    m_qsoPanel->finishQso();
+    if (storeRemember && !(remember == m_model->config().logging.remember)) {
+        Ft8PocConfig cfg = m_model->config();
+        cfg.logging.remember = remember;
+        m_model->setConfig(cfg);
+        m_pendingSave = m_model->config();
+        m_saveTimer->start();
     }
 }
 

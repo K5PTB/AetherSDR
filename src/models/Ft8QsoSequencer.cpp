@@ -336,6 +336,11 @@ void Ft8QsoSequencer::emitQsoComplete(Ft8SeqUpdate& u)
 {
     if (m_qsoLogged) return;
     m_qsoLogged = true;
+    u.qsoComplete = currentQso();
+}
+
+Ft8QsoComplete Ft8QsoSequencer::currentQso() const
+{
     const QDateTime off = now();
     Ft8QsoComplete c;
     c.dxCall = m_dxCall;
@@ -347,7 +352,7 @@ void Ft8QsoSequencer::emitQsoComplete(Ft8SeqUpdate& u)
         : off.addSecs(-(m_ntx - 2) * int(trPeriod()) - int(std::fmod(double(off.time().second()), trPeriod())));
     c.off = off < c.on ? c.on : off;
     c.txFreq = m_txFreq;
-    u.qsoComplete = c;
+    return c;
 }
 
 // ---------------------------------------------------------------- processMessage

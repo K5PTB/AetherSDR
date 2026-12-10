@@ -1,12 +1,14 @@
 #include "Ft8UdpServer.h"
 
 #include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8Log.h"
 
 #include <QCoreApplication>
 #include <QHostInfo>
 #include <QLoggingCategory>
 #include <QNetworkDatagram>
 #include <QNetworkInterface>
+#include <QRegularExpression>
 #include <QTimer>
 #include <QUdpSocket>
 
@@ -219,6 +221,27 @@ Ft8Udp::DecodeFields Ft8UdpServer::fieldsFor(const Ft8PocDecode& d)
     return f;
 }
 
+namespace {
+// mainwindow.cpp:13289-13296: "? a2" and "q3" style tags end the text; the decode's own '?' goes too.
+QString replyText(QString text)
+{
+    static const QRegularExpression ap(QStringLiteral(R"((?:\?\s)?(?:a[0-9]|q[0-9][0-9]?)$)"));
+    const int pos = text.lastIndexOf(ap);
+    if (pos >= 0) text = text.left(pos);
+    text = text.trimmed();
+    while (text.endsWith(QLatin1Char('?'))) text.chop(1);
+    return text.trimmed();
+}
+} // namespace
+
+bool Ft8UdpServer::replyMatches(const Ft8Udp::Request& r, const Ft8PocDecode& d)
+{
+    const Ft8Udp::DecodeFields f = fieldsFor(d);
+    return r.replyTimeMs == f.timeMs && r.replySnr == f.snr && qRound(r.replyDeltaTime * 10) == qRound(d.dt * 10)
+        && r.replyDeltaFreq == f.deltaFreq && r.replyMode == f.mode
+        && replyText(r.replyMessage) == replyText(d.message);
+}
+
 void Ft8UdpServer::postDecode(const Ft8PocDecode& decode)
 {
     if (!m_running) return;
@@ -226,6 +249,13 @@ void Ft8UdpServer::postDecode(const Ft8PocDecode& decode)
     m_decodes.append(f);
     if (m_decodes.size() > kMaxKeptDecodes) m_decodes.removeFirst();
     send(Ft8Udp::decode(m_id, m_schema, f));
+}
+
+void Ft8UdpServer::postQsoLogged(const Ft8Udp::QsoLoggedFields& fields, const QByteArray& adifRecord)
+{
+    if (!m_running) return;
+    send(Ft8Udp::qsoLogged(m_id, m_schema, fields));
+    send(Ft8Udp::loggedAdif(m_id, m_schema, Ft8Log::loggedAdifText(adifRecord)));
 }
 
 void Ft8UdpServer::postClear()
@@ -277,7 +307,7 @@ void Ft8UdpServer::handle(const QByteArray& datagram)
         return;
     }
     if (how == Disposition::Refuse) {
-        const QString why = tr("%1 refused: this tool does not transmit or reconfigure on a request")
+        const QString why = tr("%1 refused: this tool does not close or switch configurations on a request")
                                 .arg(Ft8Udp::typeName(r.rawType));
         qCWarning(lcFt8Poc).noquote() << "UDP request" << why;
         emit requestRefused(int(r.type), why);
@@ -305,6 +335,18 @@ void Ft8UdpServer::handle(const QByteArray& datagram)
         emit locationRequested(grid);
         break;
     }
+    case Ft8Udp::Reply:
+        emit replyRequested(r);
+        break;
+    case Ft8Udp::HaltTx:
+        emit haltTxRequested(r.haltAutoOnly);
+        break;
+    case Ft8Udp::FreeText:
+        emit freeTextRequested(r.freeText, r.freeTextSend);
+        break;
+    case Ft8Udp::Configure:
+        emit configureRequested(r);
+        break;
     default:
         return;
     }

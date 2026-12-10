@@ -8,8 +8,11 @@
 #include "gui/CanonWindow.h"
 #include "core/CtyDatParser.h"
 #include "gui/Ft8ConfigDialog.h"
+#include "ft8_fake_services.h"
+#include "models/Ft8LogSecrets.h"
 
 #include <QApplication>
+#include <QJsonDocument>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QComboBox>
@@ -975,6 +978,134 @@ void networkPageRoundTrip()
     }
 }
 
+// Item 12f: the Logging page is live, its defaults are WSJT-X's stored ones, and the two secrets go to the
+// keychain store and never into config().
+void loggingPageRoundTrip()
+{
+    auto navOf = [](Ft8ConfigDialog& d) { return d.findChildren<QTreeWidget*>().value(0); };
+    auto* store = new Ft8Fake::MemoryStore;
+    store->values.insert(QString::fromLatin1(Ft8LogSecrets::kCloudlogKey), QStringLiteral("old-key"));
+    Ft8LogSecrets secrets{std::shared_ptr<IKiwiSdrCredentialStore>(store)};
+    secrets.load();
+    Ft8Fake::waitFor([&] { return secrets.isLoaded(); });
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+        check(navOf(d)->findItems(QStringLiteral("Logging (not yet)"), Qt::MatchRecursive).isEmpty()
+                  && !navOf(d)->findItems(QStringLiteral("Logging"), Qt::MatchRecursive).isEmpty(),
+              "the Logging page is built: listed without \"(not yet)\"");
+        // Configuration.cpp:2608-2612: PromptToLog off, AutoLog on, ContestingOnly on, the rest off.
+        check(!find<QCheckBox>(d, "ft8CfgLogPrompt")->isChecked() && find<QCheckBox>(d, "ft8CfgLogAuto")->isChecked()
+                  && find<QCheckBox>(d, "ft8CfgLogContestingOnly")->isChecked() && !find<QCheckBox>(d, "ft8CfgLogRtty")->isChecked()
+                  && !find<QCheckBox>(d, "ft8CfgLogDbComments")->isChecked() && !find<QCheckBox>(d, "ft8CfgLog4")->isChecked()
+                  && !find<QCheckBox>(d, "ft8CfgLogZz00")->isChecked() && find<QLineEdit>(d, "ft8CfgLogOpCall")->text().isEmpty(),
+              "the Logging defaults are WSJT-X's stored ones (the old placeholder had Prompt on)");
+        check(find<QSpinBox>(d, "ft8CfgN1mmPort")->value() == 2333 && find<QLineEdit>(d, "ft8CfgN1mmServer")->text() == QLatin1String("127.0.0.1")
+                  && !find<QCheckBox>(d, "ft8CfgN1mm")->isChecked() && find<QSpinBox>(d, "ft8CfgCloudlogStation")->value() == 1
+                  && !find<QCheckBox>(d, "ft8CfgCloudlog")->isChecked() && !find<QCheckBox>(d, "ft8CfgEqsl")->isChecked(),
+              "the secondary UDP server is 127.0.0.1:2333 off; Cloudlog station 1; the uploads are off");
+        bool allLive = true;
+        for (const char* n : {"ft8CfgLogPrompt", "ft8CfgLogAuto", "ft8CfgLogRtty", "ft8CfgLogDbComments", "ft8CfgLog4", "ft8CfgLogZz00",
+                              "ft8CfgCloudlog", "ft8CfgEqsl", "ft8CfgN1mm"})
+            allLive &= find<QCheckBox>(d, n)->isEnabled();
+        for (const char* n : {"ft8CfgLogOpCall", "ft8CfgCloudlogUrl", "ft8CfgCloudlogKey", "ft8CfgEqslUser", "ft8CfgEqslPassword",
+                              "ft8CfgEqslNick", "ft8CfgN1mmServer"})
+            allLive &= find<QLineEdit>(d, n)->isEnabled();
+        allLive &= find<QSpinBox>(d, "ft8CfgN1mmPort")->isEnabled() && find<QPushButton>(d, "ft8CfgCloudlogTest")->isEnabled();
+        check(allLive, "every Logging control is enabled");
+        bool soaStays = false;
+        for (auto* c : d.findChildren<QCheckBox*>())
+            soaStays |= c->text() == QLatin1String("Special operating activity to comments") && !c->isEnabled();
+        check(soaStays, "'Special operating activity to comments' stays not yet");
+        check(find<QLineEdit>(d, "ft8CfgCloudlogKey")->text() == QLatin1String("old-key")
+                  && find<QLineEdit>(d, "ft8CfgCloudlogKey")->echoMode() == QLineEdit::Password
+                  && find<QLineEdit>(d, "ft8CfgEqslPassword")->echoMode() == QLineEdit::Password,
+              "the API key shows what the keychain holds, and both secrets are masked");
+
+        // on_prompt_to_log_check_box_clicked / on_cbAutoLog_clicked.
+        find<QCheckBox>(d, "ft8CfgLogPrompt")->click();
+        check(find<QCheckBox>(d, "ft8CfgLogPrompt")->isChecked() && !find<QCheckBox>(d, "ft8CfgLogAuto")->isChecked()
+                  && !find<QCheckBox>(d, "ft8CfgLogContestingOnly")->isEnabled(),
+              "Prompt me to log turns Log automatically off and greys Contesting only");
+        find<QCheckBox>(d, "ft8CfgLogAuto")->click();
+        check(find<QCheckBox>(d, "ft8CfgLogAuto")->isChecked() && !find<QCheckBox>(d, "ft8CfgLogPrompt")->isChecked()
+                  && find<QCheckBox>(d, "ft8CfgLogContestingOnly")->isEnabled(),
+              "Log automatically turns Prompt off and enables Contesting only");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config().logging == Ft8PocConfig::Logging(),
+              "OK without edits returns the defaults");
+        check(store->values.value(QString::fromLatin1(Ft8LogSecrets::kCloudlogKey)) == QLatin1String("old-key")
+                  && !store->operations.contains(QStringLiteral("write ") + QString::fromLatin1(Ft8LogSecrets::kCloudlogKey)),
+              "...and writes nothing to the keychain");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+        find<QCheckBox>(d, "ft8CfgLogAuto")->click();   // off
+        find<QCheckBox>(d, "ft8CfgLogPrompt")->click();   // on
+        find<QLineEdit>(d, "ft8CfgLogOpCall")->setText(QStringLiteral("k5abc"));
+        find<QCheckBox>(d, "ft8CfgLogRtty")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgLogDbComments")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgLog4")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgLogZz00")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgCloudlog")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgCloudlogUrl")->setText(QStringLiteral(" https://log.example.org "));
+        find<QLineEdit>(d, "ft8CfgCloudlogKey")->setText(QStringLiteral("SEKRET-KEY-123"));
+        find<QSpinBox>(d, "ft8CfgCloudlogStation")->setValue(4);
+        find<QCheckBox>(d, "ft8CfgEqsl")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgEqslUser")->setText(QStringLiteral("K5PTB"));
+        find<QLineEdit>(d, "ft8CfgEqslPassword")->setText(QStringLiteral("pa$$w0rd-XYZ"));
+        find<QLineEdit>(d, "ft8CfgEqslNick")->setText(QStringLiteral("Home"));
+        find<QCheckBox>(d, "ft8CfgN1mm")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgN1mmServer")->setText(QStringLiteral("192.168.1.9"));
+        find<QSpinBox>(d, "ft8CfgN1mmPort")->setValue(2334);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8PocConfig::Logging l = d.config().logging;
+        check(d.result() == QDialog::Accepted && l.promptToLog && !l.autoLog && l.opCall == QLatin1String("K5ABC") && l.logAsRtty
+                  && l.reportInComments && l.log4DigitGrids && l.zz00 && l.cloudlog && l.cloudlogUrl == QLatin1String("https://log.example.org")
+                  && l.cloudlogStationId == 4 && l.eqsl && l.eqslUser == QLatin1String("K5PTB") && l.eqslNick == QLatin1String("Home")
+                  && l.n1mm && l.n1mmServer == QLatin1String("192.168.1.9") && l.n1mmPort == 2334,
+              "every Logging edit comes back through OK");
+        Ft8Fake::waitFor([&] { return store->values.value(QString::fromLatin1(Ft8LogSecrets::kEqslKey)) == QLatin1String("pa$$w0rd-XYZ"); });
+        check(store->values.value(QString::fromLatin1(Ft8LogSecrets::kCloudlogKey)) == QLatin1String("SEKRET-KEY-123")
+                  && store->values.value(QString::fromLatin1(Ft8LogSecrets::kEqslKey)) == QLatin1String("pa$$w0rd-XYZ"),
+              "the two secrets went to the credential store");
+        const QByteArray json = QJsonDocument(Ft8PocConfig::toDocument({}, d.config())).toJson(QJsonDocument::Compact);
+        check(!json.contains("SEKRET-KEY-123") && !json.contains("pa$$w0rd-XYZ") && json.contains("log.example.org"),
+              "...and neither is in the config's JSON");
+    }
+    {   // Cancel stores nothing.
+        auto* store2 = new Ft8Fake::MemoryStore;
+        Ft8LogSecrets s2{std::shared_ptr<IKiwiSdrCredentialStore>(store2)};
+        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &s2);
+        find<QLineEdit>(d, "ft8CfgCloudlogKey")->setText(QStringLiteral("typed"));
+        find<QPushButton>(d, "ft8CfgCancel")->click();
+        Ft8Fake::settle(50);
+        check(store2->operations.isEmpty() && s2.cloudlogApiKey().isEmpty(), "Cancel writes no secret");
+    }
+    {   // No keychain: the secret fields are off.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        check(!find<QLineEdit>(d, "ft8CfgCloudlogKey")->isEnabled() && !find<QLineEdit>(d, "ft8CfgEqslPassword")->isEnabled()
+                  && !find<QPushButton>(d, "ft8CfgCloudlogTest")->isEnabled(),
+              "without a keychain the API key, the eQSL password and the test button are off");
+    }
+    {   // The Test API Key button, against a local fake only.
+        Ft8Fake::HttpServer server;
+        server.contentType = "text/xml";
+        server.response = "<auth><status>Valid</status><rights>rw</rights></auth>";
+        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+        find<QLineEdit>(d, "ft8CfgCloudlogUrl")->setText(server.url());
+        find<QLineEdit>(d, "ft8CfgCloudlogKey")->setText(QStringLiteral("KEY-X"));
+        find<QPushButton>(d, "ft8CfgCloudlogTest")->click();
+        Ft8Fake::waitFor([&] { return find<QLabel>(d, "ft8CfgCloudlogResult")->text() == QLatin1String("API key OK"); });
+        check(find<QLabel>(d, "ft8CfgCloudlogResult")->text() == QLatin1String("API key OK") && server.requests.size() == 1
+                  && server.requests.first().target == "/index.php/api/auth/KEY-X",
+              "Test API Key asks the typed URL and key (the text in the fields, not the saved ones) and shows the verdict");
+        server.response = "<auth><status>Invalid</status></auth>";
+        find<QPushButton>(d, "ft8CfgCloudlogTest")->click();
+        Ft8Fake::waitFor([&] { return find<QLabel>(d, "ft8CfgCloudlogResult")->text() == QLatin1String("API key invalid"); });
+        check(find<QLabel>(d, "ft8CfgCloudlogResult")->text() == QLatin1String("API key invalid"), "an invalid key is reported");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -997,6 +1128,7 @@ int main(int argc, char** argv)
     savingPageRoundTrip();
     alertsPageRoundTrip();
     networkPageRoundTrip();
+    loggingPageRoundTrip();
     filtersPageRoundTrip();
     frequenciesAndRegionRoundTrip();
     territoryGuide();

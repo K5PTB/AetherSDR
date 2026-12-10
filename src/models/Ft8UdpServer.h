@@ -3,8 +3,10 @@
 // GridTracker, JTAlert and the like speak (~/wsjtx/Network/MessageClient.cpp is the reference).
 // Out: Heartbeat every 15 s, Status when it changes, Decode for each shown decode, Clear when
 // Band Activity is erased, Close when the tool stops. In (only with "Accept UDP requests"):
-// Replay, Clear, HighlightCallsign and Location. Anything that would transmit, reconfigure or
-// close the program is refused with a log line; those wait for transmit.
+// Replay, Clear, HighlightCallsign, Location, Reply, HaltTx, FreeText and Configure. The four that can
+// transmit or reconfigure (Reply, HaltTx, FreeText, Configure) are only SIGNALS here: the owner does them
+// through the same panel and engine paths a click uses. Close and SwitchConfiguration are refused with a
+// log line (Close would close AetherSDR; there are no configurations to switch).
 //
 // A multicast server (224.0.0.1 for one) is reached on each selected interface with the
 // configured hop count. If the server is the group AetherSDR's own WsjtxClient listens on, our
@@ -60,11 +62,17 @@ public:
     void setStatus(const Ft8Udp::StatusFields& status);
     // A decode that is shown: Decode (new), and kept for Replay.
     void postDecode(const Ft8PocDecode& decode);
+    // A QSO was logged: QSO Logged and Logged ADIF go out (MessageClient::qso_logged, logged_ADIF).
+    void postQsoLogged(const Ft8Udp::QsoLoggedFields& fields, const QByteArray& adifRecord);
     // Band Activity was erased: Clear, and the decodes kept for Replay are dropped.
     void postClear();
 
     // The Decode message for a model decode (public so the layout test can feed it).
     static Ft8Udp::DecodeFields fieldsFor(const Ft8PocDecode& decode);
+    // Whether a Reply request names this decode (replyToCQ, mainwindow.cpp:13283-13322, which searches
+    // the Band Activity text for the very line): the same time, SNR, DT (to a tenth, -0.0 as 0.0),
+    // offset, mode character and message. A trailing "?" and an AP tag are not part of the message.
+    static bool replyMatches(const Ft8Udp::Request& reply, const Ft8PocDecode& decode);
 
 signals:
     // Each accepted request, after it has been acted on if the server does it (Replay), else for
@@ -74,6 +82,14 @@ signals:
     void highlightRequested(const QString& call, const QColor& background, const QColor& foreground,
                             bool lastPeriodOnly);
     void locationRequested(const QString& grid);
+    // Reply (mainwindow.cpp:13279): the decode it names and the modifier byte; the owner finds it.
+    void replyRequested(const AetherSDR::Ft8Udp::Request& reply);
+    // HaltTx (mainwindow.cpp:682): auto_only unticks Enable Tx, else Halt Tx.
+    void haltTxRequested(bool autoOnly);
+    // FreeText (mainwindow.cpp:692).
+    void freeTextRequested(const QString& text, bool send);
+    // Configure (mainwindow.cpp:15373): the whole request; the owner applies the fields it can.
+    void configureRequested(const AetherSDR::Ft8Udp::Request& configure);
     // Any request that was accepted (for "Notify on accepted UDP request").
     void requestAccepted(int type);
     // A request that would transmit or reconfigure, or was not wanted: it was not acted on.
