@@ -2,6 +2,7 @@
 
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
+#include "Ft8ConfigStyle.h"
 #include "FramelessResizer.h"
 #include "ModemChrome.h"
 #include "core/AppSettings.h"
@@ -14,6 +15,8 @@
 #include "models/Ft8FrequencyList.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8LogSecrets.h"
+#include "models/Ft8LogUploads.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8MacroCheck.h"
 #include "models/Ft8Message.h"
@@ -71,57 +74,6 @@ namespace AetherSDR {
 namespace {
 
 constexpr const char* kDefaultJt9 = "/Applications/wsjtx.app/Contents/MacOS/jt9";
-
-// The sheet: the canon base from ModemChrome plus this window's roles, all
-// tokens. The navigation's selection sits on the control band, never the accent.
-QString ft8ConfigRules()
-{
-    return QStringLiteral(R"(
-QLabel:disabled, QCheckBox:disabled, QRadioButton:disabled { color: {{color.control.unavailable}}; }
-QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
-QLabel#ft8CfgTitle { color: {{color.canon.ink}}; font-size: 20px; font-weight: 700; }
-QLabel#ft8CfgHint { color: {{color.canon.muted}}; font-size: 11px; }
-QLabel#ft8CfgError { color: {{color.accent.danger}}; font-size: 11px; }
-QLineEdit#ft8CfgSearch { padding: 8px 11px; font-size: 13px; }
-QTreeWidget#ft8CfgNav {
-    color: {{color.canon.inkSoft}};
-    background: {{color.canon.nested}};
-    border: 1px solid {{color.canon.line}};
-    border-radius: 12px;
-    padding: 6px;
-    outline: none;
-}
-QTreeWidget#ft8CfgNav::item { min-height: 28px; padding: 2px 9px; border-radius: 6px; }
-QTreeWidget#ft8CfgNav::item:selected { color: {{color.canon.ink}}; background: {{color.canon.control}}; }
-QTreeWidget#ft8CfgNav::item:hover:!selected { color: {{color.canon.ink}}; background: {{color.canon.control}}; }
-QGroupBox {
-    color: {{color.canon.cyan}};
-    background: {{color.canon.raised}};
-    border: 1px solid {{color.canon.line}};
-    border-radius: 8px;
-    margin-top: 24px;
-    font-weight: 700;
-}
-QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 1px; padding: 0; }
-QTableWidget, QListWidget {
-    color: {{color.canon.inkSoft}};
-    background: {{color.canon.nested}};
-    border: 1px solid {{color.canon.line}};
-    border-radius: 6px;
-}
-QTableWidget#ft8CfgRules::item:selected { background: {{color.canon.control}}; color: {{color.canon.ink}}; }
-QHeaderView::section { color: {{color.canon.muted}}; background: {{color.canon.control}}; border: none; padding: 3px 6px; }
-/* Combo drop-down lists in the window's colours, not the platform's white;
-   selection stays the platform highlight, never the accent. */
-QComboBox QAbstractItemView {
-    color: {{color.canon.ink}};
-    background: {{color.canon.raised}};
-    border: 1px solid {{color.canon.lineHi}};
-    outline: 0;
-}
-QSplitter::handle { background: transparent; }
-)");
-}
 
 // One uniform "not yet" convention: disabled, with the same tooltip.
 void markNotYet(QWidget* w)
@@ -365,18 +317,6 @@ const std::vector<NyPage>& notYetPages()
                 {'c', "OTP"}, {'t', "Key"}, {'n', "Interval", "1|99|10"},
                 {'c', "Show OTP messages"}, {'t', "OTP URL"}}},
             {"Contest name", {{'c', "CQ with individual contest name"}, {'t', "Contest name"}}}}},
-        {"REPORTING", "Logging", "log qso adif cloudlog wavelog eqsl udp", {
-            {"Logging", {
-                {'c', "Prompt me to log QSO", "1"}, {'c', "Log automatically"}, {'c', "Contesting only"},
-                {'t', "Op Call"}, {'c', "Convert mode to RTTY"}, {'c', "dB reports to comments"},
-                {'c', "Special operating activity to comments"}, {'c', "Log 4-digit grids"},
-                {'c', "Fill missing grids with 'ZZ00'"}}},
-            {"Upload QSOs to Cloudlog or Wavelog", {
-                {'t', "API URL"}, {'t', "API Key"}, {'t', "Station ID"}, {'b', "Test API Key"}}},
-            {"Upload QSOs to eQSL.cc", {{'t', "Username"}, {'t', "Password"}, {'t', "QTH"}}},
-            {"Secondary UDP Server (deprecated)", {
-                {'c', "Enable logged contact ADIF broadcast"}, {'t', "Server name or IP address", "127.0.0.1"},
-                {'n', "Server port number", "1|65535|2333"}}}}},
     };
     return pages;
 }
@@ -520,13 +460,15 @@ bool gridOk(const QString& g)
 
 Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& radioCall,
                                  const QString& gpsGrid, QWidget* parent,
-                                 DxccColorProvider* dxcc, Ft8LotwUsers* lotw, const CtyDatParser* cty)
+                                 DxccColorProvider* dxcc, Ft8LotwUsers* lotw, const CtyDatParser* cty,
+                                 Ft8LogSecrets* secrets)
     : CanonWindow(QStringLiteral("FT8 Settings"), parent)
     , m_result(current)
     , m_dxcc(dxcc)
     , m_lotw(lotw)
     , m_cty(cty ? cty : (dxcc ? dxcc->ctyParser() : nullptr))
 {
+    m_secrets = secrets;
     setObjectName(QStringLiteral("Ft8ConfigDialog"));
     theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
     setGeometryKey(QStringLiteral("Ft8ConfigDialogGeometry"));
@@ -634,6 +576,9 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
         addPage(cat, tr(p.name), QString::fromLatin1(p.keywords), notYetPage(p.groups), true);
     }
 
+    m_loggingPage = addPage(reporting, tr("Logging"),
+                            QStringLiteral("log qso adif cloudlog wavelog eqsl udp n1mm prompt automatically contesting op call rtty grid zz00 comments"),
+                            buildLoggingPage(), false);
     m_networkPage = addPage(reporting, tr("Network Services"),
                             QStringLiteral("network services udp server port multicast ttl interface accept requests notify gridtracker jtalert psk reporter"),
                             buildNetworkPage(), false);
@@ -2174,19 +2119,20 @@ QWidget* Ft8ConfigDialog::buildNetworkPage()
     m_acceptUdp = new QCheckBox(tr("Accept UDP requests"));
     m_acceptUdp->setObjectName(QStringLiteral("ft8CfgUdpAccept"));
     m_acceptUdp->setChecked(nw.acceptRequests);
-    m_acceptUdp->setToolTip(tr("Accept certain requests back from a UDP server that receives decodes: Replay, "
-                               "Clear, Highlight Callsign and Location. Requests that would transmit or "
-                               "reconfigure (Reply, Halt Tx, Free Text, Configure, Switch Configuration) are refused."));
+    m_acceptUdp->setToolTip(tr("Accept requests back from a UDP server that receives decodes: Replay, Clear, "
+                               "Highlight Callsign, Location, Reply, Halt Tx, Free Text and Configure. A Reply "
+                               "or Free Text can arm and send a transmission, through the same controls a click "
+                               "uses. Close and Switch Configuration are refused."));
     uv->addWidget(m_acceptUdp);
     m_notifyUdp = new QCheckBox(tr("Notify on accepted UDP request"));
     m_notifyUdp->setObjectName(QStringLiteral("ft8CfgUdpNotify"));
     m_notifyUdp->setChecked(nw.notify);
-    m_notifyUdp->setToolTip(tr("Bring the FT8 window forward when a Replay, Clear or Location request is accepted."));
+    m_notifyUdp->setToolTip(tr("Bring the FT8 window forward when a Reply or Configure request is accepted."));
     uv->addWidget(m_notifyUdp);
     m_restoreUdp = new QCheckBox(tr("Accepted UDP request restores window"));
     m_restoreUdp->setObjectName(QStringLiteral("ft8CfgUdpRestore"));
     m_restoreUdp->setChecked(nw.restoreWindow);
-    m_restoreUdp->setToolTip(tr("Restore the FT8 window from minimized when a Replay, Clear or Location request is accepted."));
+    m_restoreUdp->setToolTip(tr("Restore the FT8 window from minimized when a Reply or Configure request is accepted."));
     uv->addWidget(m_restoreUdp);
     uv->addWidget(hint(tr("The tool sends as \"%1\" while it is decoding: a Heartbeat, the Status, each decode "
                           "that Band activity shows, and Close when it stops. To feed AetherSDR's own WSJT-X "
@@ -2216,6 +2162,164 @@ QWidget* Ft8ConfigDialog::buildNetworkPage()
     m_pskHost = m_result.pskReporter.host;
     m_pskPort = m_result.pskReporter.port;
     return scrollPage({udp, psk});
+}
+
+// REPORTING > Logging (WSJT-X's Settings > Reporting > Logging, Configuration.ui). The API key and the eQSL
+// password are held in the keychain (Ft8LogSecrets); everything else is in the config.
+QWidget* Ft8ConfigDialog::buildLoggingPage()
+{
+    const Ft8PocConfig::Logging& lg = m_result.logging;
+
+    QVBoxLayout* v = nullptr;
+    QGroupBox* log = makeGroup(tr("Logging"), &v);
+    m_promptLog = new QCheckBox(tr("Prompt me to log QSO"));
+    m_promptLog->setObjectName(QStringLiteral("ft8CfgLogPrompt"));
+    m_promptLog->setChecked(lg.promptToLog);
+    m_promptLog->setToolTip(tr("Pop up a partially completed Log QSO dialog when a QSO is complete."));
+    v->addWidget(m_promptLog);
+    auto* autoRow = new QWidget;
+    auto* ar = new QHBoxLayout(autoRow);
+    ar->setContentsMargins(0, 0, 0, 0);
+    m_autoLog = new QCheckBox(tr("Log automatically"));
+    m_autoLog->setObjectName(QStringLiteral("ft8CfgLogAuto"));
+    m_autoLog->setChecked(lg.autoLog);
+    m_autoLog->setToolTip(tr("Check to have QSOs logged automatically, when complete."));
+    m_contestingOnly = new QCheckBox(tr("Contesting only"));
+    m_contestingOnly->setObjectName(QStringLiteral("ft8CfgLogContestingOnly"));
+    m_contestingOnly->setChecked(lg.contestingOnly);
+    m_contestingOnly->setToolTip(tr("Use 'Log automatically' only for special operating activities, which this "
+                                    "tool does not have yet: with this checked a completed QSO opens the Log QSO dialog."));
+    ar->addWidget(m_autoLog);
+    ar->addWidget(m_contestingOnly);
+    ar->addStretch(1);
+    v->addWidget(autoRow);
+    // on_prompt_to_log_check_box_clicked, on_cbAutoLog_clicked (Configuration.cpp:4545-4556).
+    connect(m_promptLog, &QCheckBox::clicked, this, [this](bool on) {
+        if (on) m_autoLog->setChecked(false);
+        m_contestingOnly->setEnabled(false);
+    });
+    connect(m_autoLog, &QCheckBox::clicked, this, [this](bool on) {
+        m_contestingOnly->setEnabled(true);
+        if (on) m_promptLog->setChecked(false);
+    });
+    m_contestingOnly->setEnabled(!lg.promptToLog);
+    m_opCall = new QLineEdit(lg.opCall);
+    m_opCall->setObjectName(QStringLiteral("ft8CfgLogOpCall"));
+    m_opCall->setToolTip(tr("The callsign of the operator, if different from the station callsign."));
+    v->addWidget(formRow(tr("Op Call:"), m_opCall));
+    m_logRtty = new QCheckBox(tr("Convert mode to RTTY"));
+    m_logRtty->setObjectName(QStringLiteral("ft8CfgLogRtty"));
+    m_logRtty->setChecked(lg.logAsRtty);
+    m_logRtty->setToolTip(tr("Some logging programs will not accept WSJT-X mode names. (Only JT9 is converted; "
+                             "FT8 and FT4 are logged as they are.)"));
+    v->addWidget(m_logRtty);
+    m_dbComments = new QCheckBox(tr("dB reports to comments"));
+    m_dbComments->setObjectName(QStringLiteral("ft8CfgLogDbComments"));
+    m_dbComments->setChecked(lg.reportInComments);
+    m_dbComments->setToolTip(tr("Put the mode and both reports in the comments of the Log QSO dialog."));
+    v->addWidget(m_dbComments);
+    v->addWidget(notYetControl({'c', "Special operating activity to comments"}));
+    m_log4 = new QCheckBox(tr("Log 4-digit grids"));
+    m_log4->setObjectName(QStringLiteral("ft8CfgLog4"));
+    m_log4->setChecked(lg.log4DigitGrids);
+    m_log4->setToolTip(tr("Shorten 6-digit grid entries and log 4-digit grids instead."));
+    v->addWidget(m_log4);
+    m_zz00 = new QCheckBox(tr("Fill missing grids with 'ZZ00'"));
+    m_zz00->setObjectName(QStringLiteral("ft8CfgLogZz00"));
+    m_zz00->setChecked(lg.zz00);
+    m_zz00->setToolTip(tr("Log 'ZZ00' as grid if the other station doesn't send you a grid."));
+    v->addWidget(m_zz00);
+    v->addWidget(hint(tr("QSOs are appended to wsjtx_log.adi in the folder ALL.TXT is in (Saving page), "
+                         "never to WSJT-X's own log.")));
+
+    QVBoxLayout* cv = nullptr;
+    QGroupBox* cloud = makeGroup(tr("Upload QSOs to Cloudlog or Wavelog"), &cv);
+    m_cloudEnabled = new QCheckBox(tr("Upload each logged QSO"));
+    m_cloudEnabled->setObjectName(QStringLiteral("ft8CfgCloudlog"));
+    m_cloudEnabled->setChecked(lg.cloudlog);
+    cv->addWidget(m_cloudEnabled);
+    m_cloudUrl = new QLineEdit(lg.cloudlogUrl);
+    m_cloudUrl->setObjectName(QStringLiteral("ft8CfgCloudlogUrl"));
+    m_cloudUrl->setMinimumWidth(260);
+    m_cloudUrl->setToolTip(tr("The address of your Cloudlog or Wavelog, for example https://log.example.org"));
+    cv->addWidget(formRow(tr("API URL:"), m_cloudUrl));
+    m_cloudKey = new QLineEdit(m_secrets ? m_secrets->cloudlogApiKey() : QString());
+    m_cloudKey->setObjectName(QStringLiteral("ft8CfgCloudlogKey"));
+    m_cloudKey->setEchoMode(QLineEdit::Password);
+    m_cloudKey->setMinimumWidth(260);
+    m_cloudKey->setToolTip(m_secrets ? tr("Your API key. It is kept in the system keychain, not in the settings.")
+                                     : tr("No keychain is available in this window."));
+    m_cloudKey->setEnabled(m_secrets != nullptr);
+    cv->addWidget(formRow(tr("API Key:"), m_cloudKey));
+    m_cloudStation = new QSpinBox;
+    m_cloudStation->setObjectName(QStringLiteral("ft8CfgCloudlogStation"));
+    m_cloudStation->setRange(0, 99999);
+    m_cloudStation->setValue(lg.cloudlogStationId);
+    m_cloudStation->setToolTip(tr("Your Station ID."));
+    cv->addWidget(formRow(tr("Station ID:"), m_cloudStation));
+    auto* testRow = new QWidget;
+    auto* tr_ = new QHBoxLayout(testRow);
+    tr_->setContentsMargins(0, 0, 0, 0);
+    m_cloudTest = plainButton(tr("Test API Key"));
+    m_cloudTest->setObjectName(QStringLiteral("ft8CfgCloudlogTest"));
+    m_cloudTest->setEnabled(m_secrets != nullptr);
+    m_cloudResult = new QLabel;
+    m_cloudResult->setObjectName(QStringLiteral("ft8CfgCloudlogResult"));
+    tr_->addWidget(m_cloudTest);
+    tr_->addWidget(m_cloudResult, 1);
+    cv->addWidget(testRow);
+    m_cloudlog = new Ft8Cloudlog(this);
+    connect(m_cloudTest, &QPushButton::clicked, this, [this] {
+        m_cloudResult->setText(tr("Testing..."));
+        m_cloudlog->testApi(m_cloudUrl->text(), m_cloudKey->text());
+    });
+    connect(m_cloudlog, &Ft8Cloudlog::apiKeyOk, this, [this] { m_cloudResult->setText(tr("API key OK")); });
+    connect(m_cloudlog, &Ft8Cloudlog::apiKeyReadOnly, this, [this] { m_cloudResult->setText(tr("API key read-only")); });
+    connect(m_cloudlog, &Ft8Cloudlog::apiKeyInvalid, this, [this] { m_cloudResult->setText(tr("API key invalid")); });
+    // on_gbCloudlog_clicked: the verdict is forgotten when the group is toggled.
+    connect(m_cloudEnabled, &QCheckBox::clicked, this, [this] { m_cloudResult->clear(); });
+
+    QVBoxLayout* ev = nullptr;
+    QGroupBox* eqsl = makeGroup(tr("Upload QSOs to eQSL.cc"), &ev);
+    m_eqslEnabled = new QCheckBox(tr("Upload each logged QSO"));
+    m_eqslEnabled->setObjectName(QStringLiteral("ft8CfgEqsl"));
+    m_eqslEnabled->setChecked(lg.eqsl);
+    ev->addWidget(m_eqslEnabled);
+    m_eqslUser = new QLineEdit(lg.eqslUser);
+    m_eqslUser->setObjectName(QStringLiteral("ft8CfgEqslUser"));
+    ev->addWidget(formRow(tr("Username:"), m_eqslUser));
+    m_eqslPass = new QLineEdit(m_secrets ? m_secrets->eqslPassword() : QString());
+    m_eqslPass->setObjectName(QStringLiteral("ft8CfgEqslPassword"));
+    m_eqslPass->setEchoMode(QLineEdit::Password);
+    m_eqslPass->setToolTip(m_secrets ? tr("Kept in the system keychain, not in the settings. eQSL.cc takes it in "
+                                          "the address of the upload, over plain HTTP, as WSJT-X sends it.")
+                                     : tr("No keychain is available in this window."));
+    m_eqslPass->setEnabled(m_secrets != nullptr);
+    ev->addWidget(formRow(tr("Password:"), m_eqslPass));
+    m_eqslNick = new QLineEdit(lg.eqslNick);
+    m_eqslNick->setObjectName(QStringLiteral("ft8CfgEqslNick"));
+    m_eqslNick->setToolTip(tr("Your eQSL QTH nickname."));
+    ev->addWidget(formRow(tr("QTH:"), m_eqslNick));
+
+    QVBoxLayout* nv = nullptr;
+    QGroupBox* n1mm = makeGroup(tr("Secondary UDP Server (deprecated)"), &nv);
+    m_n1mmEnabled = new QCheckBox(tr("Enable logged contact ADIF broadcast"));
+    m_n1mmEnabled->setObjectName(QStringLiteral("ft8CfgN1mm"));
+    m_n1mmEnabled->setChecked(lg.n1mm);
+    m_n1mmEnabled->setToolTip(tr("Broadcast each logged QSO in ADIF format to the configured address and port."));
+    nv->addWidget(m_n1mmEnabled);
+    m_n1mmServer = new QLineEdit(lg.n1mmServer);
+    m_n1mmServer->setObjectName(QStringLiteral("ft8CfgN1mmServer"));
+    nv->addWidget(formRow(tr("Server name or IP address:"), m_n1mmServer));
+    m_n1mmPort = new QSpinBox;
+    m_n1mmPort->setObjectName(QStringLiteral("ft8CfgN1mmPort"));
+    m_n1mmPort->setRange(0, 65534);
+    m_n1mmPort->setValue(lg.n1mmPort);
+    m_n1mmPort->setToolTip(tr("For N1MM Logger+ this is 2333. If this is zero, nothing is broadcast."));
+    nv->addWidget(formRow(tr("Server port number:"), m_n1mmPort));
+    m_loggingError = errorLabel("ft8CfgLoggingError");
+    nv->addWidget(m_loggingError);
+    return scrollPage({log, cloud, eqsl, n1mm});
 }
 
 // The interfaces and the hop count are for a multicast group; the two window options need requests.
@@ -2265,7 +2369,7 @@ bool Ft8ConfigDialog::fail(QTreeWidgetItem* page, QLabel* error, const QString& 
 
 void Ft8ConfigDialog::onOk()
 {
-    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError, m_networkError}) e->clear();
+    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError, m_networkError, m_loggingError}) e->clear();
 
     const QString call = m_myCall->text().trimmed().toUpper();
     const QString grid = m_myGrid->text().trimmed().toUpper();
@@ -2317,6 +2421,24 @@ void Ft8ConfigDialog::onOk()
     }
 
     Ft8PocConfig c = m_result;
+    Ft8PocConfig::Logging& lg = c.logging;
+    lg.promptToLog = m_promptLog->isChecked();
+    lg.autoLog = m_autoLog->isChecked();
+    lg.contestingOnly = m_contestingOnly->isChecked();
+    lg.opCall = m_opCall->text();
+    lg.logAsRtty = m_logRtty->isChecked();
+    lg.reportInComments = m_dbComments->isChecked();
+    lg.log4DigitGrids = m_log4->isChecked();
+    lg.zz00 = m_zz00->isChecked();
+    lg.cloudlog = m_cloudEnabled->isChecked();
+    lg.cloudlogUrl = m_cloudUrl->text();
+    lg.cloudlogStationId = m_cloudStation->value();
+    lg.eqsl = m_eqslEnabled->isChecked();
+    lg.eqslUser = m_eqslUser->text();
+    lg.eqslNick = m_eqslNick->text();
+    lg.n1mm = m_n1mmEnabled->isChecked();
+    lg.n1mmServer = m_n1mmServer->text();
+    lg.n1mmPort = m_n1mmPort->value();
     c.frequencies.list = frequencies;
     c.frequencies.stations = stations;
     Ft8PocConfig::Transmit& tx = c.transmit;
@@ -2431,6 +2553,11 @@ void Ft8ConfigDialog::onOk()
     d.fontFamily = m_fontFamily;
     d.fontPt = m_fontPt;
     c.normalize();
+    // The secrets go to the keychain, never into the config; only a change is written.
+    if (m_secrets) {
+        if (m_cloudKey->text() != m_secrets->cloudlogApiKey()) m_secrets->setCloudlogApiKey(m_cloudKey->text());
+        if (m_eqslPass->text() != m_secrets->eqslPassword()) m_secrets->setEqslPassword(m_eqslPass->text());
+    }
     m_result = c;
     accept();
 }

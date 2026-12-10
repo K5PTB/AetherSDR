@@ -603,6 +603,153 @@ void spaceAndTDoNothing()
 
 } // namespace
 
+// ---- item 12f: logging and the UDP requests -----------------------------------------------------
+
+// The transcript of answerACq up to our 73 starting: the QSO is complete.
+void completeQso(Rig& r)
+{
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    r.overStarts();
+    r.overEnds();
+    r.panel.onDecode(dec(QStringLiteral("K5PTB W1AW -10"), -12, 1000));
+    r.overStarts();
+    r.overEnds();
+    r.panel.onDecode(dec(QStringLiteral("K5PTB W1AW RR73"), -12, 1000));
+    r.overStarts();
+}
+
+void loggingDecision()
+{
+    struct Case { bool prompt, autoLog, contestingOnly; int requests; bool automatic; const char* name; };
+    const Case cases[] = {
+        {false, true, true, 1, false, "the stored defaults (AutoLog on, Contesting only on): the dialog opens"},
+        {true, false, true, 1, false, "Prompt me to log: the dialog opens"},
+        {false, true, false, 1, true, "Log automatically, not contesting only: logged without the dialog"},
+        {false, false, true, 0, false, "neither: no log request at all"},
+    };
+    for (const Case& c : cases) {
+        Ft8PocConfig cfg = config();
+        cfg.logging.promptToLog = c.prompt;
+        cfg.logging.autoLog = c.autoLog;
+        cfg.logging.contestingOnly = c.contestingOnly;
+        Rig r(cfg);
+        QSignalSpy complete(&r.panel, &Ft8QsoPanel::qsoComplete);
+        QSignalSpy request(&r.panel, &Ft8QsoPanel::logQsoRequested);
+        completeQso(r);
+        check(complete.size() == 1, "(the sequencer's qsoComplete is always emitted)");
+        const bool ok = request.size() == c.requests
+            && (c.requests == 0 || (request.first().at(1).toBool() == c.automatic
+                                    && request.first().first().value<Ft8QsoComplete>().dxCall == QLatin1String("W1AW")));
+        check(ok, c.name);
+    }
+}
+
+void logQsoButton()
+{
+    Rig r;
+    QSignalSpy complete(&r.panel, &Ft8QsoPanel::qsoComplete);
+    QSignalSpy request(&r.panel, &Ft8QsoPanel::logQsoRequested);
+    QSignalSpy status(&r.panel, &Ft8QsoPanel::status);
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    check(r.port.enabled, "(Enable Tx is on after the double-click)");
+    r.w<QPushButton>("ft8LogQso")->click();
+    check(request.size() == 1 && !request.first().at(1).toBool() && complete.isEmpty(),
+          "the Log QSO button always asks for the dialog, whatever the settings (on_logQSOButton_clicked)");
+    check(request.first().first().value<Ft8QsoComplete>().dxCall == QLatin1String("W1AW")
+              && request.first().first().value<Ft8QsoComplete>().dxGrid == QLatin1String("FN31"),
+          "...with the DX call and grid of the window");
+    check(!r.port.enabled && !r.enable()->isChecked(), "...and Enable Tx goes off first with Auto Seq on (cease_auto_Tx_after_QSO)");
+
+    Rig plain;
+    QSignalSpy request2(&plain.panel, &Ft8QsoPanel::logQsoRequested);
+    QSignalSpy status2(&plain.panel, &Ft8QsoPanel::status);
+    plain.w<QPushButton>("ft8LogQso")->click();
+    check(request2.size() == 1 && !status2.isEmpty() && status2.first().first().toString().contains(QLatin1String("DX Call field is empty")),
+          "an empty DX Call is warned about and the dialog still opens (mainwindow.cpp:10536)");
+
+    // The "after QSO" settings are the logger's step 6.
+    Ft8PocConfig cfg = config();
+    cfg.transmit.clearDxCall = true;
+    cfg.transmit.rxToTxAfterQso = true;
+    Rig after(cfg);
+    after.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    after.panel.setTxOffset(1800);
+    after.panel.finishQso();
+    check(after.w<QLineEdit>("ft8DxCall")->text().isEmpty() && after.w<QSpinBox>("ft8RxOffset")->value() == 1800,
+          "finishQso: Clear DX Call and Rx to Tx (acceptQSO, mainwindow.cpp:10666-10699)");
+}
+
+void udpRequests()
+{
+    {
+        Rig r;
+        r.panel.onUdpReply(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+        check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && r.port.enableCalls == 1 && r.port.enabled,
+              "Reply to a CQ: DX Call is set and Enable Tx goes through the engine's port, as a double-click does");
+        check(r.port.noted >= 1, "...and the Tx watchdog is reset (tx_watchdog(false))");
+    }
+    {
+        Rig r;
+        r.panel.onUdpReply(dec(QStringLiteral("W2XYZ K1ABC -05"), -8, 1000), Qt::NoModifier);
+        check(r.port.enableCalls == 0 && !r.port.enabled,
+              "Reply to a message that is neither CQ, QRZ nor 73 does not arm Tx: m_bDoubleClicked stays false (mainwindow.cpp:13320)");
+    }
+    {
+        Rig r;
+        r.panel.onUdpReply(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::ShiftModifier);
+        check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW"), "Reply modifiers are passed (Shift: the same call here)");
+    }
+    {
+        Ft8PocConfig c = config();
+        c.station.myCall.clear();
+        Rig r(c);
+        r.panel.onUdpReply(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+        check(r.port.enableCalls == 0, "with no My Call a Reply reaches no engine");
+    }
+    {
+        Rig r;
+        r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+        r.port.disableCalls = r.port.haltCalls = 0;
+        r.panel.onUdpHaltTx(true);
+        check(r.port.disableCalls >= 1 && r.port.haltCalls == 0 && !r.enable()->isChecked(),
+              "Halt Tx with auto-only unticks Enable Tx and does not halt (mainwindow.cpp:684-686)");
+        r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+        r.panel.onUdpHaltTx(false);
+        check(r.port.haltCalls == 1 && !r.port.enabled, "Halt Tx otherwise is the Halt Tx button (:688)");
+    }
+    {
+        Rig r;
+        r.panel.onUdpFreeText(QStringLiteral("tnx 73 gl"), false);
+        check(r.tx(5) == QLatin1String("TNX 73 GL") && r.port.enableCalls == 0 && r.panel.sequencer().txSet().tx[4] == QLatin1String("TNX 73 GL"),
+              "Free Text without send: the text is Tx5, upper case, and nothing is armed (:703)");
+        r.panel.onUdpFreeText(QString(), false);
+        check(r.tx(5).isEmpty(), "...an empty text without send clears Tx5 (:707)");
+        r.port.noted = 0;
+        r.panel.onUdpFreeText(QStringLiteral("TNX 73"), true);
+        check(r.next() == 5 && r.panel.nextMessage() == QLatin1String("TNX 73") && r.port.noted >= 1,
+              "...with send it presses Tx5's Now button: Tx5 is next (the same path) and the watchdog is reset");
+        r.panel.onUdpFreeText(QString(), true);
+        check(r.tx(5) == QLatin1String("TNX 73") && r.next() == 5, "send with an empty text sends the current Tx5 unchanged (:705)");
+    }
+    {
+        Ft8PocConfig c = config();
+        c.station.myCall.clear();
+        Rig r(c);
+        r.panel.onUdpFreeText(QStringLiteral("TNX"), true);
+        check(r.next() != 5 && r.port.enableCalls == 0, "Free Text with send does nothing while Tx is unusable (a disabled button is not clicked)");
+    }
+    {
+        Rig r;
+        r.panel.onUdpConfigure(QStringLiteral("w1aw"), QStringLiteral("fn31"), true);
+        check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && r.w<QLineEdit>("ft8DxGrid")->text() == QLatin1String("FN31")
+                  && r.tx(1) == QLatin1String("W1AW K5PTB EM10"),
+              "Configure: DX call, DX grid and Generate Std Msgs (remote_configure :15427-15441)");
+        r.panel.onUdpConfigure(QString(), QString(), false);
+        check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW"), "...an empty field is no change");
+        check(r.port.enableCalls == 0, "...and a Configure never arms Tx");
+    }
+}
+
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -622,6 +769,9 @@ int main(int argc, char** argv)
     everyUpdateFieldIsApplied();
     bridgeMarkers();
     spaceAndTDoNothing();
+    loggingDecision();
+    logQsoButton();
+    udpRequests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

@@ -1,0 +1,58 @@
+#pragma once
+// FT8 PoC (local branch poc/ft8-jt9), logging: what happens when a QSO is accepted (WSJT-X's
+// MainWindow::acceptQSO, mainwindow.cpp:10619-10699), in WSJT-X's order:
+//   1 the ADIF record is appended to our own log file, 2 worked-before learns it, 3 QSO Logged and Logged ADIF
+//   go to the UDP server, 4 the secondary (N1MM) UDP server gets the ADIF, 5 the Cloudlog / Wavelog and
+//   eQSL uploads, each only when its group is enabled.
+// Step 6 (the "after QSO" settings) belongs to the panel, which calls it after this returns.
+// No widgets; the UDP server, the worked-before sink and the secrets are injected.
+
+#include "models/Ft8Log.h"
+#include "models/Ft8PocConfig.h"
+
+#include <QObject>
+
+#include <functional>
+
+namespace AetherSDR {
+
+class Ft8Cloudlog;
+class Ft8Eqsl;
+class Ft8LogSecrets;
+class Ft8UdpServer;
+
+class Ft8QsoLogger : public QObject {
+    Q_OBJECT
+public:
+    explicit Ft8QsoLogger(QObject* parent = nullptr);
+
+    void setConfig(const Ft8PocConfig::Logging& logging) { m_cfg = logging; }
+    // The folder of the log file: the one ALL.TXT is in (Ft8Saver::allTxtDir), never WSJT-X's own.
+    void setLogDir(const QString& dir) { m_dir = dir; }
+    QString logPath() const { return Ft8Log::logFilePath(m_dir); }
+    void setUdp(Ft8UdpServer* udp) { m_udp = udp; }
+    void setSecrets(Ft8LogSecrets* secrets) { m_secrets = secrets; }
+    // Step 2: called with each QSO that reached the file.
+    void setWorkedSink(std::function<void(const Ft8LogQso&)> sink) { m_worked = std::move(sink); }
+    Ft8Cloudlog* cloudlog() const { return m_cloudlog; }
+    Ft8Eqsl* eqsl() const { return m_eqsl; }
+
+    // Steps 1-5. False when the log file could not be written (the rest still happens, as in WSJT-X);
+    // `error` then says why.
+    bool accept(const Ft8LogQso& q, QString* error = nullptr);
+
+signals:
+    // Something an operator should read: the file, the secondary server, an upload.
+    void warning(const QString& text);
+
+private:
+    Ft8PocConfig::Logging m_cfg;
+    QString m_dir;
+    Ft8UdpServer* m_udp = nullptr;
+    Ft8LogSecrets* m_secrets = nullptr;
+    std::function<void(const Ft8LogQso&)> m_worked;
+    Ft8Cloudlog* m_cloudlog;
+    Ft8Eqsl* m_eqsl;
+};
+
+} // namespace AetherSDR

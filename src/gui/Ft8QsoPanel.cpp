@@ -2,6 +2,7 @@
 
 #include "core/TxKeyingMarker.h"
 #include "models/Ft8KeyMap.h"
+#include "models/Ft8Log.h"
 #include "models/Ft8StdMessages.h"
 #include "models/Ft8TxController.h"
 
@@ -131,7 +132,7 @@ void Ft8QsoPanel::build()
     m_genStd = plainButton(tr("Generate Std Msgs"), "ft8GenStd", this);
     m_genStd->setToolTip(tr("Make Tx1 to Tx6 from the DX Call, DX Grid and report (Alt+G)"));
     m_logQso = plainButton(tr("Log QSO"), "ft8LogQso", this);
-    m_logQso->setToolTip(tr("Log this QSO (Alt+Q). The logging dialog and the log file are not in this tool yet."));
+    m_logQso->setToolTip(tr("Log this QSO (Alt+Q): opens the Log QSO dialog."));
     m_txOffset = new QSpinBox(this);
     m_txOffset->setObjectName(QStringLiteral("ft8TxOffset"));
     m_txOffset->setRange(100, 3100);
@@ -252,7 +253,7 @@ void Ft8QsoPanel::build()
     connect(m_dxGrid, &QLineEdit::textEdited, this, &Ft8QsoPanel::onDxGridEdited);
     connect(m_report, &QSpinBox::valueChanged, this, &Ft8QsoPanel::onReportChanged);
     connect(m_genStd, &QPushButton::clicked, this, &Ft8QsoPanel::onGenerate);
-    connect(m_logQso, &QPushButton::clicked, this, [this] { finishQso(); });
+    connect(m_logQso, &QPushButton::clicked, this, [this] { onLogQsoClicked(); });
     connect(m_enable, &QPushButton::clicked, this, &Ft8QsoPanel::onEnableClicked);
     connect(m_halt, &QPushButton::clicked, this, [this] { doHalt(); });
     connect(m_tune, &QPushButton::clicked, this, &Ft8QsoPanel::onTuneClicked);
@@ -379,6 +380,7 @@ void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, cons
 {
     SyncGuard guard(m_syncing);
     m_tx = cfg.transmit;
+    m_log = cfg.logging;
     m_mode = Ft8ModeInfo::fromName(cfg.decoder.mode);
     m_myCall = myCall.trimmed().toUpper();
     m_hasStation = !m_myCall.isEmpty();
@@ -636,6 +638,18 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
         qCInfo(lcFt8Qso) << "QSO complete:" << u.qsoComplete->dxCall << u.qsoComplete->dxGrid
                          << "sent" << u.qsoComplete->rptSent << "rcvd" << u.qsoComplete->rptRcvd;
         emit qsoComplete(*u.qsoComplete);
+        // The log timer starts only when Prompt or Auto log is on (mainwindow.cpp:8113), and then the
+        // dialog shows unless AutoLog is on and ContestingOnly is off (logqso.cpp:353).
+        switch (Ft8Log::decide(m_log)) {
+        case Ft8Log::Action::None:
+            break;
+        case Ft8Log::Action::Prompt:
+            emit logQsoRequested(*u.qsoComplete, false);
+            break;
+        case Ft8Log::Action::Auto:
+            emit logQsoRequested(*u.qsoComplete, true);
+            break;
+        }
     }
     refreshState();
 }
@@ -930,25 +944,103 @@ void Ft8QsoPanel::bumpOffsets(int rxDelta, int txDelta)
 
 // ---- Log QSO and the keyboard ----------------------------------------------------------------------
 
-// The 12f hook. The data is what the sequencer holds; the logging dialog is not built yet.
+// The Log QSO button (on_logQSOButton_clicked, mainwindow.cpp:10530-10600): Enable Tx goes off first when
+// Auto Seq is on (cease_auto_Tx_after_QSO), a missing DX Call is warned about and the dialog opens anyway.
+void Ft8QsoPanel::onLogQsoClicked()
+{
+    if (m_autoSeq->isChecked()) {
+        setEnabledTx(false, nullptr);
+    }
+    if (m_seq.dxCall().isEmpty()) {
+        emit status(tr("Warning: DX Call field is empty."));
+    }
+    emit logQsoRequested(m_seq.currentQso(), false);
+}
+
+// acceptQSO's last part (mainwindow.cpp:10666-10699): the "after QSO" settings.
 void Ft8QsoPanel::finishQso()
 {
-    Ft8QsoComplete q;
-    q.dxCall = m_seq.dxCall();
-    q.dxGrid = m_seq.dxGrid();
-    q.rptSent = m_seq.rptSent();
-    q.rptRcvd = m_seq.rptRcvd();
-    q.off = QDateTime::currentDateTimeUtc();
-    q.on = q.off;
-    q.txFreq = m_txOffset->value();
-    qCInfo(lcFt8Qso) << "Log QSO pressed (logging arrives with item 12f):" << q.dxCall << q.dxGrid;
-    emit qsoComplete(q);
-    // acceptQSO (mainwindow.cpp:10666-10699): the "after QSO" settings.
+    m_seq.clearQsoStart();
     if (m_tx.clearDxCall) {
         applyUpdate(m_seq.onClearDx());
+    } else if (m_tx.clearDxGrid) {
+        SyncGuard guard(m_syncing);
+        m_dxGrid->clear();
+        m_seq.setDxGrid(QString());
     }
     if (m_tx.rxToTxAfterQso) {
         setRxOffset(m_txOffset->value());
+    }
+}
+
+// replyToCQ after the decode was found (mainwindow.cpp:13317-13333): processMessage as a double-click
+// would (the sequencer applies the CQ / 73 / Hold Tx Freq test of :13320), then tx_watchdog(false). Enable
+// Tx follows the very path of a click (startEnable: My Call, a slice, the engine's own checks).
+void Ft8QsoPanel::onUdpReply(const Ft8SeqDecode& decode, Qt::KeyboardModifiers modifiers)
+{
+    Ft8SeqModifiers mod;
+    mod.shift = modifiers.testFlag(Qt::ShiftModifier);
+    mod.ctrl = modifiers.testFlag(Qt::ControlModifier);
+    mod.alt = modifiers.testFlag(Qt::AltModifier);
+    applyUpdate(m_seq.onUdpReply(decode, mod));
+    if (m_port) {
+        m_port->noteOperatorAction();
+    }
+}
+
+// halt_tx (mainwindow.cpp:682-690). WSJT-X clicks the buttons, which does nothing when they are disabled;
+// stopping is always allowed here, so the button state is not consulted.
+void Ft8QsoPanel::onUdpHaltTx(bool autoOnly)
+{
+    if (autoOnly) {
+        if (m_enable->isChecked()) {
+            setEnabledTx(false, nullptr);
+        }
+    } else {
+        doHalt();
+    }
+}
+
+// free_text (mainwindow.cpp:692-710): a non-empty text becomes Tx5; `send` presses Tx5's Now button (the
+// click, so a disabled button stays disabled); an empty text without send clears Tx5.
+void Ft8QsoPanel::onUdpFreeText(const QString& text, bool send)
+{
+    if (m_port) {
+        m_port->noteOperatorAction();    // tx_watchdog(false)
+    }
+    auto setTx5 = [this](const QString& t) {
+        SyncGuard guard(m_syncing);
+        m_tx5->setEditText(t.toUpper());
+        m_seq.setTxText(5, t.toUpper());
+    };
+    if (!text.isEmpty()) {
+        setTx5(text);
+    }
+    if (send) {
+        m_now[4]->click();
+    } else if (text.isEmpty()) {
+        setTx5(text);
+    }
+    refreshState();
+}
+
+// remote_configure's DX Call, DX Grid and Generate Std Msgs (mainwindow.cpp:15427-15441): the box is set
+// as typing would, call first (a new call clears the grid), then the grid, then the button.
+void Ft8QsoPanel::onUdpConfigure(const QString& dxCall, const QString& dxGrid, bool generateMessages)
+{
+    if (!dxCall.isEmpty()) {
+        m_dxCall->setText(dxCall);
+        onDxCallEdited(m_dxCall->text());
+    }
+    if (!dxGrid.isEmpty()) {
+        m_dxGrid->setText(dxGrid);
+        onDxGridEdited(m_dxGrid->text());
+    }
+    if (generateMessages && m_genStd->isEnabled()) {
+        m_genStd->click();
+    }
+    if (m_port) {
+        m_port->noteOperatorAction();    // tx_watchdog(false)
     }
 }
 
@@ -1017,7 +1109,7 @@ bool Ft8QsoPanel::handleKey(QKeyEvent* e)
         return true;
     }
     case Ft8Key::LogQso:
-        finishQso();
+        onLogQsoClicked();
         return true;
     case Ft8Key::OpenSettings:
         emit settingsRequested();

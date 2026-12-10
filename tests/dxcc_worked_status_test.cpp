@@ -93,6 +93,24 @@ int main(int argc, char** argv)
     check(!bare.continentWorked("NA", "", "") && !bare.cqZoneWorked(5, "", "") && bare.callWorked("K1ABC", "", ""),
           "no cty.dat: no continents or zones");
 
+    // add(): one QSO learned without a re-read (the FT8 tool's Log QSO), the same as load() would have.
+    QsoRecord fresh = qso("W2XYZ", "20m", "DATA", "FN30", QDate(2026, 12, 10));
+    fresh.dxccPrefix = cty.resolvePrimaryPrefix(fresh.callsign);
+    const int before = w.totalQsos();
+    check(!w.callWorked("W2XYZ", "20m", "DATA") && !w.gridWorked("FN30", "", ""), "add: not worked before");
+    w.add(fresh, &cty);
+    check(w.callWorked("W2XYZ", "20m", "DATA") && w.callWorked("W2XYZ", "", "") && !w.callWorked("W2XYZ", "40m", "")
+              && w.gridWorked("FN30", "20m", "DATA") && w.lastQsoDate("W2XYZ") == QDate(2026, 12, 10)
+              && w.totalQsos() == before + 1,
+          "add: the call, grid, band, mode group, date and the total follow at once");
+    DxccWorkedStatus reloaded;
+    QVector<QsoRecord> all = log;
+    all.append(fresh);
+    reloaded.load(all, &cty);
+    check(reloaded.totalQsos() == w.totalQsos() && reloaded.callWorked("W2XYZ", "20m", "DATA")
+              && reloaded.query("K", "20m", "DATA") == w.query("K", "20m", "DATA"),
+          "add: the same as loading the log with the QSO in it");
+
     w.clear();
     check(!w.callWorked("K1ABC", "", "") && !w.lastQsoDate("K1ABC").isValid() && w.totalQsos() == 0, "clear");
     return failures == 0 ? 0 : 1;

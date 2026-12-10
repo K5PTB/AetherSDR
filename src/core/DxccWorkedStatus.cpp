@@ -34,7 +34,12 @@ void DxccWorkedStatus::load(const QVector<QsoRecord>& records, const CtyDatParse
     m_worked2.clear();
     m_lastQso.clear();
     m_totalQsos = 0;
-    for (const auto& r : records) {
+    for (const auto& r : records) add(r, cty);
+}
+
+void DxccWorkedStatus::add(const QsoRecord& r, const CtyDatParser* cty)
+{
+    {
         // The worked-before indexes take every record that names a call; an
         // empty band is indexed for "any band" only.
         const QString base = Ft8Message::baseCall(r.callsign.toUpper());
@@ -54,7 +59,7 @@ void DxccWorkedStatus::load(const QVector<QsoRecord>& records, const CtyDatParse
                 }
         }
         if (r.dxccPrefix.isEmpty() || r.band.isEmpty() || r.modeGroup.isEmpty())
-            continue;
+            return;
         m_worked[r.dxccPrefix][r.band].insert(r.modeGroup);
         ++m_totalQsos;
     }

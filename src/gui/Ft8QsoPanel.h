@@ -114,9 +114,17 @@ public:
     bool handleKey(QKeyEvent* event);
     // The 250 ms tick: the transmit state and the watchdog label.
     void refreshState();
-    // The Log QSO button, and what 12f (the logging dialog) calls once the QSO is logged: the
-    // "after QSO" settings (clear DX Call / DX Grid, Rx to Tx offset).
+    // What the logger calls once a QSO is logged (acceptQSO, mainwindow.cpp:10666-10699): the "after
+    // QSO" settings (clear DX Call / DX Grid, Rx to Tx offset).
     void finishQso();
+    // The Log QSO button (and Alt+Q): on_logQSOButton_clicked, mainwindow.cpp:10530.
+    void onLogQsoClicked();
+    // The UDP requests, acted on as a click would. Reply is replyToCQ's part after the decode was found
+    // (mainwindow.cpp:13317-13333); the rest are the lambdas of mainwindow.cpp:682-710 and remote_configure.
+    void onUdpReply(const Ft8SeqDecode& decode, Qt::KeyboardModifiers modifiers);
+    void onUdpHaltTx(bool autoOnly);
+    void onUdpFreeText(const QString& text, bool send);
+    void onUdpConfigure(const QString& dxCall, const QString& dxGrid, bool generateMessages);
     // The automation bridge's gate for a decode table: a double-click on a decode arms Tx when "Double-click
     // on call sets Tx enable" is on, so the table is a TX-keying control for the bridge. Its pointer verbs are
     // refused (blocked without TX permission while that setting is on; no scoped pointer action otherwise).
@@ -130,8 +138,11 @@ signals:
     void rxOffsetChanged(int hz);
     // Settings the engine reads at its next over changed (the Tx offset, Tx even/1st).
     void engineSettingsChanged();
-    // The sequencer says the QSO is complete, or Log QSO was pressed. 12f logs it.
+    // The sequencer says the QSO is complete (every time, whatever the logging settings say).
     void qsoComplete(const AetherSDR::Ft8QsoComplete& qso);
+    // A QSO is to be logged: the Log QSO dialog opens, or with `automatic` the QSO is logged without it
+    // (Ft8Log::decide). The owner calls finishQso() when it is logged.
+    void logQsoRequested(const AetherSDR::Ft8QsoComplete& qso, bool automatic);
     void settingsRequested();
     void status(const QString& text);
 
@@ -171,6 +182,7 @@ private:
     Ft8QsoGen m_gen;
     Ft8QsoPort* m_port = nullptr;
     Ft8PocConfig::Transmit m_tx;       // the Transmit page's options in force
+    Ft8PocConfig::Logging m_log;       // the Logging page's options in force
     Ft8Mode m_mode = Ft8Mode::Ft8;
     QString m_myCall;
     bool m_txAvailable = true;

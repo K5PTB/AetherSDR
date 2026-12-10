@@ -109,6 +109,14 @@ void DxccColorProvider::setAutoReload(bool on, const QString& path)
     }
 }
 
+void DxccColorProvider::addQso(QsoRecord record)
+{
+    if (record.dxccPrefix.isEmpty())
+        record.dxccPrefix = m_ctyParser.resolvePrimaryPrefix(record.callsign);
+    m_workedStatus.add(record, &m_ctyParser);
+    emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
+}
+
 void DxccColorProvider::onParseFinished(QVector<QsoRecord> records)
 {
     // DXCC prefixes are now pre-resolved on the worker thread by

@@ -190,6 +190,12 @@ public:
     Ft8SeqUpdate onAbortQso();                     // Esc
     Ft8SeqUpdate regenerate(bool unconditional = false);
 
+    // The QSO as the Log QSO button would log it (on_logQSOButton_clicked, 10545-10590): the times
+    // default as emitQsoComplete does. Nothing is marked logged.
+    Ft8QsoComplete currentQso() const;
+    // acceptQSO's "m_dateTimeQSOOn = QDateTime {}" (mainwindow.cpp:10683).
+    void clearQsoStart() { m_qsoOn = QDateTime(); }
+
     // State.
     Ft8QsoProgress progress() const { return m_progress; }
     int ntx() const { return m_ntx; }

@@ -35,6 +35,8 @@ public:
     // `cty` (optional) gives each QSO's continent and zones; without it those
     // indexes stay empty.
     void load(const QVector<QsoRecord>& records, const CtyDatParser* cty = nullptr);
+    // One QSO more, as load() takes each record (the FT8 tool's Log QSO adds without re-reading the file).
+    void add(const QsoRecord& record, const CtyDatParser* cty = nullptr);
     void clear();
 
     // Query worked status given the resolved DXCC primary prefix, band, and

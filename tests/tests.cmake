@@ -5901,6 +5901,14 @@ set_tests_properties(ft8_qso_panel_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 60)
 
+# FT8 PoC logging (sprint item 12f): the ADIF record, the logging decision, the dialog's defaults, the log file,
+# the logger's steps and the Cloudlog / eQSL requests against a fake HTTP server on 127.0.0.1, and the secrets.
+add_executable(ft8_log_test tests/ft8_log_test.cpp)
+target_include_directories(ft8_log_test PRIVATE src tests)
+target_link_libraries(ft8_log_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME ft8_log_test COMMAND ft8_log_test)
+set_tests_properties(ft8_log_test PROPERTIES TIMEOUT 60)
+
 # FT8 PoC settings window (Ft8ConfigDialog) on CanonWindow: OK and Cancel,
 # validation, the unbuilt controls, and the radio's suggestions.
 add_executable(ft8_config_dialog_test
@@ -5914,10 +5922,29 @@ add_executable(ft8_config_dialog_test
 )
 target_include_directories(ft8_config_dialog_test PRIVATE src tests)
 target_link_libraries(ft8_config_dialog_test PRIVATE
-    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test)
 set_target_properties(ft8_config_dialog_test PROPERTIES AUTOMOC ON)
 add_test(NAME ft8_config_dialog_test COMMAND ft8_config_dialog_test)
 set_tests_properties(ft8_config_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
+# FT8 PoC logging (item 12f): the Log QSO dialog (Ft8LogQsoDialog) on CanonWindow.
+add_executable(ft8_log_qso_dialog_test
+    tests/ft8_log_qso_dialog_test.cpp
+    src/gui/Ft8LogQsoDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_log_qso_dialog_test PRIVATE src tests)
+target_link_libraries(ft8_log_qso_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ft8_log_qso_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_log_qso_dialog_test COMMAND ft8_log_qso_dialog_test)
+set_tests_properties(ft8_log_qso_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 60)
 
@@ -12867,6 +12894,7 @@ set(AETHER_SETTINGS_CONSUMERS
     ft8_waterfall_click_test
     maidenhead_bearing_test
     ft8_config_dialog_test
+    ft8_log_qso_dialog_test
     update_checker_test
     updates_window_test
     client_display_settings_test

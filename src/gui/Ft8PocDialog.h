@@ -11,6 +11,8 @@
 #include "models/Ft8FalseDecodeFilter.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8Log.h"
+#include "models/Ft8UdpMessages.h"
 #include "models/Ft8PocConfig.h"
 #include "models/Ft8TxController.h"
 
@@ -43,6 +45,9 @@ class Ft8AlertPlayer;
 class Ft8PskReporterSpotter;
 class Ft8SlotClock;
 class Ft8UdpServer;
+class Ft8QsoLogger;
+class Ft8LogSecrets;
+class Ft8LogQsoDialog;
 class Ft8QsoPanel;
 class Ft8TxControllerPort;
 class Ft8WaterfallWidget;
@@ -90,6 +95,9 @@ private:
     void syncBandCombo(SliceModel* slice);
     void onBandActivated(int index);
     void onModeActivated(int index);
+    // The mode change of the Mode combo and of a UDP Configure request. False when it is refused
+    // (transmitting).
+    bool switchMode(const QString& name);
     void applyMode();
     void onStartClicked();
     // Every retune the window makes itself goes through here: tuneRequested, then what it means for
@@ -123,7 +131,19 @@ private:
     void onUdpClear(int window);
     void onUdpHighlight(const QString& call, const QColor& background, const QColor& foreground, bool lastOnly);
     void onUdpLocation(const QString& grid);
-    void onUdpAccepted(int type);
+    // Reply, HaltTx, FreeText and Configure: acted on as the clicks they stand for.
+    void onUdpReply(const AetherSDR::Ft8Udp::Request& reply);
+    void onUdpHaltTx(bool autoOnly);
+    void onUdpFreeText(const QString& text, bool send);
+    void onUdpConfigure(const AetherSDR::Ft8Udp::Request& configure);
+    // "Notify on accepted UDP request" and "Accepted UDP request restores window" (mainwindow.cpp:13303-13311).
+    void bringForward();
+    // Logging: a QSO to log (the dialog, or straight to the log), what OK does, and the settings.
+    void onLogQsoRequested(const AetherSDR::Ft8QsoComplete& qso, bool automatic);
+    void startLogging(const AetherSDR::Ft8QsoComplete& qso, bool automatic);
+    void onQsoAccepted(const AetherSDR::Ft8LogQso& qso, const Ft8PocConfig::Logging::Remember& remember,
+                       bool storeRemember);
+    void applyLoggingConfig();
 
     // Decode Lists settings: the tables' columns, font, rows and separators.
     void applyDisplayConfig();
@@ -215,6 +235,10 @@ private:
     Ft8AlertPlayer* m_alertPlayer{nullptr};   // audio alerts, on the default output
     Ft8PskReporterSpotter* m_psk{nullptr};   // PSK Reporter spotting; runs while decoding
     Ft8UdpServer* m_udp{nullptr};     // lives and dies with the dialog; runs while decoding
+    bool m_blockUdpStatus = false;    // m_block_udp_status_updates: a Configure request is changing the Rx offset
+    Ft8QsoLogger* m_logger{nullptr};  // the log file, worked-before, UDP and uploads of an accepted QSO
+    Ft8LogSecrets* m_secrets{nullptr};   // the API key and the eQSL password, in the keychain
+    QPointer<Ft8LogQsoDialog> m_logDialog;
     QList<Ft8ExternalHighlight> m_external;   // HighlightCallsign requests, the top-priority rule
     QVector<Ft8PocDecode> m_kept;     // every shown-or-hidden decode of the last ~30 min, in arrival order
     int m_subSlot = -1;               // the slot the Band activity subtitle counts

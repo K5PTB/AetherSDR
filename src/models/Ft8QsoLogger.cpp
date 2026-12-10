@@ -1,0 +1,87 @@
+#include "Ft8QsoLogger.h"
+
+#include "models/Ft8LogSecrets.h"
+#include "models/Ft8LogUploads.h"
+#include "models/Ft8UdpServer.h"
+
+#include <QCoreApplication>
+#include <QHostAddress>
+#include <QUdpSocket>
+
+namespace AetherSDR {
+
+Ft8QsoLogger::Ft8QsoLogger(QObject* parent)
+    : QObject(parent), m_cloudlog(new Ft8Cloudlog(this)), m_eqsl(new Ft8Eqsl(this))
+{
+    connect(m_cloudlog, &Ft8Cloudlog::uploadFailed, this, &Ft8QsoLogger::warning);
+    connect(m_eqsl, &Ft8Eqsl::uploadFailed, this, &Ft8QsoLogger::warning);
+}
+
+bool Ft8QsoLogger::accept(const Ft8LogQso& q, QString* error)
+{
+    const QByteArray adif = Ft8Log::qsoToAdif(q);
+
+    // 1. our own log file, and 2. worked-before (WorkedBefore::add does both, and only for a call).
+    bool ok = true;
+    if (!q.call.isEmpty()) {
+        QString why;
+        const QString version = QCoreApplication::applicationVersion().isEmpty()
+                                    ? QStringLiteral("dev") : QCoreApplication::applicationVersion();
+        ok = Ft8Log::appendToLog(logPath(), adif, QDateTime::currentDateTimeUtc(), version, &why);
+        if (ok) {
+            if (m_worked) m_worked(q);
+        } else {
+            if (error) *error = tr("Cannot open \"%1\": %2").arg(logPath(), why);
+            emit warning(tr("Log file error: cannot open \"%1\" for append").arg(logPath()));
+        }
+    }
+
+    // 3. the UDP server (QSO Logged, then Logged ADIF).
+    if (m_udp) {
+        Ft8Udp::QsoLoggedFields f;
+        f.timeOff = q.off;
+        f.dxCall = q.call;
+        f.dxGrid = q.grid;
+        f.txFrequencyHz = q.dialHz;
+        f.mode = q.mode;
+        f.reportSent = q.rptSent;
+        f.reportReceived = q.rptRcvd;
+        f.txPower = q.txPower;
+        f.comments = q.comments;
+        f.name = q.name;
+        f.timeOn = q.on;
+        f.operatorCall = q.operatorCall;
+        f.myCall = q.myCall;
+        f.myGrid = q.myGrid;
+        f.exchangeSent = q.xSent;
+        f.exchangeReceived = q.xRcvd;
+        f.propMode = q.propMode;
+        f.satellite = q.satellite;
+        f.satMode = q.satMode;
+        f.freqRx = q.freqRx;
+        m_udp->postQsoLogged(f, adif);
+    }
+
+    // 4. the secondary UDP server (mainwindow.cpp:10635-10646): ADIF + " <eor>", one datagram.
+    if (m_cfg.n1mm && !m_cfg.n1mmServer.trimmed().isEmpty() && m_cfg.n1mmPort != 0) {
+        QUdpSocket sock;
+        if (sock.writeDatagram(adif + " <eor>", QHostAddress(m_cfg.n1mmServer), quint16(m_cfg.n1mmPort)) == -1)
+            emit warning(tr("Error sending log to N1MM: %1").arg(sock.errorString()));
+    }
+
+    // 5. uploads, only for an enabled group.
+    if (m_cfg.cloudlog) {
+        if (m_cfg.cloudlogUrl.isEmpty())
+            emit warning(tr("Cloudlog upload skipped: no API URL is set"));
+        else
+            m_cloudlog->logQso(m_cfg.cloudlogUrl, m_secrets ? m_secrets->cloudlogApiKey() : QString(),
+                               m_cfg.cloudlogStationId, adif);
+    }
+    if (m_cfg.eqsl) {
+        m_eqsl->upload(m_cfg.eqslUser, m_secrets ? m_secrets->eqslPassword() : QString(), m_cfg.eqslNick,
+                       q.call, q.mode, q.on, q.rptSent, q.band, q.comments);
+    }
+    return ok;
+}
+
+} // namespace AetherSDR

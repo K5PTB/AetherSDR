@@ -62,6 +62,10 @@ public:
     // (read on the GUI thread; replaced whole when an import finishes).
     const DxccWorkedStatus& workedStatus() const { return m_workedStatus; }
 
+    // One QSO logged by the FT8 tool: worked-before learns it at once (record.dxccPrefix is resolved
+    // here when empty). importFinished follows, so views recolour.
+    void addQso(QsoRecord record);
+
     // Configurable colors (loaded/saved via AppSettings externally)
     QColor colorNewDxcc{0xFF, 0x30, 0x30};   // bright red
     QColor colorNewBand{0xFF, 0x8C, 0x00};   // orange

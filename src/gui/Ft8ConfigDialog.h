@@ -35,6 +35,8 @@ class CtyDatParser;
 class DxccColorProvider;
 class Ft8AlertPlayer;
 class Ft8LotwUsers;
+class Ft8LogSecrets;
+class Ft8Cloudlog;
 
 class Ft8ConfigDialog : public CanonWindow {
     Q_OBJECT
@@ -45,10 +47,13 @@ public:
     // and Fetch Now buttons; without them those two stay disabled.
     // `cty` (optional; else the one of `dxcc`) is the country list behind the
     // Filters page's "Country names..." and its "matches N entities".
+    // `secrets` (optional) holds the Cloudlog / Wavelog API key and the eQSL password, which are in the
+    // keychain and not in the config: their fields show them and OK stores a change. Without it those
+    // two fields are off.
     Ft8ConfigDialog(const Ft8PocConfig& current, const QString& radioCall,
                     const QString& gpsGrid, QWidget* parent = nullptr,
                     DxccColorProvider* dxcc = nullptr, Ft8LotwUsers* lotw = nullptr,
-                    const CtyDatParser* cty = nullptr);
+                    const CtyDatParser* cty = nullptr, Ft8LogSecrets* secrets = nullptr);
 
     // The input until OK has been accepted, then the edited, normalized result.
     Ft8PocConfig config() const { return m_result; }
@@ -76,6 +81,7 @@ private:
     QStringList macroTexts() const;
     QWidget* buildSavingPage();
     QWidget* buildNetworkPage();
+    QWidget* buildLoggingPage();
     void syncNetworkControls();
     void addFrequencyRow(const Ft8FrequencyItem& item);
     void applyFrequencyFilter();
@@ -108,6 +114,7 @@ private:
     QTreeWidgetItem* m_frequenciesPage{nullptr};
     QTreeWidgetItem* m_savingPage{nullptr};
     QTreeWidgetItem* m_networkPage{nullptr};
+    QTreeWidgetItem* m_loggingPage{nullptr};
 
     QLineEdit* m_myCall{nullptr};
     QLineEdit* m_myGrid{nullptr};
@@ -238,6 +245,31 @@ private:
     QString m_pskHost;    // the hidden PSK Reporter host and port, passed through
     int m_pskPort = 0;
     QLabel* m_networkError{nullptr};
+    // Logging
+    Ft8LogSecrets* m_secrets{nullptr};
+    Ft8Cloudlog* m_cloudlog{nullptr};
+    QCheckBox* m_promptLog{nullptr};
+    QCheckBox* m_autoLog{nullptr};
+    QCheckBox* m_contestingOnly{nullptr};
+    QLineEdit* m_opCall{nullptr};
+    QCheckBox* m_logRtty{nullptr};
+    QCheckBox* m_dbComments{nullptr};
+    QCheckBox* m_log4{nullptr};
+    QCheckBox* m_zz00{nullptr};
+    QCheckBox* m_cloudEnabled{nullptr};
+    QLineEdit* m_cloudUrl{nullptr};
+    QLineEdit* m_cloudKey{nullptr};
+    QSpinBox* m_cloudStation{nullptr};
+    QPushButton* m_cloudTest{nullptr};
+    QLabel* m_cloudResult{nullptr};
+    QCheckBox* m_eqslEnabled{nullptr};
+    QLineEdit* m_eqslUser{nullptr};
+    QLineEdit* m_eqslPass{nullptr};
+    QLineEdit* m_eqslNick{nullptr};
+    QCheckBox* m_n1mmEnabled{nullptr};
+    QLineEdit* m_n1mmServer{nullptr};
+    QSpinBox* m_n1mmPort{nullptr};
+    QLabel* m_loggingError{nullptr};
     QFont m_font;
     QString m_fontFamily;
     int m_fontPt = 0;

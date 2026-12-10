@@ -1346,6 +1346,10 @@ set(MODEL_SOURCES
     src/models/Ft8PskReporterSpotter.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8UdpMessages.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8UdpServer.cpp # FT8 PoC (local branch poc/ft8-jt9)
+    src/models/Ft8Log.cpp # FT8 PoC logging (local branch poc/ft8-jt9)
+    src/models/Ft8LogUploads.cpp # FT8 PoC logging (local branch poc/ft8-jt9)
+    src/models/Ft8LogSecrets.cpp # FT8 PoC logging (local branch poc/ft8-jt9)
+    src/models/Ft8QsoLogger.cpp # FT8 PoC logging (local branch poc/ft8-jt9)
     src/models/Ft8Jt9PocModel.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Data2gReceiveModel.cpp
     src/models/Data2gSessionModel.cpp
@@ -1512,6 +1516,7 @@ set(GUI_SOURCES
     src/gui/AprsMessagesDialog.cpp
     src/gui/Ft8PocDialog.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/gui/Ft8QsoPanel.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
+    src/gui/Ft8LogQsoDialog.cpp # FT8 PoC logging (local branch poc/ft8-jt9)
     src/gui/Ft8ConfigDialog.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/gui/Ft8WaterfallWidget.cpp # FT8 PoC
     src/gui/AprsSymbolIcons.cpp
