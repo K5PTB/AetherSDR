@@ -199,6 +199,12 @@ struct TciCommand {
 [[nodiscard]] std::optional<QString> tciFilterCommand(int loHz, int hiHz);
 // agc_mode:0,NAME; for the radio's AGC index 0..3 (off slow fast auto).
 [[nodiscard]] std::optional<QString> tciAgcCommand(int radioAgc);
+// RIT over TCI (the Panel has none): `rit_offset:0,HZ;`, the radio's one RIT value, 0 =
+// off, within +-kX6200RitMaxHz (board.h BOARD_RIT_MAX); std::nullopt outside. The radio
+// answers every client with `rit_offset:0,HZ;` when it changes, and a refused change with
+// its value as it is.
+inline constexpr int kX6200RitMaxHz = 1500;
+[[nodiscard]] std::optional<QString> tciRitOffsetCommand(int hz);
 
 // ... and the M3 transmit commands, receiver 0 only.
 // trx:0,true,tci; keys with the TX audio coming from this client; trx:0,false; unkeys.
@@ -232,6 +238,8 @@ inline constexpr double kX6200PowerMaxW = 8.0;
 // The LAST `trx` command of one TCI text frame whose args are exactly "0" and a bool
 // (true/false, any case; a further arg is ignored): that bool. std::nullopt when there is none.
 [[nodiscard]] std::optional<bool> parseTciTrxReply(const QString& text);
+// The last `rit_offset:0,HZ;` in a TCI text message, if any.
+[[nodiscard]] std::optional<int> parseTciRitOffset(const QString& text);
 
 // ---- Panel pairing and control (v2, docs/x6200-panel-controls.md section 7) ----
 

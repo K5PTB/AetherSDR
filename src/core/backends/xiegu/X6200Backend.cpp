@@ -102,6 +102,8 @@ X6200Backend::X6200Backend(QObject* parent)
     initTimer(m_filterWindow, kCoalesceMs, &X6200Backend::flushFilter);
     initTimer(m_keyConfirm, kKeyConfirmMs, &X6200Backend::onKeyConfirmTimeout);
     initTimer(m_powerSettle, kSettleMs, &X6200Backend::expirePower);
+    initTimer(m_ritWindow, kCoalesceMs, &X6200Backend::flushRit);
+    initTimer(m_ritSettle, kSettleMs, &X6200Backend::expireRit);
     initTimer(m_tuneRenew, kTuneRenewMs, &X6200Backend::renewTune);
     m_tuneRenew.setSingleShot(false);
     initTimer(m_tuneConfirm, kTuneConfirmMs, &X6200Backend::onTuneConfirmTimeout);
@@ -212,13 +214,15 @@ RadioCapabilities X6200Backend::capabilities() const
     c.panDisplayControl = display;
     // The radio's own NB and NR (on/off, global), beside AetherSDR's NR modules, which
     // never gate on this. The record shows NB, NR and AGC and hides what the Panel
-    // cannot do: ANF, the manual notch, APF and RIT (Paul: a hidden ANF cannot be read
+    // cannot do: ANF, the manual notch and APF (Paul: a hidden ANF cannot be read
     // as "ANF is off"). Authority Unknown keeps it GUI-only (no headless verb).
     c.hasRadioSideDsp = true;
     ReceiveDspControl dsp;
     dsp.modes = neutralModeList();
     dsp.features = {ReceiveDspControl::Feature::Agc, ReceiveDspControl::Feature::Nb,
-                    ReceiveDspControl::Feature::Nr};
+                    ReceiveDspControl::Feature::Nr,
+                    // RIT over TCI (section 10), +-1500 Hz; XIT has no path (TCI's are stubs).
+                    ReceiveDspControl::Feature::Rit};
     // On/off only over the Panel: the level stays on the radio (Paul: grey the slider).
     dsp.switchOnly = {ReceiveDspControl::Feature::Nb, ReceiveDspControl::Feature::Nr};
     c.receiveDspControl = dsp;
@@ -281,6 +285,7 @@ void X6200Backend::connectRadio(const RadioConnectRequest& request)
     connect(m_panel, &X6200PanelLink::txMeters, this, &X6200Backend::onTxMeters);
     connect(m_tci, &X6200TciLink::txChrono, this, &X6200Backend::onTxChrono);
     connect(m_tci, &X6200TciLink::trxReply, this, &X6200Backend::onTrxReply);
+    connect(m_tci, &X6200TciLink::ritOffset, this, &X6200Backend::onRitOffset);
 
     // The pairing token for this radio, if one was saved: read once (the cache answers a
     // reconnect) and sent as `auth` once the Panel has greeted us.
@@ -350,6 +355,14 @@ void X6200Backend::teardown(const QString& reason)
     // A closed Panel socket ends its TUNE and releases its held keys on the radio.
     stopTune(false);
     m_radioTune = false;
+    m_ritRadio.reset();
+    m_ritReq.reset();
+    m_ritQueued.reset();
+    m_ritWindow.stop();
+    m_ritSettle.stop();
+    m_ritOn = false;
+    m_ritHz = 0;
+    m_ownTciSetMs = 0;
     m_atuRelease.stop();
     m_atuStart.stop();
     m_atuKeyHeld = false;
@@ -494,6 +507,10 @@ void X6200Backend::publishChanges(const PanelState& state, bool full)
         s.active = true;
         s.txSlice = true;   // the one slice is the transmitter
         s.modeList = neutralModeList();
+        // RIT as the TCI greeting reported it (off until it does): in the first delta,
+        // not one of its own.
+        s.ritOn = m_ritOn;
+        s.ritFreq = m_ritHz;
         any = true;
     }
     if (refresh || prev->freq != state.freq) {
@@ -1116,6 +1133,94 @@ void X6200Backend::publishTune(bool on)
     emit transmitChanged(t);
 }
 
+// ---- RIT over TCI (section 10) ----
+
+ReceiveDispatch X6200Backend::requestRit(bool on, int hz)
+{
+    if (!m_connected || !m_tci) { return ReceiveDispatch::Unsupported; }
+    m_ritOn = on;
+    m_ritHz = std::clamp(hz, -kX6200RitMaxHz, kX6200RitMaxHz);   // the radio's range
+    const int target = on ? m_ritHz : 0;
+    if (!m_ritReq && m_ritRadio && *m_ritRadio == target) {
+        publishRit();                        // already so (on at 0 Hz is the radio's off)
+        return ReceiveDispatch::Dispatched;
+    }
+    m_ritReq = target;
+    m_ritSettle.start();
+    if (m_ritWindow.isActive()) {
+        m_ritQueued = target;                // the window's end sends the latest
+        return ReceiveDispatch::Dispatched;
+    }
+    if (!m_tci->requestRitOffset(target)) {
+        expireRit();
+        return ReceiveDispatch::Dispatched;
+    }
+    m_ownTciSetMs = QDateTime::currentMSecsSinceEpoch();
+    m_ritWindow.start();
+    return ReceiveDispatch::Dispatched;
+}
+
+void X6200Backend::flushRit()
+{
+    if (!m_ritQueued || !m_connected || !m_tci) { return; }
+    const int target = *std::exchange(m_ritQueued, std::nullopt);
+    if (!m_tci->requestRitOffset(target)) {
+        expireRit();
+        return;
+    }
+    m_ownTciSetMs = QDateTime::currentMSecsSinceEpoch();
+    m_ritWindow.start();
+}
+
+void X6200Backend::expireRit()
+{
+    if (!m_ritReq) { return; }
+    qCInfo(lcX6200) << "RIT request" << *m_ritReq << "Hz not confirmed; showing the radio's"
+                    << m_ritRadio.value_or(0);
+    m_ritReq.reset();
+    m_ritQueued.reset();
+    m_ritSettle.stop();
+    // The radio's value is the state: 0 is off (the remembered offset stays), else on.
+    if (m_ritRadio) {
+        m_ritOn = *m_ritRadio != 0;
+        if (*m_ritRadio != 0) { m_ritHz = *m_ritRadio; }
+    }
+    publishRit();
+}
+
+// The radio's rit_offset: on connect, on every change (ours, the radio's knob, another
+// client's), and as the answer to a refused change.
+void X6200Backend::onRitOffset(int hz)
+{
+    if (!m_connected) {
+        m_ritRadio = hz;                     // the greeting can come before the Panel's state
+        m_ritOn = hz != 0;
+        if (hz != 0) { m_ritHz = hz; }
+        return;
+    }
+    m_ritRadio = hz;
+    if (m_ritReq) {
+        if (hz != *m_ritReq) { return; }     // on its way: not yet, or a refusal the settle shows
+        if (m_ritQueued) { return; }         // a newer value is waiting for the window
+        m_ritReq.reset();
+        m_ritSettle.stop();
+        publishRit();                        // confirmed: as asked
+        return;
+    }
+    m_ritOn = hz != 0;
+    if (hz != 0) { m_ritHz = hz; }
+    publishRit();
+}
+
+void X6200Backend::publishRit()
+{
+    if (!m_connected) { return; }
+    SliceDelta s;
+    s.ritOn = m_ritOn;
+    s.ritFreq = m_ritHz;
+    emit sliceChanged(sliceId(), s);
+}
+
 void X6200Backend::setAtu(bool start, const AetherSDR::TxCoordinator::Operation& operation,
                           const AetherSDR::TxCoordinator::Completion& completion)
 {
@@ -1273,6 +1378,10 @@ ReceiveDispatch X6200Backend::requestSliceControl(int sliceId, const SliceContro
         && (request.field == Field::ActiveSlice
             || (request.field == Field::TxSlice && std::get<bool>(request.value)))) {
         return ReceiveDispatch::LocalOnly;
+    }
+    if (sliceId == 0 && request.valid() && request.field == Field::Rit) {
+        const auto rit = std::get<IncrementalTuning>(request.value);
+        return requestRit(rit.enabled, rit.hz);
     }
     return IRadioBackend::requestSliceControl(sliceId, request);
 }
@@ -1783,7 +1892,10 @@ void X6200Backend::onPanelInfo(const PanelLine& line)
             m_control = ctl;
             // Told once when control leaves us, except to our own keying: a TCI start
             // borrows control and the radio gives it back when the over ends.
-            const bool ownKeying = ctl->holder == PanelControlHolder::Tci && (m_txIntent || m_radioTx);
+            // Our own TCI setting (RIT) moves control to TCI the same way.
+            const bool ownKeying = ctl->holder == PanelControlHolder::Tci
+                && (m_txIntent || m_radioTx
+                    || QDateTime::currentMSecsSinceEpoch() - m_ownTciSetMs < 3000);
             if (wasMine && !ctl->mine && !ownKeying) {
                 emit configurationWarning(tr("Control of the X6200 went to %1. Changing something in "
                                              "AetherSDR takes it back.").arg(pairingStatus()

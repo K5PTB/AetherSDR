@@ -171,6 +171,13 @@ private:
     void stopTune(bool sendStop);
     void publishTune(bool on);
     // The ATU cycle: the key's release after kAtuHoldMs, and its end on the radio's TX.
+    // RIT over TCI (docs/x6200-panel-controls.md section 10): coalesced like the receive
+    // controls, held until the radio's rit_offset shows it, snapped back otherwise.
+    ReceiveDispatch requestRit(bool on, int hz);
+    void flushRit();
+    void expireRit();
+    void onRitOffset(int hz);
+    void publishRit();
     void releaseAtuKey();
     void onAtuStartTimeout();
     void finishAtuCycle(const QString& status);
@@ -266,6 +273,16 @@ private:
     bool m_atuKeyHeld = false;
     bool m_atuCycle = false;                      // pressed, the cycle not yet over
     bool m_atuCycleTx = false;                    // the radio transmitted for it
+    // RIT: the radio keeps one offset, 0 = off. AetherSDR's on/off lives here, with the
+    // offset remembered while off, as a Flex slice keeps it.
+    bool m_ritOn = false;
+    int m_ritHz = 0;
+    std::optional<int> m_ritRadio;            // the radio's last rit_offset
+    std::optional<int> m_ritReq;              // asked, not yet shown by the radio
+    std::optional<int> m_ritQueued;           // waiting for its window
+    QTimer m_ritWindow, m_ritSettle;
+    // Our last TCI setting: TCI takes control from the Panel session, which is ours.
+    qint64 m_ownTciSetMs = 0;
     QTimer m_atuRelease;
     QTimer m_atuStart;
     std::deque<float> m_txBuf;
