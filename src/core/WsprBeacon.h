@@ -5,12 +5,14 @@
 #include <cstdint>
 #include <QString>
 
+#include "GeneratedTxSource.h"
+
 namespace AetherSDR {
 
 // Standard WSPR type-1 message encoder and sample-accurate continuous-phase
 // 4-FSK generator. The UI prepares the 162 channel symbols; the audio thread
 // consumes them without locks or allocation.
-class WsprBeacon {
+class WsprBeacon : public GeneratedTxSource {
 public:
     static constexpr int kSymbolCount = 162;
     static constexpr int kSampleRate = 24000;
@@ -40,36 +42,31 @@ public:
 
     static constexpr bool isInterlockTimeoutSufficient(int timeoutMs)
     {
-        return timeoutMs == 0 || timeoutMs >= kMinimumInterlockTimeoutMs;
+        return generatedtx::isInterlockTimeoutSufficient(timeoutMs, kMinimumInterlockTimeoutMs);
     }
 
     // The host transmit time-out (RFC #7021, TxTimeoutSettings) stops any over
     // longer than timeoutS, so a frame needs the same minimum from it.
     static constexpr bool isHostTimeoutSufficient(bool enabled, int timeoutS)
     {
-        return !enabled || static_cast<int64_t>(timeoutS) * 1000 >= kMinimumInterlockTimeoutMs;
+        return generatedtx::isHostTimeoutSufficient(enabled, timeoutS, kMinimumInterlockTimeoutMs);
     }
 
     // Which time-out would cut a frame short; the radio's is reported first.
-    enum class TimeoutShortfall { None, Radio, Host };
+    using TimeoutShortfall = generatedtx::TimeoutShortfall;
     static constexpr TimeoutShortfall timeoutShortfall(int radioTimeoutMs, bool hostEnabled,
                                                        int hostTimeoutS)
     {
-        if (!isInterlockTimeoutSufficient(radioTimeoutMs)) { return TimeoutShortfall::Radio; }
-        if (!isHostTimeoutSufficient(hostEnabled, hostTimeoutS)) { return TimeoutShortfall::Host; }
-        return TimeoutShortfall::None;
+        return generatedtx::timeoutShortfall(radioTimeoutMs, hostEnabled, hostTimeoutS,
+                                             kMinimumInterlockTimeoutMs);
     }
 
-    // The slot-boundary gate once the stream is ready. A busy transmitter is
-    // waited out first: a refusal restores the borrowed TX filter, which must
-    // not reach the radio during another producer's over.
-    enum class SlotDecision { Key, Defer, StopBusy, StopTimeout };
+    // The slot-boundary gate once the stream is ready (see generatedtx::slotDecision).
+    using SlotDecision = generatedtx::SlotDecision;
     static constexpr SlotDecision slotDecision(bool transmitterBusy, bool deferralsLeft,
                                                bool timeoutsSufficient)
     {
-        if (transmitterBusy) { return deferralsLeft ? SlotDecision::Defer : SlotDecision::StopBusy; }
-        if (!timeoutsSufficient) { return SlotDecision::StopTimeout; }
-        return SlotDecision::Key;
+        return generatedtx::slotDecision(transmitterBusy, deferralsLeft, timeoutsSufficient);
     }
 
     using Symbols = std::array<uint8_t, kSymbolCount>;
@@ -95,17 +92,17 @@ public:
     // m_frameRate / 1000) rather than sliding the whole frame later.
     void start(const Symbols& symbols, double toneZeroHz, float levelDb,
                int preRollFrames = kPreRollFrames, int messageSkipFrames = 0);
-    void stop() noexcept;
+    void stop() noexcept override;
     // Called by the same control thread as start(); the audio reader remains
     // lock-free. An old dialog's cleanup cannot stop a replacement frame.
-    uint64_t generation() const noexcept { return m_version.load(std::memory_order_acquire); }
+    uint64_t generation() const noexcept override { return m_version.load(std::memory_order_acquire); }
     void stopIfCurrent(uint64_t generation) noexcept
     {
         if (generation != 0 && generation == m_version.load(std::memory_order_acquire)) { stop(); }
     }
 
-    bool isActive() const noexcept;
-    bool isComplete() const noexcept;
+    bool isActive() const noexcept override;
+    bool isComplete() const noexcept override;
     int currentSymbol() const noexcept;
 
     // Audio thread. While active, always replaces the supplied buffer. After
@@ -116,7 +113,15 @@ public:
     // one and had no caller left once the DAX pump stopped quantizing; keeping
     // it would have meant the beacon's tests covering pre-roll, completion and
     // tail silence all ran against a path that never ships.
-    void process(float* interleaved, int frames, int channels) noexcept;
+    void process(float* interleaved, int frames, int channels) noexcept override;
+
+    // GeneratedTxSource: the pump counts frames at the fixed beacon rate and
+    // gives up on a frame once it is a second behind, emitting at most half a
+    // symbol per catch-up tick (AudioEngine's pump limits before they were
+    // the source's to name).
+    int sampleRate() const noexcept override { return kSampleRate; }
+    int64_t maxRecoverableLagFrames() const noexcept override { return kSampleRate; }
+    int maxCatchUpFrames() const noexcept override { return kFramesPerSymbol / 2; }
 
 private:
     void beginPendingTransmission() noexcept;

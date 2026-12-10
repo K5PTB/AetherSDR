@@ -113,6 +113,7 @@ enum class DaxTxFeedDrop {
     MicVoiceActive,        // radio DAX route: a microphone voice over owns TX
     InputRejected,         // the block was refused as oversized
     PacketNotPermitted,    // built, then refused at the final stream permit
+    Ft8Active,             // the built-in FT8/FT4 transmitter owns the stream for its over
     Count
 };
 
@@ -128,6 +129,7 @@ public:
         case DaxTxFeedDrop::MicVoiceActive:       return QLatin1String("mic_voice_active");
         case DaxTxFeedDrop::InputRejected:        return QLatin1String("input_rejected");
         case DaxTxFeedDrop::PacketNotPermitted:   return QLatin1String("packet_not_permitted");
+        case DaxTxFeedDrop::Ft8Active:            return QLatin1String("ft8_active");
         case DaxTxFeedDrop::Count:                break;
         }
         return QLatin1String("unknown");

@@ -6332,10 +6332,11 @@ void Hl2Backend::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
         return;
     // Sticky per transmission until #5647 gives it a job in TxAudioSource
     // (see Hl2Backend.h). Assumes sources never interleave within one
-    // transmission. EngineGenerated's only producer, startWsprPump(), is
-    // fenced from the mic path (setDaxTxMode(true); onTxAudioReady() returns on
-    // m_daxTxMode) and from TCI/DAX (feedDaxTxAudio() returns while the beacon
-    // is active). Hl2TxDsp::processAudioBlock also drops m_inBuffer residue on
+    // transmission. EngineGenerated's only producer, the generated-source pump
+    // (startGeneratedPump(): the WSPR beacon or FT8/FT4), is fenced from the mic
+    // path (setDaxTxMode(true); onTxAudioReady() returns on m_daxTxMode) and from
+    // TCI/DAX (feedDaxTxAudio() returns while either generator is active).
+    // Hl2TxDsp::processAudioBlock also drops m_inBuffer residue on
     // a mid-transmission source change, with a warning. Anyone changing the
     // mic-capture gate or adding an engine feed must re-check these fences.
     m_txAudioClientLeveled =

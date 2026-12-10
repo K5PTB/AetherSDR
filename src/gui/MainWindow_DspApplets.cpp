@@ -205,8 +205,8 @@ void MainWindow::noticeVoiceKeyWithoutInput()
                                    : m_radioModel.transmitModel().txSliceMode();
     const bool voiceKey = isMicVoiceKey(
         m_radioModel.isOperatorTransmitting(),
-        m_radioModel.transmitModel().activePttSource()
-            == TransmitModel::PttSource::Wspr,
+        TransmitModel::isGeneratedPttSource(
+            m_radioModel.transmitModel().activePttSource()),
         txMode, m_audio && m_audio->isRadeMode());
     if (!voiceKey) {
         return;

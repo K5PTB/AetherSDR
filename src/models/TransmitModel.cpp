@@ -1576,7 +1576,7 @@ bool TransmitModel::txOffDelayApplies() const
     // Generated and digital sources time their own transmissions; holding the
     // carrier only adds dead air. Same phone-mode set as Quindar.
     return m_txOffDelayMs > 0
-        && m_activePttSource != PttSource::Wspr
+        && !isGeneratedPttSource(m_activePttSource)
         && m_activePttSource != PttSource::Dax
         && m_activePttSource != PttSource::Cat
         && isPhoneModeForQuindar();
@@ -1698,7 +1698,7 @@ void TransmitModel::requestPttOn(PttSource source, std::function<KeyingPermit()>
         }
     }
 
-    if (source != PttSource::Wspr && !resumingHeldRelease
+    if (!isGeneratedPttSource(source) && !resumingHeldRelease
         && tone && tone->isEnabled() && isPhoneModeForQuindar()) {
         tone->startIntro();
         // Flash the QUIN chip for the intro duration; the audio thread

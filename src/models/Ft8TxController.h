@@ -1,0 +1,231 @@
+#pragma once
+// FT8 PoC (local branch poc/ft8-jt9), transmit: the FT8 / FT4 transmit engine. It keys the radio.
+//
+// PRINCIPLE VI: this transmits on a timer only after an explicit operator action (Enable Tx, or
+// Tune), and it stops by itself: after the over (and after 73, which is the sequencer's call),
+// on Halt, on the Tx watchdog, on the Tune watchdog, on any fault, and when its owner shuts it down.
+//
+// It is the WSPR beacon's keying machinery (gui/PskReporterMapDialog.cpp, scheduleBeacon /
+// updateBeaconState / stopBeacon) with the beacon's checks and its order, for a 15 s (7.5 s) slot
+// instead of a two-minute one. The beacon's code lives in a widget, so what could not be shared is
+// MIRRORED here, each place citing the beacon line it mirrors:
+//   - the pure gates (slotDecision, timeoutShortfall) are shared: core/GeneratedTxSource.h;
+//   - the audio is the same paced pump (AudioEngine::startGeneratedPump) fed by
+//     core/Ft8TxGenerator, which is a core/GeneratedTxSource like WsprBeacon;
+//   - the route is the same (RadioModel::prepareGeneratedTransmit, reason Ft8);
+//   - the key is the same: TxController::captureProgram(Mox), RadioModel::requestProducerPttOn.
+//
+// How it differs from the beacon, and why:
+//   * One arm, many overs. The beacon arms for one frame and releases everything at the end of it.
+//     Enable Tx keeps the route (DAX stream, `transmit dax`, TX filter) from the first slot to the
+//     last, and each over is its own request derived from the operator's program input
+//     (TxCoordinator::Request::derive, as AprsBeacon does per frame). Releasing and re-taking the
+//     stream every 30 s would race the radio's replies for no benefit; nothing is keyed in between.
+//   * WSJT-X's timing (Ft8TxTiming.h), not a two-minute slot's.
+//   * The over ends 200 ms after its audio does (stopTx, ptt0Timer), not at once.
+//   * The message is the sequencer's next one at the moment of the key, encoded by WSJT-X's own
+//     ft8code / ft4code (Ft8TxEncoder). The encoder blocks on a QProcess for up to 5 s, so it is
+//     never called from the audio thread; it runs on the thread of this object (the GUI thread),
+//     once ahead of the slot (a cached result keyed on the text, tick()'s pre-encode) and again at
+//     the key only if the text changed since. ft8code takes a few ms, so the key is not delayed in
+//     practice; if it ever did stall, the over starts late and truncated exactly as WSJT-X's
+//     does (the lead-in is computed from the clock AFTER the encode), and a failed encode sends
+//     nothing and stops transmit.
+//   * Halt, Tune, the two watchdogs and the My Call refusal, which the beacon has no use for.
+//
+// Nothing here is reached by a test with a radio: the tests drive it through the production
+// RadioModel, FlexBackend and TxCoordinator over an injected command sink that applies the same
+// operation fence as the real writer, so no byte leaves the process.
+
+#include "Ft8Mode.h"
+#include "Ft8TxEncoder.h"
+#include "Ft8TxTiming.h"
+#include "core/TxCoordinator.h"
+#include "TransmitModel.h"
+
+#include <QObject>
+#include <QPointer>
+#include <QString>
+#include <QTimer>
+
+#include <functional>
+#include <memory>
+
+namespace AetherSDR {
+
+class AudioEngine;
+class RadioModel;
+class SliceModel;
+class TxController;
+
+class Ft8TxController : public QObject {
+    Q_OBJECT
+public:
+    // What the operator and the settings say. All of it is read when an over is planned, so a change
+    // takes effect on the next over; the exceptions (mode, call) halt a session, see setSettings().
+    struct Settings {
+        Ft8Mode mode = Ft8Mode::Ft8;
+        QString myCall;                 // the operator's own call. The radio's callsign is NEVER used.
+        double txFreqHz = 1500.0;       // Tx audio offset: tone 0 (mainwindow.cpp:7958 FT8, :7993 FT4, f0)
+        bool txFirst = false;           // "Tx even/1st"
+        double txDelayS = Ft8TxTiming::kDefaultTxDelayS;   // Configuration.cpp:2486
+        int watchdogMinutes = Ft8TxTiming::Watchdog::kDefaultMinutes;   // Configuration.cpp:2625; 0 = off
+        bool tuneWatchdog = true;       // Configuration.cpp:2626
+        int tuneWatchdogS = 90;         // Configuration.cpp:2627
+        float levelDb = -20.0f;         // dBFS ahead of the TX chain; item 12g replaces it with Pwr
+        QString toolDir;                // the folder with ft8code / ft4code (the jt9 in use)
+    };
+
+    enum class State { Off, Armed, Transmitting, Tuning };
+    enum class Level { Idle, Armed, Transmitting, Warning };
+    // Why transmit went off, for the owner (the sequencer, the Enable Tx button, a log).
+    enum class StopKind { Halt, Fault, Watchdog, TuneWatchdog, Shutdown };
+
+    Ft8TxController(RadioModel* radio, AudioEngine* audio, QObject* parent = nullptr);
+    ~Ft8TxController() override;
+
+    void setSettings(const Settings& settings);
+    const Settings& settings() const { return m_settings; }
+    // The FT8 tool's slice. Transmit refuses unless it is the radio's TX slice, and stops if the
+    // dial moves under an armed session (reassertChannel, mirroring reassertBeaconChannel).
+    void setSlice(SliceModel* slice);
+    // The sequencer's next message, asked for when an over is planned and again at the key.
+    void setMessageProvider(std::function<QString()> provider) { m_provider = std::move(provider); }
+    // Wall clock in ms since the epoch; tests drive their own.
+    void setClock(std::function<qint64()> clock) { m_clock = std::move(clock); }
+    // Message to tones. The default runs WSJT-X's ft8code / ft4code from settings().toolDir
+    // (Ft8TxEncoder); a test supplies its own so no tool process is needed.
+    using Encoder = std::function<Ft8TxEncoding(const QString& mode, const QString& message)>;
+    void setEncoder(Encoder encoder) { m_encoder = std::move(encoder); m_cachedText.clear(); }
+
+    // ---- operator actions: each one resets the Tx watchdog ----
+    // Enable Tx. Mirrors scheduleBeacon(): refuses with a status text and returns false, or arms.
+    bool enableTx();
+    bool enableTx(const std::shared_ptr<TxController>& controller, TxCoordinator::Request program);
+    // Halt Tx: stops at once, mid-over, and disables Enable Tx (on_stopTxButton_clicked, mainwindow.cpp:12291).
+    void halt();
+    // Enable Tx off WITHOUT cutting the over in progress (auto_tx_mode(false), mainwindow.cpp:3827):
+    // what "Disable Tx after sending 73" does at the start of the 73. The session is released when
+    // the over ends; with no over in progress it is released now.
+    void disableTx();
+    // Tune: a steady carrier at the Tx offset until stopped or the Tune watchdog. Stops Enable Tx first.
+    bool tune(bool on);
+    bool tune(bool on, const std::shared_ptr<TxController>& controller, TxCoordinator::Request program);
+    // A key or mouse press anywhere in the tool (the event filter, mainwindow.cpp:4339-4346).
+    void noteOperatorAction() { m_watchdog.reset(); }
+    // The FT8 window is closing: halt and disable. Idempotent.
+    void shutdown();
+
+    State state() const;
+    bool isEnabled() const { return m_enabled; }
+    bool isTransmitting() const { return m_overActive; }
+    bool isTuning() const { return m_tuning; }
+    QString statusText() const { return m_status; }
+    int watchdogMinutesLeft() const { return m_watchdog.minutesLeft(); }
+    // The message of the over in progress (what was sent, normalised).
+    QString currentMessage() const { return m_overMessage; }
+
+    // The 50 ms timer; public so a test steps time itself.
+    void tick();
+
+signals:
+    void statusChanged(const QString& text, Ft8TxController::Level level);
+    // Enable Tx went on or off (the button and the sequencer follow it).
+    void enabledChanged(bool on);
+    void tuningChanged(bool on);
+    // PTT was requested for an over / the over ended: the decoder skips the slot (item 12d, model
+    // check) and the sequencer's onTxStarted / onTxFinished.
+    void overStarted(const QString& message, qint64 slotStartMs);
+    void overFinished(const QString& message, bool completed);
+    void transmittingChanged(bool on);
+    // Transmit went off by itself or by Halt (not by a completed over).
+    void stopped(const QString& reason, Ft8TxController::StopKind kind);
+
+private:
+    enum class Outcome { Completed, Cancelled, Interrupted };
+
+    // beacon: scheduleBeacon
+    bool arm(const std::shared_ptr<TxController>& controller, TxCoordinator::Request program,
+             bool tuning);
+    // beacon: stopBeacon, for the whole session
+    void stopSession(const QString& status, StopKind kind, Outcome outcome = Outcome::Interrupted);
+    // beacon: the key..complete half of updateBeaconState and the release half of stopBeacon, for one over
+    void keyOver(const Ft8TxTiming::KeyPlan& plan, qint64 nowMs);
+    void keyTune(qint64 nowMs);
+    void endOver(const QString& status, Outcome outcome);
+    void monitorOver(qint64 nowMs);
+
+    // beacon: applyBeaconBand, reassertBeaconChannel, borrowBeaconSpeechChain, restoreBorrowedTxState
+    bool applyChannel();
+    bool reassertChannel(QString* reason);
+    void borrowSpeechChain(TransmitModel& tx);
+    void restoreBorrowedTxState(const TxCoordinator::Request& original);
+    void applyTxFilter(TransmitModel& tx) const;
+    // beacon: beaconTimeoutProblem
+    QString timeoutProblem() const;
+
+    QString refusal() const;            // the preconditions shared by Enable Tx and Tune
+    bool encodeMessage(QString* text, Ft8TxEncoding* encoding, QString* error);
+    void preEncode(qint64 nowMs);
+    qint64 now() const;
+    void setStatus(const QString& text, Level level);
+    void setEnabled(bool on);
+
+    QPointer<RadioModel> m_radio;
+    QPointer<AudioEngine> m_audio;
+    QPointer<SliceModel> m_slice;
+    Settings m_settings;
+    std::function<QString()> m_provider;
+    std::function<qint64()> m_clock;
+    Encoder m_encoder;
+    QTimer m_timer;
+
+    std::shared_ptr<TxController> m_controller;
+    TxCoordinator::Request m_program;    // the operator's input, unbound; every over derives from it
+    TxCoordinator::Request m_request;    // this over's
+    TxCoordinator::Context m_context;
+    uint64_t m_generation = 0;
+    bool m_transition = false;           // beacon: m_beaconTransition
+    bool m_enabled = false;              // Enable Tx (m_auto)
+    bool m_tuning = false;
+    bool m_overActive = false;           // beacon: m_beaconTransmitting
+    double m_channelMhz = 0.0;           // the dial the session was armed on
+
+    qint64 m_slotAttemptMs = 0;          // the Tx slot being tried (0: none)
+    bool m_slotKeyed = false;
+    int m_deferrals = 0;                 // beacon: m_beaconDeferrals, counted in missed Tx slots
+    QString m_deferReason;
+    qint64 m_lastKeyedSlotMs = 0;
+    qint64 m_stopDeadlineMs = 0;         // beacon: m_beaconStopDeadlineMs
+    qint64 m_tailEndsMs = 0;             // PTT drops at this time once the audio is complete
+    qint64 m_tuneDeadlineMs = 0;
+    qint64 m_overSlotMs = 0;
+    QString m_overMessage;
+    QString m_lastSentMessage;           // the watchdog resets when this changes (:8187-8191)
+    qint64 m_minuteIndex = -1;
+    Ft8TxTiming::Watchdog m_watchdog;
+    QString m_status;
+
+    // The encoded next message, so the encoder's process is not started at the key.
+    Ft8TxEncoding m_cached;
+    QString m_cachedText;
+    QString m_preEncodeFailedText;
+    Ft8Mode m_cachedMode = Ft8Mode::Ft8;
+
+    // beacon: m_beaconTxFilterSaved ... m_beaconPrevTxEq
+    bool m_txFilterSaved = false;
+    int m_prevTxFilterLow = 0;
+    int m_prevTxFilterHigh = 0;
+    bool m_txChainSaved = false;
+    bool m_prevSpeechProc = false;
+    bool m_prevCompander = false;
+    bool m_prevVox = false;
+    bool m_prevTxEq = false;
+
+    static constexpr int kMaxDeferrals = 2;                 // beacon: kBeaconMaxDeferrals
+    static constexpr qint64 kPreEncodeLeadMs = 3000;
+    static constexpr qint64 kAudioTimeoutMarginMs = 2000;   // beacon: 115 s for a 111.6 s frame
+    static constexpr qint64 kFilterMarginHz = 300;
+};
+
+} // namespace AetherSDR

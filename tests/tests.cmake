@@ -5929,6 +5929,24 @@ target_include_directories(ft8_qso_sequencer_test PRIVATE src)
 target_link_libraries(ft8_qso_sequencer_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_qso_sequencer_test COMMAND ft8_qso_sequencer_test)
 
+# FT8 PoC transmit engine (item 12d): WHEN to key (WSJT-X's slot, late-start, Tx delay and watchdog
+# rules, pure), the sample-at-a-time FT8/FT4 source held to the whole-waveform reference, and the
+# controller that keys. NOTHING here reaches a radio: the controller test drives the production
+# RadioModel / FlexBackend / TxCoordinator through an injected command sink behind the real
+# operation-fenced writer.
+add_executable(ft8_tx_timing_test tests/ft8_tx_timing_test.cpp)
+target_include_directories(ft8_tx_timing_test PRIVATE src)
+target_link_libraries(ft8_tx_timing_test PRIVATE Qt6::Core)
+add_test(NAME ft8_tx_timing_test COMMAND ft8_tx_timing_test)
+add_executable(ft8_tx_generator_test tests/ft8_tx_generator_test.cpp)
+target_include_directories(ft8_tx_generator_test PRIVATE src tests)
+target_link_libraries(ft8_tx_generator_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_tx_generator_test COMMAND ft8_tx_generator_test)
+add_executable(ft8_tx_controller_test tests/ft8_tx_controller_test.cpp)
+target_include_directories(ft8_tx_controller_test PRIVATE src tests)
+target_link_libraries(ft8_tx_controller_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME ft8_tx_controller_test COMMAND ft8_tx_controller_test)
+
 # Lock view persistence blob — pure JSON parse/serialize, no AppSettings.
 add_executable(view_lock_settings_test tests/view_lock_settings_test.cpp)
 target_include_directories(view_lock_settings_test PRIVATE src)
@@ -12697,6 +12715,7 @@ set(AETHER_SETTINGS_CONSUMERS
     audio_control_routing_test
     dax_tx_backend_test
     dax_tx_ownership_test
+    ft8_tx_controller_test
     dax_tx_media_context_test
     dax_tx_applet_test
     bandstack_cat_controls_test

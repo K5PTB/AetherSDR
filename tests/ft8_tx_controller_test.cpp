@@ -1,0 +1,900 @@
+// FT8 PoC, transmit: the engine that keys (models/Ft8TxController), through the production
+// RadioModel, FlexBackend, TxCoordinator and the real operation-fenced command writer
+// (FlexCommandSession). NOTHING reaches a radio: the connection has no socket, its transport is
+// a recorder, and the AudioEngine opens no device. Every claim about keying is read off the
+// "xmit" commands that survived the production fence, in the order and at the (injected) time they
+// were written, never off the controller's own opinion of what it did.
+#include "FlexCommandTestSupport.h"
+#include "FlexSliceStatusTestSupport.h"
+#include "TestSettingsProfile.h"
+#include "core/AudioEngine.h"
+#include "core/Ft8TxGenerator.h"
+#include "core/backends/TransmitDelta.h"
+#include "core/backends/flex/FlexBackend.h"
+#include "core/backends/flex/RadioConnection.h"
+#include "models/Ft8TxController.h"
+#include "models/Ft8TxTiming.h"
+#include "models/RadioModel.h"
+#include "models/SliceModel.h"
+#include "models/TransmitModel.h"
+#include "models/TxController.h"
+#include "models/TxTimeoutGuard.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QStringList>
+
+#include <algorithm>
+#include <cstdio>
+#include <memory>
+#include <vector>
+
+namespace AetherSDR {
+class TxOperationIntegrationTestAccess {
+public:
+    static void identity(RadioConnection& connection, std::function<void(quint32, const QString&)> sink)
+    {
+        connection.m_handle.store(0x12345678);
+        connection.m_commandSinkForTest = std::move(sink);
+        connection.m_state.store(ConnectionState::Connected);
+    }
+};
+} // namespace AetherSDR
+
+using namespace AetherSDR;
+
+namespace {
+
+constexpr quint32 kStream = 0x4a000001;
+constexpr double kDialMhz = 14.074;
+int failures = 0;
+
+void check(bool ok, const char* what)
+{
+    std::printf("[%s] %s\n", ok ? "OK" : "FAIL", what);
+    if (!ok) ++failures;
+}
+
+qint64 utcMs(int h, int mi, int s, int ms = 0)
+{
+    return QDateTime(QDate(2026, 12, 10), QTime(h, mi, s, ms), QTimeZone::utc()).toMSecsSinceEpoch();
+}
+
+// The valid tones for a mode, whatever the message (the encoder is stubbed: the encoder has its own tests).
+std::vector<int> someTones(Ft8Mode mode)
+{
+    std::vector<int> t(size_t(mode == Ft8Mode::Ft4 ? 103 : 79));
+    for (size_t i = 0; i < t.size(); ++i) t[i] = int(i * 3 % (mode == Ft8Mode::Ft4 ? 4 : 8));
+    return t;
+}
+
+struct Wire {
+    qint64 at;
+    QString command;
+};
+
+struct Fixture {
+    RadioModel model;
+    AudioEngine audio;
+    FlexBackend* backend{nullptr};
+    qint64 clock{utcMs(15, 0, 0)};
+    std::vector<Wire> wire;                 // every command the production writer let through
+    struct DaxWrite { QString command; FlexBackend::CommandReply reply; };
+    std::vector<DaxWrite> daxWrites;        // stream ownership writes, answered by the test
+    int encodes = 0;
+    QString message{QStringLiteral("CQ K1ABC FN42")};
+    std::unique_ptr<Ft8TxController> ctl;
+    // what the controller told its owner
+    int enabledOn = 0, enabledOff = 0, started = 0, finishedOk = 0, finishedCut = 0;
+    QStringList stops;
+    QString lastStop() const { return stops.isEmpty() ? QString() : stops.last(); }
+    Ft8TxController::StopKind lastKind{};
+    bool encodeOk{true};
+    SliceModel* slice{nullptr};
+
+    explicit Fixture(Ft8Mode mode = Ft8Mode::Ft8, bool txFirst = true)
+    {
+        model.rebuildBackendForTest(QStringLiteral("flex"));
+        backend = static_cast<FlexBackend*>(model.backend());
+        RadioConnection* connection = backend->connection();
+        QMetaObject::invokeMethod(connection, [connection, this] {
+            TxOperationIntegrationTestAccess::identity(*connection, [this](quint32, const QString& command) {
+                wire.push_back({clock, command});
+            });
+        }, Qt::BlockingQueuedConnection);
+        // The production writer: every TX command goes through FlexCommandSession, which re-checks
+        // the operation's fence at the moment of the write (the final-writer permit). The recorder
+        // behind it is the connection's transport.
+        FlexCommandTestAccess::bindSynchronous(model, *backend);
+        backend->setTxCommandSinkForTest([this](const QString& command, const TxCoordinator::Command& fence) {
+            return FlexCommandTestAccess::tx(model, command, fence);
+        });
+        backend->setDaxTxCommandSinkForTest([this](const QString& command, FlexBackend::CommandReply reply,
+                                                   const DaxTxRequestGuard&) {
+            daxWrites.push_back({command, std::move(reply)});
+            return true;
+        });
+        QObject::connect(&model, &RadioModel::daxTxAudioRouteChanged, &audio, &AudioEngine::setDaxTxAudioRoute);
+        applyFlexSliceStatus(model, 0, {{QStringLiteral("in_use"), QStringLiteral("1")},
+            {QStringLiteral("client_handle"), QStringLiteral("0x12345678")},
+            {QStringLiteral("tx"), QStringLiteral("1")}, {QStringLiteral("mode"), QStringLiteral("DIGU")},
+            {QStringLiteral("RF_frequency"), QString::number(kDialMhz, 'f', 6)}});
+        slice = model.slice(0);
+        stream(false);
+
+        ctl = std::make_unique<Ft8TxController>(&model, &audio);
+        Ft8TxController::Settings s;
+        s.mode = mode;
+        s.myCall = QStringLiteral("K1ABC");
+        s.txFreqHz = 1500;
+        s.txFirst = txFirst;
+        ctl->setSettings(s);
+        ctl->setSlice(slice);
+        ctl->setClock([this] { return clock; });
+        ctl->setMessageProvider([this] { return message; });
+        ctl->setEncoder([this](const QString& modeName, const QString& text) {
+            ++encodes;
+            Ft8TxEncoding e;
+            if (!encodeOk) {
+                e.error = QStringLiteral("The message cannot be packed");
+                return e;
+            }
+            const Ft8Mode m = Ft8ModeInfo::fromName(modeName);
+            e.ok = true;
+            e.tones = someTones(m);
+            e.message = text;
+            return e;
+        });
+        QObject::connect(ctl.get(), &Ft8TxController::enabledChanged, [this](bool on) { (on ? enabledOn : enabledOff)++; });
+        QObject::connect(ctl.get(), &Ft8TxController::overStarted, [this](const QString&, qint64) { ++started; });
+        QObject::connect(ctl.get(), &Ft8TxController::overFinished, [this](const QString&, bool ok) { (ok ? finishedOk : finishedCut)++; });
+        QObject::connect(ctl.get(), &Ft8TxController::stopped, [this](const QString& why, Ft8TxController::StopKind kind) {
+            stops << why;
+            lastKind = kind;
+        });
+    }
+
+    ~Fixture()
+    {
+        ctl.reset();
+        QObject::disconnect(&model, nullptr, &audio, nullptr);
+    }
+
+    void stream(bool tx)
+    {
+        model.handleStatusForTest(QStringLiteral("stream 0x%1").arg(kStream, 0, 16),
+            {{QStringLiteral("client_handle"), QStringLiteral("0x12345678")},
+             {QStringLiteral("tx"), tx ? QStringLiteral("1") : QStringLiteral("0")},
+             {QStringLiteral("type"), QStringLiteral("dax_tx")}});
+    }
+    void streamRemoved() { model.handleStatusForTest(QStringLiteral("stream 0x%1 removed").arg(kStream, 0, 16), {}); }
+    // The radio accepting the ownership request and then reporting the stream selected.
+    void grantStream()
+    {
+        for (DaxWrite& w : daxWrites) {
+            if (w.reply) { auto r = std::move(w.reply); w.reply = nullptr; r(0, QString()); }
+        }
+        stream(true);
+    }
+    void at(qint64 ms) { clock = ms; ctl->tick(); }
+    // The key edges that reached the writer, in order. A repeated unkey is collapsed to one: after
+    // an over the RadioModel's own retire path re-sends the stop for the operation (the same on the
+    // WSPR route, and idempotent). A repeated KEY-UP is never collapsed: that would be a double key.
+    QStringList xmits() const
+    {
+        QStringList out;
+        for (const Wire& w : wire) {
+            if (!w.command.startsWith(QLatin1String("xmit "))) continue;
+            if (w.command == QLatin1String("xmit 0") && !out.isEmpty() && out.last() == w.command) continue;
+            out << w.command;
+        }
+        return out;
+    }
+    int ups() const { return int(xmits().count(QStringLiteral("xmit 1"))); }
+    int downs() const { return int(xmits().count(QStringLiteral("xmit 0"))); }
+    QString lastXmit() const { const QStringList x = xmits(); return x.isEmpty() ? QString() : x.last(); }
+    // The time of the index'th edge in xmits(): the first of a collapsed run of unkeys.
+    qint64 xmitTime(int index) const
+    {
+        int n = -1;
+        QString previous;
+        for (const Wire& w : wire) {
+            if (!w.command.startsWith(QLatin1String("xmit "))) continue;
+            if (w.command == QLatin1String("xmit 0") && previous == w.command) continue;
+            previous = w.command;
+            if (++n == index) return w.at;
+        }
+        return -1;
+    }
+    bool wireHas(const QString& needle) const
+    {
+        return std::any_of(wire.begin(), wire.end(), [&](const Wire& w) { return w.command.contains(needle); });
+    }
+    Ft8TxGenerator* gen() { return audio.ft8TxGenerator(); }
+    // Pull the generator as the pump would, `frames` mono frames.
+    void pull(int64_t frames)
+    {
+        std::vector<float> buf(size_t(std::min<int64_t>(frames, 8192)));
+        int64_t left = frames;
+        while (left > 0) {
+            const int n = int(std::min<int64_t>(left, int64_t(buf.size())));
+            gen()->process(buf.data(), n, 1);
+            left -= n;
+        }
+    }
+    // The radio answering a release: every write answered, the stream no longer selected.
+    void settleRelease()
+    {
+        for (DaxWrite& w : daxWrites) {
+            if (w.reply) { auto r = std::move(w.reply); w.reply = nullptr; r(0, QString()); }
+        }
+        stream(false);
+    }
+    // Enable Tx from a state with the stream not yet granted, then grant it, as the radio would.
+    bool enableAndGrant()
+    {
+        const bool armed = ctl->enableTx();
+        if (armed) grantStream();
+        return armed;
+    }
+    void radioEchoKeyed(bool on) { model.transmitModel().setTransmitting(on); }
+};
+
+// ---------------------------------------------------------------------------------------------
+
+void refusalsKeyNothing()
+{
+    {   // no callsign: never the radio's
+        Fixture f;
+        f.model.handleStatusForTest(QStringLiteral("radio"), {{QStringLiteral("callsign"), QStringLiteral("W9RADIO")}});
+        check(f.model.callsign() == QLatin1String("W9RADIO"), "fixture: the radio has a callsign of its own");
+        Ft8TxController::Settings s = f.ctl->settings();
+        s.myCall.clear();
+        f.ctl->setSettings(s);
+        check(!f.ctl->enableTx(), "Enable Tx is refused with an empty My Call");
+        check(f.ctl->statusText().contains(QLatin1String("callsign")) && !f.ctl->isEnabled(),
+              "...and says why, and is not enabled");
+        check(f.xmits().isEmpty() && !f.model.hasGeneratedTxStream() && f.daxWrites.empty(),
+              "...and took no stream, sent no key, even though the radio has a callsign");
+        s.myCall = QStringLiteral("NOCALL ");      // a space inside is not a call
+        f.ctl->setSettings(s);
+        check(!f.ctl->enableTx(), "a My Call with a space is refused");
+        s.myCall = QStringLiteral("HELLO");        // no digit beside a letter
+        f.ctl->setSettings(s);
+        check(!f.ctl->enableTx(), "a My Call that is not a callsign is refused");
+        check(!f.ctl->tune(true), "Tune is refused without a callsign too");
+        check(f.xmits().isEmpty() && f.daxWrites.empty(), "nothing was keyed or taken");
+    }
+    {   // the radio's callsign is not used even when My Call is set differently
+        Fixture f;
+        f.model.handleStatusForTest(QStringLiteral("radio"), {{QStringLiteral("callsign"), QStringLiteral("W9RADIO")}});
+        check(f.ctl->settings().myCall == QLatin1String("K1ABC"), "the controller carries the operator's call");
+    }
+    {   // the FT8 slice is not the TX slice
+        Fixture f;
+        applyFlexSliceStatus(f.model, 0, {{QStringLiteral("tx"), QStringLiteral("0")}});
+        applyFlexSliceStatus(f.model, 1, {{QStringLiteral("in_use"), QStringLiteral("1")},
+            {QStringLiteral("client_handle"), QStringLiteral("0x12345678")},
+            {QStringLiteral("tx"), QStringLiteral("1")}, {QStringLiteral("mode"), QStringLiteral("DIGU")},
+            {QStringLiteral("RF_frequency"), QStringLiteral("7.074000")}});
+        check(f.model.txSlice() != f.slice, "fixture: the TX slice moved to slice 1");
+        check(!f.ctl->enableTx() && f.ctl->statusText().contains(QLatin1String("TX slice")),
+              "refused when the FT8 slice is not the TX slice");
+        check(f.xmits().isEmpty() && f.daxWrites.empty(), "...with nothing taken or keyed");
+    }
+    {   // no message
+        Fixture f;
+        f.message.clear();
+        check(!f.ctl->enableTx() && f.ctl->statusText().contains(QLatin1String("message")), "refused with no message to send");
+    }
+    {   // a message the encoder will not pack
+        Fixture f;
+        f.encodeOk = false;
+        check(!f.ctl->enableTx() && f.ctl->statusText().contains(QLatin1String("cannot be packed")),
+              "refused, with the encoder's reason, when the message cannot be encoded");
+        check(f.xmits().isEmpty(), "...nothing keyed");
+    }
+    {   // time-outs shorter than one over
+        Fixture f;
+        TransmitDelta d;
+        d.interlockTimeout = 10000;
+        f.model.applyBackendTransmitDeltaForTest(d);
+        check(!f.ctl->enableTx() && f.ctl->statusText().contains(QLatin1String("Radio TX timeout")),
+              "refused when the radio's time-out (10 s) is shorter than one over");
+        d.interlockTimeout = 15000;
+        f.model.applyBackendTransmitDeltaForTest(d);
+        check(f.ctl->enableTx(), "...and allowed at 15 s, the least that covers an FT8 over");
+        f.ctl->halt();
+    }
+    {   // FT4's minimum is 7 s
+        Fixture f(Ft8Mode::Ft4);
+        TransmitDelta d;
+        d.interlockTimeout = 6000;
+        f.model.applyBackendTransmitDeltaForTest(d);
+        check(!f.ctl->enableTx(), "FT4: 6 s is too short");
+        d.interlockTimeout = 7000;
+        f.model.applyBackendTransmitDeltaForTest(d);
+        check(f.ctl->enableTx(), "FT4: 7 s is enough");
+    }
+    {   // transmitter busy
+        Fixture f;
+        f.radioEchoKeyed(true);
+        check(!f.ctl->enableTx() && f.ctl->statusText().contains(QLatin1String("in use")), "refused while the transmitter is in use");
+    }
+    {   // locked slice
+        Fixture f;
+        applyFlexSliceStatus(f.model, 0, {{QStringLiteral("lock"), QStringLiteral("1")}});
+        check(f.slice->isLocked(), "fixture: slice locked");
+        check(!f.ctl->enableTx(), "refused with a locked TX slice");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+
+void happyPathOvers()
+{
+    Fixture f;                           // FT8, Tx even/1st
+    const qint64 t0 = utcMs(15, 0, 0);
+    f.clock = t0 + 16000;                // inside an odd (receive) slot
+    check(f.enableAndGrant(), "Enable Tx arms in a receive slot");
+    check(f.ctl->isEnabled() && f.ctl->state() == Ft8TxController::State::Armed && f.enabledOn == 1, "armed, owner told once");
+    check(f.model.hasGeneratedTxStream(), "the route is held from the arm");
+    check(f.wireHas(QStringLiteral("filter_low")), "the TX filter was narrowed around the Tx offset");
+    check(f.xmits().isEmpty(), "arming keys nothing");
+
+    f.at(t0 + 16100);
+    f.at(t0 + 29999);
+    check(f.xmits().isEmpty() && f.ctl->statusText().contains(QLatin1String("starts in")),
+          "nothing is sent before the Tx slot begins");
+
+    f.at(t0 + 30000);
+    check(f.xmits() == QStringList{QStringLiteral("xmit 1")} && f.xmitTime(0) == t0 + 30000,
+          "PTT goes up at the start of the Tx slot, once");
+    check(f.ctl->state() == Ft8TxController::State::Transmitting && f.started == 1, "transmitting, owner told");
+    check(f.gen()->isActive() && f.gen()->messageFramesDone() == 0, "the generator is running its pre-roll");
+    f.radioEchoKeyed(true);
+    f.pull(12000);                       // 500 ms at 24 kHz: the pre-roll (Tx delay 200 ms inside it)
+    check(f.gen()->messageFramesDone() == 0, "the audio is still silent at 500 ms minus a sample");
+    f.pull(1);
+    check(f.gen()->messageFramesDone() == 1, "the first message sample is exactly at 500 ms (Modulator.cpp:75-96)");
+
+    // the audio runs to its end at 13.14 s; PTT stays 200 ms longer
+    f.pull(303360 - 2);
+    f.at(t0 + 30000 + 13140 - 1);
+    check(f.xmits().size() == 1 && !f.gen()->isComplete(), "PTT is not dropped while the audio is not finished");
+    f.pull(1);
+    check(f.gen()->isComplete(), "the message is complete after 12.64 s of audio");
+    f.at(t0 + 30000 + 13140);            // observes completion
+    f.at(t0 + 30000 + 13140 + 199);
+    check(f.xmits().size() == 1, "PTT holds for the 200 ms tail after the audio ends");
+    f.at(t0 + 30000 + 13140 + 200);
+    check(f.xmits() == QStringList({QStringLiteral("xmit 1"), QStringLiteral("xmit 0")}), "then PTT drops");
+    check(f.xmitTime(1) == t0 + 30000 + 13140 + 200, "...at the end of the tail");
+    check(f.finishedOk == 1 && f.finishedCut == 0, "owner told the over completed");
+    check(f.ctl->isEnabled() && f.ctl->state() == Ft8TxController::State::Armed && f.model.hasGeneratedTxStream(),
+          "Enable Tx stays on and the route is kept between overs");
+    check(!f.gen()->isActive(), "the generator is stopped after the over");
+    f.radioEchoKeyed(false);
+
+    // The next receive slot and the one after: only the second Tx slot keys again
+    f.at(t0 + 45000);
+    f.at(t0 + 59999);
+    check(f.xmits().size() == 2, "no key in the receive slot");
+    f.at(t0 + 60000);
+    check(f.xmits().size() == 3 && f.lastXmit() == QLatin1String("xmit 1") && f.started == 2,
+          "the next Tx slot keys a second over, derived from the same operator action");
+    f.radioEchoKeyed(true);
+
+    // Halt, mid-over
+    f.at(t0 + 62000);
+    f.ctl->halt();
+    check(f.xmits().size() == 4 && f.lastXmit() == QLatin1String("xmit 0") && f.xmitTime(3) == t0 + 62000,
+          "Halt drops PTT at once, mid-over");
+    check(!f.gen()->isActive(), "...and the audio stops");
+    check(!f.ctl->isEnabled() && f.enabledOff == 1 && f.finishedCut == 1 && !f.model.hasGeneratedTxStream(),
+          "...disables Enable Tx, releases the route, and tells the owner the over was cut");
+    check(f.lastKind == Ft8TxController::StopKind::Halt, "...as a Halt");
+    f.radioEchoKeyed(false);
+    f.at(t0 + 90000);
+    f.at(t0 + 120000);
+    check(f.xmits().size() == 4, "and nothing is ever keyed again without a new Enable Tx");
+}
+
+void oddSlotsAndFt4()
+{
+    {   // Tx even/1st off: the odd slots
+        Fixture f(Ft8Mode::Ft8, false);
+        const qint64 t0 = utcMs(15, 0, 0);
+        f.clock = t0 + 100;               // in an even (receive) slot
+        check(f.enableAndGrant(), "armed");
+        f.at(t0 + 14999);
+        check(f.xmits().isEmpty(), "no key in the even slot");
+        f.at(t0 + 15000);
+        check(f.xmits() == QStringList{QStringLiteral("xmit 1")}, "keys in the odd slot");
+    }
+    {   // FT4: 7.5 s slots, even/1st: :00, :15
+        Fixture f(Ft8Mode::Ft4);
+        const qint64 t0 = utcMs(15, 0, 0);
+        f.clock = t0 + 8000;
+        check(f.enableAndGrant(), "FT4 armed");
+        f.at(t0 + 14999);
+        check(f.xmits().isEmpty(), "FT4: :07.5-:15 is a receive slot");
+        f.at(t0 + 15000);
+        check(f.xmits().size() == 1, "FT4: keys at :15");
+        f.radioEchoKeyed(true);
+        f.pull(300 * 24 + 1);             // audio starts at 300 ms
+        check(f.gen()->messageFramesDone() == 1, "FT4: the audio starts 300 ms into the slot");
+        f.pull(120960 - 1);
+        check(f.gen()->isComplete(), "FT4: 5.04 s of audio");
+        f.at(t0 + 15000 + 300 + 5040 + 10);
+        f.at(t0 + 15000 + 300 + 5040 + 210);
+        check(f.xmits().size() == 2 && f.xmitTime(1) == t0 + 15000 + 300 + 5040 + 210, "FT4: PTT drops 200 ms after the audio");
+        f.radioEchoKeyed(false);
+        // the over is done at 5.55 s, inside the 75% window (5.625 s): it must NOT key again in that slot
+        f.at(t0 + 15000 + 5560);
+        f.at(t0 + 15000 + 5600);
+        check(f.xmits().size() == 2, "FT4: the slot already keyed is not keyed again inside its 75% window");
+        f.at(t0 + 30000);
+        check(f.xmits().size() == 3, "FT4: the next Tx slot is :30");
+    }
+}
+
+void lateStarts()
+{
+    {   // Enable Tx a little into the Tx slot: PTT now, the head is dropped (Modulator m_ic)
+        Fixture f;
+        const qint64 t0 = utcMs(15, 0, 0);
+        f.clock = t0 + 3000;
+        f.enableAndGrant();
+        f.at(t0 + 3050);
+        check(f.xmits().size() == 1 && f.xmitTime(0) == t0 + 3050, "a start 3 s into the slot keys at once");
+        f.radioEchoKeyed(true);
+        // skip = 3050 + 200 - 500 = 2750 ms = 66000 frames; pre-roll = the Tx delay, 200 ms
+        f.pull(4800);
+        check(f.gen()->messageFramesDone() == 66000, "the Tx delay (200 ms) is silence: the message has not moved off its skip");
+        f.pull(1);
+        check(f.gen()->messageFramesDone() == 66000 + 1, "then the message from 2.75 s in: the head dropped as WSJT-X's m_ic");
+        // the audio still ends where the slot says
+        const qint64 remainingFrames = 303360 - 66000 - 1;
+        f.pull(remainingFrames);
+        check(f.gen()->isComplete(), "the late over completes at the slot's own end");
+    }
+    {   // 75%: too late, nothing keyed; the slot is a miss
+        Fixture f;
+        const qint64 t0 = utcMs(15, 0, 0);
+        f.clock = t0 + 11300;
+        f.enableAndGrant();
+        f.at(t0 + 11300);
+        check(f.xmits().isEmpty(), "past 75% of the slot nothing is started");
+        f.at(t0 + 11249 + 1000);
+        check(f.xmits().isEmpty() && f.ctl->isEnabled(), "...and Enable Tx stays on for the next slot");
+        f.at(t0 + 30000);
+        check(f.xmits().size() == 1, "which keys normally");
+    }
+    {   // 74.9%: a start is made
+        Fixture f;
+        const qint64 t0 = utcMs(15, 0, 0);
+        f.clock = t0 + 11000;
+        f.enableAndGrant();
+        f.at(t0 + 11249);
+        check(f.xmits().size() == 1, "at 74.99% of the slot a start is made");
+    }
+}
+
+void gatesAtTheSlot()
+{
+    const qint64 t0 = utcMs(15, 0, 0);
+    {   // the stream never becomes ready: two missed slots stop transmit
+        Fixture f;
+        f.clock = t0 + 16000;
+        check(f.ctl->enableTx(), "armed without the stream granted yet");
+        f.at(t0 + 30000);
+        f.at(t0 + 41000);
+        f.at(t0 + 45000);                        // the window (75%) has closed: that slot is missed
+        check(f.xmits().isEmpty() && f.ctl->isEnabled(), "no key without a TX audio stream (the first missed slot)");
+        f.at(t0 + 60000);
+        f.at(t0 + 75000);
+        check(f.xmits().isEmpty() && !f.ctl->isEnabled() && f.stops.size() == 1
+                  && f.lastStop().contains(QLatin1String("not ready")),
+              "two missed slots stop transmit, saying the stream was not ready");
+    }
+    {   // the stream arrives inside the slot's window: a late start
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.ctl->enableTx();
+        f.at(t0 + 30000);
+        check(f.xmits().isEmpty(), "waiting for the stream");
+        f.at(t0 + 31000);
+        f.grantStream();
+        f.at(t0 + 32000);
+        check(f.xmits().size() == 1 && f.xmitTime(0) == t0 + 32000, "the stream arriving mid-window gives a late start");
+    }
+    {   // another producer holds the transmitter at the slot: wait; after two slots stop
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        f.radioEchoKeyed(true);                  // somebody else is on the air
+        f.at(t0 + 30000);
+        f.at(t0 + 41000);
+        f.at(t0 + 45000);
+        check(f.xmits().isEmpty() && f.ctl->isEnabled(), "a busy transmitter is waited out, never keyed over");
+        f.at(t0 + 60000);
+        f.at(t0 + 75000);
+        check(f.xmits().isEmpty() && !f.ctl->isEnabled() && f.lastStop().contains(QLatin1String("in use")),
+              "two busy slots stop transmit");
+    }
+    {   // the busy transmitter clears inside the window: keys late
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        f.radioEchoKeyed(true);
+        f.at(t0 + 30000);
+        f.radioEchoKeyed(false);
+        f.at(t0 + 30500);
+        check(f.xmits().size() == 1, "the transmitter freeing up inside the window gives a late start");
+    }
+    {   // a time-out shortened between the arm and the slot: refused at the key, no key sent
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        TransmitDelta d;
+        d.interlockTimeout = 9000;
+        f.model.applyBackendTransmitDeltaForTest(d);
+        f.at(t0 + 30000);
+        check(f.xmits().isEmpty() && !f.ctl->isEnabled() && f.lastStop().contains(QLatin1String("Radio TX timeout")),
+              "a radio time-out shortened after arming is caught at the slot, with no key");
+    }
+    {   // the dial moved
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        applyFlexSliceStatus(f.model, 0, {{QStringLiteral("RF_frequency"), QStringLiteral("14.075000")}});
+        f.at(t0 + 30000);
+        check(f.xmits().isEmpty() && !f.ctl->isEnabled() && f.lastStop().contains(QLatin1String("moved")),
+              "a dial that moved under an armed session is never papered over: no key");
+    }
+    {   // the TX slice went away / is locked
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        applyFlexSliceStatus(f.model, 0, {{QStringLiteral("lock"), QStringLiteral("1")}});
+        f.at(t0 + 30000);
+        check(f.xmits().isEmpty() && !f.ctl->isEnabled(), "a locked slice at the slot stops transmit");
+    }
+    {   // the message is gone at the slot
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        f.message.clear();
+        f.at(t0 + 30000);
+        check(f.xmits().isEmpty() && !f.ctl->isEnabled() && f.lastStop().contains(QLatin1String("message")),
+              "no message at the slot: nothing sent, transmit disabled (mainwindow.cpp:7803)");
+    }
+    {   // the encoder fails at the slot
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        f.message = QStringLiteral("CQ K1ABC FN43");     // a new text, so the cache cannot answer
+        f.encodeOk = false;
+        f.at(t0 + 30000);
+        check(f.xmits().isEmpty() && !f.ctl->isEnabled(), "a message that will not encode is never sent, and transmit stops");
+    }
+    {   // the message changes between the pre-encode and the key: the NEW text is what is sent
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        const int armEncodes = f.encodes;
+        f.at(t0 + 27500);                                 // inside the 3 s pre-encode lead
+        check(f.encodes == armEncodes, "the pre-encode finds the arm's result still good");
+        f.message = QStringLiteral("K1ABC W1AW -10");
+        f.at(t0 + 28000);
+        check(f.encodes == armEncodes + 1, "a changed message is encoded ahead of the slot");
+        f.message = QStringLiteral("K1ABC W1AW R-10");
+        f.at(t0 + 30000);
+        check(f.encodes == armEncodes + 2 && f.ctl->currentMessage() == QLatin1String("K1ABC W1AW R-10"),
+              "a message that changed after the pre-encode is encoded again at the key, never stale");
+    }
+}
+
+void faultsAndWatchdogs()
+{
+    const qint64 t0 = utcMs(15, 0, 0);
+    auto inOver = [&](Fixture& f) {
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        f.at(t0 + 30000);
+        f.radioEchoKeyed(true);
+    };
+    {   // unexpected unkey by the radio
+        Fixture f;
+        inOver(f);
+        check(f.xmits().size() == 1, "fixture: keyed");
+        f.radioEchoKeyed(false);
+        check(!f.ctl->isEnabled() && !f.ctl->isTransmitting() && f.lastStop().contains(QLatin1String("unkeyed")),
+              "the radio unkeying mid-over stops transmit");
+        check(!f.gen()->isActive() && !f.model.hasGeneratedTxStream(), "...the audio and the route with it");
+        f.at(t0 + 60000);
+        check(f.xmits().size() == 2 && f.lastXmit() == QLatin1String("xmit 0") || f.xmits().size() == 1,
+              "...and nothing keys again");
+        check(f.ups() == 1, "only the one key-up ever");
+    }
+    {   // the stream is deselected mid-over: the monitor's own check (the program request is still valid)
+        Fixture f;
+        inOver(f);
+        f.stream(false);
+        check(!f.model.hasGeneratedTxStream(), "fixture: the route is gone");
+        f.at(t0 + 30100);
+        // The RadioModel retires the over's key itself when it loses the stream, so the unkey edge
+        // may be what the controller reports; the controller's own ownership check is the backstop.
+        check(!f.ctl->isEnabled() && !f.gen()->isActive()
+                  && (f.lastStop().contains(QLatin1String("ownership")) || f.lastStop().contains(QLatin1String("unkeyed"))),
+              "losing the TX audio stream mid-over stops transmit");
+        check(f.lastXmit() == QLatin1String("xmit 0"), "...with PTT dropped");
+    }
+    {   // the stream is removed outright: the RadioModel retires the operator's request, and the tick sees that
+        Fixture f;
+        inOver(f);
+        f.streamRemoved();
+        f.at(t0 + 30100);
+        check(!f.ctl->isEnabled() && !f.gen()->isActive() && f.lastXmit() == QLatin1String("xmit 0"),
+              "a removed stream stops transmit and drops PTT");
+    }
+    {   // audio timeout: the audio never completes
+        Fixture f;
+        inOver(f);
+        f.at(t0 + 30000 + 13340 + 1900);
+        check(f.ctl->isEnabled() && f.ctl->isTransmitting(), "inside the margin the over is still allowed");
+        f.at(t0 + 30000 + 13340 + 2001);
+        check(!f.ctl->isEnabled() && f.lastStop().contains(QLatin1String("audio timeout")),
+              "an over whose audio never completes is stopped by the audio time-out");
+        check(f.lastXmit() == QLatin1String("xmit 0"), "...with PTT dropped");
+    }
+    {   // the generator stopped under us
+        Fixture f;
+        inOver(f);
+        f.gen()->stop();
+        f.at(t0 + 30100);
+        check(!f.ctl->isEnabled() && f.lastStop().contains(QLatin1String("audio source")), "a dead audio source stops transmit");
+    }
+    {   // the Tx watchdog: 6 minutes, counted per UTC minute, with no operator action. Tx odd, ticks
+        // five seconds into each minute (a receive slot), so nothing keys.
+        Fixture f(Ft8Mode::Ft8, false);
+        f.clock = utcMs(15, 0, 31);
+        f.enableAndGrant();
+        for (int m = 1; m <= 5; ++m) {
+            f.at(utcMs(15, m, 5));
+            check(f.ctl->isEnabled(), "inside the watchdog");
+        }
+        f.at(utcMs(15, 6, 5));
+        check(!f.ctl->isEnabled() && f.lastKind == Ft8TxController::StopKind::Watchdog
+                  && f.lastStop().contains(QLatin1String("watchdog")),
+              "six minutes without an operator action trip the Tx watchdog");
+        check(f.ups() == 0, "...and nothing was ever keyed");
+    }
+    {   // an operator action resets it
+        Fixture f(Ft8Mode::Ft8, false);
+        f.clock = utcMs(15, 0, 31);
+        f.enableAndGrant();
+        for (int m = 1; m <= 10; ++m) {
+            f.at(utcMs(15, m, 5));
+            f.ctl->noteOperatorAction();
+        }
+        check(f.ctl->isEnabled(), "a key or mouse press every minute keeps the watchdog quiet");
+    }
+    {   // a new message at the key is progress (mainwindow.cpp:8187-8191); the same one repeated is not
+        auto run = [&](bool newMessageEachOver) {
+            Fixture f;                                   // Tx even/1st: :00 and :30 are ours
+            f.clock = utcMs(15, 0, 16);
+            f.enableAndGrant();
+            int tripMinute = -1;
+            for (int m = 1; m <= 12 && tripMinute < 0; ++m) {
+                if (newMessageEachOver) f.message = QStringLiteral("CQ K1ABC FN%1").arg(10 + m);
+                const qint64 slot = utcMs(15, m, 0);
+                f.at(slot);
+                if (!f.ctl->isEnabled()) { tripMinute = m; break; }
+                f.radioEchoKeyed(true);
+                f.pull(12000 + 303360);
+                f.at(slot + 13140);
+                f.at(slot + 13340);
+                f.radioEchoKeyed(false);
+            }
+            return tripMinute;
+        };
+        check(run(false) == 7, "the same message every over: the first one is new, then six minutes trip it");
+        check(run(true) == -1, "a different message at every key keeps the watchdog quiet for twelve minutes");
+    }
+    {   // the watchdog can be off
+        Fixture f;
+        Ft8TxController::Settings s = f.ctl->settings();
+        s.watchdogMinutes = 0;
+        f.ctl->setSettings(s);
+        f.clock = utcMs(15, 0, 16);
+        f.enableAndGrant();
+        for (int m = 1; m <= 30; ++m) {
+            f.at(utcMs(15, m, 0) + 20000);        // an Rx slot of the minute: nothing keys
+        }
+        check(f.ctl->isEnabled(), "watchdog 0 means off (WSJT-X: 'Disabled')");
+    }
+    {   // the watchdog cuts an over short
+        Fixture f;
+        Ft8TxController::Settings s = f.ctl->settings();
+        s.watchdogMinutes = 1;
+        f.ctl->setSettings(s);
+        f.clock = utcMs(15, 0, 16);
+        f.enableAndGrant();
+        f.at(utcMs(15, 0, 30));
+        f.radioEchoKeyed(true);
+        check(f.ctl->isTransmitting(), "fixture: in an over");
+        f.at(utcMs(15, 1, 0) + 5);
+        check(!f.ctl->isEnabled() && f.lastXmit() == QLatin1String("xmit 0")
+                  && f.lastKind == Ft8TxController::StopKind::Watchdog && f.finishedCut == 1,
+              "the watchdog trips mid-over: PTT dropped, the over reported cut");
+    }
+}
+
+void tuneAndClosing()
+{
+    const qint64 t0 = utcMs(15, 0, 0);
+    {   // Tune: a steady carrier at the Tx offset, ended by its own watchdog
+        Fixture f;
+        f.clock = t0 + 1000;
+        check(f.ctl->tune(true), "Tune arms");
+        f.grantStream();
+        f.at(t0 + 1050);
+        check(f.xmits() == QStringList{QStringLiteral("xmit 1")} && f.ctl->isTuning(), "Tune keys at once, in any slot");
+        f.radioEchoKeyed(true);
+        f.pull(4800);
+        std::vector<float> buf(2400);
+        f.gen()->process(buf.data(), 2400, 1);
+        check(std::any_of(buf.begin(), buf.end(), [](float v) { return v != 0.0f; }), "the carrier follows the Tx delay");
+        check(f.gen()->isActive() && !f.gen()->isComplete(), "Tune never completes by itself");
+        check(!f.ctl->enableTx() && f.ctl->statusText().contains(QLatin1String("Tune")), "Enable Tx is refused while tuning");
+        f.at(t0 + 1050 + 89000);
+        check(f.ctl->isTuning(), "still tuning at 89 s");
+        f.at(t0 + 1050 + 90000);
+        check(!f.ctl->isTuning() && f.lastXmit() == QLatin1String("xmit 0") && f.lastKind == Ft8TxController::StopKind::TuneWatchdog,
+              "the Tune watchdog (90 s) stops it");
+    }
+    {   // Tune off by the operator
+        Fixture f;
+        f.clock = t0 + 1000;
+        f.ctl->tune(true);
+        f.grantStream();
+        f.at(t0 + 1050);
+        f.radioEchoKeyed(true);
+        f.ctl->tune(false);
+        check(!f.ctl->isTuning() && f.lastXmit() == QLatin1String("xmit 0") && !f.model.hasGeneratedTxStream(),
+              "Tune off drops PTT and releases the route");
+    }
+    {   // Tune with the watchdog switched off in the settings is not stopped by it
+        Fixture f;
+        Ft8TxController::Settings s = f.ctl->settings();
+        s.tuneWatchdog = false;
+        f.ctl->setSettings(s);
+        f.clock = t0 + 1000;
+        f.ctl->tune(true);
+        f.grantStream();
+        f.at(t0 + 1050);
+        f.radioEchoKeyed(true);
+        f.at(t0 + 1050 + 3'600'000);
+        check(f.ctl->isTuning(), "with the Tune watchdog off, only Halt or the time-outs stop a carrier");
+        f.ctl->halt();
+        check(!f.ctl->isTuning() && f.lastXmit() == QLatin1String("xmit 0"), "Halt does");
+    }
+    {   // Tune stops Enable Tx first (mainwindow.cpp:12219)
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        const bool tuned = f.ctl->tune(true);
+        check(!f.ctl->isEnabled() && f.enabledOff == 1, "Tune turns Enable Tx off");
+        check(!tuned || f.ctl->isTuning(), "...and either arms or says to press again");
+        f.ctl->halt();
+        f.settleRelease();
+        check(f.ctl->tune(true) && f.ctl->isTuning(), "once the radio has settled the release, Tune arms");
+        f.ctl->halt();
+    }
+    {   // Closing the window halts and disables, mid-over
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        f.at(t0 + 30000);
+        f.radioEchoKeyed(true);
+        f.ctl->shutdown();
+        check(!f.ctl->isEnabled() && f.lastXmit() == QLatin1String("xmit 0") && f.lastKind == Ft8TxController::StopKind::Shutdown
+                  && !f.gen()->isActive() && !f.model.hasGeneratedTxStream(),
+              "shutdown (the window closing) drops PTT, stops the audio and releases the route");
+        f.ctl->shutdown();
+        check(f.stops.size() == 1, "...once");
+    }
+    {   // Destroying the controller does the same
+        auto f = std::make_unique<Fixture>();
+        f->clock = t0 + 16000;
+        f->enableAndGrant();
+        f->at(t0 + 30000);
+        f->radioEchoKeyed(true);
+        f->ctl.reset();
+        check(f->lastXmit() == QLatin1String("xmit 0") && !f->gen()->isActive(), "destroying the controller drops PTT too");
+    }
+    {   // a mode change halts a running session
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        Ft8TxController::Settings s = f.ctl->settings();
+        s.mode = Ft8Mode::Ft4;
+        f.ctl->setSettings(s);
+        check(!f.ctl->isEnabled(), "FT8 to FT4 under an armed session halts it");
+        f.settleRelease();
+        check(f.enableAndGrant(), "fixture: armed again in FT4");
+        s.myCall = QStringLiteral("W1AW");
+        f.ctl->setSettings(s);
+        check(!f.ctl->isEnabled(), "a changed callsign halts it too");
+        // a change that does not touch the over leaves it alone
+        f.settleRelease();
+        check(f.enableAndGrant(), "fixture: armed again as W1AW");
+        s.txFreqHz = 1800;
+        f.ctl->setSettings(s);
+        check(f.ctl->isEnabled(), "a new Tx offset takes effect at the next over without halting");
+    }
+    {   // disable after the 73: the over in progress is sent to the end, then everything is released
+        Fixture f;
+        f.clock = t0 + 16000;
+        f.enableAndGrant();
+        f.at(t0 + 30000);
+        f.radioEchoKeyed(true);
+        f.ctl->disableTx();
+        check(!f.ctl->isEnabled() && f.ctl->isTransmitting() && f.xmits().size() == 1, "Enable Tx off does not cut the over in progress");
+        f.pull(12000 + 303360);
+        f.at(t0 + 30000 + 13140 + 10);
+        f.at(t0 + 30000 + 13140 + 260);
+        check(f.xmits().size() == 2 && f.lastXmit() == QLatin1String("xmit 0") && f.finishedOk == 1,
+              "...the over completes and PTT drops");
+        check(!f.model.hasGeneratedTxStream() && !f.gen()->isActive(), "...and then the route is released");
+        f.radioEchoKeyed(false);
+        f.at(t0 + 60000);
+        check(f.xmits().size() == 2, "...and it does not key again");
+    }
+}
+
+void wsprBeaconIsNotDisturbed()
+{
+    // The two transmitters share one route claim, one at a time: with FT8 armed the beacon's prepare
+    // is refused, and with the beacon armed FT8's is (through the thin WSPR wrappers, unchanged).
+    Fixture f;
+    f.clock = utcMs(15, 0, 16);
+    f.enableAndGrant();
+    const TxCoordinator::Producer producer = f.model.registerTxProducer(&f.audio);
+    const TxCoordinator::Request early = producer.request();
+    f.model.noteDaxTxInput(early);
+    check(!f.model.prepareWsprTransmit(early), "a WSPR beacon cannot take the route while FT8 holds it");
+    check(f.model.hasWsprTxStream(), "(and FT8's claim is untouched)");
+    f.ctl->halt();
+    f.settleRelease();
+    const TxCoordinator::Request wspr = producer.request();
+    f.model.noteDaxTxInput(wspr);
+    check(f.model.prepareWsprTransmit(wspr), "after Halt, once the radio has settled, the beacon takes the route");
+    check(!f.ctl->enableTx() && !f.ctl->isEnabled(), "and FT8 is then refused it");
+    f.model.releaseWsprTransmit(wspr);
+    f.settleRelease();
+    check(f.ctl->enableTx(), "and gets it back when the beacon lets go");
+    f.ctl->halt();
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    setvbuf(stdout, nullptr, _IONBF, 0);   // a crash must not eat the lines before it
+    TestSettingsProfile settings(QStringLiteral("ft8-tx-controller-test"));
+    QCoreApplication app(argc, argv);
+    check(settings.isValid(), "settings are isolated");
+    refusalsKeyNothing();
+    happyPathOvers();
+    oddSlotsAndFt4();
+    lateStarts();
+    gatesAtTheSlot();
+    faultsAndWatchdogs();
+    tuneAndClosing();
+    wsprBeaconIsNotDisturbed();
+    std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
+    return failures ? 1 : 0;
+}

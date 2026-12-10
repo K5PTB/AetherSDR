@@ -151,6 +151,8 @@ struct Ft8Jt9PocModel::Impl {
     int kin = 0;
     int nextStage = 0;
     bool skipSlot = false;
+    // The transmit engine has asked the radio to key (setTxActive): the slot is ours.
+    bool txActive = false;
     double dialMhz = 0.0;
     QString band;
     // This slot's stages (from the config at the slot start), and band-change state
@@ -311,6 +313,12 @@ QString Ft8Jt9PocModel::radioCallsign() const { return m->radio.callsign(); }
 QString Ft8Jt9PocModel::radioGpsGrid() const { return m->radio.gpsGrid(); }
 
 bool Ft8Jt9PocModel::isTransmitting() const { return m->radio.transmitModel().isTransmitting(); }
+
+// The radio reports its transmit state a few hundred ms after the key, and a late start (up to 75% into
+// the slot) can key close to the first decode stage; the engine's own request is the earlier word.
+// Once set, the slot in progress is skipped (skipSlot stays set to the slot's end), and so is the next one
+// if it is still on when that slot starts, exactly as for a radio-reported transmission.
+void Ft8Jt9PocModel::setTxActive(bool on) { m->txActive = on; if (on) m->skipSlot = true; }
 
 QString Ft8Jt9PocModel::myCall() const { return m->config.station.myCall; }
 
@@ -514,7 +522,7 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
         if (!d.lastBand.isEmpty() && d.band != d.lastBand) d.bandChanged = true;
         d.lastBand = d.band;
         const bool late = now - d.slotStartMs > Ft8ModeInfo::lateStartMs(d.mode);
-        const bool tx = d.radio.transmitModel().isTransmitting();
+        const bool tx = d.txActive || d.radio.transmitModel().isTransmitting();
         d.skipSlot = late || tx;
         if (!d.skipSlot && d.config.saving.wav != Ft8PocConfig::Saving::Wav::None) {
             Impl::SlotSave save;
@@ -529,7 +537,7 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
         }
         emit slotStarted(d.nutc, d.band, d.dialMhz, !d.skipSlot);
     }
-    if (d.radio.transmitModel().isTransmitting()) d.skipSlot = true;
+    if (d.txActive || d.radio.transmitModel().isTransmitting()) d.skipSlot = true;
 
     const int take = std::min(n, Ft8ModeInfo::slotSamples(d.mode) - d.kin);
     for (int i = 0; i < take; ++i) {

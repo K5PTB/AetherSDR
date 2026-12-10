@@ -10,6 +10,7 @@
 #include "core/DaxTxChain.h"
 #include "core/DaxTxFeedCounters.h"
 #include "core/DeviceDiagnostics.h"
+#include "core/Ft8TxGenerator.h"
 #include "core/WsprBeacon.h"
 #include "core/backends/ModelControlRequest.h"
 #include "core/backends/flex/FlexBackend.h"
@@ -721,6 +722,15 @@ void feedDropsAreCountedByReason()
     check(dropped("packet_not_permitted") == 1
           && feed().value("last_drop").toString() == QLatin1String("packet_not_permitted"),
           "a built packet refused at the final stream permit is counted as packet_not_permitted");
+    // The built-in FT8/FT4 transmitter owns the stream for its over, like the WSPR beacon above.
+    const int wsprBeforeFt8 = dropped("wspr_active");
+    f.audio.ft8TxGenerator()->startTune(1500.0, -20.0f, 0);
+    f.audio.feedDaxTxAudio(pcm, context);
+    f.audio.ft8TxGenerator()->stop();
+    show("FT8 transmitter active");
+    check(dropped("ft8_active") == 1 && dropped("wspr_active") == wsprBeforeFt8
+          && feed().value("last_drop").toString() == QLatin1String("ft8_active"),
+          "audio fed while the FT8 transmitter is sending is counted as ft8_active, not wspr_active");
     for (const QString& reason : feed().value("dropped").toObject().keys()) {
         check(dropped(qPrintable(reason)) >= 1, "every engine drop reason was exercised");
     }

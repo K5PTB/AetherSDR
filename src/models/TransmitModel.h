@@ -289,7 +289,15 @@ public:
         Atu          = 5,   // internal automatic-tuner carrier
         Wspr         = 6,   // local generated WSPR audio
         Cat          = 7,   // CAT PTT (rigctld, SmartSDR-CAT); carries no audio
+        Ft8          = 8,   // local generated FT8/FT4 audio (and its tune carrier)
     };
+    // The sources whose audio this client generates itself, unattended, on its
+    // own dax_tx stream (the WSPR beacon, FT8/FT4): non-voice keys that the
+    // DIGU/DIGL voice refusal and the Quindar / TX-off-delay tails leave alone.
+    static constexpr bool isGeneratedPttSource(PttSource source)
+    {
+        return source == PttSource::Wspr || source == PttSource::Ft8;
+    }
 
     // Source of the most recently *initiated* key-up. Set by the keying entry
     // points (requestPttOn / RadioModel::setTransmit / RadioModel's ATU command

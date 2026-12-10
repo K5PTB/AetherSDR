@@ -1937,8 +1937,8 @@ void RadioModel::teardownBackend()
     // Any backend replacement invalidates a WSPR transmit-route claim. Cleared
     // here rather than only in onDisconnected(), because a family switch never
     // reaches that path — see hasWsprTxStream().
-    m_wsprTxSeamAudioArmed = false;
-    m_wsprTxInput = {};
+    m_generatedTxSeamAudioArmed = false;
+    m_generatedTxInput = {};
     // A family switch starts a new session without onDisconnected(), so clear the
     // power-provenance latches here or the old radio's drive publishes as the new
     // radio's confirmed drive. resetPowerProvenance(), not resetState(): one caller
@@ -2268,7 +2268,7 @@ RadioModel::RadioModel(QObject* parent)
         if (transmitting) {
             interruptDaxTxOwnership(tr("Transmission interrupted DAX TX ownership. Waiting for fresh radio status."));
         } else {
-            finishWsprDaxTxRelease();
+            finishGeneratedDaxTxRelease();
         }
         emit daxTxOwnershipChanged();
     });
@@ -3888,7 +3888,7 @@ QString RadioModel::localPttInterlockMessage(TransmitModel::PttSource source) co
                               || source == TransmitModel::PttSource::TciHardware
                               || source == TransmitModel::PttSource::Dax
                               || source == TransmitModel::PttSource::Cat
-                              || source == TransmitModel::PttSource::Wspr
+                              || TransmitModel::isGeneratedPttSource(source)
                               || (source == TransmitModel::PttSource::Mox && moxKeysRadioDax())
                               || s->sliceId() == m_digitalVoiceTxSliceId);
     if (!nonVoiceSource
@@ -4087,7 +4087,7 @@ QString RadioModel::radioInterlockNotificationMessage(const QString& reason, con
                  || m_interlockNotificationSource == TransmitModel::PttSource::TciHardware
                  || m_interlockNotificationSource == TransmitModel::PttSource::Dax
                  || m_interlockNotificationSource == TransmitModel::PttSource::Cat
-                 || m_interlockNotificationSource == TransmitModel::PttSource::Wspr
+                 || TransmitModel::isGeneratedPttSource(m_interlockNotificationSource)
                  || (m_interlockNotificationSource == TransmitModel::PttSource::Mox
                      && moxKeysRadioDax())
                  || s->sliceId() == m_digitalVoiceTxSliceId);
@@ -5842,7 +5842,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
     // CAT keys without supplying audio. With radio DAX enabled, the selected
     // stream may belong to SmartSDR DAX (#7407).
     const bool daxInput = backendCapabilities().hasDaxStreams
-        && (source == TransmitModel::PttSource::Dax || source == TransmitModel::PttSource::Wspr);
+        && (source == TransmitModel::PttSource::Dax || TransmitModel::isGeneratedPttSource(source));
     if (tx && daxInput && !daxTxStreamReady()) {
         // A confirmed-deselected stream says why it refused (#4640).
         if (source == TransmitModel::PttSource::Dax) {
@@ -9220,11 +9220,11 @@ void RadioModel::onDisconnected()
     m_tgxlConfirmTimer.stop();
     m_daxTxClientHandle = 0;
     m_daxTxCreatePending = false;
-    m_wsprTxOwnershipRequested = false;
-    m_wsprTxYieldAfterUse = false;
-    m_wsprTxReleaseWhenReady = false;
-    m_wsprTxSeamAudioArmed = false;
-    m_wsprTxInput = {};
+    m_generatedTxOwnershipRequested = false;
+    m_generatedTxYieldAfterUse = false;
+    m_generatedTxReleaseWhenReady = false;
+    m_generatedTxSeamAudioArmed = false;
+    m_generatedTxInput = {};
     m_deadDaxRxSeen.clear();
     m_externalDaxTxSeen.clear();
     m_externalDaxRxSeen.clear();
@@ -13126,7 +13126,7 @@ bool RadioModel::ensureDaxTxStream(DaxTxRequestReason reason)
             if (!self || session != m_daxTxSession || createTicket != m_daxTxCreateTicket
                 || !origin || origin != m_backend.get()) { return; }
             continueDaxTxOwnership();
-            if (self && session == m_daxTxSession) { finishWsprDaxTxRelease(); }
+            if (self && session == m_daxTxSession) { finishGeneratedDaxTxRelease(); }
         });
     return true;
 }
@@ -13232,17 +13232,27 @@ void RadioModel::finishTransmitDaxRelease()
     }
 }
 
-bool RadioModel::prepareWsprTransmit(const TxCoordinator::Request& input)
+TransmitModel::PttSource RadioModel::generatedPttSource(DaxTxRequestReason reason)
 {
+    return reason == DaxTxRequestReason::Ft8 ? TransmitModel::PttSource::Ft8
+                                             : TransmitModel::PttSource::Wspr;
+}
+
+bool RadioModel::prepareGeneratedTransmit(const TxCoordinator::Request& input,
+                                          DaxTxRequestReason reason)
+{
+    if (reason != DaxTxRequestReason::WsprBeacon && reason != DaxTxRequestReason::Ft8) {
+        return false;
+    }
     const TxCoordinator::Request request = input;
-    if (!m_txCoordinator.ownsRequest(request) || !request.valid() || m_wsprTxTransition) { return false; }
-    if (m_wsprTxInput.originalSessionCurrent()) {
-        return request.sameRequest(m_wsprTxInput);
+    if (!m_txCoordinator.ownsRequest(request) || !request.valid() || m_generatedTxTransition) { return false; }
+    if (m_generatedTxInput.originalSessionCurrent()) {
+        return request.sameRequest(m_generatedTxInput);
     }
     const QPointer<RadioModel> self(this);
-    m_wsprTxTransition = true;
+    m_generatedTxTransition = true;
     const auto transition = qScopeGuard([self] {
-        if (self) { self->m_wsprTxTransition = false; }
+        if (self) { self->m_generatedTxTransition = false; }
     });
     // Fail closed on an RX-only family before borrowing any station state. The
     // UI refuses earlier with an operator-visible reason; this is the backstop
@@ -13258,8 +13268,9 @@ bool RadioModel::prepareWsprTransmit(const TxCoordinator::Request& input)
     // AudioEngine::startWsprPump()'s setDaxTxMode(true), which gates onTxAudioReady()
     // locally on every family.
     if (backendCapabilities().takesTxAudioOverSeam) {
-        m_wsprTxInput = request;
-        m_wsprTxSeamAudioArmed = true;
+        m_generatedTxReason = reason;
+        m_generatedTxInput = request;
+        m_generatedTxSeamAudioArmed = true;
         return true;
     }
     // Every other non-Flex family: the beacon rides a Flex `dax_tx` stream and
@@ -13278,37 +13289,41 @@ bool RadioModel::prepareWsprTransmit(const TxCoordinator::Request& input)
     // releaseWsprTransmit(). Leaving dax=1 latched would silently kill the
     // next mic voice TX on every platform where updateDaxTxMode() is compiled
     // out (Windows / Linux without PipeWire).
-    m_wsprTxInput = request;
-    m_wsprTxYieldAfterUse = !m_daxTxActive;
-    m_wsprTxOwnershipRequested = true;
-    m_wsprTxReleaseWhenReady = false;
+    m_generatedTxReason = reason;
+    m_generatedTxInput = request;
+    m_generatedTxYieldAfterUse = !m_daxTxActive;
+    m_generatedTxOwnershipRequested = true;
+    m_generatedTxReleaseWhenReady = false;
     const auto current = [self, request] {
-        return self && request.valid() && request.sameRequest(self->m_wsprTxInput);
+        return self && request.valid() && request.sameRequest(self->m_generatedTxInput);
     };
-    acquireTransmitDax(DaxTxFlagHolder::Wspr);
-    if (!current()) { releaseWsprTransmit(request); return false; }
+    acquireTransmitDax(reason == DaxTxRequestReason::Ft8 ? DaxTxFlagHolder::Ft8
+                                                         : DaxTxFlagHolder::Wspr);
+    if (!current()) { releaseGeneratedTransmit(request); return false; }
     const bool ready = beginDaxTxOwnership(true, true);
-    if (!current()) { releaseWsprTransmit(request); return false; }
+    if (!current()) { releaseGeneratedTransmit(request); return false; }
     if (!ready) {
-        releaseWsprTransmit(request);
+        releaseGeneratedTransmit(request);
         return false;
     }
     return current();
 }
 
-void RadioModel::releaseWsprTransmit(const TxCoordinator::Request& input)
+void RadioModel::releaseGeneratedTransmit(const TxCoordinator::Request& input)
 {
     const TxCoordinator::Request request = input;
-    if (!request.sameRequest(m_wsprTxInput)) { return; }
+    if (!request.sameRequest(m_generatedTxInput)) { return; }
     const QPointer<RadioModel> self(this);
-    const bool wasTransitioning = std::exchange(m_wsprTxTransition, true);
+    const bool wasTransitioning = std::exchange(m_generatedTxTransition, true);
     const auto transition = qScopeGuard([self, wasTransitioning] {
-        if (self) { self->m_wsprTxTransition = wasTransitioning; }
+        if (self) { self->m_generatedTxTransition = wasTransitioning; }
     });
-    m_wsprTxInput = {};
-    const bool seamAudio = std::exchange(m_wsprTxSeamAudioArmed, false);
-    const bool ownership = std::exchange(m_wsprTxOwnershipRequested, false);
-    const bool yield = std::exchange(m_wsprTxYieldAfterUse, false);
+    m_generatedTxInput = {};
+    const DaxTxFlagHolder holder = m_generatedTxReason == DaxTxRequestReason::Ft8
+        ? DaxTxFlagHolder::Ft8 : DaxTxFlagHolder::Wspr;
+    const bool seamAudio = std::exchange(m_generatedTxSeamAudioArmed, false);
+    const bool ownership = std::exchange(m_generatedTxOwnershipRequested, false);
+    const bool yield = std::exchange(m_generatedTxYieldAfterUse, false);
     if (!request.originalSessionCurrent()) { return; }
     // Seam audio: nothing was borrowed, so nothing is handed back. Dropping
     // the latch is the whole release — and it must happen before the DAX arm so
@@ -13317,10 +13332,10 @@ void RadioModel::releaseWsprTransmit(const TxCoordinator::Request& input)
     // such stream.
     if (seamAudio) { return; }
     if (ownership && yield) {
-        releaseWsprDaxTxOwnership();
+        releaseGeneratedDaxTxOwnership();
     }
     if (self && request.originalSessionCurrent()) {
-        releaseTransmitDax(DaxTxFlagHolder::Wspr);
+        releaseTransmitDax(holder);
     }
 }
 

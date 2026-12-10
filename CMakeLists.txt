@@ -1051,6 +1051,7 @@ set(CORE_SOURCES
     src/core/ClientFinalLimiter.cpp
     src/core/ClientTxTestTone.cpp
     src/core/WsprBeacon.cpp
+    src/core/Ft8TxGenerator.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/core/ClientQuindarTone.cpp
     src/core/QuindarLocalSink.cpp
     src/core/CwSidetoneGenerator.cpp
@@ -1335,6 +1336,7 @@ set(MODEL_SOURCES
     src/models/Ft8TxEncoder.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8StdMessages.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8QsoSequencer.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
+    src/models/Ft8TxController.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8AlertPlayer.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8LotwUsers.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8Saver.cpp # FT8 PoC (local branch poc/ft8-jt9)
