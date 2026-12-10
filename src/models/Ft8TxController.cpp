@@ -98,6 +98,32 @@ void Ft8TxController::setSlice(SliceModel* slice)
     m_slice = slice;
 }
 
+bool Ft8TxController::setChannel(double mhz)
+{
+    if (m_overActive || m_tuning) {
+        return false;
+    }
+    if (m_enabled) {
+        m_channelMhz = mhz;
+    }
+    return true;
+}
+
+bool Ft8TxController::windowRetuned(double oldMhz, double newMhz, int waterfallStartHz, int waterfallSpanHz)
+{
+    if (m_overActive || m_tuning) {
+        return false;
+    }
+    const qint64 oldHz = qint64(std::llround(oldMhz * 1.0e6));
+    const qint64 newHz = qint64(std::llround(newMhz * 1.0e6));
+    if (ft8BlindQsy(oldHz, newHz, int(std::lround(m_settings.txFreqHz)), waterfallStartHz, waterfallSpanHz)) {
+        const bool wasEnabled = m_enabled;
+        halt();
+        return !wasEnabled;
+    }
+    return setChannel(newMhz);
+}
+
 void Ft8TxController::setStatus(const QString& text, Level level)
 {
     if (text == m_status) return;
@@ -185,7 +211,17 @@ bool Ft8TxController::enableTx()
     if (!m_radio) {
         return false;
     }
-    const auto controller = std::make_shared<TxController>(m_radio, TransmitModel::PttSource::Ft8);
+    return enableTx(std::make_shared<TxController>(m_radio, TransmitModel::PttSource::Ft8));
+}
+
+bool Ft8TxController::enableTx(const std::shared_ptr<TxController>& controller)
+{
+    if (m_enabled) {
+        return true;
+    }
+    if (!m_radio || !controller) {
+        return false;
+    }
     const TxCoordinator::Request input =
         controller->captureProgram(TxController::Activity::Mox).request();
     const RadioCapabilities caps = m_radio->backendCapabilities();
@@ -220,7 +256,20 @@ bool Ft8TxController::tune(bool on)
     if (!m_radio) {
         return false;
     }
-    const auto controller = std::make_shared<TxController>(m_radio, TransmitModel::PttSource::Ft8);
+    return tune(true, std::make_shared<TxController>(m_radio, TransmitModel::PttSource::Ft8));
+}
+
+bool Ft8TxController::tune(bool on, const std::shared_ptr<TxController>& controller)
+{
+    if (!on) {
+        return tune(false, nullptr, {});
+    }
+    if (m_tuning) {
+        return true;
+    }
+    if (!m_radio || !controller) {
+        return false;
+    }
     const TxCoordinator::Request input =
         controller->captureProgram(TxController::Activity::Mox).request();
     const RadioCapabilities caps = m_radio->backendCapabilities();

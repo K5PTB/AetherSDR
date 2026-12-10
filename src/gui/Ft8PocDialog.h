@@ -4,7 +4,7 @@
 // waterfall with decoded callsigns on their signals, a map of the stations
 // heard, band activity grouped by slot, and the QSO pane: messages to or from
 // the operator) above a strip with Start/Stop, the mode and the slot clock.
-// Receive only: there are no transmit controls yet.
+// Below the panes, the QSO controls (Ft8QsoPanel) drive the transmit engine (Ft8TxController).
 
 #include "CanonWindow.h"
 #include "models/Ft8Alerts.h"
@@ -12,14 +12,19 @@
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8Jt9PocModel.h"
 #include "models/Ft8PocConfig.h"
+#include "models/Ft8TxController.h"
 
 #include <QHash>
+#include <QPointer>
 
 #include <limits>
+#include <memory>
 
 class QCheckBox;
 class QComboBox;
+class QEvent;
 class QHideEvent;
+class QKeyEvent;
 class QLabel;
 class QDoubleSpinBox;
 class QFrame;
@@ -38,6 +43,8 @@ class Ft8AlertPlayer;
 class Ft8PskReporterSpotter;
 class Ft8SlotClock;
 class Ft8UdpServer;
+class Ft8QsoPanel;
+class Ft8TxControllerPort;
 class Ft8WaterfallWidget;
 class MapDisplayWidget;
 struct Ft8Highlight;
@@ -51,6 +58,11 @@ public:
     ~Ft8PocDialog() override;
 
     void refreshSlice();
+    // The transmit engine (not owned; it must outlive this window's use of it). Null: receive only.
+    void setTxController(Ft8TxController* controller);
+    // WSJT-X's Monitor at startup: decoding starts when the window opens, unless "Monitor off at
+    // startup" is set or it is running already.
+    void startMonitoringAtOpen();
 
 signals:
     // The band selector (or "Monitor returns to last used frequency") wants the
@@ -60,6 +72,8 @@ signals:
 
 protected:
     void hideEvent(QHideEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     QWidget* makeCard(const QString& title, QLabel** subtitle, QWidget* content,
@@ -78,6 +92,15 @@ private:
     void onModeActivated(int index);
     void applyMode();
     void onStartClicked();
+    // Every retune the window makes itself goes through here: tuneRequested, then what it means for
+    // an armed transmit session (WSJT-X band_changed, mainwindow.cpp:12090-12100).
+    void requestRetune(double mhz);
+    bool txBusy() const;
+    void pushTxSettings();
+    void onPanelSequencingChanged();
+    void onPanelTxOffset(int hz);
+    void onPanelRxOffset(int hz);
+    void onDecodeDoubleClicked(QTableWidget* table, int row);
     void rememberDial();
     // The waterfall's live look controls: the Display panel and the Calls chip.
     QFrame* buildDisplayPanel();
@@ -149,6 +172,9 @@ private:
     double m_bandPendingMhz = 0;      // a selection the slice has not echoed yet
     qint64 m_bandPendingMs = 0;
     Ft8WaterfallWidget* m_waterfall{nullptr};
+    Ft8QsoPanel* m_qsoPanel{nullptr};
+    QPointer<Ft8TxController> m_txCtl;
+    std::unique_ptr<Ft8TxControllerPort> m_txPort;
     QLabel* m_waterfallSub{nullptr};
     QToolButton* m_callsChip{nullptr};
     QToolButton* m_displayBtn{nullptr};

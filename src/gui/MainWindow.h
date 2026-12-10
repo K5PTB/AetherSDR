@@ -54,6 +54,7 @@
 #include "models/DecoderAudioModel.h"
 #include "models/TuningIndicatorModel.h"
 #include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8TxController.h"
 #include "core/QsoRecorder.h"
 #include "RxPlaybackTransmitter.h"
 #include "core/ClientPuduMonitor.h"
@@ -1509,6 +1510,7 @@ private:
     std::unique_ptr<DecoderAudioModel> m_cwAudio;
     std::unique_ptr<TuningIndicatorModel> m_tuningIndicator; // #1494
     std::unique_ptr<Ft8Jt9PocModel> m_ft8Poc; // FT8 PoC, created on first Tools -> FT8/FT4
+    std::unique_ptr<Ft8TxController> m_ft8Tx; // its transmit engine; after m_ft8Poc, so it goes first
     QPointer<TuningIndicatorBar> m_tuningBarShown;
     float             m_cwLastPitchHz{0.0f};
     float             m_cwLastSpeedWpm{0.0f};

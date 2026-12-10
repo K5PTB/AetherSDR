@@ -1,0 +1,1038 @@
+#include "Ft8QsoPanel.h"
+
+#include "core/TxKeyingMarker.h"
+#include "models/Ft8KeyMap.h"
+#include "models/Ft8StdMessages.h"
+#include "models/Ft8TxController.h"
+
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDateTime>
+#include <QEvent>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QLoggingCategory>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QRegularExpression>
+#include <QRegularExpressionValidator>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QStyle>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+namespace AetherSDR {
+
+namespace {
+
+Q_LOGGING_CATEGORY(lcFt8Qso, "aether.ft8poc.qso")
+
+// A syncing guard: widget changes made by the panel itself are not operator input.
+struct SyncGuard {
+    int& n;
+    explicit SyncGuard(int& counter) : n(counter) { ++n; }
+    ~SyncGuard() { --n; }
+};
+
+// What WSJT-X's dxGridEntry accepts (widgets/mainwindow.ui): 4, 6 or 8 characters.
+const QRegularExpression& gridPattern()
+{
+    static const QRegularExpression re(QStringLiteral("^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2}([0-9]{2})?)?$"));
+    return re;
+}
+
+QPushButton* plainButton(const QString& text, const char* object, QWidget* parent)
+{
+    auto* b = new QPushButton(text, parent);
+    b->setObjectName(QLatin1String(object));
+    // Return in a text box must never press a button (Enable Tx, Tune).
+    b->setAutoDefault(false);
+    b->setDefault(false);
+    return b;
+}
+
+// Upper case in place, keeping the cursor where the operator typed.
+void upperInPlace(QLineEdit* edit, const QString& text)
+{
+    const QString up = text.toUpper();
+    if (up != text) {
+        const int pos = edit->cursorPosition();
+        edit->setText(up);
+        edit->setCursorPosition(pos);
+    }
+}
+
+} // namespace
+
+// ---- the production port ------------------------------------------------------------------
+
+bool Ft8TxControllerPort::enableTx() { return m_c && m_c->enableTx(); }
+void Ft8TxControllerPort::disableTx() { if (m_c) { m_c->disableTx(); } }
+void Ft8TxControllerPort::halt() { if (m_c) { m_c->halt(); } }
+bool Ft8TxControllerPort::tune(bool on) { return m_c && m_c->tune(on); }
+bool Ft8TxControllerPort::enableTx(const std::shared_ptr<TxController>& controller)
+{
+    return m_c && m_c->enableTx(controller);
+}
+bool Ft8TxControllerPort::tune(bool on, const std::shared_ptr<TxController>& controller)
+{
+    return m_c && m_c->tune(on, controller);
+}
+void Ft8TxControllerPort::noteOperatorAction() { if (m_c) { m_c->noteOperatorAction(); } }
+bool Ft8TxControllerPort::isEnabled() const { return m_c && m_c->isEnabled(); }
+bool Ft8TxControllerPort::isTransmitting() const { return m_c && m_c->isTransmitting(); }
+bool Ft8TxControllerPort::isTuning() const { return m_c && m_c->isTuning(); }
+int Ft8TxControllerPort::watchdogMinutesLeft() const { return m_c ? m_c->watchdogMinutesLeft() : 0; }
+
+// ---- construction ---------------------------------------------------------------------------
+
+Ft8QsoPanel::Ft8QsoPanel(QWidget* parent)
+    : QFrame(parent)
+{
+    setObjectName(QStringLiteral("ft8Card"));
+    build();
+    markKeyingControls();
+    m_seq.setGenerator([this](const Ft8QsoGenInput& in) { return m_gen.generate(in); });
+    applyUsable();
+}
+
+void Ft8QsoPanel::build()
+{
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(12, 8, 12, 8);
+    root->setSpacing(6);
+
+    // Row 1: the station worked, and the offsets.
+    auto* dx = new QHBoxLayout;
+    dx->setSpacing(8);
+    m_dxCall = new QLineEdit(this);
+    m_dxCall->setObjectName(QStringLiteral("ft8DxCall"));
+    m_dxCall->setMaxLength(20);
+    m_dxCall->setMaximumWidth(120);
+    m_dxCall->setPlaceholderText(tr("DX Call"));
+    m_dxGrid = new QLineEdit(this);
+    m_dxGrid->setObjectName(QStringLiteral("ft8DxGrid"));
+    m_dxGrid->setMaxLength(8);
+    m_dxGrid->setMaximumWidth(80);
+    m_dxGrid->setPlaceholderText(tr("DX Grid"));
+    m_dxGrid->setValidator(new QRegularExpressionValidator(gridPattern(), m_dxGrid));
+    m_report = new QSpinBox(this);
+    m_report->setObjectName(QStringLiteral("ft8Report"));
+    m_report->setRange(-50, 49);
+    m_report->setPrefix(tr("Rpt "));
+    m_report->setToolTip(tr("The report you send, in dB (WSJT-X's Report box). Changing it rewrites Tx2 and Tx3."));
+    m_genStd = plainButton(tr("Generate Std Msgs"), "ft8GenStd", this);
+    m_genStd->setToolTip(tr("Make Tx1 to Tx6 from the DX Call, DX Grid and report (Alt+G)"));
+    m_logQso = plainButton(tr("Log QSO"), "ft8LogQso", this);
+    m_logQso->setToolTip(tr("Log this QSO (Alt+Q). The logging dialog and the log file are not in this tool yet."));
+    m_txOffset = new QSpinBox(this);
+    m_txOffset->setObjectName(QStringLiteral("ft8TxOffset"));
+    m_txOffset->setRange(100, 3100);
+    m_txOffset->setPrefix(tr("Tx "));
+    m_txOffset->setSuffix(tr(" Hz"));
+    m_txOffset->setKeyboardTracking(false);
+    m_txOffset->setToolTip(tr("Tx audio offset: tone 0 of your transmission. Shift-click or right-click on the "
+                              "waterfall sets it (Ctrl sets Rx and Tx both; on a Mac that is the Command key)."));
+    m_rxOffset = new QSpinBox(this);
+    m_rxOffset->setObjectName(QStringLiteral("ft8RxOffset"));
+    m_rxOffset->setRange(100, 3100);
+    m_rxOffset->setPrefix(tr("Rx "));
+    m_rxOffset->setSuffix(tr(" Hz"));
+    m_rxOffset->setKeyboardTracking(false);
+    m_rxOffset->setToolTip(tr("Rx audio offset: the Rx Frequency pane's centre. A plain click on the waterfall sets it."));
+    for (QWidget* w : std::initializer_list<QWidget*>{m_dxCall, m_dxGrid, m_report, m_genStd, m_logQso}) {
+        dx->addWidget(w);
+    }
+    dx->addStretch(1);
+    dx->addWidget(m_txOffset);
+    dx->addWidget(m_rxOffset);
+    root->addLayout(dx);
+
+    // Row 2: transmit controls and the sequencing boxes.
+    auto* ctl = new QHBoxLayout;
+    ctl->setSpacing(8);
+    m_enable = plainButton(tr("Enable Tx"), "ft8EnableTx", this);
+    m_enable->setCheckable(true);
+    m_enable->setToolTip(tr("Arm transmit: the next Tx message goes out in your Tx slot (Alt+N). Red while armed. "
+                            "It turns itself off after 73, on Halt, and when the Tx watchdog runs out."));
+    m_halt = plainButton(tr("Halt Tx"), "ft8HaltTx", this);
+    m_halt->setToolTip(tr("Stop transmitting now and turn Enable Tx off (Alt+H, Esc)"));
+    m_tune = plainButton(tr("Tune"), "ft8Tune", this);
+    m_tune->setCheckable(true);
+    m_tune->setToolTip(tr("A steady carrier at the Tx offset, for the tuner (Alt+T). It stops by itself "
+                          "when the Tune watchdog runs out."));
+    m_autoSeq = new QCheckBox(tr("Auto Seq"), this);
+    m_autoSeq->setObjectName(QStringLiteral("ft8AutoSeq"));
+    m_autoSeq->setToolTip(tr("Pick the next message from what the other station sends"));
+    m_call1st = new QCheckBox(tr("Call 1st"), this);
+    m_call1st->setObjectName(QStringLiteral("ft8Call1st"));
+    m_call1st->setToolTip(tr("While calling CQ, answer the first station that replies (WSJT-X's \"CQ: First\"). "
+                             "Needs Auto Seq (Alt+C)."));
+    m_hold = new QCheckBox(tr("Hold Tx Freq"), this);
+    m_hold->setObjectName(QStringLiteral("ft8HoldTx"));
+    m_hold->setToolTip(tr("Keep the Tx offset when a station is picked"));
+    m_txFirst = new QCheckBox(tr("Tx even/1st"), this);
+    m_txFirst->setObjectName(QStringLiteral("ft8TxFirst"));
+    m_txFirst->setToolTip(tr("Transmit in the first half of the minute (FT8: seconds 0 and 30; FT4: the even 7.5 s slots). "
+                             "Ctrl+E on, Shift+E off."));
+    m_state = new QLabel(this);
+    m_state->setObjectName(QStringLiteral("ft8TxState"));
+    m_watchdog = new QLabel(this);
+    m_watchdog->setObjectName(QStringLiteral("ft8TxWatchdog"));
+    m_watchdog->setToolTip(tr("Minutes until the Tx watchdog turns Enable Tx off. Any key or click in this window resets it."));
+    ctl->addWidget(m_enable);
+    ctl->addWidget(m_halt);
+    ctl->addWidget(m_tune);
+    ctl->addSpacing(8);
+    for (QCheckBox* c : {m_autoSeq, m_call1st, m_hold, m_txFirst}) {
+        ctl->addWidget(c);
+    }
+    ctl->addSpacing(8);
+    ctl->addWidget(m_state, 1);
+    ctl->addWidget(m_watchdog);
+    root->addLayout(ctl);
+
+    // Rows 3-5: Tx1..Tx6, three to a column.
+    auto* grid = new QGridLayout;
+    grid->setHorizontalSpacing(8);
+    grid->setVerticalSpacing(3);
+    m_nextGroup = new QButtonGroup(this);
+    for (int i = 0; i < 6; ++i) {
+        const int n = i + 1;
+        m_next[i] = new QRadioButton(tr("Next"), this);
+        m_next[i]->setObjectName(QStringLiteral("ft8TxNext%1").arg(n));
+        m_next[i]->setToolTip(tr("Send Tx%1 in the next slot (Ctrl+%1)").arg(n));
+        m_nextGroup->addButton(m_next[i], n);
+        m_now[i] = plainButton(tr("Tx%1").arg(n), "", this);
+        m_now[i]->setObjectName(QStringLiteral("ft8TxNow%1").arg(n));
+        m_now[i]->setToolTip(tr("Send Tx%1 now, restarting an over in progress (Alt+%1)").arg(n));
+        if (n == 5) {
+            m_tx5 = new QComboBox(this);
+            m_tx5->setObjectName(QStringLiteral("ft8Tx5"));
+            m_tx5->setEditable(true);
+            m_tx5->setInsertPolicy(QComboBox::NoInsert);
+            m_txEdit[i] = m_tx5->lineEdit();
+        } else {
+            m_txEdit[i] = new QLineEdit(this);
+        }
+        m_txEdit[i]->setObjectName(QStringLiteral("ft8Tx%1Text").arg(n));
+        m_txEdit[i]->setMaxLength(37);
+        QWidget* box = n == 5 ? static_cast<QWidget*>(m_tx5) : static_cast<QWidget*>(m_txEdit[i]);
+        box->setMinimumWidth(220);
+        const int col = (i / 3) * 3;
+        grid->addWidget(m_next[i], i % 3, col);
+        grid->addWidget(m_now[i], i % 3, col + 1);
+        grid->addWidget(box, i % 3, col + 2);
+        connect(m_next[i], &QRadioButton::toggled, this, [this, n](bool on) {
+            if (on && m_syncing == 0) {
+                selectNext(n, false);
+            }
+        });
+        connect(m_now[i], &QPushButton::clicked, this, [this, n] { selectNext(n, true); });
+        connect(m_txEdit[i], &QLineEdit::textEdited, this, [this, n](const QString& t) { onTxEdited(n, t); });
+        m_next[i]->installEventFilter(this);
+        m_now[i]->installEventFilter(this);
+    }
+    grid->setColumnStretch(2, 1);
+    grid->setColumnStretch(5, 1);
+    root->addLayout(grid);
+    m_next[5]->setChecked(true);
+    m_tx5->setToolTip(tr("Tx5: 73 or a macro (Settings, Tx Macros). Double-click Next or Tx5 to remake it."));
+    m_next[0]->setToolTip(tr("Send Tx1 next (Ctrl+1). Double-click to leave Tx1 out and start at Tx2."));
+    m_next[3]->setToolTip(tr("Send Tx4 next (Ctrl+4). Double-click to switch Tx4 between RR73 and RRR (Alt+R, Ctrl+R)."));
+
+    connect(m_dxCall, &QLineEdit::textEdited, this, &Ft8QsoPanel::onDxCallEdited);
+    connect(m_dxGrid, &QLineEdit::textEdited, this, &Ft8QsoPanel::onDxGridEdited);
+    connect(m_report, &QSpinBox::valueChanged, this, &Ft8QsoPanel::onReportChanged);
+    connect(m_genStd, &QPushButton::clicked, this, &Ft8QsoPanel::onGenerate);
+    connect(m_logQso, &QPushButton::clicked, this, [this] { finishQso(); });
+    connect(m_enable, &QPushButton::clicked, this, &Ft8QsoPanel::onEnableClicked);
+    connect(m_halt, &QPushButton::clicked, this, [this] { doHalt(); });
+    connect(m_tune, &QPushButton::clicked, this, &Ft8QsoPanel::onTuneClicked);
+    for (QCheckBox* c : {m_autoSeq, m_call1st, m_hold, m_txFirst}) {
+        connect(c, &QCheckBox::toggled, this, [this] { onSequencingToggled(); });
+    }
+    connect(m_txOffset, &QSpinBox::valueChanged, this, [this](int hz) {
+        m_seq.setTxFreq(hz);
+        emit txOffsetChanged(hz);
+        emit engineSettingsChanged();
+    });
+    connect(m_rxOffset, &QSpinBox::valueChanged, this, [this](int hz) {
+        m_seq.setRxFreq(hz);
+        emit rxOffsetChanged(hz);
+    });
+    connect(m_tx5, &QComboBox::textActivated, this, [this](const QString& t) { onTxEdited(5, t); });
+}
+
+// ---- the automation bridge's TX gate -------------------------------------------------------------
+
+namespace {
+
+bool wantsOn(bool currentlyOn, const QString& action, const QString& value)
+{
+    if (action == QLatin1String("setChecked")) {
+        const QString v = value.trimmed().toLower();
+        return v == QLatin1String("1") || v == QLatin1String("true") || v == QLatin1String("on")
+            || v == QLatin1String("yes") || v == QLatin1String("checked");
+    }
+    return !currentlyOn;   // click, toggle
+}
+
+bool isToggleAction(const QString& action)
+{
+    return action == QLatin1String("click") || action == QLatin1String("toggle")
+        || action == QLatin1String("setChecked");
+}
+
+} // namespace
+
+// Every control that can arm or key carries the marker and a scoped action (core/TxKeyingMarker.h), so the
+// bridge refuses it without TX permission and runs it on the input identity it captured. Enable Tx and Tune
+// need permission to turn ON only; turning off, and Halt Tx (never marked), always work. The Tx Now buttons
+// select the message an armed session sends, so they are marked as well. Log QSO and Generate Std Msgs
+// never key and are not marked.
+void Ft8QsoPanel::markKeyingControls()
+{
+    registerTxKeyingAction(m_enable,
+        [this](const std::shared_ptr<TxController>& controller, const QString& action,
+               const QString& value) -> TxKeyingAction::Prepared {
+            if (!isToggleAction(action)) {
+                return {};
+            }
+            const bool on = wantsOn(m_enable->isChecked(), action, value);
+            if (!on) {
+                return [this] { setEnabledTx(false, nullptr); };
+            }
+            if (!controller) {
+                return {};
+            }
+            return [this, controller] { setEnabledTx(true, controller); };
+        },
+        [this](const QString& action, const QString& value) {
+            return wantsOn(m_enable->isChecked(), action, value);
+        });
+    registerTxKeyingAction(m_tune,
+        [this](const std::shared_ptr<TxController>& controller, const QString& action,
+               const QString& value) -> TxKeyingAction::Prepared {
+            if (!isToggleAction(action)) {
+                return {};
+            }
+            const bool on = wantsOn(m_tune->isChecked(), action, value);
+            if (!on) {
+                return [this] { setTuning(false, nullptr); };
+            }
+            if (!controller) {
+                return {};
+            }
+            return [this, controller] { setTuning(true, controller); };
+        },
+        [this](const QString& action, const QString& value) {
+            return wantsOn(m_tune->isChecked(), action, value);
+        });
+    for (int i = 0; i < 6; ++i) {
+        const int n = i + 1;
+        registerTxKeyingAction(m_now[i],
+            [this, n](const std::shared_ptr<TxController>&, const QString& action,
+                      const QString&) -> TxKeyingAction::Prepared {
+                if (action != QLatin1String("click")) {
+                    return {};
+                }
+                return [this, n] { selectNext(n, true); };
+            });
+    }
+}
+
+void Ft8QsoPanel::gateDecodeTable(QTableWidget* table, std::function<bool()> quickCallOn)
+{
+    const QPointer<QTableWidget> guard(table);
+    registerTxKeyingAction(table,
+        [guard](const std::shared_ptr<TxController>&, const QString& action,
+                const QString& value) -> TxKeyingAction::Prepared {
+            bool ok = false;
+            const int row = value.toInt(&ok);
+            if (action != QLatin1String("selectRow") || !guard || !ok || row < 0 || row >= guard->rowCount()) {
+                return {};
+            }
+            return [guard, row] { guard->selectRow(row); };
+        },
+        [quickCallOn](const QString& action, const QString&) {
+            return action != QLatin1String("selectRow") && quickCallOn();
+        });
+}
+
+// ---- configuration --------------------------------------------------------------------------
+
+void Ft8QsoPanel::setPort(Ft8QsoPort* port)
+{
+    m_port = port;
+    applyUsable();
+}
+
+void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, const QString& myGrid)
+{
+    SyncGuard guard(m_syncing);
+    m_tx = cfg.transmit;
+    m_mode = Ft8ModeInfo::fromName(cfg.decoder.mode);
+    m_myCall = myCall.trimmed().toUpper();
+    m_hasStation = !m_myCall.isEmpty();
+    m_gen.setStation(m_myCall, myGrid);
+
+    m_txOffset->setRange(cfg.waterfall.startHz, cfg.waterfall.endHz);
+    m_rxOffset->setRange(cfg.waterfall.startHz, cfg.waterfall.endHz);
+    m_txOffset->setValue(m_tx.txOffsetHz);
+    m_rxOffset->setValue(cfg.decoder.rxOffsetHz);
+    m_seq.setTxFreq(m_txOffset->value());
+    m_seq.setRxFreq(m_rxOffset->value());
+    m_autoSeq->setChecked(m_tx.autoSeq);
+    m_call1st->setChecked(m_tx.call1st);
+    m_hold->setChecked(m_tx.holdTxFreq);
+    m_txFirst->setChecked(m_tx.txFirst);
+
+    // Tx5's list is the Tx Macros page; the text in the box stays.
+    const QString tx5 = m_tx5->lineEdit()->text();
+    m_tx5->clear();
+    m_tx5->addItems(m_tx.macros);
+    m_tx5->setEditText(tx5);
+
+    applySeqSettings();
+    m_gen.setTx1Enabled(m_gen.tx1Enabled() || !m_gen.elideTx1Allowed());
+    // Tx1..Tx6 made again for this call and grid (Tx5 is kept unless the DX call changed).
+    m_seq.regenerate();
+    refreshTxBoxes();
+    applyUsable();
+}
+
+void Ft8QsoPanel::applySeqSettings()
+{
+    Ft8SeqSettings s;
+    s.myCall = m_myCall;
+    s.ft4 = m_mode == Ft8Mode::Ft4;
+    s.autoSeq = m_autoSeq->isChecked();
+    s.call1st = m_call1st->isChecked();
+    s.forceCall1st = m_tx.forceCall1st;
+    s.holdTxFreq = m_hold->isChecked();
+    s.disableTxOn73 = m_tx.disableTxAfter73;
+    s.quickCall = m_tx.quickCall;
+    s.sendRR73 = m_tx.sendRR73 || s.ft4;
+    s.clearDxGrid = m_tx.clearDxGrid;
+    m_seq.setSettings(s);
+}
+
+void Ft8QsoPanel::setTxAvailable(bool available, const QString& whyNot)
+{
+    m_txAvailable = available;
+    m_whyNot = whyNot;
+    applyUsable();
+}
+
+// The transmit controls need an operator call and an engine. Disabled, with the reason, never hidden.
+bool Ft8QsoPanel::txUsable() const
+{
+    return m_port != nullptr && m_hasStation && m_txAvailable;
+}
+
+void Ft8QsoPanel::applyUsable()
+{
+    const bool usable = txUsable();
+    QString why;
+    if (!m_hasStation) {
+        why = tr("Enter your callsign in Settings before transmitting");
+    } else if (m_port == nullptr) {
+        why = tr("Transmit is not available");
+    } else if (!m_txAvailable) {
+        why = m_whyNot;
+    }
+    const bool keyed = m_port && (m_port->isTransmitting() || m_port->isTuning());
+    // While on the air only Halt and the offsets stay live; the rest wait for the over to end.
+    m_enable->setEnabled(usable);
+    m_tune->setEnabled(usable);
+    for (QPushButton* b : m_now) {
+        b->setEnabled(usable);
+    }
+    m_genStd->setEnabled(true);
+    m_halt->setEnabled(m_port != nullptr);
+    const QString enableTip = tr("Arm transmit: the next Tx message goes out in your Tx slot (Alt+N). Red while armed. "
+                                 "It turns itself off after 73, on Halt, and when the Tx watchdog runs out.");
+    const QString tuneTip = tr("A steady carrier at the Tx offset, for the tuner (Alt+T). It stops by itself "
+                               "when the Tune watchdog runs out.");
+    m_enable->setToolTip(usable ? enableTip : why);
+    m_tune->setToolTip(usable ? tuneTip : why);
+    for (int i = 0; i < 6; ++i) {
+        m_now[i]->setToolTip(usable ? tr("Send Tx%1 now, restarting an over in progress (Alt+%1)").arg(i + 1) : why);
+    }
+    // The Tx offset follows "Allow Tx frequency changes while transmitting" (transmitDisplay,
+    // mainwindow.cpp:12992-13003).
+    const bool offsetFree = !keyed || m_tx.allowTxQsy;
+    m_txOffset->setEnabled(offsetFree);
+    m_hold->setEnabled(offsetFree);
+    m_call1st->setEnabled(m_autoSeq->isChecked());
+}
+
+// ---- state shown ------------------------------------------------------------------------------
+
+void Ft8QsoPanel::setEnableChecked(bool on)
+{
+    SyncGuard guard(m_syncing);
+    m_enable->setChecked(on);
+}
+
+QString Ft8QsoPanel::stateText() const
+{
+    if (m_port == nullptr) {
+        return tr("Receiving");
+    }
+    if (m_port->isTuning()) {
+        return tr("Tuning");
+    }
+    if (m_port->isTransmitting()) {
+        return tr("Transmitting · %1").arg(m_overMessage);
+    }
+    if (m_port->isEnabled()) {
+        return tr("Tx enabled · next: %1").arg(m_seq.txMessage());
+    }
+    return tr("Receiving");
+}
+
+void Ft8QsoPanel::refreshState()
+{
+    applyUsable();
+    const bool keyed = m_port && (m_port->isTransmitting() || m_port->isTuning());
+    // The engine's own status says why it stopped or refused; it stays until the state changes.
+    m_state->setText(keyed || m_engineStatus.isEmpty() || (m_port && m_port->isEnabled()) ? stateText() : m_engineStatus);
+    m_state->setProperty("transmitting", keyed);
+    const bool wd = m_port && m_tx.watchdogMinutes > 0 && (m_port->isEnabled() || m_port->isTuning());
+    const int left = wd ? m_port->watchdogMinutesLeft() : 0;
+    m_watchdog->setText(wd ? tr(" WD:%1m ").arg(left) : QString());
+    m_watchdog->setVisible(wd);
+    m_watchdog->setProperty("warn", wd && left <= 1);
+    for (QWidget* w : {static_cast<QWidget*>(m_state), static_cast<QWidget*>(m_watchdog)}) {
+        w->style()->unpolish(w);
+        w->style()->polish(w);
+    }
+    if (m_port) {
+        SyncGuard guard(m_syncing);
+        m_enable->setChecked(m_port->isEnabled());
+        m_tune->setChecked(m_port->isTuning());
+    }
+}
+
+void Ft8QsoPanel::onEngineStatus(const QString& text)
+{
+    m_engineStatus = text;
+    emit status(text);
+    refreshState();
+}
+
+// ---- engine events ----------------------------------------------------------------------------
+
+void Ft8QsoPanel::onEnabledChanged(bool on)
+{
+    m_seq.setTxEnabled(on);
+    setEnableChecked(on);
+    refreshState();
+}
+
+void Ft8QsoPanel::onTuningChanged(bool on)
+{
+    SyncGuard guard(m_syncing);
+    m_tune->setChecked(on);
+    refreshState();
+}
+
+void Ft8QsoPanel::onOverStarted(const QString& message)
+{
+    m_overActive = true;
+    m_overMessage = message;
+    m_seq.setTransmitting(true);
+    applyUpdate(m_seq.onTxStarted());
+}
+
+void Ft8QsoPanel::onOverFinished()
+{
+    m_overActive = false;
+    applyUpdate(m_seq.onTxFinished());
+}
+
+// Transmit went off by itself or by Halt: the sequencer forgets the QSO's Enable Tx, as Halt Tx does.
+void Ft8QsoPanel::onStopped()
+{
+    Ft8SeqUpdate u = m_seq.onHalt();
+    u.haltTx = u.disableTx = false;
+    applyUpdate(u);
+    setEnableChecked(false);
+    SyncGuard guard(m_syncing);
+    m_tune->setChecked(false);
+}
+
+// ---- the sequencer's output ----------------------------------------------------------------------
+
+void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
+{
+    {
+        SyncGuard guard(m_syncing);
+        if (u.messagesChanged) {
+            refreshTxBoxes();
+        }
+        setNext(u.ntx);
+        // Compared as typed text is normalised, so a half-typed call is not rewritten by a decode.
+        if (m_dxCall->text().trimmed().toUpper() != u.dxCall) {
+            m_dxCall->setText(u.dxCall);
+        }
+        if (m_dxGrid->text().trimmed().toUpper() != u.dxGrid) {
+            m_dxGrid->setText(u.dxGrid);
+        }
+        if (m_report->value() != u.report) {
+            m_report->setValue(u.report);
+        }
+        if (u.txFirst) {
+            m_txFirst->setChecked(*u.txFirst);
+        }
+        if (u.autoSeqForcedOn) {
+            m_autoSeq->setChecked(true);
+            m_call1st->setChecked(true);
+        }
+        m_call1st->setEnabled(m_autoSeq->isChecked());
+    }
+    // Offsets and the checkboxes tell the panel's owner, so these are outside the guard.
+    if (u.txFreq) {
+        setTxOffset(*u.txFreq);
+    }
+    if (u.rxFreq) {
+        setRxOffset(*u.rxFreq);
+    }
+    if (u.txFirst || u.autoSeqForcedOn) {
+        m_tx.autoSeq = m_autoSeq->isChecked();
+        m_tx.call1st = m_call1st->isChecked();
+        m_tx.txFirst = m_txFirst->isChecked();
+        applySeqSettings();
+        emit sequencingChanged();
+        emit engineSettingsChanged();
+    }
+    // The engine: stop first, then disable, then enable (the order of on_stopTxButton_clicked,
+    // auto_tx_mode and the quick-call enable). restartTx has no counterpart: the engine reads the
+    // message again at its next over, and does not restart one on the air.
+    if (m_port) {
+        if (u.haltTx) {
+            m_port->halt();
+        }
+        if (u.disableTx) {
+            m_port->disableTx();
+        }
+        if (u.haltTx || u.disableTx) {
+            setEnableChecked(m_port->isEnabled());
+        }
+    }
+    if (u.enableTx) {
+        startEnable();
+    }
+    if (u.qsoComplete) {
+        qCInfo(lcFt8Qso) << "QSO complete:" << u.qsoComplete->dxCall << u.qsoComplete->dxGrid
+                         << "sent" << u.qsoComplete->rptSent << "rcvd" << u.qsoComplete->rptRcvd;
+        emit qsoComplete(*u.qsoComplete);
+    }
+    refreshState();
+}
+
+void Ft8QsoPanel::refreshTxBoxes()
+{
+    SyncGuard guard(m_syncing);
+    const Ft8QsoTxSet& set = m_seq.txSet();
+    for (int i = 0; i < 6; ++i) {
+        if (m_txEdit[i]->text() != set.tx[i]) {
+            m_txEdit[i]->setText(set.tx[i]);
+        }
+    }
+    m_txEdit[0]->setEnabled(m_gen.tx1Enabled());
+}
+
+void Ft8QsoPanel::setNext(int n)
+{
+    if (n < 1 || n > 6) {
+        return;
+    }
+    SyncGuard guard(m_syncing);
+    m_next[n - 1]->setChecked(true);
+}
+
+// Next (a radio button) or Now (a Tx button): txrbN / txbN, mainwindow.cpp:8654-8812.
+void Ft8QsoPanel::selectNext(int n, bool now)
+{
+    if (n == 1 && !m_gen.tx1Enabled()) {
+        n = 2;
+    }
+    applyUpdate(m_seq.onSelectTx(n, now));
+}
+
+void Ft8QsoPanel::startEnable(const std::shared_ptr<TxController>& controller)
+{
+    if (!txUsable()) {
+        m_seq.setTxEnabled(false);
+        setEnableChecked(false);
+        return;
+    }
+    if (!(controller ? m_port->enableTx(controller) : m_port->enableTx())) {
+        m_seq.setTxEnabled(false);
+        setEnableChecked(false);
+        return;
+    }
+    m_seq.setTxEnabled(true);
+    setEnableChecked(true);
+}
+
+void Ft8QsoPanel::onEnableClicked(bool on)
+{
+    if (m_syncing != 0) {
+        return;
+    }
+    setEnabledTx(on, nullptr);
+}
+
+// Enable Tx on or off, by the button or by the automation bridge (which supplies `controller`).
+void Ft8QsoPanel::setEnabledTx(bool on, const std::shared_ptr<TxController>& controller)
+{
+    Ft8SeqUpdate u = m_seq.onEnableTx(on);
+    u.enableTx = u.disableTx = false;     // the engine's part is done here
+    if (on) {
+        startEnable(controller);
+    } else if (m_port) {
+        m_port->disableTx();
+        setEnableChecked(false);
+    }
+    applyUpdate(u);
+}
+
+void Ft8QsoPanel::doHalt()
+{
+    if (m_port) {
+        m_port->halt();
+    }
+    Ft8SeqUpdate u = m_seq.onHalt();
+    u.haltTx = u.disableTx = false;
+    applyUpdate(u);
+    setEnableChecked(false);
+    SyncGuard guard(m_syncing);
+    m_tune->setChecked(false);
+}
+
+void Ft8QsoPanel::onTuneClicked(bool on)
+{
+    if (m_syncing != 0) {
+        return;
+    }
+    setTuning(on, nullptr);
+}
+
+void Ft8QsoPanel::setTuning(bool on, const std::shared_ptr<TxController>& controller)
+{
+    if (!m_port) {
+        return;
+    }
+    if (on && !txUsable()) {
+        SyncGuard guard(m_syncing);
+        m_tune->setChecked(false);
+        return;
+    }
+    const bool ok = on && controller ? m_port->tune(true, controller) : m_port->tune(on);
+    SyncGuard guard(m_syncing);
+    m_tune->setChecked(on && ok);
+    if (on) {
+        m_enable->setChecked(m_port->isEnabled());
+    }
+    refreshState();
+}
+
+// ---- the boxes ----------------------------------------------------------------------------------
+
+void Ft8QsoPanel::onTxEdited(int n, const QString& text)
+{
+    if (m_syncing != 0) {
+        return;
+    }
+    QLineEdit* edit = m_txEdit[n - 1];
+    upperInPlace(edit, text);
+    m_seq.setTxText(n, text.toUpper());
+    if (n == 6) {
+        // on_tx6_editingFinished (mainwindow.cpp:10075): the CQ type follows the text, from the next
+        // generation on.
+        m_gen.setCqTypeFromTx6(text);
+    }
+    refreshState();
+}
+
+void Ft8QsoPanel::onDxCallEdited(const QString& text)
+{
+    if (m_syncing != 0) {
+        return;
+    }
+    upperInPlace(m_dxCall, text);
+    m_seq.setDxCall(text);
+    // on_dxCallEntry_textChanged (mainwindow.cpp:10438): a new call clears the grid.
+    SyncGuard guard(m_syncing);
+    m_dxGrid->clear();
+    m_seq.setDxGrid(QString());
+}
+
+void Ft8QsoPanel::onDxGridEdited(const QString& text)
+{
+    if (m_syncing != 0) {
+        return;
+    }
+    upperInPlace(m_dxGrid, text);
+    m_seq.setDxGrid(text);
+}
+
+// on_rptSpinBox_valueChanged (mainwindow.cpp:12188): rewrite the messages, keep the Next selection.
+void Ft8QsoPanel::onReportChanged(int db)
+{
+    if (m_syncing != 0) {
+        return;
+    }
+    m_seq.setReport(db);
+    applyUpdate(m_seq.regenerate());     // the Next selection is not touched by it
+}
+
+void Ft8QsoPanel::onGenerate()
+{
+    applyUpdate(m_seq.onGenerateStdMsgs());
+}
+
+// on_txrb4_doubleClicked / on_txb4_doubleClicked (mainwindow.cpp:8696, 8780): RR73 and RRR trade
+// places, always RR73 in FT4; then the messages are made again.
+void Ft8QsoPanel::onRr73DoubleClick()
+{
+    Ft8SeqSettings s = m_seq.settings();
+    s.sendRR73 = s.ft4 ? true : !s.sendRR73;
+    m_tx.sendRR73 = s.sendRR73 && !s.ft4;
+    m_seq.setSettings(s);
+    applyUpdate(m_seq.regenerate());
+    emit sequencingChanged();
+}
+
+// on_txrb1_doubleClicked (mainwindow.cpp:8677): Tx1 is left out, or put back. A call that does not
+// pack as a standard one must keep it.
+void Ft8QsoPanel::onTx1DoubleClick()
+{
+    onToggleTx1(m_gen.elideTx1Allowed() ? !m_gen.tx1Enabled() : true);
+}
+
+void Ft8QsoPanel::onToggleTx1(bool enabled)
+{
+    m_gen.setTx1Enabled(enabled);
+    {
+        SyncGuard guard(m_syncing);
+        m_txEdit[0]->setEnabled(enabled);
+    }
+    if (!enabled) {
+        selectNext(2, false);
+    }
+}
+
+bool Ft8QsoPanel::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::MouseButtonDblClick) {
+        for (int i = 0; i < 6; ++i) {
+            if (watched != m_next[i] && watched != m_now[i]) {
+                continue;
+            }
+            const int n = i + 1;
+            if (n == 1) {
+                onTx1DoubleClick();
+            } else if (n == 4) {
+                onRr73DoubleClick();
+            } else if (n == 5) {
+                applyUpdate(m_seq.regenerate(true));      // genStdMsgs (rpt, true)
+            }
+            return false;
+        }
+    }
+    return QFrame::eventFilter(watched, event);
+}
+
+// The four boxes WSJT-X persists. Auto Seq, Call 1st and Hold Tx Freq change what the sequencer does;
+// Tx even/1st is read by the engine.
+void Ft8QsoPanel::onSequencingToggled()
+{
+    if (m_syncing != 0) {
+        return;
+    }
+    m_tx.autoSeq = m_autoSeq->isChecked();
+    m_tx.call1st = m_call1st->isChecked();
+    m_tx.holdTxFreq = m_hold->isChecked();
+    m_tx.txFirst = m_txFirst->isChecked();
+    applySeqSettings();
+    m_call1st->setEnabled(m_autoSeq->isChecked());
+    emit sequencingChanged();
+    emit engineSettingsChanged();
+}
+
+// ---- decodes ----------------------------------------------------------------------------------
+
+void Ft8QsoPanel::onDecode(const Ft8SeqDecode& decode)
+{
+    applyUpdate(m_seq.onDecode(decode));
+}
+
+void Ft8QsoPanel::onDecodeDoubleClicked(const Ft8SeqDecode& decode, Qt::KeyboardModifiers modifiers)
+{
+    Ft8SeqModifiers mod;
+    mod.shift = modifiers.testFlag(Qt::ShiftModifier);
+    mod.ctrl = modifiers.testFlag(Qt::ControlModifier);
+    mod.alt = modifiers.testFlag(Qt::AltModifier);
+    applyUpdate(m_seq.onDoubleClick(decode, mod));
+}
+
+// ---- offsets -----------------------------------------------------------------------------------
+
+void Ft8QsoPanel::collect(Ft8PocConfig::Transmit& t) const
+{
+    t.autoSeq = m_autoSeq->isChecked();
+    t.call1st = m_call1st->isChecked();
+    t.holdTxFreq = m_hold->isChecked();
+    t.txFirst = m_txFirst->isChecked();
+    t.sendRR73 = m_tx.sendRR73;
+    t.txOffsetHz = m_txOffset->value();
+}
+
+int Ft8QsoPanel::txOffset() const { return m_txOffset->value(); }
+int Ft8QsoPanel::rxOffset() const { return m_rxOffset->value(); }
+bool Ft8QsoPanel::txFirst() const { return m_txFirst->isChecked(); }
+QString Ft8QsoPanel::nextMessage() const { return m_seq.txMessage(); }
+
+void Ft8QsoPanel::setTxOffset(int hz)
+{
+    m_txOffset->setValue(hz);
+}
+
+// A click on the waterfall (setFreq4, mainwindow.cpp:12405): not applied while the box is disabled.
+bool Ft8QsoPanel::txOffsetEditable() const { return m_txOffset->isEnabled(); }
+
+void Ft8QsoPanel::setRxOffset(int hz)
+{
+    m_rxOffset->setValue(hz);
+}
+
+void Ft8QsoPanel::bumpOffsets(int rxDelta, int txDelta)
+{
+    if (rxDelta != 0) {
+        setRxOffset(m_rxOffset->value() + rxDelta);
+    }
+    if (txDelta != 0) {
+        setTxOffset(m_txOffset->value() + txDelta);
+    }
+}
+
+// ---- Log QSO and the keyboard ----------------------------------------------------------------------
+
+// The 12f hook. The data is what the sequencer holds; the logging dialog is not built yet.
+void Ft8QsoPanel::finishQso()
+{
+    Ft8QsoComplete q;
+    q.dxCall = m_seq.dxCall();
+    q.dxGrid = m_seq.dxGrid();
+    q.rptSent = m_seq.rptSent();
+    q.rptRcvd = m_seq.rptRcvd();
+    q.off = QDateTime::currentDateTimeUtc();
+    q.on = q.off;
+    q.txFreq = m_txOffset->value();
+    qCInfo(lcFt8Qso) << "Log QSO pressed (logging arrives with item 12f):" << q.dxCall << q.dxGrid;
+    emit qsoComplete(q);
+    // acceptQSO (mainwindow.cpp:10666-10699): the "after QSO" settings.
+    if (m_tx.clearDxCall) {
+        applyUpdate(m_seq.onClearDx());
+    }
+    if (m_tx.rxToTxAfterQso) {
+        setRxOffset(m_txOffset->value());
+    }
+}
+
+bool Ft8QsoPanel::handleKey(QKeyEvent* e)
+{
+    const Ft8KeyCommand c = ft8KeyCommand(e->key(), e->modifiers(), m_tx.alternateBindings);
+    switch (c.key) {
+    case Ft8Key::None:
+        return false;
+    case Ft8Key::HaltTx:
+        doHalt();
+        return true;
+    case Ft8Key::AbortQso: {
+        // Esc: stopTx first, then abortQSO (mainwindow.cpp:3994-3996).
+        doHalt();
+        applyUpdate(m_seq.onAbortQso());
+        return true;
+    }
+    case Ft8Key::ClearDx:
+        applyUpdate(m_seq.onClearDx());
+        m_dxCall->setFocus();
+        return true;
+    case Ft8Key::GenStdMsgs:
+        onGenerate();
+        return true;
+    case Ft8Key::TxNow:
+        if (c.enableTx && txUsable()) {
+            Ft8SeqUpdate u = m_seq.onEnableTx(true);
+            u.enableTx = u.disableTx = false;
+            startEnable();
+            applyUpdate(u);
+        }
+        selectNext(c.n, true);
+        return true;
+    case Ft8Key::TxNext:
+        selectNext(c.n, false);
+        return true;
+    case Ft8Key::ToggleCall1st:
+        if (m_autoSeq->isChecked()) {
+            m_call1st->setChecked(!m_call1st->isChecked());
+        }
+        return true;
+    case Ft8Key::ToggleEnableTx:
+        if (m_enable->isEnabled()) {
+            m_enable->click();
+        }
+        return true;
+    case Ft8Key::ToggleTune:
+        if (m_tune->isEnabled()) {
+            m_tune->click();
+        }
+        return true;
+    case Ft8Key::TxEven:
+        m_txFirst->setChecked(true);
+        return true;
+    case Ft8Key::TxOdd:
+        m_txFirst->setChecked(false);
+        return true;
+    case Ft8Key::Rr73:
+    case Ft8Key::Rrr: {
+        // Alt+R makes Tx4 RR73, Ctrl+R makes it RRR (not in FT4): toggle only when it is not so yet.
+        const bool wantRr73 = c.key == Ft8Key::Rr73;
+        if (m_seq.settings().sendRR73 != wantRr73) {
+            onRr73DoubleClick();
+        }
+        return true;
+    }
+    case Ft8Key::LogQso:
+        finishQso();
+        return true;
+    case Ft8Key::OpenSettings:
+        emit settingsRequested();
+        return true;
+    case Ft8Key::RxShift:
+        bumpOffsets(c.n, 0);
+        return true;
+    case Ft8Key::RxTxShift:
+        bumpOffsets(c.n, c.n);
+        return true;
+    case Ft8Key::TxShift:
+        bumpOffsets(0, c.n * ft8TxShiftHz(m_mode == Ft8Mode::Ft4));
+        return true;
+    }
+    return false;
+}
+
+} // namespace AetherSDR

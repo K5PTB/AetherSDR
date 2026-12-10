@@ -335,10 +335,15 @@ QString Ft8Jt9PocModel::myGrid() const
     return grid.left(6).toUpper();
 }
 
+QString Ft8Jt9PocModel::defaultJt9Path()
+{
+    return QStringLiteral("/Applications/wsjtx.app/Contents/MacOS/jt9");
+}
+
 QString Ft8Jt9PocModel::jt9Path() const
 {
     const QString& path = m->config.decoder.jt9Path;
-    return path.isEmpty() ? QStringLiteral("/Applications/wsjtx.app/Contents/MacOS/jt9") : path;
+    return path.isEmpty() ? defaultJt9Path() : path;
 }
 
 bool Ft8Jt9PocModel::start()
@@ -598,7 +603,8 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     pr.n2pass = 2;
     pr.nranera = 6;
     pr.naggressive = 0;
-    pr.nexp_decode = 0;
+    // Single decode adds 32 (mainwindow.cpp:5496); only FST4 reads it (lib/decoder.f90:138, 1209).
+    pr.nexp_decode = d.config.transmit.singleDecode ? 32 : 0;
     pr.b_even_seq = (d.nutc % 10) == 0;
     pr.b_superfox = false;
     pr.yymmdd = -1;

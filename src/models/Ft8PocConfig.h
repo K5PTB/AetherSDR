@@ -175,10 +175,34 @@ struct Ft8PocConfig {
         bool operator==(const Frequencies&) const = default;
     } frequencies;
 
-    // The Transmit page's one receive-side setting so far.
+    // The Transmit page, the Tx Macros page, and the main-window checkboxes WSJT-X persists.
+    // Stored defaults are WSJT-X v3.0.2's (Configuration.cpp:2486-2683, mainwindow.cpp:1714-1963).
     struct Transmit {
         bool monitorLastUsed = false;   // "MonitorLastUsed": Start tunes to the last dial used
         qint64 lastDialHz = 0;          // the dial when the tool last stopped; 0: none yet
+        bool monitorOff = false;        // "MonitorOFF" (:2496): the window opens with decoding off
+        bool singleDecode = false;      // "SingleDecode" (:2639): jt9's nexp_decode += 32 (FST4 only)
+        int watchdogMinutes = 6;        // "TxWatchdog" (:2625); 0 = Disabled
+        bool tuneWatchdog = true;       // "TuneWatchdog" (:2626)
+        int tuneWatchdogS = 90;         // "TuneWatchdogTime" (:2627)
+        bool disableTxAfter73 = true;   // "73TxDisable" (:2622)
+        bool quickCall = true;          // "QuickCall" (:2621): a double-click on a call enables Tx
+        bool forceCall1st = false;      // "ForceCallFirst" (:2623)
+        bool allowTxQsy = false;        // "TxQSYAllowed" (:2505)
+        bool rxToTxAfterQso = false;    // "set_RXtoTX" (:2685)
+        bool clearDxCall = false;       // "clear_DXcall" (:2681)
+        bool clearDxGrid = false;       // "clear_DXgrid" (:2683)
+        bool progressRed = true;        // "ProgressBarRed" (:2506)
+        bool alternateBindings = false; // "AlternateBindings" (:2624)
+        double txDelayS = 0.2;          // "TxDelay" (:2486), 0 to 0.5 s
+        // The main window's own boxes (mainwindow.cpp:1714, 1885, 1548, 1723, 1901, 1963).
+        bool autoSeq = false;           // "AutoSeq"
+        bool call1st = false;           // "RespondCQ" index 1 ("CQ: First"); the other picks are 12h
+        bool holdTxFreq = false;        // "HoldTxFreq"
+        bool txFirst = false;           // "TxFirst": Tx even/1st
+        bool sendRR73 = false;          // "RR73"
+        int txOffsetHz = 1500;          // "TxFreq"
+        QStringList macros = {QStringLiteral("TNX 73 GL")};   // "Macros" (:2509)
         bool operator==(const Transmit&) const = default;
     } transmit;
 

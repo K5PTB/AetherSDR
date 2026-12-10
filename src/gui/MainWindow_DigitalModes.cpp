@@ -25,6 +25,7 @@
 #include "AppletPanel.h"
 #include "Ax25HfPacketDecodeDialog.h"
 #include "Ft8PocDialog.h"
+#include "models/Ft8TxController.h"
 #include "PskReporterMapDialog.h"
 #include "DaxApplet.h"
 #include "DecoderInputHint.h"
@@ -250,9 +251,16 @@ void MainWindow::showFt8PocDialog()
     if (!m_ft8PocDialog) {
         m_ft8PocDialog = new Ft8PocDialog(m_ft8Poc.get(), &m_dxccProvider, this);
         connect(m_ft8PocDialog, &Ft8PocDialog::tuneRequested, this, &MainWindow::tuneFt8Slice);
+        // The transmit engine: it keys only on the operator's Enable Tx or Tune in the window, and
+        // stops when the window closes.
+        if (!m_ft8Tx) {
+            m_ft8Tx = std::make_unique<Ft8TxController>(&m_radioModel, m_audio);
+        }
+        m_ft8PocDialog->setTxController(m_ft8Tx.get());
     }
     m_ft8PocDialog->refreshSlice();
     m_ft8PocDialog->showAndActivate();
+    m_ft8PocDialog->startMonitoringAtOpen();
 }
 
 // The FT8 tool's band selector: tune its slice to a dial frequency and set the

@@ -1336,6 +1336,8 @@ set(MODEL_SOURCES
     src/models/Ft8TxEncoder.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8StdMessages.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8QsoSequencer.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
+    src/models/Ft8QsoGen.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
+    src/models/Ft8MacroCheck.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8TxController.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8AlertPlayer.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8LotwUsers.cpp # FT8 PoC (local branch poc/ft8-jt9)
@@ -1509,6 +1511,7 @@ set(GUI_SOURCES
     src/gui/HfGatewayPage.cpp
     src/gui/AprsMessagesDialog.cpp
     src/gui/Ft8PocDialog.cpp # FT8 PoC (local branch poc/ft8-jt9)
+    src/gui/Ft8QsoPanel.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/gui/Ft8ConfigDialog.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/gui/Ft8WaterfallWidget.cpp # FT8 PoC
     src/gui/AprsSymbolIcons.cpp

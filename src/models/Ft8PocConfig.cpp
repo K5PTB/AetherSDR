@@ -425,6 +425,19 @@ void Ft8PocConfig::normalize()
         frequencies.stations = stations;
     }
     transmit.lastDialHz = std::max<qint64>(transmit.lastDialHz, 0);
+    {
+        Transmit& t = transmit;
+        t.watchdogMinutes = std::clamp(t.watchdogMinutes, 0, 99);   // the spin box: 0 is "Disabled"
+        t.tuneWatchdogS = std::clamp(t.tuneWatchdogS, 1, 300);      // WSJT-X allows 0, which stops Tune at once
+        t.txDelayS = std::clamp(std::round(t.txDelayS * 10.0) / 10.0, 0.0, 0.5);   // sbTxDelay: one decimal
+        t.txOffsetHz = std::clamp(t.txOffsetHz, waterfall.startHz, waterfall.endHz);
+        QStringList macros;
+        for (const QString& m : t.macros) {
+            const QString v = m.trimmed().toUpper();
+            if (!v.isEmpty()) macros.append(v);
+        }
+        t.macros = macros;
+    }
     saving.saveDir = saving.saveDir.trimmed();
     saving.allTxtDir = saving.allTxtDir.trimmed();
 
@@ -589,6 +602,32 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     const QJsonObject tx = set.value(QStringLiteral("transmit")).toObject();
     c.transmit.monitorLastUsed = boolOr(tx, "monitorLastUsed", c.transmit.monitorLastUsed);
     c.transmit.lastDialHz = int64Or(tx, "lastDialHz", c.transmit.lastDialHz);
+    {
+        Transmit& t = c.transmit;
+        t.monitorOff = boolOr(tx, "monitorOff", t.monitorOff);
+        t.singleDecode = boolOr(tx, "singleDecode", t.singleDecode);
+        t.watchdogMinutes = intOr(tx, "watchdogMinutes", t.watchdogMinutes);
+        t.tuneWatchdog = boolOr(tx, "tuneWatchdog", t.tuneWatchdog);
+        t.tuneWatchdogS = intOr(tx, "tuneWatchdogS", t.tuneWatchdogS);
+        t.disableTxAfter73 = boolOr(tx, "disableTxAfter73", t.disableTxAfter73);
+        t.quickCall = boolOr(tx, "quickCall", t.quickCall);
+        t.forceCall1st = boolOr(tx, "forceCall1st", t.forceCall1st);
+        t.allowTxQsy = boolOr(tx, "allowTxQsy", t.allowTxQsy);
+        t.rxToTxAfterQso = boolOr(tx, "rxToTxAfterQso", t.rxToTxAfterQso);
+        t.clearDxCall = boolOr(tx, "clearDxCall", t.clearDxCall);
+        t.clearDxGrid = boolOr(tx, "clearDxGrid", t.clearDxGrid);
+        t.progressRed = boolOr(tx, "progressRed", t.progressRed);
+        t.alternateBindings = boolOr(tx, "alternateBindings", t.alternateBindings);
+        t.txDelayS = doubleOr(tx, "txDelayS", t.txDelayS);
+        t.autoSeq = boolOr(tx, "autoSeq", t.autoSeq);
+        t.call1st = boolOr(tx, "call1st", t.call1st);
+        t.holdTxFreq = boolOr(tx, "holdTxFreq", t.holdTxFreq);
+        t.txFirst = boolOr(tx, "txFirst", t.txFirst);
+        t.sendRR73 = boolOr(tx, "sendRR73", t.sendRR73);
+        t.txOffsetHz = intOr(tx, "txOffsetHz", t.txOffsetHz);
+        // Absent: WSJT-X's one default macro. Present and empty: the operator deleted them all.
+        if (tx.contains(QLatin1String("macros"))) t.macros = stringListOr(tx, "macros");
+    }
 
     const QJsonObject sv = set.value(QStringLiteral("saving")).toObject();
     const QString wavMode = stringOr(sv, "wav", QString());
@@ -777,6 +816,31 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     QJsonObject tx = set.value(QStringLiteral("transmit")).toObject();
     tx.insert(QStringLiteral("monitorLastUsed"), c.transmit.monitorLastUsed);
     tx.insert(QStringLiteral("lastDialHz"), double(c.transmit.lastDialHz));
+    {
+        const Transmit& t = c.transmit;
+        tx.insert(QStringLiteral("monitorOff"), t.monitorOff);
+        tx.insert(QStringLiteral("singleDecode"), t.singleDecode);
+        tx.insert(QStringLiteral("watchdogMinutes"), t.watchdogMinutes);
+        tx.insert(QStringLiteral("tuneWatchdog"), t.tuneWatchdog);
+        tx.insert(QStringLiteral("tuneWatchdogS"), t.tuneWatchdogS);
+        tx.insert(QStringLiteral("disableTxAfter73"), t.disableTxAfter73);
+        tx.insert(QStringLiteral("quickCall"), t.quickCall);
+        tx.insert(QStringLiteral("forceCall1st"), t.forceCall1st);
+        tx.insert(QStringLiteral("allowTxQsy"), t.allowTxQsy);
+        tx.insert(QStringLiteral("rxToTxAfterQso"), t.rxToTxAfterQso);
+        tx.insert(QStringLiteral("clearDxCall"), t.clearDxCall);
+        tx.insert(QStringLiteral("clearDxGrid"), t.clearDxGrid);
+        tx.insert(QStringLiteral("progressRed"), t.progressRed);
+        tx.insert(QStringLiteral("alternateBindings"), t.alternateBindings);
+        tx.insert(QStringLiteral("txDelayS"), t.txDelayS);
+        tx.insert(QStringLiteral("autoSeq"), t.autoSeq);
+        tx.insert(QStringLiteral("call1st"), t.call1st);
+        tx.insert(QStringLiteral("holdTxFreq"), t.holdTxFreq);
+        tx.insert(QStringLiteral("txFirst"), t.txFirst);
+        tx.insert(QStringLiteral("sendRR73"), t.sendRR73);
+        tx.insert(QStringLiteral("txOffsetHz"), t.txOffsetHz);
+        tx.insert(QStringLiteral("macros"), toJson(t.macros));
+    }
     set.insert(QStringLiteral("transmit"), tx);
 
     QJsonObject sv = set.value(QStringLiteral("saving")).toObject();

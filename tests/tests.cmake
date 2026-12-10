@@ -5882,6 +5882,25 @@ target_include_directories(maidenhead_bearing_test PRIVATE src)
 target_link_libraries(maidenhead_bearing_test PRIVATE aethercore Qt6::Core)
 add_test(NAME maidenhead_bearing_test COMMAND maidenhead_bearing_test)
 
+# FT8 PoC transmit (item 12e): the pure helpers behind the QSO controls, and the QSO panel
+# driven with a fake engine (no radio, no audio).
+add_executable(ft8_qso_helpers_test tests/ft8_qso_helpers_test.cpp)
+target_include_directories(ft8_qso_helpers_test PRIVATE src)
+target_link_libraries(ft8_qso_helpers_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_qso_helpers_test COMMAND ft8_qso_helpers_test)
+
+add_executable(ft8_qso_panel_test
+    tests/ft8_qso_panel_test.cpp
+    src/gui/Ft8QsoPanel.cpp
+)
+target_include_directories(ft8_qso_panel_test PRIVATE src)
+target_link_libraries(ft8_qso_panel_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ft8_qso_panel_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_qso_panel_test COMMAND ft8_qso_panel_test)
+set_tests_properties(ft8_qso_panel_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
 # FT8 PoC settings window (Ft8ConfigDialog) on CanonWindow: OK and Cancel,
 # validation, the unbuilt controls, and the radio's suggestions.
 add_executable(ft8_config_dialog_test
