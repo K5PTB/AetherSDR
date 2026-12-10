@@ -446,6 +446,14 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         s->setHandleWidth(8);
     }
     root->addWidget(panes, 1);
+    m_topSplit = top;
+    m_paneSplit = panes;
+    m_splitTimer = new QTimer(this);
+    m_splitTimer->setSingleShot(true);
+    m_splitTimer->setInterval(500);
+    connect(m_splitTimer, &QTimer::timeout, this, &Ft8PocDialog::saveSplitters);
+    for (QSplitter* s : {top, panes})
+        connect(s, &QSplitter::splitterMoved, m_splitTimer, qOverload<>(&QTimer::start));
 
     // The QSO controls. The engine is attached later (setTxController); without one every transmit
     // control stays off.
@@ -789,9 +797,60 @@ QWidget* Ft8PocDialog::makeCard(const QString& title, QLabel** subtitle, QWidget
     return card;
 }
 
+namespace {
+// The first pane's share of a splitter, in thousandths, kept off the extremes so a state saved at
+// one window size can never leave a pane squeezed away at another.
+constexpr int kMinShare = 150;
+constexpr int kMaxShare = 850;
+const char kTopSplitKey[] = "Ft8PocDialogSplitTop";
+const char kPaneSplitKey[] = "Ft8PocDialogSplitPanes";
+}
+
+void Ft8PocDialog::showEvent(QShowEvent* event)
+{
+    CanonWindow::showEvent(event);
+    // After the first layout has settled; a splitter sized before then has no real extent.
+    if (!m_splitRestored)
+        QTimer::singleShot(0, this, &Ft8PocDialog::restoreSplitters);
+}
+
+void Ft8PocDialog::restoreSplitters()
+{
+    if (m_splitRestored) return;
+    m_splitRestored = true;
+    const auto apply = [](QSplitter* s, const char* key) {
+        const int share = AppSettings::instance().value(QLatin1String(key), 0).toInt();
+        if (share <= 0) return;   // nothing saved: the stretch factors' layout stands
+        const QList<int> now = s->sizes();
+        const int total = now.value(0) + now.value(1);
+        if (total <= 0) return;
+        const int first = total * std::clamp(share, kMinShare, kMaxShare) / 1000;
+        s->setSizes({first, total - first});
+    };
+    apply(m_topSplit, kTopSplitKey);
+    apply(m_paneSplit, kPaneSplitKey);
+}
+
+void Ft8PocDialog::saveSplitters()
+{
+    m_splitTimer->stop();
+    if (!m_splitRestored) return;   // never write the constructed layout over the saved one
+    const auto store = [](QSplitter* s, const char* key) {
+        const QList<int> now = s->sizes();
+        const int total = now.value(0) + now.value(1);
+        if (total <= 0) return;
+        AppSettings::instance().setValue(QLatin1String(key),
+            std::clamp(now.value(0) * 1000 / total, kMinShare, kMaxShare));
+    };
+    store(m_topSplit, kTopSplitKey);
+    store(m_paneSplit, kPaneSplitKey);
+    AppSettings::instance().save();
+}
+
 void Ft8PocDialog::hideEvent(QHideEvent* event)
 {
     CanonWindow::hideEvent(event);
+    saveSplitters();
     flushSave();
     // Closing the window (close button, Escape, Cmd/Ctrl+W) stops decoding, so
     // no jt9 runs unseen; minimising does not.

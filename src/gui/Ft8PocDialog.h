@@ -33,7 +33,9 @@ class QLabel;
 class QDoubleSpinBox;
 class QFrame;
 class QPushButton;
+class QShowEvent;
 class QSpinBox;
+class QSplitter;
 class QTableWidget;
 class QTimer;
 class QToolButton;
@@ -89,6 +91,7 @@ signals:
     void tuneRequested(double mhz, const QString& mode);
 
 protected:
+    void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -96,6 +99,10 @@ protected:
 private:
     QWidget* makeCard(const QString& title, QLabel** subtitle, QWidget* content,
                       const QList<QWidget*>& headerRight = {});
+    // The two main splitters' positions, kept as the first pane's share of the whole (so a window of
+    // another size does not collapse a pane), in AppSettings next to the geometry key.
+    void restoreSplitters();
+    void saveSplitters();
     void onRunningChanged(bool running);
     void onSlotStarted(int slotUtc, const QString& band, double dialMhz, bool decoding);
     void onDecoded(const Ft8PocDecode& decode);
@@ -218,6 +225,10 @@ private:
     QToolButton* m_displayBtn{nullptr};
     QFrame* m_displayPanel{nullptr};
     QTimer* m_saveTimer{nullptr};     // debounces saving the look controls
+    QSplitter* m_topSplit{nullptr};   // waterfall | map
+    QSplitter* m_paneSplit{nullptr};  // that row over everything below it
+    QTimer* m_splitTimer{nullptr};    // debounces saving the splitter positions
+    bool m_splitRestored = false;     // positions applied once, after the first layout; nothing saved before
     // What the pending save writes: a copy, so a save at destruction never
     // touches the model, which MainWindow may already have destroyed.
     Ft8PocConfig m_pendingSave;

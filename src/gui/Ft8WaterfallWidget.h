@@ -5,8 +5,9 @@
 // drawn on its signal once jt9 has decoded it. A busy slot has more calls than
 // fit side by side, so labels stack in rows down the slot's traces (calls to
 // me first, then CQs, then the strongest); a signal left without room gets a
-// tick, and hovering over any signal lists the calls on it. A bracket at the
-// top of the plot marks the Rx audio offset (green), and a red one below it the Tx offset. A plain
+// tick, and hovering over any signal lists the calls on it. Brackets on the
+// frequency scale strip above the plot mark the Rx audio offset (green) and, below it, the Tx
+// offset (red). A click on the strip or the plot: a plain
 // left click sets Rx; Shift-click or a right click sets Tx; Ctrl-click sets both (WSJT-X's plotter).
 
 #include "models/Ft8Mode.h"
@@ -51,10 +52,10 @@ public:
     void setMode(Ft8Mode mode);
     Ft8Mode mode() const { return m_mode; }
 
-    // The Rx offset marker: a bracket one signal wide (50 Hz FT8, 83 Hz FT4) from `hz`.
+    // The Rx offset marker, drawn on the frequency scale strip: a bracket one signal wide (50 Hz FT8, 83 Hz FT4) from `hz`.
     void setRxOffset(int hz);
     int rxOffset() const { return m_rxHz; }
-    // The Tx offset marker, a red bracket under the Rx one.
+    // The Tx offset marker, a red bracket under the Rx one, on the frequency scale.
     void setTxOffset(int hz);
     int txOffset() const { return m_txHz; }
     // When off, a click does nothing (WSJT-X's "Disable clicks on waterfall");

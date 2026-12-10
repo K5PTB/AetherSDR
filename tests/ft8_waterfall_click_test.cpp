@@ -1,8 +1,12 @@
 #include "gui/Ft8WaterfallWidget.h"
 
+#include "core/ThemeManager.h"
+
 #include <QApplication>
 #include <QSignalSpy>
 #include <QTest>
+
+#include <cstdlib>
 
 // The FT8 waterfall's offset clicks (CPlotter::mouseReleaseEvent): a plain left click emits the Rx
 // audio offset under the pointer; Shift-click or a right click the Tx offset only; Ctrl-click both;
@@ -52,7 +56,7 @@ private slots:
                               Qt::LeftButton, Qt::NoModifier);
         axisPress.ignore();
         QApplication::sendEvent(m_w.get(), &axisPress);
-        QVERIFY2(!axisPress.isAccepted(), "a press on the axis strip is left to the window");
+        QVERIFY2(axisPress.isAccepted(), "a press on the scale strip is a click, as on the plot");
         // The right button is a Tx offset click: its press must be accepted for its release to come back.
         QMouseEvent right(QEvent::MouseButtonPress, at, m_w->mapToGlobal(at), Qt::RightButton, Qt::RightButton,
                           Qt::NoModifier);
@@ -66,13 +70,52 @@ private slots:
         QVERIFY2(!middle.isAccepted(), "other buttons are left to the window");
     }
 
-    void axisClickDoesNothing()
+    // The scale strip carries the Rx/Tx brackets, so a click there sets the offsets like the plot does.
+    void axisClickActsLikeThePlot()
     {
-        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, QPoint(500, 5));   // the axis strip
-        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(500, 5));
-        QTest::mouseClick(m_w.get(), Qt::RightButton, Qt::NoModifier, QPoint(500, 5));
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, QPoint(500, 5));   // the scale strip
+        QCOMPARE(m_spy->count(), 1);
+        QCOMPARE(m_spy->at(0).at(0).toInt(), 1600);
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(250, 5));
+        QCOMPARE(m_txSpy->count(), 1);
+        QCOMPARE(m_txSpy->at(0).at(0).toInt(), 850);
+        QTest::mouseClick(m_w.get(), Qt::RightButton, Qt::NoModifier, QPoint(250, 5));
+        QCOMPARE(m_txSpy->count(), 2);
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ControlModifier, QPoint(750, 5));
+        QCOMPARE(m_bothSpy->count(), 1);
+        QCOMPARE(m_bothSpy->at(0).at(0).toInt(), 2350);
         QTest::mouseClick(m_w.get(), Qt::MiddleButton, Qt::NoModifier, QPoint(500, 200));
-        QCOMPARE(m_spy->count() + m_txSpy->count() + m_bothSpy->count(), 0);
+        QCOMPARE(m_spy->count() + m_txSpy->count() + m_bothSpy->count(), 4);   // the middle button does nothing
+    }
+
+    // The brackets are drawn on the scale strip (rows 0..21) and nowhere on the image: green
+    // (the theme's success accent) shows in the strip at the Rx offset, red at the Tx offset, and the
+    // image's top rows hold neither. Checked by a grab of the widget.
+    void bracketsAreDrawnOnTheScaleStrip()
+    {
+        const QColor green = AetherSDR::ThemeManager::instance().color(QStringLiteral("color.accent.success"));
+        const QColor red = AetherSDR::ThemeManager::instance().color(QStringLiteral("color.accent.danger"));
+        m_w->setRxOffset(1000);
+        m_w->setTxOffset(1000);   // coincident: both must still show
+        const QImage shot = m_w->grab().toImage();
+        const auto count = [&](const QColor& c, int y0, int y1) {
+            int n = 0;
+            for (int y = y0; y < y1; ++y)
+                for (int x = 0; x < shot.width(); ++x) {
+                    const QColor px = shot.pixelColor(x, y);
+                    if (std::abs(px.red() - c.red()) < 6 && std::abs(px.green() - c.green()) < 6
+                        && std::abs(px.blue() - c.blue()) < 6) ++n;
+                }
+            return n;
+        };
+        constexpr int kStrip = 22;
+        QVERIFY2(count(green, 0, kStrip) > 20, "the Rx bracket is green on the scale strip");
+        QVERIFY2(count(red, 0, kStrip) > 20, "the Tx bracket is red on the scale strip");
+        QCOMPARE(count(green, kStrip, kStrip + 40), 0);
+        QCOMPARE(count(red, kStrip, kStrip + 40), 0);
+        // Rx rides the upper half and Tx the lower, so a coincident pair does not overdraw.
+        QVERIFY(count(green, 0, kStrip / 2) > 0);
+        QVERIFY(count(red, kStrip / 2, kStrip) > 0);
     }
 
     // plotter.cpp:887-916: Shift-click and a right click set Tx only, Ctrl-click sets both (and wins

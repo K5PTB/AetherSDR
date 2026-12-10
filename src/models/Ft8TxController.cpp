@@ -23,7 +23,7 @@
 namespace AetherSDR {
 
 namespace {
-Q_LOGGING_CATEGORY(lcFt8Tx, "aether.ft8tx", QtInfoMsg)
+Q_LOGGING_CATEGORY(lcFt8Tx, "aether.ft8ft4", QtInfoMsg)
 
 Ft8TxMode txMode(Ft8Mode mode) { return mode == Ft8Mode::Ft4 ? Ft8TxMode::Ft4 : Ft8TxMode::Ft8; }
 
