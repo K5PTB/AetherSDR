@@ -56,6 +56,20 @@ int ft8TxSampleCount(Ft8TxMode mode, double sampleRate)
     return nsps * (mode == Ft8TxMode::Ft8 ? 79 : 105);
 }
 
+std::vector<double> ft8TxPulse(Ft8TxMode mode, double sampleRate)
+{
+    const int nsps = ft8TxSamplesPerSymbol(mode, sampleRate);
+    if (nsps <= 0) return {};
+    return makePulse(nsps, mode == Ft8TxMode::Ft8 ? 2.0 : 1.0);
+}
+
+int ft8TxRampSamples(Ft8TxMode mode, double sampleRate)
+{
+    const int nsps = ft8TxSamplesPerSymbol(mode, sampleRate);
+    if (nsps <= 0) return 0;
+    return mode == Ft8TxMode::Ft8 ? int(std::lround(nsps / 8.0)) : nsps;
+}
+
 std::vector<float> ft8TxWaveform(Ft8TxMode mode, const std::vector<int>& tones,
                                  double sampleRate, double f0Hz)
 {

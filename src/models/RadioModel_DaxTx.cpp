@@ -80,7 +80,7 @@ bool RadioModel::prepareTciDaxTxStream(const TxCoordinator::Request& input,
     if (!input.valid() || !m_txCoordinator.ownsRequest(input) || !completion
         || !captured.allowsStreamCreation() || !captured.sameGrant(m_daxTxAudioPermit)
         || !isConnected() || m_txSessionClosing || m_daxTxStreamId != 0
-        || m_daxTxUncertain || m_daxTxOwnershipIntent || m_wsprTxInput.originalSessionCurrent()
+        || m_daxTxUncertain || m_daxTxOwnershipIntent || m_generatedTxInput.originalSessionCurrent()
         || profileLoadRadioStateWritesHeld()) {
         return false;
     }
@@ -103,7 +103,7 @@ bool RadioModel::prepareTciDaxTxStream(const TxCoordinator::Request& input,
     const auto inspect = [this, input, session, ticket, finish] {
         if (!input.valid() || !isConnected() || m_txSessionClosing
             || session != m_daxTxSession || ticket != m_daxTxCreateTicket
-            || m_daxTxUncertain || m_daxTxOwnershipIntent || m_wsprTxInput.originalSessionCurrent()
+            || m_daxTxUncertain || m_daxTxOwnershipIntent || m_generatedTxInput.originalSessionCurrent()
             || profileLoadRadioStateWritesHeld() || (m_daxTxKnown && !m_daxTxActive)) {
             finish(DaxTxAudioPermit::blocked());
         } else if (!m_daxTxCreatePending) {
@@ -170,7 +170,7 @@ QString RadioModel::daxTxOwnershipUnavailableReason(bool take) const
     const bool preparingDax = std::any_of(m_daxTxInputs.cbegin(), m_daxTxInputs.cend(),
         [](const TxCoordinator::Request::Weak& input) { return input.lock().valid(); });
     if (!radioReceivingForTransmitDax() || !transmitIdleForSelection() || preparingDax || m_daxTxCreatePending
-        || m_wsprTxInput.originalSessionCurrent()) {
+        || m_generatedTxInput.originalSessionCurrent()) {
         return tr("Finish the current transmission or transmit preparation before changing DAX TX stream selection.");
     }
     if (m_daxTxOwnershipIntent) {
@@ -284,7 +284,7 @@ void RadioModel::publishDaxTxOwnership()
     const quint64 session = m_daxTxSession;
     const quint64 incarnation = m_daxTxIncarnation;
     const quint64 revision = m_daxTxObservationRevision;
-    const bool releasing = m_wsprTxReleaseWhenReady
+    const bool releasing = m_generatedTxReleaseWhenReady
         || (m_daxTxOwnershipIntent && !m_daxTxOwnershipIntent->take);
     const bool ready = isConnected() && m_daxTxStreamId != 0 && m_daxTxClientHandle != 0
         && m_daxTxClientHandle == ourClientHandle() && m_daxTxKnown && m_daxTxActive
@@ -335,8 +335,8 @@ void RadioModel::retireDaxTxInputs()
         (void)m_txCoordinator.closeRequest(input);
         for (const TxCoordinator::Request& request : bound) {
             if (!self) { return; }
-            abortProducerPtt(request, input.sameRequest(m_wsprTxInput)
-                ? TransmitModel::PttSource::Wspr : TransmitModel::PttSource::Dax);
+            abortProducerPtt(request, input.sameRequest(m_generatedTxInput)
+                ? generatedPttSource(m_generatedTxReason) : TransmitModel::PttSource::Dax);
         }
         if (!self) { return; }
     }
@@ -397,8 +397,8 @@ void RadioModel::resetDaxTxOwnership()
     m_daxTxUncertain = false;
     m_daxTxOutcome.clear();
     m_daxTxError.clear();
-    m_wsprTxOwnershipRequested = false;
-    m_wsprTxReleaseWhenReady = false;
+    m_generatedTxOwnershipRequested = false;
+    m_generatedTxReleaseWhenReady = false;
     publishDaxTxOwnership();
 }
 
@@ -434,7 +434,7 @@ void RadioModel::observeDaxTxStream(const DaxTxStreamDelta& delta)
         m_daxTxKnown = false;
         m_daxTxActive = false;
         m_daxTxCreatePending = false;
-        m_wsprTxReleaseWhenReady = false;
+        m_generatedTxReleaseWhenReady = false;
         finishDaxTxOwnership(false, tr("The radio removed this client's DAX TX stream."));
         return;
     }
@@ -464,7 +464,7 @@ void RadioModel::observeDaxTxStream(const DaxTxStreamDelta& delta)
         m_daxTxClientHandle = 0;
         m_daxTxKnown = false;
         m_daxTxActive = false;
-        m_wsprTxReleaseWhenReady = false;
+        m_generatedTxReleaseWhenReady = false;
         finishDaxTxOwnership(false, tr("The stream's client identity changed or became unknown."));
         return;
     }
@@ -496,7 +496,7 @@ void RadioModel::observeDaxTxStream(const DaxTxStreamDelta& delta)
     if (!self || session != m_daxTxSession) { return; }
     completeDaxTxOwnership();
     if (!self || session != m_daxTxSession) { return; }
-    finishWsprDaxTxRelease();
+    finishGeneratedDaxTxRelease();
     if (self && session == m_daxTxSession) { publishDaxTxOwnership(); }
 }
 
@@ -523,13 +523,13 @@ bool RadioModel::requestDaxTxOwnership(bool take)
     return beginDaxTxOwnership(take, false);
 }
 
-bool RadioModel::beginDaxTxOwnership(bool take, bool wspr)
+bool RadioModel::beginDaxTxOwnership(bool take, bool generated)
 {
     if (m_daxTxOwnershipIntent && m_daxTxOwnershipIntent->take == take) {
         return true;
     }
     QString reason = daxTxOwnershipUnavailableReason(take);
-    if (wspr && isConnected() && m_backend && backendCapabilities().hasDaxStreams
+    if (generated && isConnected() && m_backend && backendCapabilities().hasDaxStreams
         && backendCapabilities().canTransmit && ourClientHandle() != 0
         && !m_daxTxUncertain && !m_daxTxOwnershipIntent && !profileLoadRadioStateWritesHeld()
         && !isRadioTransmitting()) {
@@ -565,8 +565,8 @@ bool RadioModel::beginDaxTxOwnership(bool take, bool wspr)
         return false;
     }
     if (m_daxTxStreamId == 0) {
-        if (!take || !ensureDaxTxStream(wspr ? DaxTxRequestReason::WsprBeacon
-                                           : DaxTxRequestReason::ExplicitOwnership)) {
+        if (!take || !ensureDaxTxStream(generated ? m_generatedTxReason
+                                                  : DaxTxRequestReason::ExplicitOwnership)) {
             finishDaxTxOwnership(false, tr("A local DAX TX stream could not be created."));
             return false;
         }
@@ -649,14 +649,14 @@ void RadioModel::finishDaxTxOwnership(bool success, const QString& reason)
         m_daxTxCreateGuard.revoke();
         ++m_daxTxCreateTicket;
         m_daxTxCreatePending = false;
-        if (m_wsprTxInput.originalSessionCurrent()) { (void)m_txCoordinator.closeRequest(m_wsprTxInput); }
+        if (m_generatedTxInput.originalSessionCurrent()) { (void)m_txCoordinator.closeRequest(m_generatedTxInput); }
     }
     m_daxTxOwnershipIntent.reset();
     m_daxTxOutcome = success ? QString() : QStringLiteral("refused");
     m_daxTxError = reason;
     publishDaxTxOwnership();
     if (self && session == m_daxTxSession && success) {
-        finishWsprDaxTxRelease();
+        finishGeneratedDaxTxRelease();
     }
 }
 
@@ -665,7 +665,7 @@ void RadioModel::expireDaxTxOwnership(quint64 ticket)
     if (!m_daxTxOwnershipIntent || ticket != m_daxTxOwnershipIntent->ticket) { return; }
     const QPointer<RadioModel> self(this);
     const quint64 session = m_daxTxSession;
-    const TxCoordinator::Request wsprInput = m_wsprTxInput;
+    const TxCoordinator::Request wsprInput = m_generatedTxInput;
     const bool written = daxTxOwnershipWritten();
     m_daxTxOwnershipIntent->guard.revoke();
     m_daxTxCreateGuard.revoke();
@@ -673,7 +673,7 @@ void RadioModel::expireDaxTxOwnership(quint64 ticket)
     m_daxTxCreatePending = false;
     m_daxTxOwnershipIntent.reset();
     m_daxTxUncertain = m_daxTxUncertain || written;
-    m_wsprTxReleaseWhenReady = false;
+    m_generatedTxReleaseWhenReady = false;
     m_daxTxOutcome = QStringLiteral("timed-out");
     m_daxTxError = tr("DAX TX stream selection was not confirmed. No retry or rollback was sent.");
     m_daxTxAudioPermit.revoke();
@@ -683,11 +683,11 @@ void RadioModel::expireDaxTxOwnership(quint64 ticket)
     publishDaxTxOwnership();
 }
 
-void RadioModel::releaseWsprDaxTxOwnership()
+void RadioModel::releaseGeneratedDaxTxOwnership()
 {
     const QPointer<RadioModel> self(this);
     const quint64 session = m_daxTxSession;
-    m_wsprTxReleaseWhenReady = true;
+    m_generatedTxReleaseWhenReady = true;
     if (m_daxTxOwnershipIntent) {
         // Sink admission can precede the actual network write. Cancellation
         // revokes that exact queued mutation even when the sink accepted it.
@@ -704,13 +704,13 @@ void RadioModel::releaseWsprDaxTxOwnership()
             m_daxTxError = tr("The beacon ended before ownership settled. Waiting for fresh radio status.");
         }
     }
-    finishWsprDaxTxRelease();
+    finishGeneratedDaxTxRelease();
     if (self && session == m_daxTxSession) { publishDaxTxOwnership(); }
 }
 
-void RadioModel::finishWsprDaxTxRelease()
+void RadioModel::finishGeneratedDaxTxRelease()
 {
-    if (!m_wsprTxReleaseWhenReady || isRadioTransmitting() || m_daxTxUncertain) {
+    if (!m_generatedTxReleaseWhenReady || isRadioTransmitting() || m_daxTxUncertain) {
         return;
     }
     if (m_daxTxOwnershipIntent) {
@@ -719,7 +719,7 @@ void RadioModel::finishWsprDaxTxRelease()
     if (m_daxTxStreamId == 0 || m_daxTxClientHandle != ourClientHandle() || !m_daxTxKnown) {
         return;
     }
-    m_wsprTxReleaseWhenReady = false;
+    m_generatedTxReleaseWhenReady = false;
     (void)beginDaxTxOwnership(false, true);
 }
 

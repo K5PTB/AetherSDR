@@ -1593,7 +1593,7 @@ bool TransmitModel::txOffDelayApplies() const
     // Generated and digital sources time their own transmissions; holding the
     // carrier only adds dead air. Same phone-mode set as Quindar.
     return m_txOffDelayMs > 0
-        && m_activePttSource != PttSource::Wspr
+        && !isGeneratedPttSource(m_activePttSource)
         && m_activePttSource != PttSource::Dax
         && m_activePttSource != PttSource::Cat
         && isPhoneModeForQuindar();
@@ -1700,7 +1700,7 @@ void TransmitModel::requestPttOn(PttSource source, std::function<KeyingPermit()>
     // Coalesce a re-engage that fires during the outro window — flip
     // phase back to Live, cancel the pending xmit-0 timer, and skip a
     // fresh intro so the user doesn't feel an outro+intro dead zone.
-    const bool voice = source != PttSource::Wspr && source != PttSource::Dax
+    const bool voice = !isGeneratedPttSource(source) && source != PttSource::Dax
         && (!m_voiceRunning || m_voiceRunning());
     if (!voice && tone) {
         cancelPendingQuindarOff();

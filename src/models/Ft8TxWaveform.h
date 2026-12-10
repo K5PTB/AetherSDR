@@ -38,6 +38,14 @@ int ft8TxSamplesPerSymbol(Ft8TxMode mode, double sampleRate);
 // Samples in the transmission at sampleRate: 79 * nsps (FT8), 105 * nsps (FT4).
 int ft8TxSampleCount(Ft8TxMode mode, double sampleRate);
 
+// The pieces ft8TxWaveform() is built from, for a generator that makes the same
+// samples one at a time instead of all at once (core/Ft8TxGenerator): the
+// 3 * nsps frequency-smoothing pulse, and the length in samples of the raised-
+// cosine ramp at each end (FT8 nsps / 8, FT4 a whole symbol). Empty / 0 when
+// sampleRate is not positive.
+std::vector<double> ft8TxPulse(Ft8TxMode mode, double sampleRate);
+int ft8TxRampSamples(Ft8TxMode mode, double sampleRate);
+
 // The waveform: unit-amplitude float samples at sampleRate, tone 0 at f0Hz.
 // Empty when tones.size() does not match the mode, a tone is outside 0..7
 // (FT8) or 0..3 (FT4), or sampleRate / f0Hz is not usable.

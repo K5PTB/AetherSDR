@@ -85,6 +85,9 @@ public:
     QString radioGpsGrid() const;
     // The radio is transmitting (the band selector is ignored then).
     bool isTransmitting() const;
+    // The transmit engine (Ft8TxController::transmittingChanged) has keyed or is about to: from now the
+    // slot in progress is not decoded, without waiting for the radio's own transmit report.
+    void setTxActive(bool on);
 
     // A decode that is shown (the window calls it for every decode that passes "Reduce false
     // decodes", as WSJT-X writes ALL.TXT): appends its ALL.TXT line and counts it for the slot's

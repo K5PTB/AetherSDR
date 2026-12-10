@@ -81,8 +81,9 @@ enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };
 
 // A key only the computer mic can modulate. operatorKeyed is
 // RadioModel::isOperatorTransmitting(), which already leaves out TUNE/ATU,
-// CW, DAX and TCI; WSPR and the data modes have sources of their own, except
-// RADE, which encodes the computer mic on a DIGU/DIGL slice.
+// CW, DAX and TCI; WSPR and the data modes have sources of their own (sourceIsWspr
+// is true for any generated source, FT8/FT4 included), except RADE, which
+// encodes the computer mic on a DIGU/DIGL slice.
 [[nodiscard]] inline bool isMicVoiceKey(bool operatorKeyed, bool sourceIsWspr,
                                         QStringView txMode, bool radeActive = false)
 {
