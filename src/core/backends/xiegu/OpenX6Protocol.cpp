@@ -390,6 +390,12 @@ std::optional<QString> tciAgcCommand(int radioAgc)
     return QStringLiteral("agc_mode:0,%1;").arg(QLatin1String(kTciAgc[radioAgc]));
 }
 
+std::optional<QString> tciRitOffsetCommand(int hz)
+{
+    if (hz < -kX6200RitMaxHz || hz > kX6200RitMaxHz) { return std::nullopt; }
+    return QStringLiteral("rit_offset:0,%1;").arg(hz);
+}
+
 QString tciTrxStartCommand() { return QStringLiteral("trx:0,true,tci;"); }
 QString tciTrxStopCommand() { return QStringLiteral("trx:0,false;"); }
 
@@ -461,6 +467,21 @@ std::optional<bool> parseTciTrxReply(const QString& text)
         } else if (c.args[1].compare(QLatin1String("false"), Qt::CaseInsensitive) == 0) {
             out = false;
         }
+    }
+    return out;
+}
+
+std::optional<int> parseTciRitOffset(const QString& text)
+{
+    std::optional<int> out;
+    for (const TciCommand& c : parseTciText(text)) {
+        if (c.name.compare(QLatin1String("rit_offset"), Qt::CaseInsensitive) != 0 || c.args.size() < 2
+            || c.args[0] != QLatin1String("0")) {
+            continue;
+        }
+        bool ok = false;
+        const int hz = c.args[1].toInt(&ok);
+        if (ok && hz >= -kX6200RitMaxHz && hz <= kX6200RitMaxHz) { out = hz; }
     }
     return out;
 }

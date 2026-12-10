@@ -537,7 +537,8 @@ private slots:
                                "rx_filter_band:0,300,2700;", "rx_filter_band:0,0,999999;",
                                "agc_mode:0,off;", "agc_mode:0,auto;", "audio_start:0;", "audio_stop:0;",
                                "trx:0,true,tci;", "trx:0,false;", "drive:0,0;", "drive:0,7;", "drive:0,10;",
-                               "drive:0,99;", "drive:0,100;"}) {
+                               "drive:0,99;", "drive:0,100;", "rit_offset:0,0;", "rit_offset:0,100;",
+                               "rit_offset:0,-1500;", "rit_offset:0,1500;"}) {
             QVERIFY2(X6200TciLink::isAllowedText(QString::fromLatin1(ok)), ok);
         }
         for (const char* bad : {"trx:0,true;", "trx:0,false,tci;", "trx:0,true,tci", "trx:1,false;",
@@ -545,7 +546,9 @@ private slots:
                                 "trx:0,true,tci;trx:0,false;", "drive:0,101;", "drive:0,-1;", "drive:0,05;",
                                 "drive:0,00;", "drive:0,1000;", "drive:0,;", "drive:0,10.5;", "drive:1,10;",
                                 "drive:0,10;\n", "drive:0,10", "drive:0,10;drive:0,20;", "tune:0,true;",
-                                "rit_enable:0,true;", "rit_offset:0,100;", "xit_offset:0,10;",
+                                "rit_enable:0,true;", "rit_offset:0,-0;", "rit_offset:0,0100;",
+                                "rit_offset:1,100;", "rit_offset:0,100", "rit_offset:0,99999;",
+                                "rit_offset:0,+100;", "xit_offset:0,10;",
                                 "cw_macros_speed:20;", "vfo:0,0,abc;", "vfo:0,0,;", "vfo:0,0,12345678901;",
                                 "vfo:0,1,7000000;", "vfo:1,0,7000000;", "vfo:0,0,-7000000;",
                                 "vfo:0,0,7000000;trx:0,true,tci;", "vfo:0,0,7000000;\n",
@@ -1642,7 +1645,7 @@ private slots:
             QVERIFY(caps.receiveDspControl->supports(F::Nr, mode));
             QVERIFY(caps.receiveDspControl->supports(F::Agc, mode));
             QVERIFY(!caps.receiveDspControl->supports(F::Anf, mode));
-            QVERIFY(!caps.receiveDspControl->supports(F::Rit, mode));
+            QVERIFY(caps.receiveDspControl->supports(F::Rit, mode));   // over TCI (section 10)
         }
         QVERIFY(!caps.receiveDspControl->takesLevel(F::Nb));    // on/off only: the level slider greys
         QVERIFY(!caps.receiveDspControl->takesLevel(F::Nr));
@@ -1880,6 +1883,85 @@ private slots:
             const auto d = args.at(0).value<TransmitDelta>();
             return d.transmitFreq && *d.transmitFreq == 14.074;
         }));
+    }
+
+    // RIT over TCI: AetherSDR's on/off and offset become the radio's one offset (0 = off),
+    // clamped to +-1500 Hz, coalesced during a drag, published only when the radio's
+    // rit_offset shows it; off keeps the offset; a change at the radio is published; a
+    // refused change snaps back after the settle time; our own change moving control to
+    // TCI is not reported as control lost.
+    void ritOverTci()
+    {
+        Session r(unlocked(), 400);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        QSignalSpy warnSpy(&r.backend, &IRadioBackend::configurationWarning);
+        r.sliceSpy.clear();
+        using Field = SliceControlRequest::Field;
+        const auto rit = [&r](bool on, int hz) {
+            return r.backend.requestSliceControl(0, SliceControlRequest{Field::Rit, IncrementalTuning{on, hz}});
+        };
+        const auto lastRit = [&r]() -> std::optional<std::pair<bool, int>> {
+            std::optional<std::pair<bool, int>> out;
+            for (const auto& a : std::as_const(r.sliceSpy)) {
+                const auto d = a.at(1).value<SliceDelta>();
+                if (d.ritOn && d.ritFreq) { out = std::pair{*d.ritOn, *d.ritFreq}; }
+            }
+            return out;
+        };
+        const auto ritLines = [&r] {
+            QStringList out;
+            for (const QString& t : r.tciRequests()) {
+                if (t.startsWith(QLatin1String("rit_offset"))) { out << t; }
+            }
+            return out;
+        };
+
+        QCOMPARE(rit(true, 200), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(ritLines(), QStringList{QStringLiteral("rit_offset:0,200;")});
+        QTest::qWait(100);
+        QVERIFY(!lastRit());                                   // asked is not set
+        r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,200;"));
+        QTRY_COMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{true, 200}}));
+        QVERIFY(sendInfoLine(r, QStringLiteral("ctl tci 0")));   // our own: not reported
+        QCOMPARE(warnSpy.count(), 0);
+
+        // A drag: the first value at once, then only the latest per window.
+        for (int hz : {210, 220, 230}) { QCOMPARE(rit(true, hz), ReceiveDispatch::Dispatched); }
+        QTRY_COMPARE(ritLines().size(), 3);
+        QTest::qWait(150);
+        QCOMPARE(ritLines().mid(1), (QStringList{QStringLiteral("rit_offset:0,210;"),
+                                                QStringLiteral("rit_offset:0,230;")}));
+        r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,210;"));   // on its way: held
+        r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,230;"));
+        QTRY_COMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{true, 230}}));
+
+        // Off: 0 on the radio, the offset kept for the next on.
+        QCOMPARE(rit(false, 230), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(ritLines().last(), QStringLiteral("rit_offset:0,0;"));
+        r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,0;"));
+        QTRY_COMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{false, 230}}));
+
+        // Clamped to the radio's range.
+        QTest::qWait(100);
+        QCOMPARE(rit(true, 5000), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(ritLines().last(), QStringLiteral("rit_offset:0,1500;"));
+        r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,1500;"));
+        QTRY_COMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{true, 1500}}));
+
+        // Changed at the radio: published.
+        r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,-300;"));
+        QTRY_COMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{true, -300}}));
+
+        // Refused (the radio answers with its value as it is): back after the settle.
+        QTest::qWait(100);
+        r.sliceSpy.clear();
+        QCOMPARE(rit(true, 100), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(ritLines().last(), QStringLiteral("rit_offset:0,100;"));
+        r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,-300;"));
+        QTest::qWait(150);
+        QVERIFY(!lastRit());
+        QTRY_COMPARE_WITH_TIMEOUT(lastRit(), (std::optional<std::pair<bool, int>>{{true, -300}}), 1500);
     }
 
     // Paired: each control goes out as its `set`, is held until a state shows it, then

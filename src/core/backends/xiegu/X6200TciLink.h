@@ -44,6 +44,7 @@ public:
     bool requestMode(int radioMode);
     bool requestFilter(int loHz, int hiHz);
     bool requestAgc(int radioAgc);
+    bool requestRitOffset(int hz);
     // M3. requestKey sends trx:0,true,tci; and arms sendTxAudio; requestUnkey sends
     // trx:0,false; whenever the socket is open, keyed or not (an unkey is never
     // gated) and disarms it. requestDrive takes the radio's drive percent 0..100.
@@ -62,6 +63,9 @@ signals:
     // A TCI trx reply: not a truth path for the TX state (the Panel's tx is); the
     // backend uses false only to learn a start was refused.
     void trxReply(bool keyed);
+    // The radio's RIT offset (0 = off), on connect, on every change, and as the answer
+    // to a refused change: the truth path for RIT.
+    void ritOffset(int hz);
     void linkLost(const QString& reason);
 
 private:

@@ -298,3 +298,21 @@ are greyed with the pairing sentence (`ClientTune` unoffered, `TxApplet::setTune
 
 Whitelist additions: `tune 0`, `tune 1 N`, `key ATU 0|1`, `set atu 0|1`. Still never
 `key POWER` or `key LOCK`.
+
+## 10. RIT over TCI (built 2026-12-09, not yet tested on the radio)
+
+The Panel has no RIT, but the firmware's TCI does (tci_server.c): `rit_offset:0,HZ;` sets
+the radio's one RIT value, 0 = off, clamped to +-1500 Hz (board.h `BOARD_RIT_MAX`);
+`rit_enable:0,false;` clears it. The radio sends `rit_offset` (and `rit_enable` when on/off
+flips) to every TCI client on connect and on every change, and answers a refused change
+with its value as it is. XIT has no path: TCI's `xit_enable`/`xit_offset` are stubs that
+always answer off/0, so XIT stays greyed.
+
+AetherSDR's RIT (on/off + offset) arrives on `requestSliceControl(Field::Rit)` (the X6200
+uses the optimistic policy) and goes out as one `rit_offset` (the offset, or 0 when off),
+coalesced per 50 ms during a drag, held until the radio's `rit_offset` shows it, and snapped
+back to the radio's value after the settle time otherwise. The offset is remembered while
+off, as a Flex slice keeps it; RIT on at 0 Hz is the radio's off and sends nothing. A TCI
+setting moves control from our Panel session to TCI, so the "control went to ..." warning is
+suppressed for 3 s after our own TCI setting, as it is for our own keying; the next Panel
+`set` takes control back as usual. Test: `ritOverTci`.

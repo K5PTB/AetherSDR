@@ -43,7 +43,8 @@ bool X6200TciLink::isAllowedText(const QString& text)
         "|modulation:0,(?:lsb|digl|usb|digu|cw|cwr|am|nfm|sam|wfm)"
         "|rx_filter_band:0,[0-9]{1,6},[0-9]{1,6}"
         "|agc_mode:0,(?:off|slow|fast|auto)"
-        "|drive:0,(?:[0-9]|[1-9][0-9]|100));\\z"));
+        "|drive:0,(?:[0-9]|[1-9][0-9]|100)"
+        "|rit_offset:0,(?:0|-?[1-9][0-9]{0,3}));\\z"));
     return controls.match(text).hasMatch();
 }
 
@@ -51,6 +52,7 @@ bool X6200TciLink::requestFrequency(qint64 hz) { return sendRequest(tciVfoComman
 bool X6200TciLink::requestMode(int radioMode) { return sendRequest(tciModulationCommand(radioMode)); }
 bool X6200TciLink::requestFilter(int loHz, int hiHz) { return sendRequest(tciFilterCommand(loHz, hiHz)); }
 bool X6200TciLink::requestAgc(int radioAgc) { return sendRequest(tciAgcCommand(radioAgc)); }
+bool X6200TciLink::requestRitOffset(int hz) { return sendRequest(tciRitOffsetCommand(hz)); }
 
 bool X6200TciLink::requestKey()
 {
@@ -101,6 +103,7 @@ void X6200TciLink::open(const QUrl& url)
         if (m_closing) { return; }
         qCDebug(lcX6200Tci) << "reply (not a truth path):" << text.left(120);
         if (const auto keyed = parseTciTrxReply(text)) { emit trxReply(*keyed); }
+        if (const auto rit = parseTciRitOffset(text)) { emit ritOffset(*rit); }
     });
     connect(m_socket, &QWebSocket::binaryMessageReceived, this, &X6200TciLink::onBinary);
     connect(m_socket, &QWebSocket::disconnected, this, [this] {
