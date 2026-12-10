@@ -24,7 +24,7 @@
 //   * WSJT-X's timing (Ft8TxTiming.h), not a two-minute slot's.
 //   * The over ends 200 ms after its audio does (stopTx, ptt0Timer), not at once.
 //   * The message is the sequencer's next one at the moment of the key, encoded by WSJT-X's own
-//     ft8code / ft4code (Ft8TxEncoder). The encoder blocks on a QProcess for up to 5 s, so it is
+//     ft8code (Ft8TxEncoder). The encoder blocks on a QProcess for up to 5 s, so it is
 //     never called from the audio thread; it runs on the thread of this object (the GUI thread),
 //     once ahead of the slot (a cached result keyed on the text, tick()'s pre-encode) and again at
 //     the key only if the text changed since. ft8code takes a few ms, so the key is not delayed in
@@ -74,7 +74,7 @@ public:
         bool tuneWatchdog = true;       // Configuration.cpp:2626
         int tuneWatchdogS = 90;         // Configuration.cpp:2627
         float levelDb = -20.0f;         // dBFS ahead of the TX chain; item 12g replaces it with Pwr
-        QString toolDir;                // the folder with ft8code / ft4code (the jt9 in use)
+        QString toolDir;                // the folder with ft8code (the jt9 in use)
     };
 
     enum class State { Off, Armed, Transmitting, Tuning };
@@ -104,7 +104,7 @@ public:
     void setMessageProvider(std::function<QString()> provider) { m_provider = std::move(provider); }
     // Wall clock in ms since the epoch; tests drive their own.
     void setClock(std::function<qint64()> clock) { m_clock = std::move(clock); }
-    // Message to tones. The default runs WSJT-X's ft8code / ft4code from settings().toolDir
+    // Message to tones. The default runs WSJT-X's ft8code from settings().toolDir
     // (Ft8TxEncoder); a test supplies its own so no tool process is needed.
     using Encoder = std::function<Ft8TxEncoding(const QString& mode, const QString& message)>;
     void setEncoder(Encoder encoder) { m_encoder = std::move(encoder); m_cachedText.clear(); }

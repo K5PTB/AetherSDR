@@ -1,23 +1,25 @@
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9), transmit: message to channel tones, by
-// running WSJT-X's own ft8code / ft4code (the same folder as the jt9 in use),
-// as the decoder does with jt9. The tools pack the message, add the CRC and
-// the LDPC parity and print the tones; this class runs one and parses it.
+// running WSJT-X's own ft8code (the same folder as the jt9 in use), as the
+// decoder does with jt9. ft8code packs the message (pack77, the same for FT8
+// and FT4), adds the CRC and the LDPC parity and prints the FT8 tones; this
+// class runs it and parses it. FT4 takes ft8code's 77 source bits and Ft4Encode
+// (our port of genft4) makes the tones, because a stock WSJT-X install ships
+// ft8code but not ft4code.
 //
 // Why not ft8_lib: tools/ft8-agent's vendored ft8_lib has its encoder removed
 // ON PURPOSE (its PROVENANCE.md: no transmit code path in that tree).
 //
-// A message is REFUSED (ok == false, error set, no tones) when the tool is
+// A message is REFUSED (ok == false, error set, no tones) when ft8code is
 // missing or fails or times out (5 s), its output cannot be parsed, the tone
-// count is wrong, or the tool's "Decoded" text differs from the request after
+// or bit count is wrong, the 77 bits disagree with the printed message type, or
+// ft8code's "Decoded" text differs from the request after
 // WSJT-X's normalisation (upper case, single spaces). Packing that changes a
 // message (a free text cut at 13 characters, "/QRP" dropped, an unpackable
 // word) therefore never reaches the air.
 //
-// Tones: FT8 79. FT4 103: ft4code prints 105 channel symbols with an "R"
-// ramp symbol at each end; gen_ft4wave takes the 103 between them and ramps
-// the first and last symbol itself (see Ft8TxWaveform.h), so the R symbols are
-// checked to be 0 and dropped.
+// Tones: FT8 79. FT4 103 (Ft4Encode): the sync and data symbols; the two ramp
+// symbols ft4code would add are handled by gen_ft4wave (see Ft8TxWaveform.h).
 //
 // Pure of radio and audio. The parser takes captured text so it can be tested
 // without the tools.
@@ -40,12 +42,13 @@ struct Ft8TxEncoding {
 
 class Ft8TxEncoder {
 public:
-    // mode "FT8" or "FT4"; toolDir holds ft8code / ft4code.
+    // mode "FT8" or "FT4"; toolDir holds ft8code.
     static Ft8TxEncoding encode(const QString& mode, const QString& message,
                                 const QString& toolDir);
 
-    // The part of encode() after the tool has run: parse its stdout and apply
-    // the refusal checks against the requested message.
+    // The part of encode() after ft8code has run: parse its stdout and apply
+    // the refusal checks against the requested message. Both modes take
+    // ft8code's output; FT4 builds its tones from the 77 bits it prints.
     static Ft8TxEncoding parseToolOutput(const QString& mode, const QString& requested,
                                          const QString& output);
 

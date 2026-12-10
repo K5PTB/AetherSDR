@@ -5956,13 +5956,17 @@ target_include_directories(ft8_stage_schedule_test PRIVATE src)
 target_link_libraries(ft8_stage_schedule_test PRIVATE Qt6::Core)
 add_test(NAME ft8_stage_schedule_test COMMAND ft8_stage_schedule_test)
 
-# FT8 PoC transmit (sprint item 12a-c): the ft8code/ft4code wrapper, the GFSK waveform (golden
+# FT8 PoC transmit (sprint item 12a-c): the ft8code wrapper with the FT4 tone generator, the GFSK waveform (golden
 # samples from WSJT-X's Fortran generator plus a jt9 round trip; tool halves SKIP when the
 # tools are absent), standard messages, and the QSO sequencer. Pure: nothing keys a radio.
 add_executable(ft8_tx_encoder_test tests/ft8_tx_encoder_test.cpp)
 target_include_directories(ft8_tx_encoder_test PRIVATE src)
 target_link_libraries(ft8_tx_encoder_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_tx_encoder_test COMMAND ft8_tx_encoder_test)
+add_executable(ft8_jt9_version_test tests/ft8_jt9_version_test.cpp)
+target_include_directories(ft8_jt9_version_test PRIVATE src)
+target_link_libraries(ft8_jt9_version_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_jt9_version_test COMMAND ft8_jt9_version_test)
 add_executable(ft8_tx_roundtrip_test tests/ft8_tx_roundtrip_test.cpp)
 target_include_directories(ft8_tx_roundtrip_test PRIVATE src)
 target_link_libraries(ft8_tx_roundtrip_test PRIVATE aethercore Qt6::Core)

@@ -2,7 +2,7 @@
 //   - the `ft8` verb's argument text, and reading saved slot .wav files (names, mode rule, folders);
 //   - where a decode may go (Ft8PocDecode::to*): ALL.TXT, PSK Reporter, UDP Decode, the map;
 //   - replay: two committed synthetic slot files (tests/fixtures/ft8_replay, made with Ft8TxWaveform and
-//     ft8code / ft4code) decoded by WSJT-X's own jt9 through the model's real receive path;
+//     ft8code) decoded by WSJT-X's own jt9 through the model's real receive path;
 //   - inject: a simulated decode reaches the sequencer, and no file, spot or UDP client;
 //   - worked-before from our own log at startup.
 // Nothing here keys a radio, opens an audio device or reaches a real host: the spotter and the UDP server
@@ -14,6 +14,7 @@
 #include "gui/Ft8QsoPanel.h"
 #include "models/Ft8AutomationArgs.h"
 #include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8Jt9Version.h"
 #include "models/Ft8Log.h"
 #include "models/Ft8PskReporterSpotter.h"
 #include "models/Ft8ReplayFile.h"
@@ -606,6 +607,42 @@ void workedFromOwnLog()
     check(p2.qsoCount() == 3, "a QSO logged again by the tool that the log already has counts once");
 }
 
+
+// The multithreaded decoder needs a jt9 from WSJT-X 3.0.2: below that, or unknown, a stored "on" is kept in
+// the config but the model does not act on it.
+void multithreadGate()
+{
+    using V = Ft8Jt9Version;
+    RadioModel radio;
+    Ft8Jt9PocModel model(radio);
+    Ft8PocConfig cfg;
+    cfg.decoder.multithread.enabled = true;
+    cfg.decoder.multithread.threads = 4;
+
+    cfg.decoder.jt9Path = QStringLiteral("/fake/jt9-300");
+    V::setCachedForTest(cfg.decoder.jt9Path, {3, 0, 0});
+    model.setConfig(cfg);
+    check(!model.effectiveMultithread().enabled, "jt9 3.0.0 does not apply a stored multithreaded \"on\"");
+    check(model.config().decoder.multithread.enabled && model.config().decoder.multithread.threads == 4,
+          "the stored \"on\" is not overwritten");
+    check(model.stageSeconds().size() == 3, "the standard three-stage schedule on 3.0.0");
+
+    cfg.decoder.jt9Path = QStringLiteral("/fake/jt9-unknown");
+    V::setCachedForTest(cfg.decoder.jt9Path, {});
+    model.setConfig(cfg);
+    check(!model.effectiveMultithread().enabled, "an unknown jt9 version does not apply it either");
+
+    cfg.decoder.jt9Path = QStringLiteral("/fake/jt9-302");
+    V::setCachedForTest(cfg.decoder.jt9Path, {3, 0, 2});
+    model.setConfig(cfg);
+    check(model.effectiveMultithread().enabled && model.effectiveMultithread().threads == 4, "jt9 3.0.2 applies it");
+    check(model.stageSeconds().size() == 1, "the one-stage multithreaded schedule (Normal start) on 3.0.2");
+
+    cfg.decoder.multithread.enabled = false;
+    model.setConfig(cfg);
+    check(!model.effectiveMultithread().enabled, "off stays off on 3.0.2");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -628,6 +665,7 @@ int main(int argc, char** argv)
     configSnapshotHasNoSecrets();
     injectDrivesTheSequencer();
     workedFromOwnLog();
+    multithreadGate();
     if (QFileInfo(toolDir + QStringLiteral("/jt9")).isExecutable()) {
         replayThroughTheModel(toolDir + QStringLiteral("/jt9"));
     } else {

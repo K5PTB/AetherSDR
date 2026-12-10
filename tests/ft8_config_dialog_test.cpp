@@ -9,6 +9,7 @@
 #include "core/CtyDatParser.h"
 #include "gui/Ft8ConfigDialog.h"
 #include "ft8_fake_services.h"
+#include "models/Ft8Jt9Version.h"
 #include "models/Ft8LogSecrets.h"
 
 #include <QApplication>
@@ -373,9 +374,17 @@ void badInputBlocksOk()
 // follow the checkbox, and OK returns the edits.
 void multithreadRoundTrip()
 {
-    Ft8ConfigDialog d(configured(), QString(), QString());
+    // The group needs a jt9 from WSJT-X 3.0.2: fixed answers for fake paths, not the real install.
+    Ft8Jt9Version::setCachedForTest(QStringLiteral("/fake/jt9-302"), {3, 0, 2});
+    Ft8Jt9Version::setCachedForTest(QStringLiteral("/fake/jt9-300"), {3, 0, 0});
+    Ft8Jt9Version::setCachedForTest(QStringLiteral("/fake/jt9-unknown"), {});
+    Ft8PocConfig cfg = configured();
+    cfg.decoder.jt9Path = QStringLiteral("/fake/jt9-302");
+    Ft8ConfigDialog d(cfg, QString(), QString());
     auto* on = find<QCheckBox>(d, "ft8CfgMtEnabled");
     check(on && on->isEnabled() && !on->isChecked(), "Use multithreaded FT8 decoder is live and off by default");
+    check(find<QLabel>(d, "ft8CfgJt9Version")->text().contains(QLatin1String("3.0.2")),
+          "the detected WSJT-X version is shown next to the decoder path");
     check(!find<QComboBox>(d, "ft8CfgMtStart")->isEnabled(), "its parameters are disabled while it is off");
     check(find<QComboBox>(d, "ft8CfgMtStart")->currentIndex() == 3 && find<QComboBox>(d, "ft8CfgMtCycles")->currentIndex() == 2,
           "WSJT-X's defaults: Normal start, 3 cycles");
@@ -385,10 +394,43 @@ void multithreadRoundTrip()
     find<QComboBox>(d, "ft8CfgMtThreads")->setCurrentIndex(4);
     find<QComboBox>(d, "ft8CfgMtSensitivity")->setCurrentIndex(0);
     find<QCheckBox>(d, "ft8CfgMtHideDupes")->setChecked(false);
+
+    // Version gate: a jt9 below 3.0.2, or of unknown version, disables the group but keeps the stored "on".
+    auto* path = find<QLineEdit>(d, "ft8CfgJt9Path");
+    path->setText(QStringLiteral("/fake/jt9-300"));
+    check(!on->isEnabled() && !find<QComboBox>(d, "ft8CfgMtStart")->isEnabled()
+              && on->toolTip() == QLatin1String("Needs WSJT-X 3.0.2 or later; this jt9 is 3.0.0")
+              && find<QLabel>(d, "ft8CfgJt9Version")->text().contains(QLatin1String("3.0.0")),
+          "jt9 3.0.0: the multithreaded options are disabled, with the 3.0.0 tooltip");
+    check(on->isChecked(), "jt9 3.0.0: the stored \"on\" stays checked");
+    path->setText(QStringLiteral("/fake/jt9-unknown"));
+    check(!on->isEnabled() && !find<QComboBox>(d, "ft8CfgMtCycles")->isEnabled(),
+          "jt9 of unknown version: the multithreaded options are disabled");
+    path->setText(QStringLiteral("/fake/jt9-302"));
+    check(on->isEnabled() && find<QComboBox>(d, "ft8CfgMtStart")->isEnabled(), "back on a 3.0.2 jt9: enabled again");
+    path->setText(QStringLiteral("/fake/jt9-300"));
     find<QPushButton>(d, "ft8CfgOk")->click();
     const auto& mt = d.config().decoder.multithread;
     check(mt.enabled && mt.decoderStart == 1 && mt.threads == 4 && mt.sensitivity == 1 && !mt.hideDupes && mt.cycles == 3,
-          "OK returns the multithreaded settings");
+          "OK on a gated jt9 still returns the multithreaded settings (stored, not applied)");
+}
+
+// CW ID after 73 / ID Interval: disabled for good (WSJT-X sends no CW ID in FT8 or FT4), values stored.
+void cwIdControls()
+{
+    Ft8PocConfig cfg = configured();
+    cfg.transmit.cwIdAfter73 = true;
+    cfg.transmit.cwIdIntervalMin = 15;
+    Ft8ConfigDialog d(cfg, QString(), QString());
+    auto* after = find<QCheckBox>(d, "ft8CfgCwIdAfter73");
+    auto* interval = find<QSpinBox>(d, "ft8CfgCwIdInterval");
+    check(after && interval && !after->isEnabled() && !interval->isEnabled(), "CW ID after 73 and ID Interval are disabled");
+    check(after->toolTip() == QLatin1String("WSJT-X sends no CW ID in FT8 or FT4 (mainwindow.cpp:7673): it would run into "
+                                            "the next receive slot."),
+          "the CW ID tooltip explains why");
+    check(after->isChecked() && interval->value() == 15, "the stored CW ID values are shown");
+    find<QPushButton>(d, "ft8CfgOk")->click();
+    check(d.config().transmit.cwIdAfter73 && d.config().transmit.cwIdIntervalMin == 15, "OK keeps the stored CW ID values");
 }
 
 void notYetControlsAreDisabled()
@@ -399,10 +441,10 @@ void notYetControlsAreDisabled()
     for (auto* c : d.findChildren<QComboBox*>())
         sawDisabledCombo |= !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet"));
     for (auto* c : d.findChildren<QCheckBox*>())
-        sawDisabledCheck |= !c->isEnabled() && c->text() == QLatin1String("CW ID after 73")
+        sawDisabledCheck |= !c->isEnabled() && c->text() == QLatin1String("Enable Wait features")
                                  && c->toolTip().contains(QLatin1String("Not yet"));
     check(sawDisabledCombo, "a sample combo (Message generation) is disabled with the not-yet tooltip");
-    check(sawDisabledCheck, "a sample check box (CW ID after 73) is disabled with the not-yet tooltip");
+    check(sawDisabledCheck, "a sample check box (Enable Wait features) is disabled with the not-yet tooltip");
     check(find<QCheckBox>(d, "ft8CfgEnableAp")->isEnabled() && find<QLineEdit>(d, "ft8CfgMyCall")->isEnabled(),
           "the wired controls are enabled");
     bool pageMarked = false;
@@ -507,11 +549,10 @@ void transmitPageRoundTrip()
         for (auto* c : d.findChildren<QCheckBox*>()) {
             if (c->isEnabled()) continue;
             if (c->text() == QLatin1String("Enable Wait features") && c->toolTip().contains(QLatin1String("12h"))) ++named;
-            if (c->text() == QLatin1String("CW ID after 73") && c->toolTip().contains(QLatin1String("CW keying"))) ++named;
             if ((c->text() == QLatin1String("Transmit") || c->text() == QLatin1String("Tune"))
                 && c->toolTip().contains(QLatin1String("12g"))) ++named;
         }
-        check(named == 4, "Enable Wait (12h), CW ID, and the power memory (12g) stay disabled and say why");
+        check(named == 3, "Enable Wait (12h) and the power memory (12g) stay disabled and say why");
     }
 }
 
@@ -1121,6 +1162,7 @@ int main(int argc, char** argv)
     cancelKeepsTheInput();
     badInputBlocksOk();
     multithreadRoundTrip();
+    cwIdControls();
     notYetControlsAreDisabled();
     transmitPageRoundTrip();
     txMacrosPage();

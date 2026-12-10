@@ -1334,6 +1334,7 @@ set(MODEL_SOURCES
     src/models/Ft8Alerts.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8TxWaveform.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8TxEncoder.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
+    src/models/Ft4Encode.cpp # FT8 PoC transmit: FT4 tones from 77 bits (genft4 port)
     src/models/Ft8StdMessages.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8QsoSequencer.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8QsoGen.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
@@ -1353,6 +1354,7 @@ set(MODEL_SOURCES
     src/models/Ft8LogSecrets.cpp # FT8 PoC logging (local branch poc/ft8-jt9)
     src/models/Ft8QsoLogger.cpp # FT8 PoC logging (local branch poc/ft8-jt9)
     src/models/Ft8Jt9PocModel.cpp # FT8 PoC (local branch poc/ft8-jt9)
+    src/models/Ft8Jt9Version.cpp # FT8 PoC: jt9 release detection and install paths
     src/models/Data2gReceiveModel.cpp
     src/models/Data2gSessionModel.cpp
     src/models/AprsDigipeaterModel.cpp

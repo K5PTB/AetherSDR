@@ -15,6 +15,7 @@
 #include "models/Ft8FrequencyList.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8Jt9Version.h"
 #include "models/Ft8LogSecrets.h"
 #include "models/Ft8LogUploads.h"
 #include "models/Ft8LotwUsers.h"
@@ -72,8 +73,6 @@
 namespace AetherSDR {
 
 namespace {
-
-constexpr const char* kDefaultJt9 = "/Applications/wsjtx.app/Contents/MacOS/jt9";
 
 // One uniform "not yet" convention: disabled, with the same tooltip.
 void markNotYet(QWidget* w)
@@ -289,7 +288,7 @@ const std::vector<NyGroup>& decoderNotYet()
 }
 
 // What the Transmit page still has "not yet": the power memory (item 12g). The other unbuilt controls
-// of the page (CW ID, Enable Wait features) sit among the built ones, see buildTransmitPage().
+// of the page (Enable Wait features) sit among the built ones, see buildTransmitPage().
 const std::vector<NyGroup>& transmitNotYet()
 {
     static const std::vector<NyGroup> g = {
@@ -727,17 +726,20 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     QGroupBox* program = makeGroup(tr("Decoder program"), &pv);
     m_jt9Path = new QLineEdit(m_result.decoder.jt9Path);
     m_jt9Path->setObjectName(QStringLiteral("ft8CfgJt9Path"));
-    m_jt9Path->setPlaceholderText(QString::fromLatin1(kDefaultJt9));
+    m_jt9Path->setPlaceholderText(Ft8Jt9PocModel::defaultJt9Path());
     auto* browse = plainButton(tr("Browse..."));
     browse->setObjectName(QStringLiteral("ft8CfgJt9Browse"));
     connect(browse, &QPushButton::clicked, this, [this] {
         const QString f = QFileDialog::getOpenFileName(this, tr("jt9 program"), m_jt9Path->text());
         if (!f.isEmpty()) m_jt9Path->setText(f);
     });
+    m_jt9Version = new QLabel;
+    m_jt9Version->setObjectName(QStringLiteral("ft8CfgJt9Version"));
     auto* pathRow = new QHBoxLayout;
     pathRow->addWidget(m_jt9Path, 1);
     pathRow->addWidget(browse);
     pv->addLayout(pathRow);
+    pv->addWidget(m_jt9Version);
     pv->addWidget(hint(tr("Takes effect at the next Start")));
 
     QVBoxLayout* fv = nullptr;
@@ -784,8 +786,6 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     form->addRow(tr("Decoder sensitivity"), m_mtSensitivity);
     m_mtStart = makeCombo({tr("2-Stage"), tr("3-Stage"), tr("Early"), tr("Normal"), tr("Late")}, mt.decoderStart);
     m_mtStart->setObjectName(QStringLiteral("ft8CfgMtStart"));
-    m_mtStart->setToolTip(tr("When jt9 decodes in the slot: 2-Stage at 11.8 and 14.1 s, 3-Stage at 11.8, "
-                             "13.2 and 14.4 s, Early 13.8 s, Normal 14.1 s, Late 14.4 s."));
     form->addRow(tr("Decoder start"), m_mtStart);
     m_mtRxSens = makeCombo({tr("Low"), tr("Medium"), tr("High")}, mt.rxFreqSensitivity - 1);
     m_mtRxSens->setObjectName(QStringLiteral("ft8CfgMtRxSens"));
@@ -801,15 +801,35 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     mv->addWidget(m_mtHideDupes);
     mv->addWidget(hint(tr("WSJT-X uses these only with the multithreaded decoder, which needs the jt9 "
                           "from WSJT-X 3.0.2 or later (3.0.0's fails live). Takes effect at the next slot.")));
+    // The jt9 in use: the typed path, else the platform default. Its WSJT-X release gates the group:
+    // below 3.0.2, or unknown, the options are disabled and a stored "on" stays as it is.
     const auto syncMt = [this] {
+        QString jt9 = m_jt9Path->text().trimmed();
+        if (jt9.isEmpty()) jt9 = Ft8Jt9PocModel::defaultJt9Path();
+        const Ft8Jt9Version v = Ft8Jt9Version::detect(jt9);
+        m_jt9Version->setText(v.valid() ? tr("WSJT-X %1").arg(v.text())
+                                        : tr("WSJT-X version not known"));
+        const bool allowed = v.supportsMultithread();
+        const QString why = allowed ? QString()
+            : v.valid() ? tr("Needs WSJT-X 3.0.2 or later; this jt9 is %1").arg(v.text())
+                        : tr("Needs WSJT-X 3.0.2 or later; this jt9's version could not be read");
         const bool on = m_mtEnabled->isChecked();
+        m_mtEnabled->setEnabled(allowed);
+        m_mtEnabled->setToolTip(why);
         for (QWidget* w : {static_cast<QWidget*>(m_mtThreads), static_cast<QWidget*>(m_mtCycles),
                            static_cast<QWidget*>(m_mtSensitivity), static_cast<QWidget*>(m_mtStart),
                            static_cast<QWidget*>(m_mtRxSens), static_cast<QWidget*>(m_mtWideDx),
-                           static_cast<QWidget*>(m_mtHideDupes)})
-            w->setEnabled(on);
+                           static_cast<QWidget*>(m_mtHideDupes)}) {
+            w->setEnabled(allowed && on);
+            // m_mtStart carries its own explanation; keep it when the group is allowed.
+            if (w != m_mtStart) w->setToolTip(why);
+            else w->setToolTip(allowed ? tr("When jt9 decodes in the slot: 2-Stage at 11.8 and 14.1 s, "
+                                            "3-Stage at 11.8, 13.2 and 14.4 s, Early 13.8 s, Normal 14.1 s, "
+                                            "Late 14.4 s.") : why);
+        }
     };
     connect(m_mtEnabled, &QCheckBox::toggled, this, syncMt);
+    connect(m_jt9Path, &QLineEdit::textChanged, this, syncMt);
     syncMt();
 
     QList<QWidget*> parts = {decode, program, freq, display, multi};
@@ -1727,8 +1747,9 @@ bool Ft8ConfigDialog::readStations(QList<Ft8StationItem>* out, QString* error) c
 }
 
 // WSJT-X's Transmit page (Configuration.ui, "Behavior", "Sequencing" and "Tx delay"), with WSJT-X's
-// stored defaults (Configuration.cpp:2486-2683). Left "not yet", each with its reason: CW ID after 73 and
-// its interval (no CW keying path), Enable Wait features (item 12h), the power memory (item 12g).
+// stored defaults (Configuration.cpp:2486-2683). Left "not yet", each with its reason: Enable Wait features
+// (item 12h), the power memory (item 12g). CW ID after 73 and its interval stay disabled for good: WSJT-X
+// sends no CW ID in FT8 or FT4 (mainwindow.cpp:7673).
 QWidget* Ft8ConfigDialog::buildTransmitPage()
 {
     using Tx = Ft8PocConfig::Transmit;
@@ -1784,10 +1805,24 @@ QWidget* Ft8ConfigDialog::buildTransmitPage()
                             "this tool does not retune an over in progress."));
     for (QCheckBox* c : {m_disableAfter73, m_quickCall, m_forceCall1st, m_allowTxQsy}) v->addWidget(c);
 
-    v->addWidget(notYet(new QCheckBox(tr("CW ID after 73")), tr("this tool has no CW keying path")));
-    auto* idInterval = new QSpinBox;
-    idInterval->setRange(0, 99);
-    v->addWidget(notYet(formRow(tr("ID Interval (min)"), idInterval), tr("this tool has no CW keying path")));
+    // WSJT-X clears the CW ID on every cycle in FT8 and FT4 (mainwindow.cpp:7673), so these do nothing
+    // there. Kept (disabled, with their stored values) so a later import does not lose them.
+    const QString noCwId = tr("WSJT-X sends no CW ID in FT8 or FT4 (mainwindow.cpp:7673): it would run into "
+                              "the next receive slot.");
+    m_cwIdAfter73 = new QCheckBox(tr("CW ID after 73"));
+    m_cwIdAfter73->setObjectName(QStringLiteral("ft8CfgCwIdAfter73"));
+    m_cwIdAfter73->setChecked(t.cwIdAfter73);
+    m_cwIdAfter73->setEnabled(false);
+    m_cwIdAfter73->setToolTip(noCwId);
+    v->addWidget(m_cwIdAfter73);
+    m_cwIdInterval = new QSpinBox;
+    m_cwIdInterval->setObjectName(QStringLiteral("ft8CfgCwIdInterval"));
+    m_cwIdInterval->setRange(0, 99);
+    m_cwIdInterval->setValue(t.cwIdIntervalMin);
+    QWidget* idRow = formRow(tr("ID Interval (min)"), m_cwIdInterval);
+    idRow->setEnabled(false);
+    idRow->setToolTip(noCwId);
+    v->addWidget(idRow);
 
     m_monitorOff = check(tr("Monitor off at startup"), "ft8CfgMonitorOff", t.monitorOff,
                          tr("The FT8 window opens with decoding off: press Start"));
@@ -2449,6 +2484,8 @@ void Ft8ConfigDialog::onOk()
     tx.tuneWatchdog = m_tuneWatchdog->isChecked();
     tx.tuneWatchdogS = m_tuneWatchdogS->value();
     tx.disableTxAfter73 = m_disableAfter73->isChecked();
+    tx.cwIdAfter73 = m_cwIdAfter73->isChecked();
+    tx.cwIdIntervalMin = m_cwIdInterval->value();
     tx.quickCall = m_quickCall->isChecked();
     tx.forceCall1st = m_forceCall1st->isChecked();
     tx.allowTxQsy = m_allowTxQsy->isChecked();
