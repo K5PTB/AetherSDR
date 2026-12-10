@@ -66,6 +66,11 @@ public:
     // The index of the entry the dial (MHz) is on, within half a hertz; -1 when
     // it is on none.
     static int indexOfDial(const QList<Ft8FrequencyItem>& entries, double dialMhz);
+
+    // WSJT-X's best_working_frequency(f) (FrequencyList.cpp:534-565), for a mode switch: the entry
+    // in the same band as `dialHz`, the first preferred one, else the closest. -1 when the band
+    // has none (or the dial is in no band).
+    static int bestInBand(const QList<Ft8FrequencyItem>& entries, qint64 dialHz);
 };
 
 } // namespace AetherSDR

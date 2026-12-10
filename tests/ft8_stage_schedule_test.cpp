@@ -39,6 +39,17 @@ int main()
     two.cycles = 2;
     check(ft8StageSchedule(two).front().cycles == 2, "the cycles setting reaches the multithreaded stage");
 
+    // FT4: one stage, hsym 21 (6.05 s), the standard decoder, whatever the multithreaded settings say.
+    check(ft8StageSchedule(Ft8Mode::Ft4, {}) == V{{21, false, 0, 0}}, "FT4: one stage, 21");
+    check(ft8StageSchedule(Ft8Mode::Ft4, mt(0)) == V{{21, false, 0, 0}}
+              && ft8StageSchedule(Ft8Mode::Ft4, mt(4)) == V{{21, false, 0, 0}},
+          "FT4 ignores the multithreaded settings");
+    check(ft8StageSchedule(Ft8Mode::Ft8, mt(2)) == ft8StageSchedule(mt(2))
+              && ft8StageSchedule(Ft8Mode::Ft8, {}) == ft8StageSchedule({}),
+          "FT8 with a mode argument is the unchanged schedule");
+    check(std::abs(21 * Ft8ModeInfo::kHsymSamples / double(Ft8ModeInfo::kSampleRate) - 6.048) < 1e-9,
+          "stage 21 is 6.05 s into the slot");
+
     check(ft8ApWidthHz(false, 14.074) == 50, "standard: AP width 50 Hz");
     check(ft8ApWidthHz(true, 14.074) == 5 && ft8ApWidthHz(true, 50.313) == 15 && ft8ApWidthHz(true, 144.174) == 50,
           "multithreaded: AP width 5 / 15 / 50 Hz by band");

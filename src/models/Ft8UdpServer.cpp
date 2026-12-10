@@ -206,7 +206,8 @@ Ft8Udp::DecodeFields Ft8UdpServer::fieldsFor(const Ft8PocDecode& d)
     f.snr = d.snr;
     f.deltaTime = double(float(d.dt));   // WSJT-X sends a float
     f.deltaFreq = quint32(std::max(d.hz, 0));
-    f.mode = QStringLiteral("~");        // FT8's mode character in the decode line
+    // The mode character of the decode line, as WSJT-X sends it: '~' for FT8, '+' for FT4.
+    f.mode = QString(QLatin1Char(Ft8ModeInfo::lineMark(Ft8ModeInfo::fromName(d.mode))));
     f.message = d.message;
     // jt9 marks a low-confidence decode with '?' where the AP tag would be.
     if (d.raw.trimmed().endsWith(QLatin1Char('?'))) {

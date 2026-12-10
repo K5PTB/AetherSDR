@@ -145,6 +145,25 @@ void testLabelsAndMatching()
     check(Ft8FrequencyList::indexOfDial(s, 14.0741) == -1, "a dial 100 Hz off matches none");
     check(Ft8FrequencyList::indexOfDial(s, 14.0740004) >= 0, "rounding noise below half a hertz still matches");
     check(Ft8FrequencyList::indexOfDial({}, 14.074) == -1, "an empty list matches none");
+    // A mode switch (WSJT-X best_working_frequency): the same band's preferred entry, else the closest.
+    const QList<Ft8FrequencyItem> ft4 = Ft8FrequencyList::selectable(
+        Ft8FrequencyList::defaults(), 0, QStringLiteral("FT4"), QDateTime::currentDateTimeUtc());
+    const int b20 = Ft8FrequencyList::bestInBand(ft4, 14074000);
+    check(b20 >= 0 && ft4[b20].hz == 14080000, "FT8's 14.074 goes to FT4's 14.080 on 20m");
+    const int b40 = Ft8FrequencyList::bestInBand(ft4, 7074000);
+    check(b40 >= 0 && ft4[b40].hz == 7047500, "FT8's 7.074 goes to FT4's 7.0475 on 40m");
+    QList<Ft8FrequencyItem> two;
+    Ft8FrequencyItem a, b;
+    a.hz = 14070000;
+    b.hz = 14090000;
+    two << a << b;
+    check(Ft8FrequencyList::bestInBand(two, 14086000) == 1 && Ft8FrequencyList::bestInBand(two, 14072000) == 0,
+          "without a preferred entry, the closest in the band");
+    b.preferred = true;
+    two[1] = b;
+    check(Ft8FrequencyList::bestInBand(two, 14070000) == 1, "a preferred entry wins over a closer one");
+    check(Ft8FrequencyList::bestInBand(ft4, 5000000) == -1 && Ft8FrequencyList::bestInBand({}, 14074000) == -1,
+          "no band or no entries: none");
     check(Ft8FrequencyList::regionNames() == QStringList({"All", "Region 1", "Region 2", "Region 3"}),
           "WSJT-X's region names");
 }

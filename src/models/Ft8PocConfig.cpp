@@ -345,6 +345,7 @@ void Ft8PocConfig::normalize()
 
     station.iaruRegion = std::clamp(station.iaruRegion, 0, 3);
 
+    if (decoder.mode != QLatin1String("FT4")) decoder.mode = QStringLiteral("FT8");
     decoder.depth = std::clamp(decoder.depth, 1, 3);
     decoder.jt9Path = decoder.jt9Path.trimmed();
     {
@@ -490,6 +491,7 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     c.station.iaruRegion = intOr(st, "iaruRegion", c.station.iaruRegion);
 
     const QJsonObject dc = set.value(QStringLiteral("decoder")).toObject();
+    c.decoder.mode = stringOr(dc, "mode", c.decoder.mode);
     c.decoder.depth = intOr(dc, "depth", c.decoder.depth);
     c.decoder.enableAp = boolOr(dc, "enableAp", c.decoder.enableAp);
     c.decoder.jt9Path = stringOr(dc, "jt9Path", c.decoder.jt9Path);
@@ -671,6 +673,7 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     set.insert(QStringLiteral("station"), st);
 
     QJsonObject dc = set.value(QStringLiteral("decoder")).toObject();
+    dc.insert(QStringLiteral("mode"), c.decoder.mode);
     dc.insert(QStringLiteral("depth"), c.decoder.depth);
     dc.insert(QStringLiteral("enableAp"), c.decoder.enableAp);
     dc.insert(QStringLiteral("jt9Path"), c.decoder.jt9Path);

@@ -62,6 +62,13 @@ void allTxtLines()
     check(Ft8Saver::allTxtLine(slot, 0.0, QStringLiteral("152500   6 -0.4 1172 ~  AD0AA N4FJB 73"))
               .startsWith(QStringLiteral("261208_152500     0.000 Rx FT8 ")),
           "no slice gives a 0.000 dial");
+    // FT4: the '+' column goes the way FT8's '~' does, the mode is "FT4   ", the stamp is the slot
+    // start with the seconds truncated (15:00:07.5 is 150007).
+    const qint64 ft4Slot = utcMs(2026, 12, 8, 15, 0, 7) + 500;
+    check(Ft8Saver::allTxtLine(ft4Slot, 14.080, QStringLiteral("150007 -10  0.2 1234 +  CQ K1ABC FN42"),
+                               QStringLiteral("FT4"))
+              == QStringLiteral("261208_150007    14.080 Rx FT4    -10  0.2 1234 CQ K1ABC FN42"),
+          "an FT4 line: mode FT4, '+' column dropped, slot stamp truncated to :07");
 }
 
 void splitNames()
@@ -80,6 +87,14 @@ void wavNames()
 {
     check(Ft8Saver::wavFileName(utcMs(2026, 12, 8, 15, 25, 30)) == QLatin1String("261208_152530.wav"),
           "a .wav is named yyMMdd_hhmmss.wav by the slot's UTC start");
+    // FT4's odd slots start on a half second; WSJT-X names them by the next whole second
+    // (mainwindow.cpp:2496-2499: now - int(fmod(sec, 7.5)) at the 6.05 s decode).
+    check(Ft8Saver::wavFileName(utcMs(2026, 12, 8, 15, 0, 7) + 500) == QLatin1String("261208_150008.wav"),
+          "an FT4 slot at 15:00:07.5 is named 150008, as WSJT-X names it");
+    check(Ft8Saver::wavFileName(utcMs(2026, 12, 8, 15, 0, 22) + 500) == QLatin1String("261208_150023.wav"),
+          "an FT4 slot at 15:00:22.5 is named 150023");
+    check(Ft8Saver::wavFileName(utcMs(2026, 12, 8, 15, 0, 15)) == QLatin1String("261208_150015.wav"),
+          "an FT4 slot on a whole second keeps its second");
     check(Ft8Saver::isWavFileName(QStringLiteral("261208_152530.wav")), "our name is recognised");
     for (const char* other : {"ALL.TXT", "2026-ALL.TXT", "261208_152530.WAV", "261208_1525.wav", "x261208_152530.wav",
                               "261208_152530.wav.bak", "261208_152530.c2", "notes.txt", "my_recording.wav", ""})

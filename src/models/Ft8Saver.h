@@ -29,15 +29,19 @@ public:
     static QString allTxtDir(const Saving& s);
     static QString saveDir(const Saving& s);
 
-    // WSJT-X's MainWindow::write_all for an Rx FT8 decode: `jt9Line` is jt9's decode line as
-    // printed ("152500  -4  0.0  779 ~  CQ ..."); `slotStartMs` the slot's start (UTC, ms since
-    // the epoch); `dialMhz` the dial at the slot start. Returns "yymmdd_hhmmss  dial Rx FT8   -4
-    // 0.0  779 CQ ...", trimmed, without the line end.
-    static QString allTxtLine(qint64 slotStartMs, double dialMhz, const QString& jt9Line);
+    // WSJT-X's MainWindow::write_all for an Rx decode: `jt9Line` is jt9's decode line as
+    // printed ("152500  -4  0.0  779 ~  CQ ..."; FT4's has '+'); `slotStartMs` the slot's start
+    // (UTC, ms since the epoch); `dialMhz` the dial at the slot start; `mode` "FT8" or "FT4".
+    // Returns "yymmdd_hhmmss  dial Rx FT8   -4 0.0  779 CQ ...", trimmed, without the line end.
+    static QString allTxtLine(qint64 slotStartMs, double dialMhz, const QString& jt9Line,
+                              const QString& mode = QStringLiteral("FT8"));
     // "ALL.TXT", "yyyy-ALL.TXT" or "yyyy-MM-ALL.TXT" by the slot's UTC time; empty when disabled.
     static QString allTxtFileName(Saving::AllTxt mode, qint64 slotStartMs);
 
-    // WSJT-X names a slot's audio by its UTC start: "yyMMdd_hhmmss.wav".
+    // WSJT-X names a slot's audio by its UTC start: "yyMMdd_hhmmss.wav". A slot starting on a
+    // half second (FT4's :07.5, :22.5, ...) is named by the NEXT whole second (:08, :23, ...):
+    // WSJT-X takes the name at the decode, 6.05 s in, as now - int(fmod(sec, 7.5))
+    // (mainwindow.cpp:2496-2499). ALL.TXT keeps the truncated slot time (m_dateTimeSeqStart).
     static QString wavFileName(qint64 slotStartMs);
     static bool isWavFileName(const QString& name);   // exactly our naming, nothing else
     // A 16-bit mono 12 kHz PCM .wav: the 44-byte RIFF header and the samples.

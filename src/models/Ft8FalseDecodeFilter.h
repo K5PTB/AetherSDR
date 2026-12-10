@@ -6,6 +6,8 @@
 //   "235615 -17  0.3 1844 ~  CQ N0ASN DM79"
 // Dropped decodes are only hidden from the display; the tsv log keeps them.
 
+#include "Ft8Mode.h"
+
 #include <QString>
 
 namespace AetherSDR {
@@ -26,8 +28,9 @@ public:
 
     // True when the decode should not be shown. WSJT-X applies FDR step 1 with
     // no special operating activity whatever the menu says (mainwindow.cpp
-    // ~6188); "Reduce false decodes" adds step 2 and the ALLCALL7 check.
-    bool shouldDrop(const QString& line, bool reduceFalseDecodes) const;
+    // ~6188); "Reduce false decodes" adds step 2 and the ALLCALL7 check, both
+    // for FT8 only (m_mode=="FT8" in their conditions): FT4 gets step 1 alone.
+    bool shouldDrop(const QString& line, bool reduceFalseDecodes, Ft8Mode mode = Ft8Mode::Ft8) const;
 
 private:
     QString m_allCall;

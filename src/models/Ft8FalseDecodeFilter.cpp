@@ -106,7 +106,7 @@ bool plausibleCall(const QString& call)
 // database nor a recognisable shape is not believed.
 bool callsignCheck(const QString& line, const QString& allCall)
 {
-    // mid(24): the message part of "HHMMSS snr dt hz ~  text".
+    // mid(24): the message part of "HHMMSS snr dt hz ~  text" (FT4: "+").
     static const QRegularExpression head(QStringLiteral(R"(^\d+\s+-?\d+\s+-?\d+\.\d+\s+\d+\s+\S+\s+)"));
     const auto m = head.match(line);
     const QString message = m.hasMatch() ? line.mid(m.capturedLength()) : line.mid(24);
@@ -162,11 +162,11 @@ bool Ft8FalseDecodeFilter::loadAllCallFor(const QString& jt9Path)
     return hasAllCall();
 }
 
-bool Ft8FalseDecodeFilter::shouldDrop(const QString& line, bool reduceFalseDecodes) const
+bool Ft8FalseDecodeFilter::shouldDrop(const QString& line, bool reduceFalseDecodes, Ft8Mode mode) const
 {
     const int snr = snrOf(line);
     if (step1(line, snr)) return true;
-    if (!reduceFalseDecodes) return false;
+    if (!reduceFalseDecodes || mode != Ft8Mode::Ft8) return false;
     if (step2(line, snr)) return true;
     return hasAllCall() && snr < -20 && callsignCheck(line, m_allCall);
 }

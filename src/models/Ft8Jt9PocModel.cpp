@@ -48,12 +48,11 @@ namespace AetherSDR {
 namespace {
 
 constexpr int kRate = 12000;
-constexpr int kSlotSamples = 15 * kRate;   // 180000
+constexpr int kMaxSlotSamples = 15 * kRate;   // FT8's slot, the longer one: 180000
 constexpr int kHsym = 3456;                // one 0.288 s step (WSJT-X)
 // The stages (hsym steps) come from ft8StageSchedule(): 41, 47, 50 for the standard
-// decoder, fewer and later ones with the multithreaded decoder.
-constexpr qint64 kSlotMs = 15000;
-constexpr qint64 kLateStartMs = 1000;      // a slot first heard later than this is not decoded
+// FT8 decoder, fewer and later ones with the multithreaded decoder, 21 for FT4.
+// The slot length, late-start guard and the rest of what depends on the mode: Ft8ModeInfo.
 constexpr int kDayMs = 24 * 60 * 60 * 1000;   // the .wav cleanup's period
 const QString kKey = QStringLiteral("aethersdr-ft8-poc");
 
@@ -67,10 +66,6 @@ template <size_t N> void pad(char (&dst)[N], const QString& s)
     std::memset(dst, ' ', N);
     std::memcpy(dst, b.constData(), std::min<size_t>(N, size_t(b.size())));
 }
-
-// "152500  -4  0.0  779 ~  WT1W WA8KQF EM79            a1"
-const QRegularExpression kLine(
-    QStringLiteral(R"(^(\d{4,6})\s+(-?\d+)\s+(-?\d+\.\d+)\s+(\d+)\s+~\s+(.*?)\s*(\ba\d)?$)"));
 
 // The waterfall's FFT, on the UI thread with the rest of the model. FFTW's
 // planner is process-global and not thread-safe, so planning and destruction
@@ -148,7 +143,8 @@ struct Ft8Jt9PocModel::Impl {
 
     // The slot being filled, WSJT-X Detector style: samples are appended from
     // the moment the clock enters the slot.
-    std::vector<qint16> slotAudio = std::vector<qint16>(kSlotSamples, 0);
+    std::vector<qint16> slotAudio = std::vector<qint16>(kMaxSlotSamples, 0);
+    Ft8Mode mode = Ft8Mode::Ft8;   // the config's mode; setConfig() changes it between slots
     qint64 slotIndex = -1;
     qint64 slotStartMs = 0;
     int nutc = 0;
@@ -168,6 +164,7 @@ struct Ft8Jt9PocModel::Impl {
     bool busy = false;
     int busyStage = 0;
     int busyNutc = 0;
+    Ft8Mode busyMode = Ft8Mode::Ft8;
     qint64 busySlotStartMs = 0;
     QString busyBand;
     double busyDialMhz = 0.0;
@@ -199,7 +196,12 @@ struct Ft8Jt9PocModel::Impl {
     QThreadPool writer;
     QTimer* cleanupTimer = nullptr;
 
-    explicit Impl(RadioModel& r) : radio(r) { writer.setMaxThreadCount(1); }
+    explicit Impl(RadioModel& r) : radio(r)
+    {
+        writer.setMaxThreadCount(1);
+        mode = Ft8ModeInfo::fromName(config.decoder.mode);
+        stages = ft8StageSchedule(mode, config.decoder.multithread);
+    }
 
     dec_data_t* dd() { return static_cast<dec_data_t*>(shm.data()); }
 
@@ -271,10 +273,12 @@ bool Ft8Jt9PocModel::isRunning() const { return m->running; }
 SliceModel* Ft8Jt9PocModel::slice() const { return m->slice; }
 QString Ft8Jt9PocModel::outputDir() const { return m->runDir; }
 
+Ft8Mode Ft8Jt9PocModel::mode() const { return m->mode; }
+
 QVector<double> Ft8Jt9PocModel::stageSeconds() const
 {
     QVector<double> out;
-    for (const Ft8Stage& st : ft8StageSchedule(m->config.decoder.multithread))
+    for (const Ft8Stage& st : ft8StageSchedule(m->mode, m->config.decoder.multithread))
         out.append(double(st.hsym) * kHsym / kRate);
     return out;
 }
@@ -283,8 +287,23 @@ const Ft8PocConfig& Ft8Jt9PocModel::config() const { return m->config; }
 
 void Ft8Jt9PocModel::setConfig(const Ft8PocConfig& config)
 {
-    m->config = config;
-    m->config.normalize();
+    Impl& d = *m;
+    d.config = config;
+    d.config.normalize();
+    const Ft8Mode mode = Ft8ModeInfo::fromName(d.config.decoder.mode);
+    if (mode == d.mode) return;
+    // A new mode: the slot in progress is dropped and the next one starts clean. jt9 keeps
+    // running (WSJT-X does not restart it either: nmode goes in with each decode). A stage
+    // already with jt9 finishes under the mode it started in.
+    d.mode = mode;
+    d.slotIndex = -1;
+    d.kin = 0;
+    d.nextStage = 0;
+    d.pending.clear();
+    d.skipSlot = true;
+    d.stages = ft8StageSchedule(d.mode, d.config.decoder.multithread);
+    for (auto it = d.saves.begin(); it != d.saves.end();)   // as stop() does: the slot in progress is not saved
+        it = it->second.audioQueued ? std::next(it) : d.saves.erase(it);
 }
 
 QString Ft8Jt9PocModel::radioCallsign() const { return m->radio.callsign(); }
@@ -449,7 +468,8 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
         emit spectrumLine(now - qint64(buffered) * 1000 / kRate, db);
     });
 
-    const qint64 index = now / kSlotMs;
+    const qint64 slotMs = Ft8ModeInfo::slotMs(d.mode);
+    const qint64 index = Ft8ModeInfo::slotIndex(now, d.mode);
     if (index != d.slotIndex) {
         // The slot that just ended: its audio goes to the writer (a slot with a gap, a late start
         // or a transmission was never entered, or was dropped).
@@ -460,14 +480,17 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
                     d.saves.erase(it);
                 } else {
                     it->second.audioQueued = true;
-                    queueWrite([dir = it->second.dir, startMs = d.slotStartMs, audio = d.slotAudio] {
+                    // FT4 saves 21 * 3456 samples, FT8 the whole slot.
+                    std::vector<qint16> audio(d.slotAudio.begin(),
+                                              d.slotAudio.begin() + Ft8ModeInfo::saveSamples(d.mode));
+                    queueWrite([dir = it->second.dir, startMs = d.slotStartMs, audio = std::move(audio)] {
                         return Ft8Saver::writeWav(dir, startMs, audio);
                     });
                     resolveSave(d.slotStartMs);
                 }
             }
             // A slot whose stage 50 never finished is settled now, with what it had.
-            while (!d.saves.empty() && d.saves.begin()->first <= index * kSlotMs - 2 * kSlotMs) {
+            while (!d.saves.empty() && d.saves.begin()->first <= index * slotMs - 2 * slotMs) {
                 const qint64 startMs = d.saves.begin()->first;
                 d.saves.begin()->second.decodesDone = true;
                 if (!d.saves.begin()->second.audioQueued) d.saves.erase(d.saves.begin());
@@ -476,9 +499,8 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
         }
         // New slot (WSJT-X's Detector resets kin here too).
         d.slotIndex = index;
-        d.slotStartMs = index * kSlotMs;
-        const QTime t = QDateTime::fromMSecsSinceEpoch(d.slotStartMs, QTimeZone::UTC).time();
-        d.nutc = t.hour() * 10000 + t.minute() * 100 + t.second();
+        d.slotStartMs = index * slotMs;
+        d.nutc = Ft8ModeInfo::nutc(d.slotStartMs);
         d.kin = 0;
         d.nextStage = 0;
         if (!d.pending.empty()) {
@@ -488,10 +510,10 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
         }
         d.dialMhz = d.slice ? d.slice->frequency() : 0.0;
         d.band = BandSettings::bandForFrequency(d.dialMhz);
-        d.stages = ft8StageSchedule(d.config.decoder.multithread);
+        d.stages = ft8StageSchedule(d.mode, d.config.decoder.multithread);
         if (!d.lastBand.isEmpty() && d.band != d.lastBand) d.bandChanged = true;
         d.lastBand = d.band;
-        const bool late = now - d.slotStartMs > kLateStartMs;
+        const bool late = now - d.slotStartMs > Ft8ModeInfo::lateStartMs(d.mode);
         const bool tx = d.radio.transmitModel().isTransmitting();
         d.skipSlot = late || tx;
         if (!d.skipSlot && d.config.saving.wav != Ft8PocConfig::Saving::Wav::None) {
@@ -509,7 +531,7 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
     }
     if (d.radio.transmitModel().isTransmitting()) d.skipSlot = true;
 
-    const int take = std::min(n, kSlotSamples - d.kin);
+    const int take = std::min(n, Ft8ModeInfo::slotSamples(d.mode) - d.kin);
     for (int i = 0; i < take; ++i) {
         const float v = std::clamp(out[i] * 32767.0f, -32768.0f, 32767.0f);
         d.slotAudio[size_t(d.kin + i)] = qint16(std::lrint(v));
@@ -534,21 +556,23 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
 void Ft8Jt9PocModel::startStage(int stage, double triggerS)
 {
     Impl& d = *m;
-    const int nsamp = std::min(stage * kHsym, kSlotSamples);
+    const Ft8Mode mode = d.mode;
+    const bool ft8 = mode == Ft8Mode::Ft8;
+    const int nsamp = std::min(stage * kHsym, Ft8ModeInfo::slotSamples(mode));
     auto& pr = d.dd()->params;
     d.shm.lock();
     std::memcpy(d.dd()->d2, d.slotAudio.data(), size_t(nsamp) * sizeof(qint16));
-    std::memset(d.dd()->d2 + nsamp, 0, size_t(kSlotSamples - nsamp) * sizeof(qint16));
+    std::memset(d.dd()->d2 + nsamp, 0, size_t(kMaxSlotSamples - nsamp) * sizeof(qint16));
     std::memset(&pr, 0, sizeof pr);
     // jt9 file-mode defaults (jt9.f90:337-362) except where WSJT-X live differs.
     pr.nutc = d.nutc;
     pr.ndiskdat = false;
-    pr.ntrperiod = 15;
+    pr.ntrperiod = Ft8ModeInfo::trPeriod(mode);
     pr.nQSOProgress = 0;
     pr.nfqso = d.config.decoder.rxOffsetHz;   // the Rx offset: jt9 favours decodes near it
     pr.nftx = 1500;
     pr.newdat = true;
-    pr.npts8 = stage * 1920 / 16;
+    pr.npts8 = stage * Ft8ModeInfo::nsps(mode) / 16;
     pr.nfa = d.config.waterfall.startHz;   // WSJT-X decodes the Wide Graph's span
     pr.nfSplit = 2700;
     pr.nfb = d.config.waterfall.endHz;
@@ -557,11 +581,11 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     pr.nzhsym = stage;
     pr.nagain = false;
     pr.ndepth = d.config.decoder.depth;
-    pr.lft8apon = d.config.decoder.enableAp;
+    pr.lft8apon = ft8 && d.config.decoder.enableAp;
     pr.lapcqonly = true;   // WSJT-X sets it when nothing was sent in 300 s: always, receive only
-    pr.napwid = 50;        // FT8 (mainwindow.cpp:5472)
-    pr.ntxmode = 8;
-    pr.nmode = 8;
+    pr.napwid = ft8 ? 50 : 0;   // FT8 only (mainwindow.cpp:5472)
+    pr.ntxmode = Ft8ModeInfo::jt9Mode(mode);   // nmode 8 (FT8), 5 (FT4); ntxmode follows it (:5469)
+    pr.nmode = Ft8ModeInfo::jt9Mode(mode);
     pr.dttol = 3.0f;
     pr.n2pass = 2;
     pr.nranera = 6;
@@ -578,7 +602,7 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     for (const Ft8Stage& st : d.stages)
         if (st.hsym == stage) info = st;
     d.busyLast = !d.stages.empty() && stage == d.stages.back().hsym;
-    if (d.config.decoder.multithread.enabled) {
+    if (ft8 && d.config.decoder.multithread.enabled) {
         ft8FillMultithreadParams(pr, d.config.decoder.multithread, info, d.dialMhz, myCall(), d.bandChanged);
         d.bandChanged = false;
     }
@@ -595,6 +619,7 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     d.busy = true;
     d.busyStage = stage;
     d.busyNutc = d.nutc;
+    d.busyMode = mode;
     d.busySlotStartMs = d.slotStartMs;
     d.busyBand = d.band;
     d.busyDialMhz = d.dialMhz;
@@ -672,7 +697,7 @@ void Ft8Jt9PocModel::saveDecode(const Ft8PocDecode& decode)
     const QString name = Ft8Saver::allTxtFileName(d.config.saving.allTxt, decode.slotStartMs);
     if (name.isEmpty()) return;
     queueWrite([dir = Ft8Saver::allTxtDir(d.config.saving), name,
-                line = Ft8Saver::allTxtLine(decode.slotStartMs, decode.dialMhz, decode.raw)] {
+                line = Ft8Saver::allTxtLine(decode.slotStartMs, decode.dialMhz, decode.raw, decode.mode)] {
         return Ft8Saver::appendLine(dir, name, line);
     });
 }
@@ -695,6 +720,7 @@ void Ft8Jt9PocModel::onStdout()
         qCInfo(lcFt8Poc).noquote() << d.busyStage << line;
 
         Ft8PocDecode dec;
+        dec.mode = Ft8ModeInfo::name(d.busyMode);
         dec.slotUtc = d.busyNutc;
         dec.slotStartMs = d.busySlotStartMs;
         dec.dialMhz = d.busyDialMhz;
@@ -702,13 +728,13 @@ void Ft8Jt9PocModel::onStdout()
         dec.arrivalS = t;
         dec.band = d.busyBand;
         dec.raw = line;
-        const auto mt = kLine.match(line);
-        if (mt.hasMatch()) {
-            dec.snr = mt.captured(2).toInt();
-            dec.dt = mt.captured(3).toDouble();
-            dec.hz = mt.captured(4).toInt();
-            dec.message = mt.captured(5);
-            dec.ap = mt.captured(6);
+        Ft8ModeInfo::Line parsed;
+        if (Ft8ModeInfo::parseLine(line, &parsed)) {
+            dec.snr = parsed.snr;
+            dec.dt = parsed.dt;
+            dec.hz = parsed.hz;
+            dec.message = parsed.message;
+            dec.ap = parsed.ap;
         } else {
             dec.message = line;
         }

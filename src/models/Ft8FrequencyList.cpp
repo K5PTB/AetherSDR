@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace AetherSDR {
 
@@ -292,6 +293,24 @@ int Ft8FrequencyList::indexOfDial(const QList<Ft8FrequencyItem>& entries, double
     for (int i = 0; i < entries.size(); ++i)
         if (std::abs(double(entries[i].hz) - dialMhz * 1.0e6) < 0.5) return i;
     return -1;
+}
+
+int Ft8FrequencyList::bestInBand(const QList<Ft8FrequencyItem>& entries, qint64 dialHz)
+{
+    const QString band = bandName(dialHz);
+    if (band.isEmpty()) return -1;
+    int best = -1;
+    qint64 bestDelta = 0;
+    for (int i = 0; i < entries.size(); ++i) {
+        if (bandName(entries[i].hz) != band) continue;
+        if (entries[i].preferred) return i;
+        const qint64 delta = std::abs(dialHz - entries[i].hz);
+        if (best < 0 || delta < bestDelta) {
+            best = i;
+            bestDelta = delta;
+        }
+    }
+    return best;
 }
 
 } // namespace AetherSDR
