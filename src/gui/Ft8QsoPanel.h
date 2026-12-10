@@ -8,6 +8,7 @@
 // reached only through Ft8QsoPort, so a test drives the panel with a fake and never a radio. The
 // panel never keys anything itself: Enable Tx, Tune, Halt and the "disable after 73" go to the port.
 
+#include "core/CallsignInfo.h"
 #include "models/Ft8Mode.h"
 #include "models/Ft8PocConfig.h"
 #include "models/Ft8QsoGen.h"
@@ -15,6 +16,7 @@
 #include "models/Ft8TxController.h"
 
 #include <QFrame>
+#include <QJsonObject>
 #include <QPointer>
 #include <QString>
 
@@ -31,9 +33,11 @@ class QPushButton;
 class QRadioButton;
 class QSpinBox;
 class QTableWidget;
+class QTimer;
 
 namespace AetherSDR {
 
+class Ft8QrzCard;
 
 // What the panel asks of the transmit engine.
 class Ft8QsoPort {
@@ -112,6 +116,23 @@ public:
     // QuickCall does; without it nothing can arm, whatever the sequencer asks for.
     void onDecodeDoubleClicked(const Ft8SeqDecode& decode, Qt::KeyboardModifiers modifiers,
                                const std::shared_ptr<TxController>& controller);
+    // The QRZ card (bottom right) follows DX Call: a lookup is made when it becomes a new valid call (typing waits
+    // for 800 ms of quiet or the end of the edit), never one per decode, and none for a call heard only in a
+    // simulated decode. The lookup is a function so a test supplies a fake; without one nothing is looked up.
+    // useLookupService() wires AetherSDR's CallsignLookupService (Radio Setup's QRZ login, its cache, its photos);
+    // the answers come back through the three on... slots below, which a test may also call.
+    using LookupFunction = std::function<void(const QString& call)>;
+    using SimulatedCheck = std::function<bool(const QString& call)>;
+    void setLookupFunction(LookupFunction lookup) { m_lookup = std::move(lookup); }
+    void setSimulatedCheck(SimulatedCheck check) { m_isSimulated = std::move(check); }
+    void useLookupService();
+    void onLookupInfo(const AetherSDR::CallsignInfo& info, bool fromCache);
+    void onLookupFailed(const QString& call, const QString& message);
+    void onLookupPhoto(const QString& call, const QString& imagePath);
+    Ft8QrzCard* qrzCard() const { return m_qrz; }
+    // The card's content for `get ft8 qso` (call, name, location, grid; no e-mail).
+    QJsonObject qrzSnapshot() const;
+    static constexpr int kLookupDebounceMs = 800;
     // Saved files are being decoded: Enable Tx and Tune are refused ("Replaying files"); Halt works.
     void setReplaying(bool on);
     bool isReplaying() const { return m_replaying; }
@@ -177,6 +198,7 @@ private:
     void markKeyingControls();
     void onTxEdited(int n, const QString& text);
     void onDxCallEdited(const QString& text);
+    void updateLookup(bool now);
     void onDxGridEdited(const QString& text);
     void onReportChanged(int db);
     void onGenerate();
@@ -208,6 +230,14 @@ private:
     bool m_overActive = false;
     QString m_overMessage;
     QString m_engineStatus;
+
+    LookupFunction m_lookup;
+    SimulatedCheck m_isSimulated;
+    QTimer* m_lookupTimer{nullptr};
+    QString m_lookupCall;              // the DX Call the card was last settled for
+    QString m_lookupKey;               // the call a lookup is out for (empty: none)
+    QString m_typedCall;               // the call being typed, until its lookup is made
+    Ft8QrzCard* m_qrz{nullptr};
 
     QLineEdit* m_dxCall{nullptr};
     QLineEdit* m_dxGrid{nullptr};

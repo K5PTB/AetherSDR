@@ -1,8 +1,11 @@
 #include "Ft8QsoPanel.h"
 
+#include "Ft8QrzCard.h"
+#include "core/CallsignLookupService.h"
 #include "core/TxKeyingMarker.h"
 #include "models/Ft8KeyMap.h"
 #include "models/Ft8Log.h"
+#include "models/Ft8Message.h"
 #include "models/Ft8StdMessages.h"
 #include "models/Ft8TxController.h"
 
@@ -106,6 +109,11 @@ Ft8QsoPanel::Ft8QsoPanel(QWidget* parent)
 
 void Ft8QsoPanel::build()
 {
+    m_lookupTimer = new QTimer(this);
+    m_lookupTimer->setSingleShot(true);
+    m_lookupTimer->setInterval(kLookupDebounceMs);
+    connect(m_lookupTimer, &QTimer::timeout, this, [this] { updateLookup(true); });
+
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(12, 8, 12, 8);
     root->setSpacing(6);
@@ -200,19 +208,23 @@ void Ft8QsoPanel::build()
     ctl->addWidget(m_watchdog);
     root->addLayout(ctl);
 
-    // Rows 3-5: Tx1..Tx6, three to a column.
+    // Tx1..Tx6 in one compact column at the bottom left, the QRZ card at the bottom right. A row is the
+    // Next radio, the text and a small Now button. (A temporary layout, 2026-12-10.)
+    auto* bottom = new QHBoxLayout;
+    bottom->setSpacing(10);
     auto* grid = new QGridLayout;
-    grid->setHorizontalSpacing(8);
-    grid->setVerticalSpacing(3);
+    grid->setHorizontalSpacing(4);
+    grid->setVerticalSpacing(1);
     m_nextGroup = new QButtonGroup(this);
     for (int i = 0; i < 6; ++i) {
         const int n = i + 1;
-        m_next[i] = new QRadioButton(tr("Next"), this);
+        m_next[i] = new QRadioButton(tr("Tx%1").arg(n), this);
         m_next[i]->setObjectName(QStringLiteral("ft8TxNext%1").arg(n));
         m_next[i]->setToolTip(tr("Send Tx%1 in the next slot (Ctrl+%1)").arg(n));
         m_nextGroup->addButton(m_next[i], n);
-        m_now[i] = plainButton(tr("Tx%1").arg(n), "", this);
+        m_now[i] = plainButton(QStringLiteral("\u25B6"), "", this);
         m_now[i]->setObjectName(QStringLiteral("ft8TxNow%1").arg(n));
+        m_now[i]->setFixedWidth(30);
         m_now[i]->setToolTip(tr("Send Tx%1 now, restarting an over in progress (Alt+%1)").arg(n));
         if (n == 5) {
             m_tx5 = new QComboBox(this);
@@ -227,10 +239,15 @@ void Ft8QsoPanel::build()
         m_txEdit[i]->setMaxLength(37);
         QWidget* box = n == 5 ? static_cast<QWidget*>(m_tx5) : static_cast<QWidget*>(m_txEdit[i]);
         box->setMinimumWidth(220);
-        const int col = (i / 3) * 3;
-        grid->addWidget(m_next[i], i % 3, col);
-        grid->addWidget(m_now[i], i % 3, col + 1);
-        grid->addWidget(box, i % 3, col + 2);
+        // Compact rows: the window's sheet trims their padding (QLineEdit/QComboBox/QPushButton[compact]).
+        for (QWidget* w : {box, static_cast<QWidget*>(m_txEdit[i]), static_cast<QWidget*>(m_now[i])}) {
+            w->setProperty("compact", true);
+        }
+        // The combo keeps its tall hint under the sheet: a row is as high as its text field.
+        box->setMaximumHeight(m_txEdit[i]->fontMetrics().height() + 10);
+        grid->addWidget(m_next[i], i, 0);
+        grid->addWidget(box, i, 1);
+        grid->addWidget(m_now[i], i, 2);
         connect(m_next[i], &QRadioButton::toggled, this, [this, n](bool on) {
             if (on && m_syncing == 0) {
                 selectNext(n, false);
@@ -241,15 +258,18 @@ void Ft8QsoPanel::build()
         m_next[i]->installEventFilter(this);
         m_now[i]->installEventFilter(this);
     }
-    grid->setColumnStretch(2, 1);
-    grid->setColumnStretch(5, 1);
-    root->addLayout(grid);
+    grid->setColumnStretch(1, 1);
+    bottom->addLayout(grid, 3);
+    m_qrz = new Ft8QrzCard(this);
+    bottom->addWidget(m_qrz, 2);
+    root->addLayout(bottom);
     m_next[5]->setChecked(true);
     m_tx5->setToolTip(tr("Tx5: 73 or a macro (Settings, Tx Macros). Double-click Next or Tx5 to remake it."));
     m_next[0]->setToolTip(tr("Send Tx1 next (Ctrl+1). Double-click to leave Tx1 out and start at Tx2."));
     m_next[3]->setToolTip(tr("Send Tx4 next (Ctrl+4). Double-click to switch Tx4 between RR73 and RRR (Alt+R, Ctrl+R)."));
 
     connect(m_dxCall, &QLineEdit::textEdited, this, &Ft8QsoPanel::onDxCallEdited);
+    connect(m_dxCall, &QLineEdit::editingFinished, this, [this] { updateLookup(true); });
     connect(m_dxGrid, &QLineEdit::textEdited, this, &Ft8QsoPanel::onDxGridEdited);
     connect(m_report, &QSpinBox::valueChanged, this, &Ft8QsoPanel::onReportChanged);
     connect(m_genStd, &QPushButton::clicked, this, &Ft8QsoPanel::onGenerate);
@@ -673,6 +693,8 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
             break;
         }
     }
+    // A call the sequencer set (a pick, a clear) is looked up at once; one still being typed waits for its timer.
+    updateLookup(m_seq.dxCall() != m_typedCall);
     refreshState();
 }
 
@@ -826,7 +848,93 @@ void Ft8QsoPanel::onDxCallEdited(const QString& text)
     SyncGuard guard(m_syncing);
     m_dxGrid->clear();
     m_seq.setDxGrid(QString());
+    m_typedCall = m_seq.dxCall();
+    updateLookup(text.trimmed().isEmpty());
 }
+
+// The QRZ card follows the sequencer's DX Call. `now` is false while the call is being typed: the timer then
+// makes the lookup after kLookupDebounceMs of quiet, and editingFinished makes it at once. A lookup is made
+// once per new call; the service answers a repeat from its cache, so nothing is forced.
+void Ft8QsoPanel::updateLookup(bool now)
+{
+    const QString call = m_seq.dxCall().trimmed().toUpper();
+    if (call.isEmpty()) {
+        m_lookupTimer->stop();
+        m_lookupCall.clear();
+        m_lookupKey.clear();
+        m_typedCall.clear();
+        m_qrz->clear();
+        return;
+    }
+    if (call == m_lookupCall) {
+        m_lookupTimer->stop();
+        m_typedCall.clear();
+        return;
+    }
+    if (!now) {
+        m_lookupTimer->start();
+        return;
+    }
+    m_lookupTimer->stop();
+    m_typedCall.clear();
+    m_lookupCall = call;
+    m_lookupKey.clear();
+    const QString key = Ft8Message::baseCall(call);
+    if (!Ft8Message::looksLikeCall(key)) {
+        m_qrz->clear();
+        return;
+    }
+    // A station heard only in a simulated decode is not a station: nothing about it leaves the process.
+    if (m_isSimulated && m_isSimulated(key)) {
+        m_qrz->showSimulated(key);
+        return;
+    }
+    if (!m_lookup) {
+        m_qrz->clear();
+        return;
+    }
+    m_lookupKey = key;
+    m_qrz->showLooking(key);
+    m_lookup(key);
+}
+
+void Ft8QsoPanel::useLookupService()
+{
+    auto& svc = CallsignLookupService::instance();
+    m_lookup = [](const QString& call) { CallsignLookupService::instance().lookup(call); };
+    connect(&svc, &CallsignLookupService::infoReady, this, &Ft8QsoPanel::onLookupInfo);
+    connect(&svc, &CallsignLookupService::lookupFailed, this, &Ft8QsoPanel::onLookupFailed);
+    connect(&svc, &CallsignLookupService::photoReady, this, &Ft8QsoPanel::onLookupPhoto);
+}
+
+// The service answers every window's lookups: only the call this card asked for is shown.
+void Ft8QsoPanel::onLookupInfo(const CallsignInfo& info, bool fromCache)
+{
+    if (m_lookupKey.isEmpty() || info.call.toUpper() != m_lookupKey) {
+        return;
+    }
+    m_qrz->showInfo(info, fromCache);
+}
+
+void Ft8QsoPanel::onLookupFailed(const QString& call, const QString& message)
+{
+    if (m_lookupKey.isEmpty() || call.toUpper() != m_lookupKey) {
+        return;
+    }
+    // One quiet line. With lookups off the service says only that; the prefix card needs the QRZ login too.
+    const bool off = message.contains(QLatin1String("disabled"), Qt::CaseInsensitive);
+    m_qrz->showFailed(m_lookupKey, off ? tr("QRZ lookups are off (Radio Setup).") : message);
+}
+
+void Ft8QsoPanel::onLookupPhoto(const QString& call, const QString& imagePath)
+{
+    if (m_lookupKey.isEmpty() || call.toUpper() != m_lookupKey) {
+        return;
+    }
+    m_qrz->setPhoto(m_qrz->call(), imagePath);
+}
+
+QJsonObject Ft8QsoPanel::qrzSnapshot() const { return m_qrz->toJson(); }
 
 void Ft8QsoPanel::onDxGridEdited(const QString& text)
 {
@@ -1076,6 +1184,7 @@ void Ft8QsoPanel::onUdpConfigure(const QString& dxCall, const QString& dxGrid, b
     if (!dxCall.isEmpty()) {
         m_dxCall->setText(dxCall);
         onDxCallEdited(m_dxCall->text());
+        updateLookup(true);
     }
     if (!dxGrid.isEmpty()) {
         m_dxGrid->setText(dxGrid);

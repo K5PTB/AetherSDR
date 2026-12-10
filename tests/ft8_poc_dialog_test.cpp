@@ -3,7 +3,10 @@
 // not started), nothing is transmitted and nothing leaves the process.
 #include "TestSettingsProfile.h"
 #include "core/DxccColorProvider.h"
+#include "core/TxKeyingMarker.h"
 #include "gui/Ft8PocDialog.h"
+#include "gui/Ft8QrzCard.h"
+#include "gui/Ft8QsoPanel.h"
 #include "models/Ft8Jt9PocModel.h"
 #include "models/RadioModel.h"
 
@@ -14,6 +17,10 @@
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QRadioButton>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -126,6 +133,48 @@ int main(int argc, char** argv)
           "the map has no station for it (its message carries a grid, which a real CQ would place)");
     settle(400);
     check(readAll(QDir(cfg.saving.allTxtDir).filePath(QStringLiteral("ALL.TXT"))).isEmpty(), "ALL.TXT has nothing from it");
+
+    // The QSO area (layout + QRZ item): the six Tx rows, their markers and the QRZ card are in the real window;
+    // a call heard only in a simulated decode is never looked up. The lookup is a fake: nothing reaches QRZ.
+    {
+        auto* panel = dialog.findChild<Ft8QsoPanel*>();
+        check(panel && panel->qrzCard(), "the real window has the QSO panel and its QRZ card");
+        bool rows = panel != nullptr;
+        for (int n = 1; panel && n <= 6; ++n) {
+            auto* now = panel->findChild<QPushButton*>(QStringLiteral("ft8TxNow%1").arg(n));
+            rows = rows && panel->findChild<QRadioButton*>(QStringLiteral("ft8TxNext%1").arg(n))
+                   && panel->findChild<QLineEdit*>(QStringLiteral("ft8Tx%1Text").arg(n))
+                   && now && transmitControlMatch(now) == TransmitControlMatch::Marker;
+        }
+        check(rows, "the six Tx rows are present, each Now button with its TX-keying marker");
+        // The declared minimum is unchanged; the six rows are compact (the panel's own hint stays low, which the
+        // window's compact rule is for: 6 rows of ~21 px plus the two control rows, not 6 rows of ~39 px).
+        std::printf("      window hint %dx%d, panel hint %dx%d\n", dialog.minimumSizeHint().width(), dialog.minimumSizeHint().height(),
+                    panel ? panel->minimumSizeHint().width() : 0, panel ? panel->minimumSizeHint().height() : 0);
+        check(dialog.minimumSize() == QSize(900, 780) && panel && panel->minimumSizeHint().height() <= 270,
+              "the window's minimum size stayed 900x780 and the six compact Tx rows keep the panel under 270 px");
+        if (panel) {
+            QStringList asked;
+            panel->setLookupFunction([&asked](const QString& c) { asked << c; });
+            Ft8SeqDecode sim;
+            sim.message = QStringLiteral("CQ W1AW FN31");
+            sim.snr = -6;
+            sim.hz = 1500;
+            panel->onDecodeDoubleClicked(sim, Qt::NoModifier);
+            check(panel->sequencer().dxCall() == QLatin1String("W1AW") && asked.isEmpty()
+                      && panel->qrzCard()->state() == Ft8QrzCard::State::Simulated,
+                  "a double-click on the simulated W1AW sets DX Call but makes no lookup");
+            const QJsonObject q = dialog.automationSnapshot(QStringLiteral("qso"), 5).value(QStringLiteral("qso")).toObject();
+            check(q.value(QStringLiteral("qrz")).toObject().value(QStringLiteral("state")).toString() == QLatin1String("simulated")
+                      && !q.value(QStringLiteral("qrz")).toObject().contains(QStringLiteral("email")),
+                  "get ft8 qso: the qrz object says simulated and has no e-mail");
+            panel->onUdpConfigure(QStringLiteral("N0REAL"), QString(), false);
+            check(asked == QStringList{QStringLiteral("N0REAL")}, "(control) a call never heard in a simulation is looked up");
+            panel->setLookupFunction({});
+            QKeyEvent f4(QEvent::KeyPress, Qt::Key_F4, Qt::NoModifier);
+            panel->handleKey(&f4);   // F4: DX Call cleared again
+        }
+    }
 
     // The control: the same decode, live, does place a station on the map and is written.
     Ft8PocDecode live;
