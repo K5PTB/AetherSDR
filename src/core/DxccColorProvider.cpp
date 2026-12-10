@@ -109,12 +109,39 @@ void DxccColorProvider::setAutoReload(bool on, const QString& path)
     }
 }
 
+QString DxccColorProvider::qsoKey(const QsoRecord& r)
+{
+    return QStringLiteral("%1|%2|%3|%4").arg(r.callsign.toUpper(), r.band.toLower(), r.modeGroup.toUpper(),
+                                              r.qsoDate.toString(Qt::ISODate));
+}
+
 void DxccColorProvider::addQso(QsoRecord record)
 {
+    const QString key = qsoKey(record);
+    if (m_ownKeys.contains(key)) return;   // already known (the log read at startup, or the same QSO twice)
+    m_ownKeys.insert(key);
     if (record.dxccPrefix.isEmpty())
         record.dxccPrefix = m_ctyParser.resolvePrimaryPrefix(record.callsign);
-    m_workedStatus.add(record, &m_ctyParser);
+    m_own.append(record);
+    if (!m_importKeys.contains(key)) m_workedStatus.add(record, &m_ctyParser);
     emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
+}
+
+int DxccColorProvider::loadOwnLog(const QString& path)
+{
+    const int before = m_own.size();
+    const QVector<QsoRecord> records = AdifParser::parseFile(path);
+    for (QsoRecord r : records) {
+        const QString key = qsoKey(r);
+        if (m_ownKeys.contains(key)) continue;
+        m_ownKeys.insert(key);
+        if (r.dxccPrefix.isEmpty())
+            r.dxccPrefix = m_ctyParser.resolvePrimaryPrefix(r.callsign);
+        m_own.append(r);
+        if (!m_importKeys.contains(key)) m_workedStatus.add(r, &m_ctyParser);
+    }
+    if (m_own.size() != before) emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
+    return int(m_own.size() - before);
 }
 
 void DxccColorProvider::onParseFinished(QVector<QsoRecord> records)
@@ -122,6 +149,11 @@ void DxccColorProvider::onParseFinished(QVector<QsoRecord> records)
     // DXCC prefixes are now pre-resolved on the worker thread by
     // parseFileAsync(), so we only need the cheap hash-insert pass.
     m_workedStatus.load(records, &m_ctyParser);
+    // The FT8 tool's own QSOs survive a re-import; one the import also has is not added twice.
+    m_importKeys.clear();
+    for (const QsoRecord& r : records) m_importKeys.insert(qsoKey(r));
+    for (const QsoRecord& r : m_own)
+        if (!m_importKeys.contains(qsoKey(r))) m_workedStatus.add(r, &m_ctyParser);
     emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
 }
 

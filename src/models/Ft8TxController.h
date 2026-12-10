@@ -128,6 +128,16 @@ public:
     bool tune(bool on, const std::shared_ptr<TxController>& controller, TxCoordinator::Request program);
     // A key or mouse press anywhere in the tool (the event filter, mainwindow.cpp:4339-4346).
     void noteOperatorAction() { m_watchdog.reset(); }
+    // Transmit is refused (Enable Tx and Tune) while a reason is set, as "Replaying files" is while saved
+    // files are decoded. Nothing already on the air is touched: Halt still works. Empty: no block.
+    void setBlocked(const QString& reason) { m_blockReason = reason; }
+    QString blockReason() const { return m_blockReason; }
+    // The last time transmit went off by itself or by Halt: why, and how (for the automation snapshot).
+    bool hasStopped() const { return m_hasStopped; }
+    QString lastStopReason() const { return m_lastStopReason; }
+    StopKind lastStopKind() const { return m_lastStopKind; }
+    // The slot of the over in progress (0: none), and when the next one will key.
+    qint64 overSlotStartMs() const { return m_overActive ? m_overSlotMs : 0; }
     // The FT8 window is closing: halt and disable. Idempotent.
     void shutdown();
 
@@ -220,6 +230,10 @@ private:
     qint64 m_minuteIndex = -1;
     Ft8TxTiming::Watchdog m_watchdog;
     QString m_status;
+    QString m_blockReason;
+    QString m_lastStopReason;
+    StopKind m_lastStopKind = StopKind::Halt;
+    bool m_hasStopped = false;
 
     // The encoded next message, so the encoder's process is not started at the key.
     Ft8TxEncoding m_cached;

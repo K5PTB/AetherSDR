@@ -17,6 +17,19 @@ Ft8QsoLogger::Ft8QsoLogger(QObject* parent)
     connect(m_eqsl, &Ft8Eqsl::uploadFailed, this, &Ft8QsoLogger::warning);
 }
 
+bool Ft8QsoLogger::acceptSimulated(const Ft8LogQso& q, QString* error)
+{
+    if (q.call.isEmpty()) return true;
+    QString why;
+    const QString version = QCoreApplication::applicationVersion().isEmpty()
+                                ? QStringLiteral("dev") : QCoreApplication::applicationVersion();
+    if (Ft8Log::appendToLog(testLogPath(), Ft8Log::qsoToAdif(q), QDateTime::currentDateTimeUtc(), version, &why))
+        return true;
+    if (error) *error = tr("Cannot open \"%1\": %2").arg(testLogPath(), why);
+    emit warning(tr("Test log error: cannot open \"%1\" for append").arg(testLogPath()));
+    return false;
+}
+
 bool Ft8QsoLogger::accept(const Ft8LogQso& q, QString* error)
 {
     const QByteArray adif = Ft8Log::qsoToAdif(q);

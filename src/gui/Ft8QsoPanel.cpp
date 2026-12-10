@@ -350,18 +350,25 @@ void Ft8QsoPanel::markKeyingControls()
     }
 }
 
-void Ft8QsoPanel::gateDecodeTable(QTableWidget* table, std::function<bool()> quickCallOn)
+void Ft8QsoPanel::gateDecodeTable(QTableWidget* table, std::function<bool()> quickCallOn,
+                                  DoubleClickHandler doubleClick)
 {
     const QPointer<QTableWidget> guard(table);
     registerTxKeyingAction(table,
-        [guard](const std::shared_ptr<TxController>&, const QString& action,
-                const QString& value) -> TxKeyingAction::Prepared {
+        [guard, doubleClick](const std::shared_ptr<TxController>& controller, const QString& action,
+                             const QString& value) -> TxKeyingAction::Prepared {
             bool ok = false;
             const int row = value.toInt(&ok);
-            if (action != QLatin1String("selectRow") || !guard || !ok || row < 0 || row >= guard->rowCount()) {
+            if (!guard || !ok || row < 0 || row >= guard->rowCount()) {
                 return {};
             }
-            return [guard, row] { guard->selectRow(row); };
+            if (action == QLatin1String("selectRow")) {
+                return [guard, row] { guard->selectRow(row); };
+            }
+            if (action == QLatin1String("doubleClickRow") && doubleClick) {
+                return [guard, row, controller, doubleClick] { doubleClick(guard, row, controller); };
+            }
+            return {};
         },
         [quickCallOn](const QString& action, const QString&) {
             return action != QLatin1String("selectRow") && quickCallOn();
@@ -437,14 +444,29 @@ void Ft8QsoPanel::setTxAvailable(bool available, const QString& whyNot)
 // The transmit controls need an operator call and an engine. Disabled, with the reason, never hidden.
 bool Ft8QsoPanel::txUsable() const
 {
-    return m_port != nullptr && m_hasStation && m_txAvailable;
+    return m_port != nullptr && m_hasStation && m_txAvailable && !m_replaying;
+}
+
+void Ft8QsoPanel::setReplaying(bool on)
+{
+    if (on == m_replaying) {
+        return;
+    }
+    m_replaying = on;
+    if (on) {
+        emit status(tr("Replaying files"));
+    }
+    applyUsable();
+    refreshState();
 }
 
 void Ft8QsoPanel::applyUsable()
 {
     const bool usable = txUsable();
     QString why;
-    if (!m_hasStation) {
+    if (m_replaying) {
+        why = tr("Replaying files");
+    } else if (!m_hasStation) {
         why = tr("Enter your callsign in Settings before transmitting");
     } else if (m_port == nullptr) {
         why = tr("Transmit is not available");
@@ -684,9 +706,19 @@ void Ft8QsoPanel::selectNext(int n, bool now)
     applyUpdate(m_seq.onSelectTx(n, now));
 }
 
-void Ft8QsoPanel::startEnable(const std::shared_ptr<TxController>& controller)
+void Ft8QsoPanel::startEnable(const std::shared_ptr<TxController>& explicitController)
 {
+    // A bridge double-click without TX permission cannot arm, whatever the sequencer asked for.
+    if (m_scopedNoArm) {
+        m_seq.setTxEnabled(false);
+        setEnableChecked(false);
+        return;
+    }
+    const std::shared_ptr<TxController>& controller = explicitController ? explicitController : m_scopedController;
     if (!txUsable()) {
+        if (m_replaying) {
+            emit status(tr("Replaying files"));
+        }
         m_seq.setTxEnabled(false);
         setEnableChecked(false);
         return;
@@ -749,6 +781,9 @@ void Ft8QsoPanel::setTuning(bool on, const std::shared_ptr<TxController>& contro
         return;
     }
     if (on && !txUsable()) {
+        if (m_replaying) {
+            emit status(tr("Replaying files"));
+        }
         SyncGuard guard(m_syncing);
         m_tune->setChecked(false);
         return;
@@ -891,6 +926,16 @@ void Ft8QsoPanel::onSequencingToggled()
 void Ft8QsoPanel::onDecode(const Ft8SeqDecode& decode)
 {
     applyUpdate(m_seq.onDecode(decode));
+}
+
+void Ft8QsoPanel::onDecodeDoubleClicked(const Ft8SeqDecode& decode, Qt::KeyboardModifiers modifiers,
+                                        const std::shared_ptr<TxController>& controller)
+{
+    m_scopedController = controller;
+    m_scopedNoArm = controller == nullptr;
+    onDecodeDoubleClicked(decode, modifiers);
+    m_scopedController.reset();
+    m_scopedNoArm = false;
 }
 
 void Ft8QsoPanel::onDecodeDoubleClicked(const Ft8SeqDecode& decode, Qt::KeyboardModifiers modifiers)

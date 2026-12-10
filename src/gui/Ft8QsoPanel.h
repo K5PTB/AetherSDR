@@ -107,6 +107,14 @@ public:
     // Every decode, in jt9's order; a double-click on a decode line, with the keyboard modifiers.
     void onDecode(const Ft8SeqDecode& decode);
     void onDecodeDoubleClicked(const Ft8SeqDecode& decode, Qt::KeyboardModifiers modifiers);
+    // The same for the automation bridge's scoped action. `controller` is the input identity the bridge
+    // captured (null: the bridge has no TX permission). With it the double-click arms Tx through it, as
+    // QuickCall does; without it nothing can arm, whatever the sequencer asks for.
+    void onDecodeDoubleClicked(const Ft8SeqDecode& decode, Qt::KeyboardModifiers modifiers,
+                               const std::shared_ptr<TxController>& controller);
+    // Saved files are being decoded: Enable Tx and Tune are refused ("Replaying files"); Halt works.
+    void setReplaying(bool on);
+    bool isReplaying() const { return m_replaying; }
     // A click on the waterfall or Shift/Ctrl+F11/F12 set the offsets.
     void setTxOffset(int hz);
     void setRxOffset(int hz);
@@ -128,8 +136,12 @@ public:
     // The automation bridge's gate for a decode table: a double-click on a decode arms Tx when "Double-click
     // on call sets Tx enable" is on, so the table is a TX-keying control for the bridge. Its pointer verbs are
     // refused (blocked without TX permission while that setting is on; no scoped pointer action otherwise).
-    // Its one invoke action, selectRow, selects a row and needs no permission.
-    static void gateDecodeTable(QTableWidget* table, std::function<bool()> quickCallOn);
+    // Its invoke actions are selectRow, which selects a row, and doubleClickRow <n>, which runs `doubleClick`
+    // with the bridge's controller. selectRow needs no permission; doubleClickRow needs it exactly while
+    // QuickCall is on, because only then can it arm.
+    using DoubleClickHandler = std::function<void(QTableWidget*, int row, const std::shared_ptr<TxController>&)>;
+    static void gateDecodeTable(QTableWidget* table, std::function<bool()> quickCallOn,
+                                DoubleClickHandler doubleClick = {});
 
 signals:
     // The persisted window state changed: Auto Seq, Call 1st, Hold Tx Freq, Tx even/1st, RR73, offsets.
@@ -185,6 +197,10 @@ private:
     Ft8PocConfig::Logging m_log;       // the Logging page's options in force
     Ft8Mode m_mode = Ft8Mode::Ft8;
     QString m_myCall;
+    bool m_replaying = false;
+    // A bridge double-click in progress: the controller Enable Tx arms through, and whether arming is barred.
+    std::shared_ptr<TxController> m_scopedController;
+    bool m_scopedNoArm = false;
     bool m_txAvailable = true;
     QString m_whyNot;
     bool m_hasStation = false;

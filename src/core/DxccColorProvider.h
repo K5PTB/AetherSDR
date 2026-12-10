@@ -4,6 +4,8 @@
 #include "DxccWorkedStatus.h"
 
 #include <QObject>
+#include <QSet>
+#include <QVector>
 #include <QColor>
 #include <QString>
 #include <QThread>
@@ -65,6 +67,11 @@ public:
     // One QSO logged by the FT8 tool: worked-before learns it at once (record.dxccPrefix is resolved
     // here when empty). importFinished follows, so views recolour.
     void addQso(QsoRecord record);
+    // The FT8 tool's own log (wsjtx_log.adi), read when the tool starts (WSJT-X reads its own at startup,
+    // logbook/WorkedBefore.cpp). Its QSOs are kept apart from the app's ADIF import and added to every
+    // load, so a re-import never forgets them; one that is in both files counts once. Returns how many
+    // QSOs the file added.
+    int loadOwnLog(const QString& path);
 
     // Configurable colors (loaded/saved via AppSettings externally)
     QColor colorNewDxcc{0xFF, 0x30, 0x30};   // bright red
@@ -86,7 +93,12 @@ private:
     static QString freqToBand(double mhz);
     static QString normaliseMode(const QString& mode);
 
+    // A QSO's identity for "in both files": call, band, mode group and date.
+    static QString qsoKey(const QsoRecord& r);
     CtyDatParser    m_ctyParser;
+    QVector<QsoRecord> m_own;      // the FT8 tool's QSOs, re-applied after each import
+    QSet<QString>      m_ownKeys;
+    QSet<QString>      m_importKeys;   // the last import's, to keep a QSO in both from counting twice
     DxccWorkedStatus m_workedStatus;
     bool             m_enabled{false};
 

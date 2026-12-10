@@ -4,6 +4,8 @@
 #include "core/TxKeyingMarker.h"
 #include "gui/Ft8KeyGuard.h"
 #include "gui/Ft8QsoPanel.h"
+#include "models/RadioModel.h"
+#include "models/TxController.h"
 
 #include <QAbstractSpinBox>
 #include <QApplication>
@@ -527,6 +529,95 @@ void bridgeMarkers()
           "a row out of range, or any other action, prepares nothing");
 }
 
+
+// Item 17: the bridge's doubleClickRow on a decode table. It needs TX permission exactly while QuickCall is on
+// (only then can a double-click arm), arms through the controller the bridge supplied, and can never arm
+// without one. Replaying files refuses Enable Tx and Tune with a status.
+void bridgeDoubleClickRow()
+{
+    RadioModel radio;
+    const auto controller = std::make_shared<TxController>(&radio);
+    bool quickCall = true;
+
+    {   // QuickCall on
+        Rig r;
+        QTableWidget table(2, 2);
+        const auto handler = [&](QTableWidget*, int, const std::shared_ptr<TxController>& c) {
+            r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier, c);
+        };
+        Ft8QsoPanel::gateDecodeTable(&table, [&quickCall] { return quickCall; }, handler);
+        check(txActionRequiresPermission(&table, QStringLiteral("doubleClickRow"), QStringLiteral("0")),
+              "doubleClickRow needs TX permission while QuickCall is on");
+        check(!prepareTxKeyingAction(&table, nullptr, QStringLiteral("doubleClickRow"), QStringLiteral("0")),
+              "...and without a controller (no permission) it prepares nothing");
+        check(!prepareTxKeyingAction(&table, controller, QStringLiteral("doubleClickRow"), QStringLiteral("9")),
+              "...a row out of range prepares nothing");
+        check(r.port.enableCalls == 0 && r.port.enableWithController == 0 && r.panel.sequencer().dxCall().isEmpty(),
+              "...and nothing was armed or selected");
+        TxKeyingAction::Prepared go = prepareTxKeyingAction(&table, controller, QStringLiteral("doubleClickRow"), QStringLiteral("0"));
+        check(static_cast<bool>(go), "with a controller it prepares");
+        if (go) go();
+        check(r.panel.sequencer().dxCall() == QLatin1String("W1AW"), "the sequencer got the decode: DX Call W1AW");
+        check(r.port.enableWithController == 1 && r.port.enableCalls == 1 && r.port.enabled && r.enable()->isChecked(),
+              "Enable Tx armed through the supplied controller (the fake keys nothing)");
+
+        // The hostile case: the sequencer would arm, but the bridge has no controller. Nothing arms.
+        Rig r2;
+        r2.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier, nullptr);
+        check(r2.panel.sequencer().dxCall() == QLatin1String("W1AW"), "no-controller double-click still selects the DX");
+        check(r2.port.enableCalls == 0 && r2.port.enableWithController == 0 && !r2.port.enabled && !r2.enable()->isChecked(),
+              "...but cannot arm Enable Tx, whatever the sequencer asks for");
+        r2.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ K1ABC FN42"), -8, 1000), Qt::NoModifier);
+        check(r2.port.enableCalls == 1 && r2.port.enabled, "the operator's own double-click arms as before");
+    }
+    {   // QuickCall off
+        Ft8PocConfig c = config();
+        c.transmit.quickCall = false;
+        Rig r(c);
+        quickCall = false;
+        QTableWidget table(2, 2);
+        const auto handler = [&](QTableWidget*, int, const std::shared_ptr<TxController>& cc) {
+            r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier, cc);
+        };
+        Ft8QsoPanel::gateDecodeTable(&table, [&quickCall] { return quickCall; }, handler);
+        check(!txActionRequiresPermission(&table, QStringLiteral("doubleClickRow"), QStringLiteral("0")),
+              "doubleClickRow needs no permission with QuickCall off");
+        TxKeyingAction::Prepared go = prepareTxKeyingAction(&table, nullptr, QStringLiteral("doubleClickRow"), QStringLiteral("0"));
+        check(static_cast<bool>(go), "...it prepares with no controller");
+        if (go) go();
+        check(r.panel.sequencer().dxCall() == QLatin1String("W1AW"), "...and selects the DX");
+        check(r.port.enableCalls == 0 && r.port.enableWithController == 0 && !r.port.enabled,
+              "...and arms nothing");
+    }
+    quickCall = true;
+    {   // Replaying files
+        Rig r;
+        QSignalSpy status(&r.panel, &Ft8QsoPanel::status);
+        r.panel.setReplaying(true);
+        check(r.panel.isReplaying() && !r.enable()->isEnabled() && !r.w<QPushButton>("ft8Tune")->isEnabled(),
+              "replaying: Enable Tx and Tune are disabled");
+        check(r.enable()->toolTip() == QLatin1String("Replaying files"), "...and the tooltip says why");
+        QTableWidget table(2, 2);
+        const auto handler = [&](QTableWidget*, int, const std::shared_ptr<TxController>& c) {
+            r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier, c);
+        };
+        Ft8QsoPanel::gateDecodeTable(&table, [&quickCall] { return quickCall; }, handler);
+        TxKeyingAction::Prepared go = prepareTxKeyingAction(&table, controller, QStringLiteral("doubleClickRow"), QStringLiteral("0"));
+        if (go) go();
+        check(r.port.enableCalls == 0 && r.port.enableWithController == 0 && !r.port.enabled,
+              "a quick-call double-click while replaying does not arm");
+        check(status.count() >= 1 && status.last().first().toString() == QLatin1String("Replaying files"),
+              "...and the status says \"Replaying files\"");
+        QPushButton* tune = r.w<QPushButton>("ft8Tune");
+        TxKeyingAction::Prepared t = prepareTxKeyingAction(tune, controller, QStringLiteral("click"), {});
+        if (t) t();
+        check(r.port.tuneOn == 0 && r.port.tuneWithController == 0 && !r.port.tuning, "Tune is refused while replaying");
+        r.panel.setReplaying(false);
+        check(r.enable()->isEnabled(), "after the replay, Enable Tx is live again");
+        r.port.halt();
+    }
+}
+
 // Paul's rule: in the FT8 window the app-wide Space (PTT hold) and T (MOX toggle) do nothing, whatever has
 // focus (QTest sends a ShortcutOverride, a press and a release per key). A recorder stands in for MainWindow's application filter (installed first, as MainWindow's is, so
 // the guard installed after it runs before it): what the recorder sees is what could reach PTT or MOX.
@@ -768,6 +859,7 @@ int main(int argc, char** argv)
     keysDriveTheEngine();
     everyUpdateFieldIsApplied();
     bridgeMarkers();
+    bridgeDoubleClickRow();
     spaceAndTDoNothing();
     loggingDecision();
     logQsoButton();

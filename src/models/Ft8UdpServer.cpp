@@ -245,7 +245,15 @@ bool Ft8UdpServer::replyMatches(const Ft8Udp::Request& r, const Ft8PocDecode& d)
 void Ft8UdpServer::postDecode(const Ft8PocDecode& decode)
 {
     if (!m_running) return;
-    const Ft8Udp::DecodeFields f = fieldsFor(decode);
+    if (!decode.toUdpDecode()) return;   // an injected decode is never announced
+    Ft8Udp::DecodeFields f = fieldsFor(decode);
+    if (decode.replayed) {
+        // WSJT-X sends a disk decode with off_air set (MessageClient::decode's last argument is m_diskData,
+        // mainwindow.cpp:13415). We also clear "new", so a client that ignores off_air (AetherSDR's own
+        // WsjtxClient reads only the new flag) never takes it for a live signal.
+        f.offAir = true;
+        f.isNew = false;
+    }
     m_decodes.append(f);
     if (m_decodes.size() > kMaxKeptDecodes) m_decodes.removeFirst();
     send(Ft8Udp::decode(m_id, m_schema, f));
