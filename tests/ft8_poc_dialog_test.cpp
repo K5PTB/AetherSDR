@@ -7,16 +7,21 @@
 #include "models/Ft8Jt9PocModel.h"
 #include "models/RadioModel.h"
 
+#include "core/AppSettings.h"
+#include "gui/Ft8WaterfallWidget.h"
+
 #include <QApplication>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSplitter>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QElapsedTimer>
 
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 
 using namespace AetherSDR;
@@ -138,6 +143,44 @@ int main(int argc, char** argv)
           "(control) the same decode, live, puts W1AW on the map");
     check(readAll(QDir(cfg.saving.allTxtDir).filePath(QStringLiteral("ALL.TXT"))).contains(QLatin1String("CQ W1AW FN31")),
           "(control) ...and is written to ALL.TXT");
+
+    // The two main splitters come back as they were left, scaled to the window's size. Dragging is
+    // what saves them (debounced) and so is closing; here the positions are set and the window
+    // closed. The second window is built at another size, so a pixel state would not fit it.
+    {
+        const auto splitters = [](Ft8PocDialog& d, QSplitter** top, QSplitter** panes) {
+            *top = *panes = nullptr;
+            for (QSplitter* sp : d.findChildren<QSplitter*>()) {
+                if (sp->orientation() == Qt::Vertical) *panes = sp;
+                else if (!*top && sp->findChild<Ft8WaterfallWidget*>()) *top = sp;
+            }
+        };
+        QSplitter *top = nullptr, *panes = nullptr;
+        splitters(dialog, &top, &panes);
+        check(top && panes, "(the two main splitters found)");
+        if (top && panes) {
+            top->setSizes({top->width() * 7 / 10, top->width() * 3 / 10});
+            panes->setSizes({panes->height() * 35 / 100, panes->height() * 65 / 100});
+            const int topShare = top->sizes().value(0) * 1000 / (top->sizes().value(0) + top->sizes().value(1));
+            const int paneShare = panes->sizes().value(0) * 1000 / (panes->sizes().value(0) + panes->sizes().value(1));
+            dialog.hide();   // closing saves them
+            AppSettings::instance().setValue(QStringLiteral("Ft8PocDialogGeometry"), QStringLiteral("60,60,1500,1100"));
+            Ft8PocDialog second(&model, &dxcc);
+            second.show();
+            settle(400);
+            QSplitter *top2 = nullptr, *panes2 = nullptr;
+            splitters(second, &top2, &panes2);
+            check(top2 && panes2 && second.width() > 1400, "(the second window is at the other size)");
+            if (top2 && panes2) {
+                const int t2 = top2->sizes().value(0) * 1000 / (top2->sizes().value(0) + top2->sizes().value(1));
+                const int p2 = panes2->sizes().value(0) * 1000 / (panes2->sizes().value(0) + panes2->sizes().value(1));
+                std::printf("      top %d -> %d, panes %d -> %d (thousandths)\n", topShare, t2, paneShare, p2);
+                check(std::abs(t2 - topShare) <= 15, "the waterfall | map splitter is restored, scaled to the new size");
+                check(std::abs(p2 - paneShare) <= 15, "the waterfall row | lower panes splitter is restored, scaled");
+                check(std::abs(p2 - 500) > 30, "(it differs from the default layout, so it was restored)");
+            }
+        }
+    }
 
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

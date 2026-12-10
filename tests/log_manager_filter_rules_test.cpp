@@ -13,6 +13,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QLoggingCategory>
 #include <QStandardPaths>
 #include <QString>
 #include <QStringList>
@@ -134,6 +135,26 @@ int main(int argc, char** argv)
         report("aether.render can be switched on", lcRender().isInfoEnabled());
         lm.setEnabled("aether.render", false);
         report("aether.render can be switched off", !lcRender().isInfoEnabled());
+    }
+
+    // The FT8/FT4 tool declares "aether.ft8ft4" in four files (info-level default) and
+    // registers one "FT8/FT4" checkbox for all of them. Its per-decode lines are Debug,
+    // so with the box off nothing per-decode is emitted while start/stop (Info) still is.
+    {
+        static QLoggingCategory ft8("aether.ft8ft4", QtInfoMsg);
+        bool found = false;
+        QString label;
+        for (const auto& c : lm.categories()) {
+            if (c.id == "aether.ft8ft4") { found = true; label = c.label; }
+        }
+        report("aether.ft8ft4 is registered as FT8/FT4", found && label == "FT8/FT4");
+        lm.setEnabled("aether.ft8ft4", false);
+        report("ft8ft4 off: per-decode Debug is off", !ft8.isDebugEnabled());
+        report("ft8ft4 off: state-change Info stays on", ft8.isInfoEnabled());
+        lm.setEnabled("aether.ft8ft4", true);
+        report("ft8ft4 on: per-decode Debug is on", ft8.isDebugEnabled());
+        lm.setEnabled("aether.ft8ft4", false);
+        report("ft8ft4 off again: Debug is off", !ft8.isDebugEnabled());
     }
 
     // Toggling back off closes the gate again.

@@ -23,7 +23,8 @@ namespace AetherSDR {
 namespace {
 
 constexpr qint64 kMaxSlotMs = 15000;   // FT8's, the longer slot: for the history's reach
-constexpr int kAxisH = 18;
+constexpr int kBracketH = 9;
+constexpr int kAxisH = 22;   // the scale strip: labels, ticks and the Rx/Tx brackets
 
 QColor token(const char* name)
 {
@@ -126,7 +127,7 @@ void Ft8WaterfallWidget::setTxOffset(int hz)
 void Ft8WaterfallWidget::mousePressEvent(QMouseEvent* event)
 {
     if ((event->button() == Qt::LeftButton || event->button() == Qt::RightButton)
-        && plotRect().contains(event->position().toPoint())
+        && rect().contains(event->position().toPoint())   // the scale strip counts, as the plot does
         && (m_clicksEnabled || (event->modifiers() & Qt::AltModifier))) {
         event->accept();
         return;
@@ -142,7 +143,7 @@ void Ft8WaterfallWidget::mouseReleaseEvent(QMouseEvent* event)
     const bool right = event->button() == Qt::RightButton;
     const bool left = event->button() == Qt::LeftButton;
     const QRect plot = plotRect();
-    if ((!left && !right) || !plot.contains(event->position().toPoint())
+    if ((!left && !right) || !rect().contains(event->position().toPoint())
         || (!m_clicksEnabled && !(event->modifiers() & Qt::AltModifier))) {
         QWidget::mouseReleaseEvent(event);
         return;
@@ -316,34 +317,28 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.drawImage(plot, m_image);
 
-    // The Rx offset: a bracket along the top edge of the plot, as wide as WSJT-X draws it.
-    if (m_rxHz >= m_lowHz && m_rxHz <= m_highHz) {
+    // The Rx and Tx offsets sit on the scale strip, over its labels: WSJT-X draws goal posts
+    // of one signal's width (plotter.cpp:600-705). Rx (green) rides the upper half of the strip
+    // and Tx (red) the lower, so the two stay apart when they coincide. A translucent band under
+    // each keeps the bracket readable against the tick labels.
+    const auto bracket = [&](int hz, const char* tokenName, int top) {
+        if (hz < m_lowHz || hz > m_highHz) return;
+        QColor colour = token(tokenName);
+        const int x0 = int(std::lround(xForHz(hz)));
+        const int x1 = int(std::lround(xForHz(hz + Ft8ModeInfo::bracketHz(m_mode))));
         p.save();
-        p.setClipRect(plot);
-        p.setPen(QPen(token("color.accent.success"), 2));
-        const int x0 = int(std::lround(xForHz(m_rxHz)));
-        const int x1 = int(std::lround(xForHz(m_rxHz + Ft8ModeInfo::bracketHz(m_mode))));
-        const int top = plot.top() + 1;
+        p.setClipRect(QRect(0, 0, width(), kAxisH));
+        QColor band = colour;
+        band.setAlpha(70);
+        p.fillRect(QRect(x0, top, x1 - x0 + 1, kBracketH), band);
+        p.setPen(QPen(colour, 2));
         p.drawLine(x0, top, x1, top);
-        p.drawLine(x0, top, x0, top + 7);
-        p.drawLine(x1, top, x1, top + 7);
+        p.drawLine(x0, top, x0, top + kBracketH - 1);
+        p.drawLine(x1, top, x1, top + kBracketH - 1);
         p.restore();
-    }
-
-    // The Tx offset: WSJT-X draws it as a red goal post of the same width (plotter.cpp:687-705).
-    // Ours hangs below the Rx bracket.
-    if (m_txHz >= m_lowHz && m_txHz <= m_highHz) {
-        p.save();
-        p.setClipRect(plot);
-        p.setPen(QPen(token("color.accent.danger"), 2));
-        const int x0 = int(std::lround(xForHz(m_txHz)));
-        const int x1 = int(std::lround(xForHz(m_txHz + Ft8ModeInfo::bracketHz(m_mode))));
-        const int top = plot.top() + 11;
-        p.drawLine(x0, top, x1, top);
-        p.drawLine(x0, top, x0, top + 7);
-        p.drawLine(x1, top, x1, top + 7);
-        p.restore();
-    }
+    };
+    bracket(m_rxHz, "color.accent.success", 1);
+    bracket(m_txHz, "color.accent.danger", 1 + kBracketH + 1);
 
     if (m_newestMs == 0) {
         p.setPen(muted);

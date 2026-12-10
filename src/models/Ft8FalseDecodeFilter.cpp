@@ -8,7 +8,7 @@
 
 namespace AetherSDR {
 
-Q_LOGGING_CATEGORY(lcFt8Fdr, "aether.ft8poc.fdr")
+Q_LOGGING_CATEGORY(lcFt8Fdr, "aether.ft8ft4", QtInfoMsg)
 
 namespace {
 

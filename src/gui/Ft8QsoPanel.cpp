@@ -33,7 +33,7 @@ namespace AetherSDR {
 
 namespace {
 
-Q_LOGGING_CATEGORY(lcFt8Qso, "aether.ft8poc.qso")
+Q_LOGGING_CATEGORY(lcFt8Qso, "aether.ft8ft4", QtInfoMsg)
 
 // A syncing guard: widget changes made by the panel itself are not operator input.
 struct SyncGuard {

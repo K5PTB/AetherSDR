@@ -8,7 +8,7 @@
 // Ft8PocConfig, loaded at construction and replaced with setConfig(); each stage
 // reads the current config, the jt9 path only at start().
 //
-// Output, besides the signals: log category aether.ft8poc, and decodes.tsv and
+// Output, besides the signals: log category aether.ft8ft4, and decodes.tsv and
 // stages.tsv in $TMPDIR/aethersdr-ft8-poc/<start time>/ (same columns as
 // ~/ft8-jt9-probe). Those two are the debugging record; the operator's own files
 // (the slots' .wav and ALL.TXT, config().saving) are written by Ft8Saver on a

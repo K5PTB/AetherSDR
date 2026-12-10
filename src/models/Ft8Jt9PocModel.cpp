@@ -42,7 +42,7 @@
 #include <utility>
 #include <vector>
 
-Q_LOGGING_CATEGORY(lcFt8Poc, "aether.ft8poc", QtInfoMsg)
+Q_LOGGING_CATEGORY(lcFt8Poc, "aether.ft8ft4", QtInfoMsg)
 
 namespace AetherSDR {
 
@@ -720,7 +720,7 @@ void Ft8Jt9PocModel::finishStage()
     d.stageOut << d.busyNutc << '\t' << d.busyStage << '\t' << d.busyTrigger << '\t' << d.busyStart << '\t'
                << done << '\t' << d.busyDecodes << '\t' << QString::number(d.busyDialMhz, 'f', 6) << '\n';
     d.stageOut.flush();
-    qCInfo(lcFt8Poc).noquote() << QStringLiteral("%1 stage %2: %3 decodes, started %4 s, done %5 s")
+    qCDebug(lcFt8Poc).noquote() << QStringLiteral("%1 stage %2: %3 decodes, started %4 s, done %5 s")
         .arg(slotText(d.busyNutc)).arg(d.busyStage).arg(d.busyDecodes)
         .arg(d.busyStart, 0, 'f', 2).arg(done, 0, 'f', 2);
     d.toJt9(d.busyStage, -1, 1);   // decodeDone(): we saw it finish
@@ -816,7 +816,7 @@ void Ft8Jt9PocModel::onStdout()
         const double t = (d.clockMs() - d.busySlotStartMs) / 1000.0;
         d.decOut << d.busyNutc << '\t' << d.busyStage << '\t' << QString::number(t, 'f', 2) << '\t' << line << '\n';
         d.decOut.flush();
-        qCInfo(lcFt8Poc).noquote() << d.busyStage << line;
+        qCDebug(lcFt8Poc).noquote() << d.busyStage << line;
 
         Ft8PocDecode dec;
         dec.mode = Ft8ModeInfo::name(d.busyMode);
@@ -1022,7 +1022,7 @@ void Ft8Jt9PocModel::deliverInjection(const Injection& inj, qint64 slotStartMs, 
     dec.message = inj.message;
     dec.raw = line;
     dec.simulated = true;
-    qCInfo(lcFt8Poc).noquote() << "simulated decode:" << line;
+    qCDebug(lcFt8Poc).noquote() << "simulated decode:" << line;
     emit decoded(dec);
 }
 
