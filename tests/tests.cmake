@@ -5892,6 +5892,7 @@ add_test(NAME ft8_qso_helpers_test COMMAND ft8_qso_helpers_test)
 add_executable(ft8_qso_panel_test
     tests/ft8_qso_panel_test.cpp
     src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8QrzCard.cpp
 )
 target_include_directories(ft8_qso_panel_test PRIVATE src)
 target_link_libraries(ft8_qso_panel_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
@@ -5998,6 +5999,7 @@ add_executable(ft8_poc_dialog_test
     tests/ft8_poc_dialog_test.cpp
     src/gui/Ft8PocDialog.cpp
     src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/Ft8ConfigDialog.cpp
     src/gui/Ft8LogQsoDialog.cpp
@@ -6035,6 +6037,7 @@ set_tests_properties(ft8_poc_dialog_test PROPERTIES
 add_executable(ft8_automation_test
     tests/ft8_automation_test.cpp
     src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8QrzCard.cpp
 )
 target_include_directories(ft8_automation_test PRIVATE src tests)
 target_link_libraries(ft8_automation_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test)

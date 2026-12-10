@@ -259,6 +259,19 @@ QToolButton[chip="true"] {
     padding: 1px 10px;
 }
 QToolButton[chip="true"]:checked { color: {{color.canon.onAccent}}; background: {{color.canon.cyan}}; }
+/* The six Tx rows are compact (Ft8QsoPanel): less padding than the window's controls. */
+QLineEdit[compact="true"] { padding: 1px 6px; }
+QComboBox[compact="true"] { padding: 1px 6px; min-height: 0px; }
+QPushButton[compact="true"] { padding: 1px 0px; }
+QFrame#ft8QrzCard {
+    background: {{color.canon.nested}};
+    border: 1px solid {{color.canon.line}};
+    border-radius: 6px;
+}
+QLabel#ft8QrzName, QLabel#ft8QrzLocation, QLabel#ft8QrzGrid, QLabel#ft8QrzClass { color: {{color.canon.inkSoft}}; font-size: 12px; }
+QLabel#ft8QrzCall { color: {{color.canon.ink}}; font-size: 14px; font-weight: 700; }
+QLabel#ft8QrzCall:disabled { color: {{color.canon.muted}}; }
+QLabel#ft8QrzNote { color: {{color.canon.muted}}; font-size: 12px; }
 QFrame#ft8DisplayPanel {
     background: {{color.canon.raised}};
     border: 1px solid {{color.canon.lineHi}};
@@ -461,6 +474,9 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_qsoPanel->setConfig(m_model->config(), m_model->myCall(), m_model->myGrid());
     m_waterfall->setTxOffset(m_model->config().transmit.txOffsetHz);
     root->addWidget(m_qsoPanel);
+    // The QRZ card: AetherSDR's lookup service, but never for a call heard only in a simulated decode.
+    m_qsoPanel->setSimulatedCheck([this](const QString& call) { return m_simCalls.contains(Ft8Message::baseCall(call)); });
+    m_qsoPanel->useLookupService();
     connect(m_qsoPanel, &Ft8QsoPanel::sequencingChanged, this, &Ft8PocDialog::onPanelSequencingChanged);
     connect(m_qsoPanel, &Ft8QsoPanel::txOffsetChanged, this, &Ft8PocDialog::onPanelTxOffset);
     connect(m_qsoPanel, &Ft8QsoPanel::rxOffsetChanged, this, &Ft8PocDialog::onPanelRxOffset);
@@ -2295,6 +2311,7 @@ QJsonObject Ft8PocDialog::automationSnapshot(const QString& selectorIn, int limi
             {QStringLiteral("callingCq"), q.callingCq()},
             {QStringLiteral("txFirst"), q.txFirst()},
             {QStringLiteral("txEnabled"), q.txEnabled()},
+            {QStringLiteral("qrz"), m_qsoPanel->qrzSnapshot()},
         };
     }
 

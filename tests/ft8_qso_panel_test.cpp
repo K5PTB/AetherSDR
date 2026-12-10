@@ -3,6 +3,7 @@
 // operator sees is read off the widgets, and each claim about transmit off the fake's call log.
 #include "core/TxKeyingMarker.h"
 #include "gui/Ft8KeyGuard.h"
+#include "gui/Ft8QrzCard.h"
 #include "gui/Ft8QsoPanel.h"
 #include "models/RadioModel.h"
 #include "models/TxController.h"
@@ -11,6 +12,9 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
+#include <QImage>
+#include <QJsonDocument>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QPushButton>
@@ -18,6 +22,7 @@
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <cstdio>
@@ -841,6 +846,148 @@ void udpRequests()
     }
 }
 
+// The QRZ card (layout + QRZ item): when a lookup is made, and what the card shows. The lookup is a FAKE function
+// and the service's answers are fed in by hand, so nothing here can reach QRZ.
+struct LookupLog {
+    QStringList calls;
+    Ft8QsoPanel::LookupFunction fn() { return [this](const QString& c) { calls << c; }; }
+};
+
+CallsignInfo stationInfo(const QString& call)
+{
+    CallsignInfo i;
+    i.call = call;
+    i.firstName = QStringLiteral("Hiram");
+    i.lastName = QStringLiteral("Maxim");
+    i.city = QStringLiteral("Newington");
+    i.state = QStringLiteral("CT");
+    i.country = QStringLiteral("United States");
+    i.grid = QStringLiteral("FN31");
+    i.licenseClass = QStringLiteral("Extra");
+    i.email = QStringLiteral("hiram@example.invalid");
+    i.distanceKm = 1600;
+    i.bearingDeg = 78;
+    return i;
+}
+
+void qrzCard()
+{
+    Rig r;
+    LookupLog log;
+    r.panel.setLookupFunction(log.fn());
+    Ft8QrzCard* card = r.panel.qrzCard();
+    check(card && card->state() == Ft8QrzCard::State::Empty && log.calls.isEmpty(), "the QRZ card starts empty and nothing is looked up");
+
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    check(log.calls == QStringList{QStringLiteral("W1AW")} && card->state() == Ft8QrzCard::State::Looking,
+          "a double-click that sets DX Call makes exactly one lookup, for that call");
+    r.panel.onDecode(dec(QStringLiteral("CQ K1XYZ FN42"), -9, 1200));
+    r.panel.onDecode(dec(QStringLiteral("W1AW K5PTB -07"), -7, 1000));
+    check(log.calls.size() == 1, "decodes (calls merely seen) make no lookup");
+
+    r.panel.onLookupInfo(stationInfo(QStringLiteral("K1XYZ")), false);
+    check(card->state() == Ft8QrzCard::State::Looking, "an answer for another call is ignored");
+    r.panel.onLookupInfo(stationInfo(QStringLiteral("W1AW")), false);
+    check(card->state() == Ft8QrzCard::State::Info && card->call() == QLatin1String("W1AW") && card->nameText() == QLatin1String("Hiram Maxim")
+              && card->locationText() == QLatin1String("Newington, CT, United States") && card->gridText().startsWith(QLatin1String("FN31"))
+              && card->gridText().contains(QLatin1String("78")) && card->classText().contains(QLatin1String("Extra"))
+              && card->linkText().contains(QLatin1String("https://www.qrz.com/db/W1AW")),
+          "the card shows call, name, location, grid with distance and bearing, class and the QRZ link");
+    const QJsonObject snap = r.panel.qrzSnapshot();
+    check(snap.value(QStringLiteral("call")).toString() == QLatin1String("W1AW") && snap.value(QStringLiteral("name")).toString() == QLatin1String("Hiram Maxim")
+              && snap.value(QStringLiteral("grid")).toString() == QLatin1String("FN31") && snap.contains(QStringLiteral("location"))
+              && !QString::fromUtf8(QJsonDocument(snap).toJson()).contains(QLatin1String("hiram@")),
+          "the bridge's qrz object has call, name, location, grid and no e-mail");
+
+    QTemporaryDir dir;
+    QImage img(40, 20, QImage::Format_RGB32);
+    img.fill(Qt::gray);
+    const QString png = dir.filePath(QStringLiteral("w1aw.png"));
+    check(img.save(png), "(a photo file written)");
+    r.panel.onLookupPhoto(QStringLiteral("W1AW"), png);
+    check(card->hasPhoto(), "the photo the service delivers is shown");
+
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    check(log.calls.size() == 1, "the same DX Call again makes no second lookup");
+    r.w<QPushButton>("ft8TxNow1")->click();
+    check(log.calls.size() == 1, "...nor does sending a message");
+
+    {   // F4 clears DX Call and the card
+        QKeyEvent ev(QEvent::KeyPress, Qt::Key_F4, Qt::NoModifier);
+        r.panel.handleKey(&ev);
+    }
+    check(r.w<QLineEdit>("ft8DxCall")->text().isEmpty() && card->state() == Ft8QrzCard::State::Empty && card->call().isEmpty()
+              && !card->hasPhoto(),
+          "clearing DX Call clears the card");
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    check(log.calls == (QStringList{QStringLiteral("W1AW"), QStringLiteral("W1AW")}),
+          "the same call after a clear asks the service again (which answers from its cache; nothing is forced)");
+
+    // Typing: nothing until 800 ms of quiet, then one lookup of the final call; Return makes it at once.
+    log.calls.clear();
+    auto* dx = r.w<QLineEdit>("ft8DxCall");
+    dx->clear();
+    QTest::keyClicks(dx, "K1ABC");
+    check(log.calls.isEmpty(), "typing makes no lookup per keystroke");
+    QTest::qWait(Ft8QsoPanel::kLookupDebounceMs + 300);
+    check(log.calls == QStringList{QStringLiteral("K1ABC")}, "...one lookup after the typing pauses");
+    dx->clear();
+    QTest::keyClicks(dx, "N0CALL");
+    QTest::keyClick(dx, Qt::Key_Return);
+    check(log.calls.size() == 2 && log.calls.last() == QLatin1String("N0CALL"), "the end of the edit makes the lookup at once");
+    QTest::qWait(Ft8QsoPanel::kLookupDebounceMs + 300);
+    check(log.calls.size() == 2, "...and the timer makes no second one");
+
+    // A UDP Configure sets DX Call at once.
+    r.panel.onUdpConfigure(QStringLiteral("W9XYZ"), QString(), false);
+    check(log.calls.size() == 3 && log.calls.last() == QLatin1String("W9XYZ"), "a UDP Configure DX Call is looked up at once");
+
+    // Failures and prefix cards: one quiet line, never a dialog.
+    r.panel.onLookupFailed(QStringLiteral("W9XYZ"), QStringLiteral("QRZ lookups are disabled"));
+    check(card->state() == Ft8QrzCard::State::Failed && card->noteText().contains(QLatin1String("off")) && card->call() == QLatin1String("W9XYZ"),
+          "with lookups off the card says so in one line");
+    CallsignInfo pre;
+    pre.call = QStringLiteral("W9XYZ");
+    pre.country = QStringLiteral("United States");
+    pre.prefixOnly = true;
+    r.panel.onLookupInfo(pre, false);
+    check(card->state() == Ft8QrzCard::State::Prefix && card->locationText() == QLatin1String("United States") && card->linkText().isEmpty()
+              && card->noteText().contains(QLatin1String("prefix")),
+          "a prefix-only answer shows the country and no QRZ link");
+}
+
+void qrzSimulatedAndNoFunction()
+{
+    {
+        Rig r;
+        LookupLog log;
+        r.panel.setLookupFunction(log.fn());
+        r.panel.setSimulatedCheck([](const QString& c) { return c == QLatin1String("K1SIM"); });
+        r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ K1SIM FN42"), -8, 1000), Qt::NoModifier);
+        check(log.calls.isEmpty() && r.panel.qrzCard()->state() == Ft8QrzCard::State::Simulated,
+              "a call heard only in a simulated decode makes no lookup, and the card says so");
+        r.panel.onLookupInfo(stationInfo(QStringLiteral("K1SIM")), false);
+        check(r.panel.qrzCard()->state() == Ft8QrzCard::State::Simulated, "...and an answer for it is not shown");
+        r.panel.onUdpConfigure(QStringLiteral("W1AW"), QString(), false);
+        check(log.calls == QStringList{QStringLiteral("W1AW")}, "(control) another call is looked up");
+    }
+    {
+        Rig r;   // no lookup function: nothing is looked up, nothing breaks
+        r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+        check(r.panel.qrzCard()->state() == Ft8QrzCard::State::Empty, "with no lookup function the card stays empty");
+    }
+    {
+        Rig r;   // the layout: six Tx rows in one column, left of the card
+        auto* t1 = r.w<QLineEdit>("ft8Tx1Text");
+        auto* t6 = r.w<QLineEdit>("ft8Tx6Text");
+        check(t1->mapTo(&r.panel, QPoint(0, 0)).x() == t6->mapTo(&r.panel, QPoint(0, 0)).x()
+                  && t1->mapTo(&r.panel, QPoint(0, 0)).y() < t6->mapTo(&r.panel, QPoint(0, 0)).y(),
+              "Tx1..Tx6 are one column");
+        check(r.panel.qrzCard()->mapTo(&r.panel, QPoint(0, 0)).x() > t1->mapTo(&r.panel, QPoint(0, 0)).x() + t1->width() / 2,
+              "the QRZ card is to the right of the Tx column");
+    }
+}
+
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -864,6 +1011,8 @@ int main(int argc, char** argv)
     loggingDecision();
     logQsoButton();
     udpRequests();
+    qrzCard();
+    qrzSimulatedAndNoFunction();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }
