@@ -1,0 +1,71 @@
+#pragma once
+// FT8 PoC (local branch poc/ft8-jt9), transmit: the standard messages Tx1..Tx6
+// for a QSO, WSJT-X 3.0.2's MainWindow::genStdMsgs and genCQMsg
+// (widgets/mainwindow.cpp:9564-9783, 9466-9527), FT8 / FT4 only (77-bit modes,
+// no special operating activity). Pure: no Qt objects beyond QString, no state.
+//
+// Tx1 reply with grid        Tx2 report        Tx3 R+report
+// Tx4 RR73 (or RRR)          Tx5 73            Tx6 CQ
+//
+// The strings are exactly what WSJT-X puts in its Tx boxes (upper case, and a
+// trailing space where WSJT-X leaves one, e.g. Tx1 with an empty grid). The
+// encoder normalises whitespace before packing.
+//
+// Not carried over:
+//  - the "type 2 compound callsign" choices (Settings > General). genStdMsgs
+//    returns at line 9723 for 77-bit modes before reaching them: FT8 and FT4
+//    send compound / non-standard calls as type 4 messages with <hashed>
+//    calls instead. They apply to JT65 / JT9 only.
+//  - Special operating activities (Field Day, contests, Fox / Hound), later.
+//
+// One deliberate difference: with an empty My Call every message is empty.
+// WSJT-X would generate text with a blank callsign; nothing here may be sent
+// without an operator callsign (TX-DESIGN safety).
+
+#include <QString>
+
+#include <array>
+
+namespace AetherSDR {
+
+struct Ft8StdMsgInput {
+    QString myCall;                 // the operator's own call, never the radio's
+    QString myGrid;                 // 4 characters are used
+    QString dxCall;                 // empty: only Tx6 (CQ) is generated
+    int report = 0;                 // dB, the SNR of the DX's last decode
+    bool sendRR73 = false;          // Tx4 RR73 instead of RRR (m_send_RR73)
+    QString cqType = QStringLiteral("CQ");  // "CQ", "CQ DX", "CQ POTA", ...
+    // Tx5 (73) is rewritten only when forced, when the DX call's base call
+    // changes, or when there was none (lines 9712-9720).
+    bool unconditional = false;
+    QString lastCallsign;           // base call Tx5 was last generated for
+};
+
+struct Ft8StdMsgs {
+    // tx[0] is Tx1 ... tx[5] is Tx6. Empty strings are "no message".
+    std::array<QString, 6> tx;
+    bool tx5Updated = false;        // false: keep the current Tx5 text (or, when
+                                    // unconditional with no DX call, clear it)
+    QString lastCallsign;           // carry into the next call's lastCallsign
+    bool isCq = false;              // no DX call: Tx6 is the message to send
+};
+
+// Radio::base_callsign (Radio.cpp:155): the larger side of the first '/',
+// upper case; the right side wins a tie.
+QString ft8BaseCallsign(const QString& call);
+
+// MainWindow::stdCall (mainwindow.cpp:9540): a call that packs as a standard
+// callsign (optional /R or /P).
+bool ft8IsStdCall(const QString& call);
+
+// The CQ modifier from the Tx6 text, as on_tx6_editingFinished derives it
+// (mainwindow.cpp:10073-10085): the second word when it is 1-4 letters or 1-3
+// digits, else plain "CQ".
+QString ft8CqTypeFromText(const QString& tx6Text);
+
+// "%+2.2d": -12, +05, -05, +00.
+QString ft8FormatReport(int report);
+
+Ft8StdMsgs ft8GenStdMsgs(const Ft8StdMsgInput& in);
+
+} // namespace AetherSDR
