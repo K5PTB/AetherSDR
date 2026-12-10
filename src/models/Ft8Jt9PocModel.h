@@ -14,6 +14,7 @@
 // (the slots' .wav and ALL.TXT, config().saving) are written by Ft8Saver on a
 // writer thread of its own, so saving never waits for, or delays, a decode stage.
 
+#include "Ft8Mode.h"
 #include "Ft8PocConfig.h"
 
 #include <QMetaType>
@@ -30,9 +31,10 @@ class SliceModel;
 struct DecoderPcmBlock;
 
 struct Ft8PocDecode {
+    QString mode = QStringLiteral("FT8");   // "FT8" or "FT4": the mode of the slot it was decoded in
     int slotUtc = 0;       // hhmmss of the slot start
     qint64 slotStartMs = 0;   // the slot start, ms since the epoch (UTC)
-    int stage = 0;         // 41, 47 or 50
+    int stage = 0;         // 41, 47 or 50 (FT8), 21 (FT4)
     double dialMhz = 0;    // the slice frequency at the slot start (0: no slice)
     double arrivalS = 0;   // seconds into the slot when jt9 printed it
     int snr = 0;           // dB, jt9's 2500 Hz reference
@@ -89,11 +91,14 @@ public:
     // .wav under "Save decoded". The file work is queued on the writer thread.
     void saveDecode(const Ft8PocDecode& decode);
 
+    // The mode the model decodes in: the config's decoder.mode, as of the last setConfig().
+    Ft8Mode mode() const;
     // When jt9 decodes in a slot under the current settings, in seconds from the slot
-    // start (11.8, 13.5, 14.4 for the standard decoder; see Ft8StageSchedule.h).
+    // start (11.8, 13.5, 14.4 for the standard FT8 decoder, 6.05 for FT4; see Ft8StageSchedule.h).
     QVector<double> stageSeconds() const;
     const Ft8PocConfig& config() const;
-    // Takes effect at the next stage (the jt9 path at the next start()).
+    // Takes effect at the next stage (the jt9 path at the next start()). A new decoder.mode drops
+    // the slot in progress and starts the next one in that mode; jt9 is not restarted.
     void setConfig(const Ft8PocConfig& config);
 
 signals:

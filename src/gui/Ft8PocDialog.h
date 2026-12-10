@@ -75,6 +75,8 @@ private:
     void rebuildBandCombo();
     void syncBandCombo(SliceModel* slice);
     void onBandActivated(int index);
+    void onModeActivated(int index);
+    void applyMode();
     void onStartClicked();
     void rememberDial();
     // The waterfall's live look controls: the Display panel and the Calls chip.
@@ -196,6 +198,7 @@ private:
     int m_topSlot = -1;               // the newest slot with a header, for "decodes at top"
     QPushButton* m_startBtn{nullptr};
     QComboBox* m_mode{nullptr};
+    QLabel* m_title{nullptr};          // the header's big title: the mode
     Ft8SlotClock* m_clock{nullptr};
     QLabel* m_status{nullptr};
     QLabel* m_output{nullptr};

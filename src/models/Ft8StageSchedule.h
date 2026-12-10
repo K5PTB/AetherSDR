@@ -20,6 +20,7 @@
 // later: 3.0.0 leaves npts1 unset in its live path (lib/jt9a.f90).
 
 #include "Ft8Jt9DecData.h"
+#include "Ft8Mode.h"
 #include "Ft8MultithreadSettings.h"
 
 #include <QRegularExpression>
@@ -50,6 +51,14 @@ inline std::vector<Ft8Stage> ft8StageSchedule(const Ft8MultithreadSettings& mt)
     case 4: return {{50, true, 0, cycles}};
     default: return {{49, true, 0, cycles}};   // 3 Normal, and anything unknown
     }
+}
+
+// FT4 has one stage: hsym 21 (6.05 s into the 7.5 s slot), the standard decoder
+// (m_hsymStop = 21, mainwindow.cpp ~10924); the multithreaded decoder is FT8 only.
+inline std::vector<Ft8Stage> ft8StageSchedule(Ft8Mode mode, const Ft8MultithreadSettings& mt)
+{
+    if (mode == Ft8Mode::Ft4) return {{21, false, 0, 0}};
+    return ft8StageSchedule(mt);
 }
 
 // The AP decoding width: 50 Hz for the standard decoder; with the

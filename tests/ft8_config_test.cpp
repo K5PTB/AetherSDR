@@ -45,6 +45,7 @@ int testDefaults()
     if (c.decoder.hideAp || c.decoder.reduceFalseDecodes) return fail("decoder display defaults");
     // WSJT-X: RxFreq 1500 (mainwindow.cpp:1872), DisableClicksOnWaterfall false (:1999).
     if (c.decoder.rxOffsetHz != 1500 || c.decoder.disableWaterfallClicks) return fail("Rx offset defaults");
+    if (c.decoder.mode != QLatin1String("FT8")) return fail("the mode defaults to FT8");
     // WSJT-X v3.0.2's stored defaults (Configuration.cpp ~2468-2636).
     const auto& d = c.display;
     if (d.decodesFromTop || !d.insertBlank || !d.detailedBlank || !d.showDxcc || d.principalPrefix
@@ -185,6 +186,7 @@ int testRoundTrip()
     c.decoder.hideAp = true;
     c.decoder.reduceFalseDecodes = true;
     c.decoder.rxOffsetHz = 1234;
+    c.decoder.mode = QStringLiteral("FT4");
     c.decoder.disableWaterfallClicks = true;
     c.display = {true, false, false, false, true, true, true, true, true, true, false,
                  QStringLiteral("Courier"), 12};
@@ -276,6 +278,14 @@ int testNormalize()
     g.station.myGrid = QStringLiteral("em13q");
     g.normalize();
     if (g.station.myGrid != "EM13") return fail("a 5 character grid is cut to 4");
+
+    Ft8PocConfig md;
+    md.decoder.mode = QStringLiteral("JT65");
+    md.normalize();
+    if (md.decoder.mode != QLatin1String("FT8")) return fail("a mode that is not FT8 or FT4 becomes FT8");
+    md.decoder.mode = QStringLiteral("FT4");
+    md.normalize();
+    if (md.decoder.mode != QLatin1String("FT4")) return fail("FT4 is kept");
 
     // The Rx offset stays inside the waterfall's range, whichever field moves.
     Ft8PocConfig rx;

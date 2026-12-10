@@ -47,15 +47,15 @@ QString Ft8Saver::allTxtDir(const Saving& s) { return s.allTxtDir.isEmpty() ? de
 QString Ft8Saver::saveDir(const Saving& s) { return s.saveDir.isEmpty() ? defaultSaveDir() : s.saveDir; }
 
 // mainwindow.cpp:15211-15279 (write_all). The Rx line is stamped with the slot start, the dial
-// frequency at that time as "%10.3f " in MHz, then "Rx", the mode padded to 6 ("FT8   ") and the
-// decode with its time stamp (and the "~" column) removed.
-QString Ft8Saver::allTxtLine(qint64 slotStartMs, double dialMhz, const QString& jt9Line)
+// frequency at that time as "%10.3f " in MHz, then "Rx", the mode padded to 6 ("FT8   ", "FT4   ") and
+// the decode with its time stamp (and the "~" or "+" column) removed.
+QString Ft8Saver::allTxtLine(qint64 slotStartMs, double dialMhz, const QString& jt9Line, const QString& mode)
 {
     const QString message = jt9Line.trimmed();
     QString msg = (message.size() > 5 && message[4] == QLatin1Char(' ')) ? message.mid(4) : message.mid(6);
-    msg = msg.mid(0, 15) + msg.mid(18);   // drops the three characters after the frequency ("~  ")
+    msg = msg.mid(0, 15) + msg.mid(18);   // drops the three characters after the frequency ("~  " or "+  ")
     const QString line = slotTime(slotStartMs).toString(QStringLiteral("yyMMdd_hhmmss"))
-        + QStringLiteral("%1 ").arg(dialMhz, 10, 'f', 3) + QStringLiteral("Rx FT8   ") + msg;
+        + QStringLiteral("%1 ").arg(dialMhz, 10, 'f', 3) + QStringLiteral("Rx ") + mode.leftJustified(6, QLatin1Char(' ')) + msg;
     return line.trimmed();
 }
 
@@ -73,7 +73,8 @@ QString Ft8Saver::allTxtFileName(Saving::AllTxt mode, qint64 slotStartMs)
 
 QString Ft8Saver::wavFileName(qint64 slotStartMs)
 {
-    return slotTime(slotStartMs).toString(QStringLiteral("yyMMdd_hhmmss")) + QStringLiteral(".wav");
+    const qint64 namedMs = (slotStartMs + 999) / 1000 * 1000;   // up to the whole second (FT4 odd slots)
+    return slotTime(namedMs).toString(QStringLiteral("yyMMdd_hhmmss")) + QStringLiteral(".wav");
 }
 
 bool Ft8Saver::isWavFileName(const QString& name)

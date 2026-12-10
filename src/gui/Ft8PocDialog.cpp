@@ -62,7 +62,6 @@ namespace {
 constexpr int kMaxActivityRows = 3000;
 constexpr int kMaxQsoRows = 500;
 constexpr qint64 kKeptMs = 30 * 60 * 1000;      // decodes kept to redraw from when the filters change
-constexpr qint64 kSlotMs = 15000;
 constexpr double kNearSpanDeg = 40.0;
 constexpr double kWorldSpanDeg = 120.0;           // MapView's widest
 
@@ -110,13 +109,15 @@ QTableWidget* makeTable(QWidget* parent)
 
 } // namespace
 
-// The slot clock: where the clock is in the 15 s slot, with ticks at the decode
-// stages (11.8, 13.5 and 14.4 s for the standard decoder; the model's schedule).
+// The slot clock: where the clock is in the slot (15 s FT8, 7.5 s FT4), with ticks at the
+// decode stages (11.8, 13.5 and 14.4 s for the standard FT8 decoder, 6.05 s for FT4; the
+// model's schedule).
 class Ft8SlotClock : public QWidget {
 public:
     explicit Ft8SlotClock(QWidget* parent) : QWidget(parent) { setMinimumSize(220, 30); }
     void setRunning(bool running) { m_running = running; update(); }
     void setStages(const QVector<double>& seconds) { m_stages = seconds; update(); }
+    void setMode(Ft8Mode mode) { m_mode = mode; update(); }
     QSize sizeHint() const override { return {280, 30}; }
 
 protected:
@@ -125,25 +126,27 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        const double s = double(now % kSlotMs) / 1000.0;
+        const qint64 slotMs = Ft8ModeInfo::slotMs(m_mode);
+        const double slotS = double(slotMs) / 1000.0;
+        const double s = double(now % slotMs) / 1000.0;
         const QRectF bar(1, height() - 11, width() - 2, 8);
         p.setPen(Qt::NoPen);
         p.setBrush(token("color.canon.control"));
         p.drawRoundedRect(bar, 4, 4);
         QRectF fill = bar;
-        fill.setWidth(bar.width() * s / 15.0);
+        fill.setWidth(bar.width() * s / slotS);
         p.setBrush(m_running ? token("color.canon.cyan") : token("color.canon.muted"));
         p.drawRoundedRect(fill, 4, 4);
         p.setPen(QPen(token("color.canon.ink"), 1));
         for (double stage : m_stages) {
-            const double x = bar.left() + bar.width() * stage / 15.0;
+            const double x = bar.left() + bar.width() * stage / slotS;
             p.drawLine(QPointF(x, bar.top() - 3), QPointF(x, bar.bottom()));
         }
         QFont f = font();
         f.setPixelSize(11);
         p.setFont(f);
         p.setPen(token("color.canon.inkSoft"));
-        const QString slot = QDateTime::fromMSecsSinceEpoch(now - now % kSlotMs, QTimeZone::UTC)
+        const QString slot = QDateTime::fromMSecsSinceEpoch(now - now % slotMs, QTimeZone::UTC)
                                  .toString(QStringLiteral("hh:mm:ss"));
         p.drawText(QRectF(0, 0, width(), height() - 13), Qt::AlignLeft | Qt::AlignVCenter,
                    QObject::tr("Slot %1").arg(slot));
@@ -153,6 +156,7 @@ protected:
 
 private:
     bool m_running = false;
+    Ft8Mode m_mode = Ft8Mode::Ft8;
     QVector<double> m_stages{11.8, 13.5, 14.4};
 };
 
@@ -224,7 +228,9 @@ QSplitter::handle { background: transparent; }
     auto* root = new QVBoxLayout(bodyWidget());
     root->setContentsMargins(14, 12, 14, 12);
     root->setSpacing(8);
-    root->addWidget(makeCanonHeader(QStringLiteral("FT8")));
+    QWidget* header = makeCanonHeader(Ft8ModeInfo::name(m_model->mode()));
+    m_title = header->findChild<QLabel*>(QStringLiteral("canonHeaderTitle"));   // shows the mode
+    root->addWidget(header);
 
     // Dial, band, slice and UTC on the left; who I am on the right.
     auto* infoRow = new QHBoxLayout;
@@ -248,6 +254,7 @@ QSplitter::handle { background: transparent; }
     // The four panes.
     m_waterfall = new Ft8WaterfallWidget(bodyWidget());
     m_waterfall->setConfig(m_model->config().waterfall);
+    m_waterfall->setMode(m_model->mode());
     m_callsChip = new QToolButton(bodyWidget());
     m_callsChip->setObjectName(QStringLiteral("ft8CallsChip"));
     m_callsChip->setText(tr("Calls"));
@@ -372,13 +379,14 @@ QSplitter::handle { background: transparent; }
     modeLabel->setObjectName(QStringLiteral("ft8Muted"));
     stripLayout->addWidget(modeLabel);
     m_mode = new QComboBox(strip);
+    m_mode->setObjectName(QStringLiteral("ft8Mode"));
     m_mode->addItems({QStringLiteral("FT8"), QStringLiteral("FT4")});
-    if (auto* items = qobject_cast<QStandardItemModel*>(m_mode->model())) {
-        items->item(1)->setEnabled(false);
-        items->item(1)->setToolTip(tr("FT4 is not supported yet"));
-    }
+    m_mode->setCurrentText(Ft8ModeInfo::name(m_model->mode()));
+    m_mode->setToolTip(tr("FT8 (15 s slots) or FT4 (7.5 s slots). Switching retunes to the new mode's "
+                          "frequency on the same band, as WSJT-X does."));
     stripLayout->addWidget(m_mode);
     m_clock = new Ft8SlotClock(strip);
+    m_clock->setMode(m_model->mode());
     m_clock->setStages(m_model->stageSeconds());
     stripLayout->addWidget(m_clock);
     auto* statusCol = new QVBoxLayout;
@@ -401,6 +409,7 @@ QSplitter::handle { background: transparent; }
     connect(settingsBtn, &QPushButton::clicked, this, &Ft8PocDialog::openSettings);
     connect(m_startBtn, &QPushButton::clicked, this, &Ft8PocDialog::onStartClicked);
     connect(m_band, &QComboBox::activated, this, &Ft8PocDialog::onBandActivated);
+    connect(m_mode, &QComboBox::activated, this, &Ft8PocDialog::onModeActivated);
     connect(m_model, &Ft8Jt9PocModel::runningChanged, this, &Ft8PocDialog::onRunningChanged);
     connect(m_model, &Ft8Jt9PocModel::statusChanged, m_status, &QLabel::setText);
     connect(m_model, &Ft8Jt9PocModel::slotStarted, this, &Ft8PocDialog::onSlotStarted);
@@ -550,12 +559,51 @@ void Ft8PocDialog::openSettings()
     tick();
 }
 
+// The Mode combo: the mode is applied at once (the model drops the slot in progress and decodes the
+// next one in it), saved with the debounce, and the dial follows WSJT-X's switch_mode
+// (mainwindow.cpp:11662): the same band's best working frequency in the new mode, whenever the
+// dial is in a band that has one (WSJT-X has no "on a listed frequency" condition), and never
+// while transmitting. The tune goes through tuneRequested like the band selector's, so the
+// slice-lock check there applies.
+void Ft8PocDialog::onModeActivated(int)
+{
+    const QString name = m_mode->currentText();
+    if (name == m_model->config().decoder.mode) return;
+    SliceModel* s = m_model->slice();
+    Ft8PocConfig cfg = m_model->config();
+    cfg.decoder.mode = name;
+    m_model->setConfig(cfg);
+    m_pendingSave = m_model->config();
+    m_saveTimer->start();
+    applyMode();
+    if (!s || m_model->isTransmitting()) return;
+    const int entry = Ft8FrequencyList::bestInBand(m_bandEntries, qint64(std::llround(s->frequency() * 1.0e6)));
+    if (entry < 0) return;
+    const double mhz = double(m_bandEntries[entry].hz) / 1.0e6;
+    m_bandPendingMhz = mhz;
+    m_bandPendingMs = QDateTime::currentMSecsSinceEpoch();
+    emit tuneRequested(mhz, QStringLiteral("DIGU"));
+}
+
+// Everything that follows the mode: the title, the slot clock, the waterfall's slots and the
+// band selector's rows. The decodes already shown stay.
+void Ft8PocDialog::applyMode()
+{
+    const Ft8Mode mode = m_model->mode();
+    if (m_title) m_title->setText(Ft8ModeInfo::name(mode));
+    m_clock->setMode(mode);
+    m_clock->setStages(m_model->stageSeconds());
+    m_waterfall->setMode(mode);
+    rebuildBandCombo();
+    sendUdpStatus();
+}
+
 void Ft8PocDialog::rebuildBandCombo()
 {
     const Ft8PocConfig& cfg = m_model->config();
     int preferred = 0;
     m_bandEntries = Ft8FrequencyList::selectable(
-        cfg.frequencies.list, cfg.station.iaruRegion, m_mode ? m_mode->currentText() : QStringLiteral("FT8"),
+        cfg.frequencies.list, cfg.station.iaruRegion, cfg.decoder.mode,
         QDateTime::currentDateTimeUtc(), &preferred);
     m_band->clear();
     // "Other" is only shown, when the dial is on none of the entries.
@@ -964,7 +1012,6 @@ void Ft8PocDialog::onRunningChanged(bool running)
         m_psk->stop();   // sends what is queued
     }
     m_startBtn->setText(running ? tr("Stop") : tr("Start"));
-    m_mode->setEnabled(!running);
     m_clock->setRunning(running);
     m_output->setText(running ? tr("Logging to %1").arg(m_model->outputDir()) : QString());
 }
@@ -987,7 +1034,7 @@ void Ft8PocDialog::onSlotStarted(int slotUtc, const QString& band, double dialMh
     }
     if (!decoding) return;   // a skipped slot gets no header
     SlotHeader h;
-    h.base = QStringLiteral("%1 · FT8 · %2").arg(hhmmss(slotUtc), band);
+    h.base = QStringLiteral("%1 · %2 · %3").arg(hhmmss(slotUtc), Ft8ModeInfo::name(m_model->mode()), band);
     // The row is always there: it anchors the slot's decodes. The settings
     // decide whether it shows as a time stamp, a blank line or not at all.
     h.row = addRow(m_activity, m_activity->rowCount(), {h.base}, token("color.accent.warning"), true,
@@ -1005,7 +1052,7 @@ void Ft8PocDialog::addQsoHeader(const Ft8PocDecode& d)
 {
     if (d.slotUtc == m_qsoHeaderSlot) return;
     m_qsoHeaderSlot = d.slotUtc;
-    const QString base = QStringLiteral("%1 \u00b7 FT8 \u00b7 %2").arg(hhmmss(d.slotUtc), d.band);
+    const QString base = QStringLiteral("%1 \u00b7 %2 \u00b7 %3").arg(hhmmss(d.slotUtc), d.mode, d.band);
     const int row = addRow(m_qso, m_qso->rowCount(), {base}, token("color.accent.warning"), true);
     m_qso->item(row, 0)->setData(kHeaderRole, base);
     presentQsoHeaders();
@@ -1079,9 +1126,9 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     // first decode that needs it (below -20 dB), then kept.
     const bool reduce = m_model->config().decoder.reduceFalseDecodes;
     if (reduce && d.snr < -20) m_fdr.loadAllCallFor(m_model->jt9Path());
-    if (m_fdr.shouldDrop(d.raw, reduce)) return;
+    if (m_fdr.shouldDrop(d.raw, reduce, Ft8ModeInfo::fromName(d.mode))) return;
     m_model->saveDecode(d);   // ALL.TXT, as WSJT-X writes it: before the display filters
-    m_psk->addDecode(d, m_mode->currentText());   // WSJT-X posts every decode, shown or filtered out
+    m_psk->addDecode(d, d.mode);   // WSJT-X posts every decode, shown or filtered out
     const Ft8Message msg = Ft8Message::parse(d.message);
     const bool toMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.to) == m_myCall;
     const bool fromMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.from) == m_myCall;
@@ -1506,6 +1553,7 @@ void Ft8PocDialog::sendUdpStatus()
 {
     Ft8Udp::StatusFields s;
     if (SliceModel* slice = m_model->slice()) s.dialHz = quint64(std::llround(slice->frequency() * 1.0e6));
+    s.mode = s.txMode = Ft8ModeInfo::name(m_model->mode());
     s.decoding = m_model->isDecoding();
     s.rxDf = s.txDf = quint32(std::max(m_model->config().decoder.rxOffsetHz, 0));
     s.deCall = m_model->myCall();

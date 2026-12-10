@@ -206,6 +206,20 @@ void messageLayouts()
               && f.message == QLatin1String("CQ DX K1ABC FN42") && !f.lowConfidence && !f.offAir
               && qAbs(f.deltaTime - 0.3) < 1e-6,
           "a model decode: time of the slot, snr, dt, df, mode ~, message");
+    Ft8PocDecode ft4 = sampleDecode();   // WSJT-X sends the decode line's mode character: '+' for FT4
+    ft4.mode = QStringLiteral("FT4");
+    ft4.slotUtc = 150007;
+    ft4.raw = QStringLiteral("150007  -7  0.3 1172 +  CQ DX K1ABC FN42");
+    const Ft8Udp::DecodeFields f4 = Ft8UdpServer::fieldsFor(ft4);
+    check(f4.mode == QLatin1String("+") && f4.timeMs == ((15 * 60 + 0) * 60 + 7) * 1000 && f4.message == f.message,
+          "an FT4 decode: mode '+', the slot's truncated time");
+    {
+        Ft8Udp::StatusFields st4;
+        st4.mode = st4.txMode = QStringLiteral("FT4");
+        check(Ft8Udp::status(QStringLiteral("AetherSDR-FT8"), 3, st4)
+                  != Ft8Udp::status(QStringLiteral("AetherSDR-FT8"), 3, Ft8Udp::StatusFields()),
+              "the Status carries the mode name (FT4)");
+    }
     Ft8PocDecode low = sampleDecode();
     low.message = QStringLiteral("CQ K1ABC FN42   ?");
     low.raw = QStringLiteral("152515  -7  0.3 1172 ~  CQ K1ABC FN42   ?");

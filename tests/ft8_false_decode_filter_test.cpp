@@ -67,6 +67,21 @@ int main()
     check(f.shouldDrop(line(-21, "K1ABC W9XYZ -21", " 2.1"), true), "step 2: SNR below -20 and a 2. dt");
     check(f.shouldDrop(line(-10, "K1ABC W9XYZ ? a2", " 2.1"), true), "step 2: low-confidence AP with a 2. dt");
 
+    // FT4: step 2 and the ALLCALL7 stage are FT8 only (m_mode=="FT8" in WSJT-X's conditions);
+    // step 1 is not.
+    check(f.shouldDrop(line(-16, "K1ABC/P W9XYZ R FN42"), true, Ft8Mode::Ft8), "step 2 on FT8 drops");
+    check(!f.shouldDrop(line(-16, "K1ABC/P W9XYZ R FN42"), true, Ft8Mode::Ft4), "step 2 does not apply to FT4");
+    check(!f.shouldDrop(line(-21, "K1ABC W9XYZ -21", " 2.1"), true, Ft8Mode::Ft4), "the dt rule is FT8 only");
+    check(f.shouldDrop(line(-13, "<K1ABC> <W9XYZ> -10"), false, Ft8Mode::Ft4), "step 1 applies to FT4");
+    check(f.shouldDrop(line(-13, "K1ABC/P W9XYZ/P R-10"), true, Ft8Mode::Ft4), "step 1's /P rule applies to FT4");
+    {
+        Ft8FalseDecodeFilter fa;
+        fa.setAllCall(QStringLiteral("K1ABC,\nW9XYZ,\n"));
+        check(fa.shouldDrop(line(-22, "QQQQ ZZZZ -22"), true, Ft8Mode::Ft8)
+                  && !fa.shouldDrop(line(-22, "QQQQ ZZZZ -22"), true, Ft8Mode::Ft4),
+              "the ALLCALL7 stage is FT8 only");
+    }
+
     // The ALLCALL7 stage: SNR below -20 only.
     Ft8FalseDecodeFilter g;
     g.setAllCall(QStringLiteral("K1ABC,\nW9XYZ,\n"));

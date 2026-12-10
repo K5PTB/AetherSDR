@@ -44,6 +44,7 @@ struct Ft8PocConfig {
         // The Decode menu's multithreaded FT8 decoder and its parameters (WSJT-X's
         // defaults; needs jt9 3.0.2 or later). Ft8StageSchedule.h turns them into stages.
         Ft8MultithreadSettings multithread;
+        QString mode = QStringLiteral("FT8");   // "FT8" or "FT4" (the FT8/FT4 window's Mode)
         bool operator==(const Decoder&) const = default;
     } decoder;
 

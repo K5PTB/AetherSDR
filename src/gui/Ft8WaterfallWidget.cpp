@@ -22,11 +22,8 @@ namespace AetherSDR {
 
 namespace {
 
-constexpr qint64 kSlotMs = 15000;
+constexpr qint64 kMaxSlotMs = 15000;   // FT8's, the longer slot: for the history's reach
 constexpr int kAxisH = 18;
-// An FT8 signal: tones from 0.5 s to 13.1 s into the slot, 50 Hz wide.
-constexpr qint64 kSignalEndMs = 13100;
-constexpr int kSignalHz = 50;
 
 QColor token(const char* name)
 {
@@ -156,6 +153,14 @@ void Ft8WaterfallWidget::clearLabels()
     update();
 }
 
+void Ft8WaterfallWidget::setMode(Ft8Mode mode)
+{
+    if (mode == m_mode) return;
+    m_mode = mode;
+    m_labels.clear();   // their slots and signal extent were the other mode's
+    update();
+}
+
 void Ft8WaterfallWidget::clear()
 {
     m_image.fill(0);
@@ -168,7 +173,7 @@ void Ft8WaterfallWidget::clear()
 void Ft8WaterfallWidget::addLine(qint64 utcMs, const QVector<float>& db, double binHz)
 {
     if (m_newestMs != 0) {
-        if (utcMs < m_newestMs - kSlotMs) {
+        if (utcMs < m_newestMs - kMaxSlotMs) {
             clear();   // the clock went backwards: start over
         } else {
             // Audio stopped for a while (a gap, a slice change): blank rows keep
@@ -237,7 +242,7 @@ void Ft8WaterfallWidget::addLabel(qint64 slotStartMs, int hz, int snr, const QSt
         }
     }
     m_labels.push_back({slotStartMs, hz, snr, call, kind, color});
-    const qint64 oldest = m_newestMs - qint64(m_rows) * kRowMs - kSlotMs;
+    const qint64 oldest = m_newestMs - qint64(m_rows) * kRowMs - kMaxSlotMs;
     while (!m_labels.empty() && m_labels.front().slotStartMs < oldest) m_labels.pop_front();
     update();
 }
@@ -290,13 +295,13 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.drawImage(plot, m_image);
 
-    // The Rx offset: a bracket one signal wide along the top edge of the plot.
+    // The Rx offset: a bracket along the top edge of the plot, as wide as WSJT-X draws it.
     if (m_rxHz >= m_lowHz && m_rxHz <= m_highHz) {
         p.save();
         p.setClipRect(plot);
         p.setPen(QPen(token("color.accent.success"), 2));
         const int x0 = int(std::lround(xForHz(m_rxHz)));
-        const int x1 = int(std::lround(xForHz(m_rxHz + kSignalHz)));
+        const int x1 = int(std::lround(xForHz(m_rxHz + Ft8ModeInfo::bracketHz(m_mode))));
         const int top = plot.top() + 1;
         p.drawLine(x0, top, x1, top);
         p.drawLine(x0, top, x0, top + 7);
@@ -313,7 +318,8 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     // Slot boundaries: a dashed line, the slot's start time just above it.
     p.setClipRect(plot);
     QPen dash(line, 1, Qt::DashLine);
-    for (qint64 t = (m_newestMs / kSlotMs) * kSlotMs; t > m_newestMs - qint64(m_rows) * kRowMs; t -= kSlotMs) {
+    const qint64 slotMs = Ft8ModeInfo::slotMs(m_mode);
+    for (qint64 t = (m_newestMs / slotMs) * slotMs; t > m_newestMs - qint64(m_rows) * kRowMs; t -= slotMs) {
         const int y = int(std::lround(yForMs(t)));
         p.setPen(dash);
         p.drawLine(plot.left(), y, plot.right(), y);
@@ -323,7 +329,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     }
 
     // Callsigns on their signals. Each slot's labels stack in rows down its
-    // traces, from the newest edge (13.1 s) towards the start (0.5 s): the
+    // traces, from the newest edge (13.1 s; FT4 5.5 s) towards the start (0.5 s): the
     // most important first, each in the first row where it fits centred on
     // its signal or slid to either side (still over its own trace).
     QFont callFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
@@ -343,9 +349,10 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     std::map<qint64, std::vector<const Label*>> bySlot;
     for (const Label& l : m_labels)
         if (labelShown(l.kind)) bySlot[l.slotStartMs].push_back(&l);
+    const int signalHz = Ft8ModeInfo::signalHz(m_mode);
     for (auto& [start, slot] : bySlot) {
-        const double yTop = yForMs(start + kSignalEndMs);
-        const double yBottom = yForMs(start + 500);
+        const double yTop = yForMs(start + Ft8ModeInfo::signalEndMs(m_mode));
+        const double yBottom = yForMs(start + Ft8ModeInfo::signalStartMs(m_mode));
         if (yTop > plot.bottom() || yBottom < plot.top()) continue;
         const int rows = std::max(1, int((yBottom - yTop) / rowH));
         std::sort(slot.begin(), slot.end(), [](const Label* a, const Label* b) {
@@ -357,7 +364,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
         for (const Label* l : slot) {
             const int w = fm.horizontalAdvance(l->call) + 6;
             const int x0 = int(std::lround(xForHz(l->hz)));
-            const int x1 = int(std::lround(xForHz(l->hz + kSignalHz)));
+            const int x1 = int(std::lround(xForHz(l->hz + signalHz)));
             const int centred = (x0 + x1) / 2 - w / 2;
             const int candidates[] = {centred, x0 - w + (x1 - x0) / 2 + 2, x1 - (x1 - x0) / 2 - 2};
             int row = -1, x = 0;
@@ -394,10 +401,12 @@ bool Ft8WaterfallWidget::event(QEvent* event)
     }
     const double hz = m_lowHz + double(help->pos().x() - plot.left()) / plot.width() * (m_highHz - m_lowHz);
     const qint64 t = m_newestMs - qint64((help->pos().y() - plot.top()) * (double(m_rows) / plot.height()) * kRowMs);
-    const qint64 slotStart = t - ((t % kSlotMs) + kSlotMs) % kSlotMs;
+    const qint64 slotMs = Ft8ModeInfo::slotMs(m_mode);
+    const qint64 slotStart = t - ((t % slotMs) + slotMs) % slotMs;
+    const int signalHz = Ft8ModeInfo::signalHz(m_mode);
     QStringList lines;
     for (const Label& l : m_labels)
-        if (labelShown(l.kind) && l.slotStartMs == slotStart && hz >= l.hz - 4 && hz <= l.hz + kSignalHz + 4)
+        if (labelShown(l.kind) && l.slotStartMs == slotStart && hz >= l.hz - 4 && hz <= l.hz + signalHz + 4)
             lines << QStringLiteral("%1  %2 dB  %3 Hz").arg(l.call).arg(l.snr).arg(l.hz);
     if (lines.isEmpty()) QToolTip::hideText();
     else QToolTip::showText(help->globalPos(), lines.join(QLatin1Char('\n')), this);

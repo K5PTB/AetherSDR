@@ -95,6 +95,14 @@ void rxOffsetAndClicksRoundTrip()
                   && d.config().decoder.disableWaterfallClicks,
               "the Rx offset and Disable clicks come back");
     }
+    {   // The mode is the FT8/FT4 window's, not a control here: it passes through OK untouched.
+        Ft8PocConfig in = configured();
+        in.decoder.mode = QStringLiteral("FT4");
+        Ft8ConfigDialog d(in, QString(), QString());
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config().decoder.mode == QLatin1String("FT4"),
+              "decoder.mode survives the settings window");
+    }
     {   // The spin box follows the waterfall range.
         Ft8ConfigDialog d(configured(), QString(), QString());
         find<QSpinBox>(d, "ft8CfgStartHz")->setValue(1700);
