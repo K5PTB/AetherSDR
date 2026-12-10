@@ -5902,6 +5902,26 @@ target_include_directories(ft8_stage_schedule_test PRIVATE src)
 target_link_libraries(ft8_stage_schedule_test PRIVATE Qt6::Core)
 add_test(NAME ft8_stage_schedule_test COMMAND ft8_stage_schedule_test)
 
+# FT8 PoC transmit (sprint item 12a-c): the ft8code/ft4code wrapper, the GFSK waveform (golden
+# samples from WSJT-X's Fortran generator plus a jt9 round trip; tool halves SKIP when the
+# tools are absent), standard messages, and the QSO sequencer. Pure: nothing keys a radio.
+add_executable(ft8_tx_encoder_test tests/ft8_tx_encoder_test.cpp)
+target_include_directories(ft8_tx_encoder_test PRIVATE src)
+target_link_libraries(ft8_tx_encoder_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_tx_encoder_test COMMAND ft8_tx_encoder_test)
+add_executable(ft8_tx_roundtrip_test tests/ft8_tx_roundtrip_test.cpp)
+target_include_directories(ft8_tx_roundtrip_test PRIVATE src)
+target_link_libraries(ft8_tx_roundtrip_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_tx_roundtrip_test COMMAND ft8_tx_roundtrip_test)
+add_executable(ft8_std_messages_test tests/ft8_std_messages_test.cpp)
+target_include_directories(ft8_std_messages_test PRIVATE src)
+target_link_libraries(ft8_std_messages_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_std_messages_test COMMAND ft8_std_messages_test)
+add_executable(ft8_qso_sequencer_test tests/ft8_qso_sequencer_test.cpp)
+target_include_directories(ft8_qso_sequencer_test PRIVATE src)
+target_link_libraries(ft8_qso_sequencer_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_qso_sequencer_test COMMAND ft8_qso_sequencer_test)
+
 # Lock view persistence blob — pure JSON parse/serialize, no AppSettings.
 add_executable(view_lock_settings_test tests/view_lock_settings_test.cpp)
 target_include_directories(view_lock_settings_test PRIVATE src)
