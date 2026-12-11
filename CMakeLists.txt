@@ -1528,6 +1528,7 @@ set(GUI_SOURCES
     src/gui/AprsMessagesDialog.cpp
     src/gui/Ft8PocDialog.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/gui/Ft8QsoPanel.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
+    src/gui/Ft8InputMeter.cpp # FT8 PoC input level meter (local branch poc/ft8-jt9)
     src/gui/Ft8QrzCard.cpp # FT8 PoC QRZ lookup card (local branch poc/ft8-jt9)
     src/gui/Ft8LogQsoDialog.cpp # FT8 PoC logging (local branch poc/ft8-jt9)
     src/gui/Ft8CabrilloWindow.cpp # FT8 PoC contest log window and export dialog (item 14)

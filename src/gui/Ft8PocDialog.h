@@ -59,6 +59,7 @@ class Ft8CabrilloLog;
 class Ft8CabrilloLogWindow;
 class Ft8FoxCallersTable;
 class Ft8FoxLogWindow;
+class Ft8InputMeter;
 class Ft8QsoLogger;
 class Ft8LogSecrets;
 class Ft8LogQsoDialog;
@@ -82,8 +83,7 @@ public:
     QString warningText() const;
     // The transmit engine (not owned; it must outlive this window's use of it). Null: receive only.
     void setTxController(Ft8TxController* controller);
-    // WSJT-X's Monitor at startup: decoding starts when the window opens, unless "Monitor off at
-    // startup" is set or it is running already.
+    // Decoding starts when the window opens, unless it is running already.
     void startMonitoringAtOpen();
 
     // ---- automation support (sprint item 17) ----
@@ -110,7 +110,9 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    void buildHeaderControls(QWidget* header);
+    QWidget* buildHeaderBar();
+    void buildStationControls();
+    QWidget* buildBottomStrip();
     // A problem for the header's chip (and the log); an empty text clears it.
     void showWarning(const QString& text);
     QWidget* makeCard(const QString& title, QLabel** subtitle, QWidget* content,
@@ -135,7 +137,7 @@ private:
     // (transmitting).
     bool switchMode(const QString& name);
     void applyMode();
-    void onStartClicked();
+    void startMonitoring();
     // Every retune the window makes itself goes through here: tuneRequested, then what it means for
     // an armed transmit session (WSJT-X band_changed, mainwindow.cpp:12090-12100).
     void requestRetune(double mhz);
@@ -248,8 +250,6 @@ private:
     Ft8LotwUsers* m_lotw{nullptr};
     QVector<QPair<QString, QColor>> m_legend;   // what the map's legend shows now
 
-    QLabel* m_info{nullptr};          // dial, band, slice, UTC
-    QLabel* m_callLabel{nullptr};
     QComboBox* m_band{nullptr};       // the band selector
     QList<Ft8FrequencyItem> m_bandEntries;   // what the selector offers, in its order
     double m_bandPendingMhz = 0;      // a selection the slice has not echoed yet
@@ -328,9 +328,8 @@ private:
     QToolButton* m_fileBtn{nullptr};   // File: Open / Decode remaining files / Open folder
     QSet<QString> m_simCalls;          // base calls heard in a simulated decode: a QSO with one goes to the test log
     QString m_lastReplayNote;          // what the last replay did, for `get ft8`
-    QPushButton* m_startBtn{nullptr};
     QComboBox* m_mode{nullptr};
-    QLabel* m_title{nullptr};          // the header's big title: the mode
+    Ft8InputMeter* m_meter{nullptr};   // the bottom strip's input level
     Ft8SlotClock* m_clock{nullptr};
     WarningChip* m_warning{nullptr};   // the header's warning chip
     QPushButton* m_settingsBtn{nullptr};

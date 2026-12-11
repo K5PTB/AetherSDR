@@ -129,8 +129,6 @@ public:
     // window's empty fields, never used to decode.
     QString radioCallsign() const;
     QString radioGpsGrid() const;
-    // The radio's RF power setting in percent, for display (item 12g); -1 until a radio has reported it.
-    int radioRfPower() const;
     // The radio is transmitting (the band selector is ignored then).
     bool isTransmitting() const;
     // The transmit engine (Ft8TxController::transmittingChanged) has keyed or is about to: from now the
@@ -173,6 +171,9 @@ public:
     // The last slots, oldest first (at most kMaxSlotRecords).
     QVector<Ft8SlotRecord> slotRecords() const;
     static constexpr int kMaxSlotRecords = 100;
+    // The input level of one block of samples, WSJT-X's symspec: *pxDb = 10 log10(mean square), *pxMaxDb =
+    // 20 log10(peak), each 0 for silence. The model reports one block per kHsym (3456) samples.
+    static void blockLevel(const qint16* x, int n, float* pxDb, float* pxMaxDb);
 
 signals:
     void replayChanged(bool on, const QString& text);
@@ -185,6 +186,9 @@ signals:
     void stageFinished(int slotUtc, int stage, int decodes, double startS, double doneS);
     // One line in dB, kSpecBins long; utcMs is when its newest sample was heard.
     void spectrumLine(qint64 utcMs, const QVector<float>& db);
+    // The input level meter's reading, every 0.288 s while audio is ingested (live or replayed): the block's
+    // mean level and its peak, in dB. 0, 0 when decoding stops.
+    void inputLevel(float pxDb, float pxMaxDb);
 
 private:
     void onPcm(const DecoderPcmBlock& block);

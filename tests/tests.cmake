@@ -6066,6 +6066,7 @@ add_executable(ft8_poc_dialog_test
     tests/ft8_poc_dialog_test.cpp
     src/gui/Ft8PocDialog.cpp
     src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8InputMeter.cpp
     src/gui/Ft8FoxWidgets.cpp
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp

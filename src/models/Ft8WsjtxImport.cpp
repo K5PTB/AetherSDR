@@ -356,7 +356,6 @@ const QList<Row>& rows()
     SIMPLE("Common/IgnoreToday", Kind::Bool, QVariant(false), "Filters", "Ignore stations: worked today or yesterday", "mainwindow.cpp:1848", bool, filters.ignoreWorkedToday, QString(), 0),
     SIMPLE("Common/IgnoreIgnored", Kind::Bool, QVariant(false), "Filters", "Ignore stations: from the Ignore List", "mainwindow.cpp:1849", bool, filters.ignoreIgnored, QString(), 0),
     SIMPLE("Configuration/alert_Enabled", Kind::Bool, QVariant(false), "Alerts", "Enable Audio Alerts", "Configuration.cpp:2701", bool, alerts.enabled, QString(), 0),
-    SIMPLE("Configuration/MonitorOFF", Kind::Bool, QVariant(false), "Transmit", "Monitor off at startup", "Configuration.cpp:2496", bool, transmit.monitorOff, QString(), 0),
     SIMPLE("Configuration/MonitorLastUsed", Kind::Bool, QVariant(false), "Transmit", "Monitor returns to last used frequency", "Configuration.cpp:2497", bool, transmit.monitorLastUsed, QString(), 0),
     SIMPLE("Configuration/SingleDecode", Kind::Bool, QVariant(false), "Transmit", "Single decode", "Configuration.cpp:2639", bool, transmit.singleDecode, QString(), 0),
     SIMPLE("Configuration/TxWatchdog", Kind::Int, QVariant(6), "Transmit", "Tx watchdog (minutes, 0 = Disabled)", "Configuration.cpp:2625", int, transmit.watchdogMinutes, QString(), 0),
@@ -1072,6 +1071,7 @@ private:
         struct D { const char* path; const char* reason; };
         const D list[] = {
             {"Configuration/AcceptUDPRequests", "lets another program start a transmission"},
+            {"Configuration/MonitorOFF", "the window always starts decoding when it opens"},
             {"Configuration/SuperFox", "SuperFox is not in this tool"},
             {"Configuration/HighlightOrange", "the Wanted list is always used"},
             {"Configuration/HighlightBlue", "the Wanted list is always used"},

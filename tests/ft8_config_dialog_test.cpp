@@ -523,15 +523,16 @@ void transmitPageRoundTrip()
                   && !cb(d, "ft8CfgForceCall1st")->isChecked(),
               "73 disable on, quick call on, forced Call 1st OFF (the not-yet table said on)");
         check(cb(d, "ft8CfgProgressRed")->isChecked(), "the progress bar is red by default (Configuration.cpp:2506)");
-        check(!cb(d, "ft8CfgMonitorOff")->isChecked() && !cb(d, "ft8CfgSingleDecode")->isChecked()
+        check(!d.findChild<QWidget*>(QStringLiteral("ft8CfgMonitorOff")), "there is no Monitor off at startup box any more");
+        check(!cb(d, "ft8CfgSingleDecode")->isChecked()
                   && !cb(d, "ft8CfgAltBindings")->isChecked() && !cb(d, "ft8CfgAllowTxQsy")->isChecked(),
-              "Monitor off, Single decode, alternate bindings and Tx QSY are off");
+              "Single decode, alternate bindings and Tx QSY are off");
         check(find<QDoubleSpinBox>(d, "ft8CfgTxDelay")->value() == 0.2, "Tx delay 0.2 s");
         check(!cb(d, "ft8CfgPwrTxMemory")->isChecked() && !cb(d, "ft8CfgPwrTuneMemory")->isChecked(),
               "Remember power settings by band: both off by default (Configuration.cpp:2678-2679)");
         bool allLive = true;
         for (const char* n : {"ft8CfgTxWatchdog", "ft8CfgTuneWatchdog", "ft8CfgDisableAfter73", "ft8CfgQuickCall",
-                              "ft8CfgForceCall1st", "ft8CfgAllowTxQsy", "ft8CfgMonitorOff", "ft8CfgMonitorLast",
+                              "ft8CfgForceCall1st", "ft8CfgAllowTxQsy", "ft8CfgMonitorLast",
                               "ft8CfgRxToTx", "ft8CfgClearDxCall", "ft8CfgClearDxGrid", "ft8CfgSingleDecode",
                               "ft8CfgProgressRed", "ft8CfgAltBindings", "ft8CfgSeqAuto", "ft8CfgSeqRespond",
                               "ft8CfgSeqHold", "ft8CfgSeqTxFirst", "ft8CfgTxDelay", "ft8CfgPwrTxMemory",
@@ -546,7 +547,7 @@ void transmitPageRoundTrip()
         find<QSpinBox>(d, "ft8CfgTxWatchdog")->setValue(0);
         cb(d, "ft8CfgTuneWatchdog")->setChecked(false);
         find<QSpinBox>(d, "ft8CfgTuneWatchdogS")->setValue(30);
-        for (const char* n : {"ft8CfgForceCall1st", "ft8CfgAllowTxQsy", "ft8CfgMonitorOff", "ft8CfgRxToTx",
+        for (const char* n : {"ft8CfgForceCall1st", "ft8CfgAllowTxQsy", "ft8CfgRxToTx",
                               "ft8CfgClearDxCall", "ft8CfgClearDxGrid", "ft8CfgSingleDecode", "ft8CfgAltBindings",
                               "ft8CfgSeqAuto", "ft8CfgSeqHold", "ft8CfgSeqTxFirst",
                               "ft8CfgPwrTxMemory", "ft8CfgPwrTuneMemory"})
@@ -565,7 +566,7 @@ void transmitPageRoundTrip()
         find<QPushButton>(d, "ft8CfgOk")->click();
         const Ft8PocConfig::Transmit& t = d.config().transmit;
         check(d.result() == QDialog::Accepted && t.watchdogMinutes == 0 && !t.tuneWatchdog && t.tuneWatchdogS == 30
-                  && t.forceCall1st && t.allowTxQsy && t.monitorOff && t.rxToTxAfterQso && t.clearDxCall && t.clearDxGrid
+                  && t.forceCall1st && t.allowTxQsy && t.rxToTxAfterQso && t.clearDxCall && t.clearDxGrid
                   && t.singleDecode && t.alternateBindings && t.autoSeq && t.respondCq == 3 && !t.waitFeatures && t.holdTxFreq && t.txFirst
                   && !t.disableTxAfter73 && !t.quickCall && !t.progressRed && t.txDelayS == 0.4
                   && t.pwrBandTxMemory && t.pwrBandTuneMemory && t.encoder == "both",

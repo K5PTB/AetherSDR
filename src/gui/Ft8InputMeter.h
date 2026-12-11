@@ -1,0 +1,53 @@
+#pragma once
+// FT8 PoC (local branch poc/ft8-jt9): the input level meter, WSJT-X's signal meter (widgets/meterwidget.cpp,
+// signalmeter.cpp) drawn horizontally. It shows the level of the audio the decoder is fed: a bar from 0 to 90 dB, a
+// marker at the highest of the last 10 readings, and the reading as text. The bar is red when the peak may clip, yellow
+// when the level is too low and green otherwise.
+
+#include <QColor>
+#include <QString>
+#include <QWidget>
+
+#include <array>
+
+namespace AetherSDR {
+
+class Ft8InputMeter : public QWidget {
+    Q_OBJECT
+public:
+    enum class Level { Good, TooLow, Clipping };
+
+    explicit Ft8InputMeter(QWidget* parent = nullptr);
+
+    // One reading from the model: the block's mean level and its peak, in dB (WSJT-X's px and pxmax).
+    void setLevel(float pxDb, float pxMaxDb);
+
+    float reading() const { return m_px; }
+    // The highest of the last 10 readings: where the marker is, and what "too low" judges.
+    float peakHold() const;
+    // WSJT-X's rule: red above 85 dB peak (clipping), yellow while the 10-reading peak is under 15 dB, else green.
+    static Level levelFor(float peakHoldDb, float pxMaxDb);
+    Level state() const { return levelFor(peakHold(), m_pxMax); }
+    QColor barColor() const;
+    QColor markerColor() const;
+    // "%d dB" of the reading rounded to the nearest dB.
+    static QString readingText(float pxDb);
+    QString readingText() const { return readingText(m_px); }
+
+    static constexpr float kMaxDb = 90.0f;
+    static constexpr int kPeakCount = 10;
+
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    float m_px = 0.0f;
+    float m_pxMax = 0.0f;
+    std::array<float, kPeakCount> m_recent{};
+    int m_next = 0;
+};
+
+} // namespace AetherSDR

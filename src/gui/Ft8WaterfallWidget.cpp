@@ -342,7 +342,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
 
     if (m_newestMs == 0) {
         p.setPen(muted);
-        p.drawText(plot, Qt::AlignCenter, tr("No audio yet. Press Start."));
+        p.drawText(plot, Qt::AlignCenter, tr("No audio yet."));
         return;
     }
 

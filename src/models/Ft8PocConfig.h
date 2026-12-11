@@ -190,7 +190,6 @@ struct Ft8PocConfig {
     struct Transmit {
         bool monitorLastUsed = false;   // "MonitorLastUsed": Start tunes to the last dial used
         qint64 lastDialHz = 0;          // the dial when the tool last stopped; 0: none yet
-        bool monitorOff = false;        // "MonitorOFF" (:2496): the window opens with decoding off
         bool singleDecode = false;      // "SingleDecode" (:2639): jt9's nexp_decode += 32 (FST4 only)
         int watchdogMinutes = 6;        // "TxWatchdog" (:2625); 0 = Disabled
         bool tuneWatchdog = true;       // "TuneWatchdog" (:2626)

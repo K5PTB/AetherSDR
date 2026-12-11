@@ -775,7 +775,7 @@ int testTransmit()
     const Ft8PocConfig d;
     const Tx& t = d.transmit;
     // WSJT-X's stored defaults (Configuration.cpp:2486-2685, mainwindow.cpp:1714-1963).
-    if (t.monitorOff || t.singleDecode || t.watchdogMinutes != 6 || !t.tuneWatchdog || t.tuneWatchdogS != 90
+    if (t.singleDecode || t.watchdogMinutes != 6 || !t.tuneWatchdog || t.tuneWatchdogS != 90
         || !t.disableTxAfter73 || !t.quickCall || t.forceCall1st || t.allowTxQsy || t.rxToTxAfterQso
         || t.clearDxCall || t.clearDxGrid || !t.progressRed || t.alternateBindings || t.txDelayS != 0.2
         || t.cwIdAfter73 || t.cwIdIntervalMin != 0 || t.autoSeq || t.respondCq != 0 || !t.waitFeatures || t.holdTxFreq || t.txFirst || t.sendRR73 || t.txOffsetHz != 1500
@@ -787,7 +787,7 @@ int testTransmit()
 
     Ft8PocConfig c;
     Tx& x = c.transmit;
-    x.monitorOff = x.singleDecode = x.forceCall1st = x.allowTxQsy = x.rxToTxAfterQso = true;
+    x.singleDecode = x.forceCall1st = x.allowTxQsy = x.rxToTxAfterQso = true;
     x.clearDxCall = x.clearDxGrid = x.alternateBindings = true;
     x.disableTxAfter73 = x.quickCall = x.tuneWatchdog = x.progressRed = false;
     x.watchdogMinutes = 0;
@@ -810,6 +810,16 @@ int testTransmit()
     const QJsonObject doc = Ft8PocConfig::toDocument({}, c);
     const Ft8PocConfig back = Ft8PocConfig::fromDocument(doc);
     if (!(back == c)) return fail("every Transmit field round-trips");
+
+    // "Monitor off at startup" is gone: an old file that has the key still loads, and writing it again drops the key.
+    {
+        const QJsonObject old = QJsonDocument::fromJson(
+            R"({"schema":1,"active":"Default","sets":{"Default":{"transmit":{"monitorOff":true,"watchdogMinutes":9}}}})").object();
+        const Ft8PocConfig loaded = Ft8PocConfig::fromDocument(old);
+        if (loaded.transmit.watchdogMinutes != 9) return fail("a file with the retired monitorOff key still loads");
+        const QJsonObject txo = Ft8PocConfig::toDocument(old, loaded)["sets"].toObject()["Default"].toObject()["transmit"].toObject();
+        if (txo.contains("monitorOff")) return fail("the retired monitorOff key is not written back");
+    }
 
     // The respond combo: every item round-trips; a stored Call 1st of an earlier version reads as "CQ: First"
     // and is not written again; an index outside the list reads as None.

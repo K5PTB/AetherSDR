@@ -136,6 +136,7 @@ void Ft8QsoPanel::build()
     auto* left = new QWidget(this);
     left->setObjectName(QStringLiteral("ft8QsoLeft"));
     auto* lg = new QGridLayout(left);
+    m_leftGrid = lg;
     lg->setContentsMargins(0, 0, 0, 0);
     lg->setHorizontalSpacing(4);
     lg->setVerticalSpacing(3);
@@ -144,7 +145,8 @@ void Ft8QsoPanel::build()
         lg->setColumnMinimumWidth(c, 52);
     }
 
-    // Rows 0-2: the station worked, the report, the offsets.
+    // Row 0 is the window's station controls (band, mode, File, Settings: setStationControls). Rows 1-3: the
+    // station worked, the report, the offsets.
     m_dxCall = new QLineEdit(this);
     m_dxCall->setObjectName(QStringLiteral("ft8DxCall"));
     m_dxCall->setMaxLength(20);
@@ -196,15 +198,16 @@ void Ft8QsoPanel::build()
     m_rxOffset->setSuffix(tr(" Hz"));
     m_rxOffset->setKeyboardTracking(false);
     m_rxOffset->setToolTip(tr("Rx audio offset: the Rx Frequency pane's centre. A plain click on the waterfall sets it."));
-    lg->addWidget(m_waitCall, 0, 0);
-    lg->addWidget(m_dxCall, 0, 1, 1, 2);
-    lg->addWidget(m_dxGrid, 0, 3);
-    lg->addWidget(m_report, 1, 0);
-    lg->addWidget(m_genStd, 1, 1, 1, 2);
-    lg->addWidget(m_logQso, 1, 3);
-    lg->addWidget(m_txOffset, 2, 0, 1, 2);
-    lg->addWidget(m_rxOffset, 2, 2, 1, 2);
-    // Rows 3-7: transmit controls, the sequencing boxes, Pwr and the state.
+    lg->addWidget(m_waitCall, 1, 0);
+    lg->addWidget(m_dxCall, 1, 1, 1, 2);
+    lg->addWidget(m_dxGrid, 1, 3);
+    lg->addWidget(m_report, 2, 0);
+    lg->addWidget(m_genStd, 2, 1, 1, 2);
+    lg->addWidget(m_logQso, 2, 3);
+    lg->addWidget(m_txOffset, 3, 0, 1, 2);
+    lg->addWidget(m_rxOffset, 3, 2, 1, 2);
+    // Rows 4-7: transmit controls and the sequencing boxes. (Pwr, the watchdog and the state live in the
+    // window's bottom strip.)
     m_enable = plainButton(tr("Enable Tx"), "ft8EnableTx", this);
     m_enable->setCheckable(true);
     m_enable->setToolTip(tr("Arm transmit: the next Tx message goes out in your Tx slot (Alt+N). Red while armed. "
@@ -249,11 +252,6 @@ void Ft8QsoPanel::build()
     m_rxAll->setObjectName(QStringLiteral("ft8RxAll"));
     m_rxAll->setToolTip(tr("Decode other Hounds calling above 1000 Hz audio offset"));
     m_rxAll->setVisible(false);
-    m_state = new QLabel(this);
-    m_state->setObjectName(QStringLiteral("ft8TxState"));
-    // The state can be a whole message ("Tx enabled · next: ..."): it never widens the panel, and the tooltip
-    // has all of it.
-    m_state->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_watchdog = new QLabel(this);
     m_watchdog->setObjectName(QStringLiteral("ft8TxWatchdog"));
     m_watchdog->setToolTip(tr("Minutes until the Tx watchdog turns Enable Tx off. Any key or click in this window resets it."));
@@ -261,43 +259,49 @@ void Ft8QsoPanel::build()
                                                        m_tune, m_bestSp}) {
         w->setProperty("compact", true);
     }
+    // One height for every control of the left grid: the window's sheet trims their padding, and a combo or
+    // spin box keeps a tall hint under it, so those are capped (the Tx5 combo is capped the same way, at +10).
+    for (QWidget* w : std::initializer_list<QWidget*>{m_dxCall, m_dxGrid, m_report, m_serial, m_txOffset, m_rxOffset,
+                                                       m_respond}) {
+        w->setProperty("compact", true);
+        if (qobject_cast<QLineEdit*>(w) == nullptr) {
+            w->setMaximumHeight(compactHeightCap());
+        }
+    }
     // The Pwr slider (WSJT-X's outAttenuation, a vertical slider there; horizontal here to fit the row). Right
     // is full level, so the inverted appearance puts 0 (no attenuation) at the right.
-    auto* pwrLabel = new QLabel(tr("Pwr"), this);
-    m_pwr = new QSlider(Qt::Horizontal, this);
+    // The three live in a container the window puts in its bottom strip; a standalone panel keeps it hidden.
+    m_pwrBox = new QWidget(this);
+    m_pwrBox->setObjectName(QStringLiteral("ft8PwrBox"));
+    m_pwrBox->hide();
+    auto* pwrLabel = new QLabel(tr("Pwr"), m_pwrBox);
+    m_pwr = new QSlider(Qt::Horizontal, m_pwrBox);
+    m_pwr->setFixedWidth(120);
     m_pwr->setObjectName(QStringLiteral("ft8Pwr"));
     m_pwr->setRange(Ft8TxLevel::kMinAttenuation, Ft8TxLevel::kMaxAttenuation);
     m_pwr->setInvertedAppearance(true);
-    m_pwrValue = new QLabel(this);
+    m_pwrValue = new QLabel(m_pwrBox);
     m_pwrValue->setObjectName(QStringLiteral("ft8PwrValue"));
     m_pwrValue->setMinimumWidth(m_pwrValue->fontMetrics().horizontalAdvance(QStringLiteral("-45.0")));
-    m_rfPower = new QLabel(this);
-    m_rfPower->setObjectName(QStringLiteral("ft8RfPower"));
-    m_rfPower->setToolTip(tr("The radio's RF power setting. It is not changed here: use the radio's own power control."));
-    m_rfPower->hide();
-    auto* pwrBox = new QHBoxLayout;      // the readouts share one cell
-    pwrBox->setContentsMargins(0, 0, 0, 0);
-    pwrBox->setSpacing(3);
-    pwrBox->addWidget(m_pwrValue);
-    pwrBox->addWidget(m_rfPower);
-    pwrBox->addStretch(1);
-    lg->addWidget(m_enable, 3, 0);
-    lg->addWidget(m_pounce, 3, 1);
-    lg->addWidget(m_halt, 3, 2);
-    lg->addWidget(m_tune, 3, 3);
-    lg->addWidget(m_autoSeq, 4, 0, 1, 2);
-    lg->addWidget(m_respond, 4, 2, 1, 2);
-    lg->addWidget(m_hold, 5, 0, 1, 2);
-    lg->addWidget(m_txFirst, 5, 2, 1, 2);
-    lg->addWidget(m_bestSp, 6, 0, 1, 2);
-    lg->addWidget(m_rxAll, 6, 0, 1, 2);      // never visible together with Best S+P (FT4)
-    lg->addWidget(m_serial, 6, 2, 1, 2);
-    lg->addWidget(pwrLabel, 7, 0, Qt::AlignRight);
-    lg->addWidget(m_pwr, 7, 1, 1, 2);
-    lg->addLayout(pwrBox, 7, 3);
-    lg->addWidget(m_state, 8, 0, 1, 3);
-    lg->addWidget(m_watchdog, 8, 3);
-    lg->setRowStretch(9, 1);
+    auto* pwrRow = new QHBoxLayout(m_pwrBox);
+    pwrRow->setContentsMargins(0, 0, 0, 0);
+    pwrRow->setSpacing(4);
+    pwrRow->addWidget(pwrLabel);
+    pwrRow->addWidget(m_pwr);
+    pwrRow->addWidget(m_pwrValue);
+    m_watchdog->setParent(m_pwrBox);     // out of the way in a standalone panel; the window moves it
+    lg->addWidget(m_enable, 4, 0);
+    lg->addWidget(m_pounce, 4, 1);
+    lg->addWidget(m_halt, 4, 2);
+    lg->addWidget(m_tune, 4, 3);
+    lg->addWidget(m_autoSeq, 5, 0, 1, 2);
+    lg->addWidget(m_respond, 5, 2, 1, 2);
+    lg->addWidget(m_hold, 6, 0, 1, 2);
+    lg->addWidget(m_txFirst, 6, 2, 1, 2);
+    lg->addWidget(m_bestSp, 7, 0, 1, 2);
+    lg->addWidget(m_rxAll, 7, 0, 1, 2);      // never visible together with Best S+P (FT4)
+    lg->addWidget(m_serial, 7, 2, 1, 2);
+    lg->setRowStretch(8, 1);
     root->addWidget(left, 1);
 
     // Tx1..Tx6 in one compact column. A row is the Next radio, the text and a small Now button. The text boxes
@@ -827,9 +831,7 @@ void Ft8QsoPanel::refreshState()
     const bool keyed = m_port && (m_port->isTransmitting() || m_port->isTuning());
     // The engine's own status says why it stopped or refused; it stays until the state changes.
     const QString state = keyed || m_engineStatus.isEmpty() || (m_port && m_port->isEnabled()) ? stateText() : m_engineStatus;
-    m_state->setText(state);
-    m_state->setToolTip(state);
-    m_state->setProperty("transmitting", keyed);
+    emit stateChanged(state, keyed);
     const bool wd = m_port && m_tx.watchdogMinutes > 0 && (m_port->isEnabled() || m_port->isTuning());
     const int left = wd ? m_port->watchdogMinutesLeft() : 0;
     // The Hound's own watchdog (8321-8336), in the same label: "HWD:2m" and "HWD:1m" while Tx1 is on the air,
@@ -848,10 +850,8 @@ void Ft8QsoPanel::refreshState()
         m_watchdog->setVisible(wd);
         m_watchdog->setProperty("warn", wd && left <= 1);
     }
-    for (QWidget* w : {static_cast<QWidget*>(m_state), static_cast<QWidget*>(m_watchdog)}) {
-        w->style()->unpolish(w);
-        w->style()->polish(w);
-    }
+    m_watchdog->style()->unpolish(m_watchdog);
+    m_watchdog->style()->polish(m_watchdog);
     if (m_port) {
         SyncGuard guard(m_syncing);
         m_enable->setChecked(m_port->isEnabled());
@@ -1216,12 +1216,38 @@ void Ft8QsoPanel::leaveTunePower()
     emit sequencingChanged();
 }
 
-void Ft8QsoPanel::setRfPower(int percent)
+// The tallest a control of the left grid may be: the compact buttons' height and 2 px (a combo or spin box keeps a
+// tall hint under the sheet, so it is capped to it).
+int Ft8QsoPanel::compactHeightCap() const
 {
-    m_rfPower->setVisible(percent >= 0);
-    if (percent >= 0) {
-        m_rfPower->setText(tr("RF %1").arg(percent));
+    m_enable->ensurePolished();
+    return m_enable->sizeHint().height() + 2;
+}
+
+void Ft8QsoPanel::setStationControls(QWidget* band, QWidget* mode, QWidget* file, QWidget* settings)
+{
+    for (QWidget* w : {band, mode, file, settings}) {
+        w->setProperty("compact", true);
+        w->setMaximumHeight(compactHeightCap());
     }
+    auto* fileRow = new QHBoxLayout;
+    fileRow->setContentsMargins(0, 0, 0, 0);
+    fileRow->setSpacing(4);
+    fileRow->addWidget(file);
+    fileRow->addWidget(settings);
+    m_leftGrid->addWidget(band, 0, 0, 1, 2);
+    m_leftGrid->addWidget(mode, 0, 2);
+    m_leftGrid->addLayout(fileRow, 0, 3);
+}
+
+QWidget* Ft8QsoPanel::powerControl() const
+{
+    return m_pwrBox;
+}
+
+QLabel* Ft8QsoPanel::watchdogLabel() const
+{
+    return m_watchdog;
 }
 
 // ---- the boxes ----------------------------------------------------------------------------------

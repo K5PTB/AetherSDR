@@ -3585,7 +3585,7 @@ ft8 inject "<message>" [--snr N] [--dt S] [--hz N] [--slot next|this]
 
 **`ft8 replay`** is WSJT-X's File > Open. `<path>` is a saved slot file named `yyMMdd_hhmmss.wav` (what the
 tool saves, 16-bit mono 12 kHz), or a folder (every such file in it, by name). `--all` on a file also replays the
-files after it in its folder (Decode remaining files in directory). The tool must be running (press Start).
+files after it in its folder (Decode remaining files in directory). The tool must be running (it starts when the window opens).
 Each file is fed through the same receive path as the radio's audio (slot assembly, the stage schedule, jt9,
 the filters, highlighting, panes, the map and the alerts). The slot time is the file name's (an FT4 slot's `:08` is
 the slot that began at `:07.5`). The mode comes from the sample count (150000 to 200000 samples is FT8, 60000

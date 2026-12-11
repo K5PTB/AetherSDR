@@ -243,7 +243,7 @@ void MainWindow::showAx25HfPacketDecodeDialog()
 void MainWindow::showFt8PocDialog()
 {
     // FT8 PoC: the model is created on first use, so nothing runs (and no jt9
-    // is looked for) until the operator opens the tool and presses Start.
+    // is looked for) until the operator opens the tool: it starts decoding when it opens.
     if (!m_ft8Poc) {
         m_ft8Poc = std::make_unique<Ft8Jt9PocModel>(m_radioModel);
         m_ft8Poc->setSlice(activeSlice());

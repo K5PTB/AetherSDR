@@ -247,7 +247,6 @@ private:
     QCheckBox* m_allowTxQsy{nullptr};
     QCheckBox* m_pwrTxMemory{nullptr};
     QCheckBox* m_pwrTuneMemory{nullptr};
-    QCheckBox* m_monitorOff{nullptr};
     QCheckBox* m_rxToTx{nullptr};
     QCheckBox* m_clearDxCall{nullptr};
     QCheckBox* m_clearDxGrid{nullptr};

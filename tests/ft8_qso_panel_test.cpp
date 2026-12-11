@@ -14,6 +14,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QToolButton>
 #include <QDir>
 #include <QImage>
 #include <QJsonDocument>
@@ -1025,11 +1026,7 @@ void pwrSlider()
         r.panel.collect(t);
         check(t.outAttenuation == 123, "collect() writes it to the config");
         check(r.w<QLabel>("ft8PwrValue")->text() == QLatin1String("-12.3"), "the read-out shows it");
-        r.panel.setRfPower(40);
-        check(r.w<QLabel>("ft8RfPower")->text() == QLatin1String("RF 40") && !r.w<QLabel>("ft8RfPower")->isHidden(),
-              "the radio's RF power is shown read-only");
-        r.panel.setRfPower(-1);
-        check(r.w<QLabel>("ft8RfPower")->isHidden(), "and hidden while unknown");
+        check(!r.w<QLabel>("ft8RfPower") && !r.w<QLabel>("ft8TxState"), "no RF read-out and no state label any more");
     }
     {   // the config's value is the start value
         Ft8PocConfig c = config();
@@ -1083,18 +1080,46 @@ void pwrSlider()
     }
 }
 
-// The row the slider sits in must not widen the window's minimum (900 x 780).
-void pwrFitsTheLayout()
+// The Pwr widgets and the watchdog label are the window's bottom strip's: the panel hands them out in a container, and
+// keeps them out of its own layout (so the left grid is no wider for them).
+void pwrIsHandedOut()
 {
     Rig r;
-    r.panel.setRfPower(100);   // the widest case: the RF read-out is showing
-    const int with = r.panel.minimumSizeHint().width();
-    // The same panel with the Pwr widgets out of the layout (hidden widgets take no room).
-    for (const char* n : {"ft8Pwr", "ft8PwrValue", "ft8RfPower"}) r.w<QWidget>(n)->hide();
+    QWidget* box = r.panel.powerControl();
+    check(box && box->findChild<QSlider*>(QStringLiteral("ft8Pwr")) && box->findChild<QLabel*>(QStringLiteral("ft8PwrValue")),
+          "powerControl() holds the Pwr slider and its value");
+    check(r.w<QSlider>("ft8Pwr")->width() <= 120 && r.w<QSlider>("ft8Pwr")->minimumWidth() == 120,
+          "the slider is a fixed 120 px");
+    check(r.panel.watchdogLabel() && r.panel.watchdogLabel()->objectName() == QLatin1String("ft8TxWatchdog"),
+          "watchdogLabel() is the Tx watchdog");
+    check(box->isHidden(), "in a standalone panel the container stays hidden");
+}
+
+// Row 0 of the left grid: the window's band, mode, File and Settings, above the DX Call row, at the grid's height.
+void stationControlsRow()
+{
+    Rig r;
+    auto* band = new QComboBox(&r.panel);
+    band->setObjectName(QStringLiteral("ft8BandCombo"));
+    auto* mode = new QComboBox(&r.panel);
+    mode->setObjectName(QStringLiteral("ft8Mode"));
+    auto* file = new QToolButton(&r.panel);
+    file->setObjectName(QStringLiteral("ft8FileBtn"));
+    auto* settings = new QPushButton(&r.panel);
+    settings->setObjectName(QStringLiteral("ft8SettingsBtn"));
+    r.panel.setStationControls(band, mode, file, settings);
+    r.panel.resize(r.panel.minimumSizeHint().expandedTo(QSize(900, 200)));
     r.panel.layout()->activate();
-    const int without = r.panel.minimumSizeHint().width();
-    std::printf("[INFO] panel minimum width with Pwr %d, without %d\n", with, without);
-    check(with <= without, "the Pwr slider does not widen the panel's minimum");
+    QCoreApplication::processEvents();
+    const auto y = [&](QWidget* w) { return w->mapTo(&r.panel, QPoint(0, 0)).y(); };
+    const auto x = [&](QWidget* w) { return w->mapTo(&r.panel, QPoint(0, 0)).x(); };
+    QWidget* dx = r.w<QWidget>("ft8DxCall");
+    for (QWidget* w : {static_cast<QWidget*>(band), static_cast<QWidget*>(mode), static_cast<QWidget*>(file),
+                       static_cast<QWidget*>(settings)}) {
+        check(y(w) + w->height() <= y(dx), "a station control is above the DX Call row");
+        check(w->property("compact").toBool(), "and compact");
+    }
+    check(x(band) < x(mode) && x(mode) < x(file) && x(file) < x(settings), "band, mode, File, Settings: left to right");
 }
 
 // Item 14: the special operating activity in the panel: the serial number box, Tx1 left out, the messages, the
@@ -1515,7 +1540,8 @@ int main(int argc, char** argv)
     qrzCard();
     qrzSimulatedAndNoFunction();
     pwrSlider();
-    pwrFitsTheLayout();
+    pwrIsHandedOut();
+    stationControlsRow();
     waitFeatures();
     contestActivity();
     houndMode();

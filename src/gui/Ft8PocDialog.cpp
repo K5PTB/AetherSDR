@@ -8,6 +8,7 @@
 #include "Ft8FoxLogWindow.h"
 #include "Ft8FoxWidgets.h"
 #include "Ft8ConfigDialog.h"
+#include "Ft8InputMeter.h"
 #include "Ft8KeyGuard.h"
 #include "Ft8LogQsoDialog.h"
 #include "Ft8QsoPanel.h"
@@ -324,7 +325,6 @@ QFrame#ft8Card {
 }
 QLabel#ft8CardTitle { color: {{color.canon.ink}}; font-size: 14px; font-weight: 700; }
 QLabel#ft8CardSub, QLabel#ft8Muted { color: {{color.canon.muted}}; font-size: 12px; }
-QLabel#ft8Info { color: {{color.canon.inkSoft}}; font-size: 13px; }
 QTableWidget#ft8Table {
     font-family: "SF Mono", "Menlo", "Consolas", monospace;
     font-size: 13px;
@@ -341,7 +341,18 @@ QToolButton[chip="true"]:checked { color: {{color.canon.onAccent}}; background: 
 /* The six Tx rows are compact (Ft8QsoPanel): less padding than the window's controls. */
 QLineEdit[compact="true"] { padding: 1px 6px; }
 QComboBox[compact="true"] { padding: 1px 6px; min-height: 0px; }
+QSpinBox[compact="true"] { padding: 1px 16px 1px 6px; min-height: 0px; }   /* the right padding is the steppers' */
 QPushButton[compact="true"] { padding: 1px 0px; }
+/* File sits beside the Settings button in the left grid and looks like it. */
+QToolButton#ft8FileBtn {
+    color: {{color.canon.ink}};
+    background: {{color.canon.control}};
+    border: 1px solid {{color.canon.lineHi}};
+    border-radius: 6px;
+    padding: 1px 6px;
+}
+QToolButton#ft8FileBtn:hover { border-color: {{color.canon.cyan}}; }
+QToolButton#ft8FileBtn::menu-indicator { image: none; width: 0px; }
 QFrame#ft8QrzCard {
     background: {{color.canon.nested}};
     border: 1px solid {{color.canon.line}};
@@ -379,7 +390,6 @@ QPushButton#ft8EnableTx:checked, QPushButton#ft8Tune:checked {
     background: {{color.accent.danger}};
     color: {{color.canon.onAccent}};
 }
-QLabel#ft8TxState[transmitting="true"] { color: {{color.accent.danger}}; font-weight: 700; }
 QLabel#ft8TxWatchdog[warn="true"] { color: {{color.canon.onAccent}}; background: {{color.accent.warning}}; border-radius: 4px; }
 QLabel#ft8Activity { color: {{color.canon.ink}}; background: {{color.canon.raised}}; border: 1px solid {{color.canon.lineHi}}; border-radius: 9px; padding: 1px 8px; font-size: 12px; }
 QLabel#ft8Warning { color: {{color.canon.onAccent}}; background: {{color.accent.warning}}; border-radius: 9px; padding: 1px 8px; font-size: 12px; }
@@ -390,30 +400,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     auto* root = new QVBoxLayout(bodyWidget());
     root->setContentsMargins(10, 10, 10, 10);
     root->setSpacing(6);
-    QWidget* header = makeCanonHeader(Ft8ModeInfo::name(m_model->mode()));
-    m_title = header->findChild<QLabel*>(QStringLiteral("canonHeaderTitle"));   // shows the mode
-    root->addWidget(header);
-    buildHeaderControls(header);
-
-    // Dial, band, slice and UTC on the left; who I am on the right.
-    auto* infoRow = new QHBoxLayout;
-    m_info = new QLabel(bodyWidget());
-    m_info->setObjectName(QStringLiteral("ft8Info"));
-    infoRow->addWidget(m_info);
-    // The band selector: tunes the slice and sets DIGU.
-    m_band = new QComboBox(bodyWidget());
-    m_band->setObjectName(QStringLiteral("ft8BandCombo"));
-    m_band->setProperty("compact", true);   // the height of the row's text, not of a full control
-    m_band->setMinimumContentsLength(14);
-    m_band->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_band->setToolTip(tr("Tune the slice to a working frequency and set its mode to DIGU. "
-                          "The list is the Frequencies page's, for the IARU region on the Station page."));
-    infoRow->addWidget(m_band);
-    infoRow->addStretch();
-    m_callLabel = new QLabel(bodyWidget());
-    m_callLabel->setObjectName(QStringLiteral("ft8Info"));
-    infoRow->addWidget(m_callLabel);
-    root->addLayout(infoRow);
+    root->addWidget(buildHeaderBar());
 
     // The four panes.
     m_waterfall = new Ft8WaterfallWidget(bodyWidget());
@@ -578,6 +565,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_qsoPanel->setConfig(m_model->config(), m_model->myCall(), m_model->myGrid());
     m_waterfall->setTxOffset(m_model->config().transmit.txOffsetHz);
     root->addWidget(m_qsoPanel);
+    buildStationControls();
+    root->addWidget(buildBottomStrip());
     // The QRZ card: AetherSDR's lookup service, but never for a call heard only in a simulated decode.
     m_qsoPanel->setSimulatedCheck([this](const QString& call) { return m_simCalls.contains(Ft8Message::baseCall(call)); });
     m_qsoPanel->useLookupService();
@@ -588,6 +577,9 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     connect(m_qsoPanel, &Ft8QsoPanel::engineSettingsChanged, this, &Ft8PocDialog::pushTxSettings);
     connect(m_qsoPanel, &Ft8QsoPanel::settingsRequested, this, &Ft8PocDialog::openSettings);
     connect(m_qsoPanel, &Ft8QsoPanel::status, this, &Ft8PocDialog::showWarning);
+    // What the state label said ("Receiving", "Tx enabled · next: ...") is the slot clock's tooltip.
+    connect(m_qsoPanel, &Ft8QsoPanel::stateChanged, this,
+            [this](const QString& text, bool) { m_clock->setToolTip(text); });
     connect(m_qsoPanel, &Ft8QsoPanel::logQsoRequested, this, &Ft8PocDialog::onLogQsoRequested);
     // The Fox: the callers list (a double-click or Return queues a Hound; Alt puts it on top), its continent lookup,
     // and the keying gate for the bridge (what an armed Fox sends changes with it).
@@ -615,8 +607,6 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_qso->setAccessibleName(tr("FT8 Rx Frequency"));
     m_waterfall->setObjectName(QStringLiteral("ft8Waterfall"));
     m_map->setObjectName(QStringLiteral("ft8Map"));
-    m_info->setAccessibleName(tr("FT8 dial and time"));
-    m_callLabel->setAccessibleName(tr("FT8 My Call"));
     m_activitySub->setAccessibleName(tr("FT8 Band activity summary"));
     m_qsoSub->setAccessibleName(tr("FT8 Rx Frequency summary"));
     m_waterfallSub->setAccessibleName(tr("FT8 waterfall summary"));
@@ -632,7 +622,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     // application filter, so it runs before it (Ft8KeyGuard.h).
     qApp->installEventFilter(new Ft8KeyGuard(this));
 
-    connect(m_startBtn, &QPushButton::clicked, this, &Ft8PocDialog::onStartClicked);
+    connect(m_model, &Ft8Jt9PocModel::inputLevel, m_meter, &Ft8InputMeter::setLevel);
     connect(m_band, &QComboBox::activated, this, &Ft8PocDialog::onBandActivated);
     connect(m_mode, &QComboBox::activated, this, &Ft8PocDialog::onModeActivated);
     connect(m_model, &Ft8Jt9PocModel::runningChanged, this, &Ft8PocDialog::onRunningChanged);
@@ -775,10 +765,10 @@ void Ft8PocDialog::pushTxSettings()
 
 void Ft8PocDialog::startMonitoringAtOpen()
 {
-    if (m_model->config().transmit.monitorOff || m_model->isRunning()) {
+    if (m_model->isRunning()) {
         return;
     }
-    onStartClicked();
+    startMonitoring();
 }
 
 bool Ft8PocDialog::txBusy() const
@@ -864,38 +854,51 @@ void Ft8PocDialog::flushSave()
     m_pendingSave.save();
 }
 
-// The header's second row of life: Start/Stop, the mode, the slot clock, File, Settings and the warning chip sit
-// beside the title (they were a strip at the foot of the window). Built before anything that can warn.
-void Ft8PocDialog::buildHeaderControls(QWidget* header)
+// The header bar: as tall as the window's close button, with the two badges (the special operating activity and the
+// warning). Empty space in it moves the window (CanonWindow::mousePressEvent). Built before anything that can warn.
+QWidget* Ft8PocDialog::buildHeaderBar()
 {
-    auto* col = qobject_cast<QVBoxLayout*>(header->layout());
-    auto* row = new QHBoxLayout;
+    auto* bar = new QWidget(bodyWidget());
+    bar->setObjectName(QStringLiteral("ft8Header"));
+    bar->setFixedHeight(30);   // the close button's 26, and a little air
+    auto* row = new QHBoxLayout(bar);
+    row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(8);
-    m_title->setContentsMargins(0, 0, 8, 0);
-    col->removeWidget(m_title);
-    row->addWidget(m_title);
+    m_specOpChip = new QLabel(bar);
+    m_specOpChip->setObjectName(QStringLiteral("ft8Activity"));
+    m_specOpChip->setAccessibleName(tr("FT8 special operating activity"));
+    m_specOpChip->hide();
+    row->addWidget(m_specOpChip);
+    m_warning = new WarningChip(bar);
+    m_warning->setAccessibleName(tr("FT8 warning"));
+    row->addWidget(m_warning);
+    row->addStretch(1);
+    row->addSpacing(40);   // clear of the window's close button
+    return bar;
+}
 
-    m_startBtn = new QPushButton(tr("Start"), header);
-    m_startBtn->setObjectName(QStringLiteral("ft8StartBtn"));   // (12e set it before the button existed: a null call)
-    m_startBtn->setToolTip(tr("Decode the active slice with WSJT-X's jt9 (receive only)"));
-    row->addWidget(m_startBtn);
-    m_mode = new QComboBox(header);
+// Row 0 of the QSO panel's left grid: the band, the mode, File and Settings. Created here (their signals and tooltips
+// are the window's), placed by the panel.
+void Ft8PocDialog::buildStationControls()
+{
+    // The band selector: tunes the slice and sets DIGU.
+    m_band = new QComboBox(bodyWidget());
+    m_band->setObjectName(QStringLiteral("ft8BandCombo"));
+    m_band->setMinimumContentsLength(6);   // narrow: it must not widen the left grid
+    m_band->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_band->setToolTip(tr("Tune the slice to a working frequency and set its mode to DIGU. "
+                          "The list is the Frequencies page's, for the IARU region on the Station page."));
+    m_mode = new QComboBox(bodyWidget());
     m_mode->setObjectName(QStringLiteral("ft8Mode"));
     m_mode->addItems({QStringLiteral("FT8"), QStringLiteral("FT4")});
     m_mode->setCurrentText(Ft8ModeInfo::name(m_model->mode()));
     m_mode->setToolTip(tr("Mode: FT8 (15 s slots) or FT4 (7.5 s slots). Switching retunes to the new mode's "
                           "frequency on the same band, as WSJT-X does."));
-    row->addWidget(m_mode);
-    m_clock = new Ft8SlotClock(header);
-    m_clock->setObjectName(QStringLiteral("ft8SlotClock"));
-    m_clock->setMode(m_model->mode());
-    m_clock->setStages(m_model->stageSeconds());
-    row->addWidget(m_clock);
-    m_fileBtn = new QToolButton(header);
+    m_fileBtn = new QToolButton(bodyWidget());
     m_fileBtn->setObjectName(QStringLiteral("ft8FileBtn"));
     m_fileBtn->setText(tr("File"));
     m_fileBtn->setPopupMode(QToolButton::InstantPopup);
-    m_fileBtn->setToolTip(tr("Decode saved slot .wav files (WSJT-X's File > Open). Needs Start; Tx is off while it runs."));
+    m_fileBtn->setToolTip(tr("Decode saved slot .wav files (WSJT-X's File > Open); Tx is off while it runs."));
     {
         auto* menu = new QMenu(m_fileBtn);
         menu->addAction(tr("Open..."), this, [this] { openReplayFile(false); });
@@ -915,30 +918,45 @@ void Ft8PocDialog::buildHeaderControls(QWidget* header)
         connect(menu, &QMenu::aboutToShow, this, [this] {
             const QString dir = m_model->outputDir();
             m_outputAction->setEnabled(!dir.isEmpty());
-            m_outputAction->setToolTip(dir.isEmpty() ? tr("Nothing is written until Start") : dir);
+            m_outputAction->setToolTip(dir.isEmpty() ? tr("Nothing is written while decoding is stopped") : dir);
         });
         m_fileBtn->setMenu(menu);
     }
-    row->addWidget(m_fileBtn);
-    m_settingsBtn = new QPushButton(QString::fromUtf8("\xe2\x9a\x99"), header);
+    m_settingsBtn = new QPushButton(QString::fromUtf8("\xe2\x9a\x99"), bodyWidget());
     m_settingsBtn->setObjectName(QStringLiteral("ft8SettingsBtn"));
     m_settingsBtn->setToolTip(tr("Settings: my call and grid, decoder, waterfall range and the rest"));
     m_settingsBtn->setAccessibleName(tr("FT8 settings"));
-    m_settingsBtn->setFixedWidth(34);
+    m_settingsBtn->setFixedWidth(28);
     connect(m_settingsBtn, &QPushButton::clicked, this, &Ft8PocDialog::openSettings);
-    row->addWidget(m_settingsBtn);
+    m_qsoPanel->setStationControls(m_band, m_mode, m_fileBtn, m_settingsBtn);
+}
 
-    m_specOpChip = new QLabel(header);
-    m_specOpChip->setObjectName(QStringLiteral("ft8Activity"));
-    m_specOpChip->setAccessibleName(tr("FT8 special operating activity"));
-    m_specOpChip->hide();
-    row->addWidget(m_specOpChip);
-    m_warning = new WarningChip(header);
-    m_warning->setAccessibleName(tr("FT8 warning"));
-    row->addWidget(m_warning);
+// The bottom strip, along the window's foot: Pwr, the input level meter, the slot clock and the Tx watchdog, at the
+// right. Pwr and the watchdog are the QSO panel's (it keeps their logic); they are moved in here.
+QWidget* Ft8PocDialog::buildBottomStrip()
+{
+    auto* strip = new QWidget(bodyWidget());
+    strip->setObjectName(QStringLiteral("ft8BottomStrip"));
+    auto* row = new QHBoxLayout(strip);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(10);
     row->addStretch(1);
-    row->addSpacing(40);   // clear of the window's close button
-    col->insertLayout(0, row);
+    QWidget* pwr = m_qsoPanel->powerControl();
+    pwr->setParent(strip);
+    row->addWidget(pwr);
+    pwr->show();
+    m_meter = new Ft8InputMeter(strip);
+    row->addWidget(m_meter);
+    m_clock = new Ft8SlotClock(strip);
+    m_clock->setObjectName(QStringLiteral("ft8SlotClock"));
+    m_clock->setMode(m_model->mode());
+    m_clock->setStages(m_model->stageSeconds());
+    row->addWidget(m_clock);
+    QLabel* watchdog = m_qsoPanel->watchdogLabel();
+    watchdog->setParent(strip);   // hidden until the watchdog is running (Ft8QsoPanel::refreshState)
+    row->addWidget(watchdog);
+    m_qsoPanel->refreshState();
+    return strip;
 }
 
 // A real problem: shown in the header chip (the whole text in its tooltip), and logged. Routine status
@@ -1052,15 +1070,9 @@ void Ft8PocDialog::refreshSlice()
 void Ft8PocDialog::tick()
 {
     SliceModel* s = m_model->slice();
-    const QString utc = QDateTime::currentDateTimeUtc().toString(QStringLiteral("hh:mm:ss"));
     if (s) {
-        m_info->setText(tr("%1 MHz · %2 · Slice %3 · %4   <b>%5 UTC</b>")
-                            .arg(s->frequency(), 0, 'f', 3)
-                            .arg(BandSettings::bandForFrequency(s->frequency()))
-                            .arg(s->letter(), s->mode(), utc));
         m_waterfallSub->setText(tr("audio of Slice %1").arg(s->letter()));
     } else {
-        m_info->setText(tr("No active slice   <b>%1 UTC</b>").arg(utc));
         m_waterfallSub->clear();
     }
     syncBandCombo(s);
@@ -1071,7 +1083,6 @@ void Ft8PocDialog::tick()
     if (s) {
         m_qsoPanel->setBand(BandSettings::bandForFrequency(s->frequency()));   // the power memory by band
     }
-    m_qsoPanel->setRfPower(m_model->radioRfPower());
     if (m_qsoPanel->foxMode()) {
         // The slot of the last decode is over 16 s after it began: its callers are final (and age on).
         if (m_foxPeriodMs != 0 && QDateTime::currentMSecsSinceEpoch() - m_foxPeriodMs > 16000) {
@@ -1086,13 +1097,12 @@ void Ft8PocDialog::tick()
     m_qsoPanel->refreshState();
     m_clock->setTransmitting(m_txCtl && (m_txCtl->isTransmitting() || m_txCtl->isTuning())
                              && m_model->config().transmit.progressRed);
-    const QString call = m_model->myCall();
-    m_myCall = Ft8Message::baseCall(call);
-    const QString grid = m_model->myGrid();
-    m_callLabel->setText(call.isEmpty()
-        ? QStringLiteral("<span style=\"color:%1\">%2</span>")
-              .arg(token("color.accent.warning").name(), tr("My Call not set"))
-        : tr("My Call <b>%1</b>%2").arg(call, grid.isEmpty() ? QString() : QStringLiteral(" \u00b7 ") + grid));
+    m_myCall = Ft8Message::baseCall(m_model->myCall());
+    // With no My Call nothing can be sent (the Tx controls are off, their tooltips say why). The header said so
+    // before the info row went; now the warning chip does, whenever it has nothing else to say.
+    if (m_myCall.isEmpty() && warningText().isEmpty()) {
+        showWarning(tr("My Call is not set: enter your callsign in Settings before transmitting"));
+    }
     m_clock->update();
     sendUdpStatus();
 }
@@ -1187,12 +1197,11 @@ void Ft8PocDialog::requestRetune(double mhz)
     }
 }
 
-// Everything that follows the mode: the title, the slot clock, the waterfall's slots and the
+// Everything that follows the mode: the slot clock, the waterfall's slots and the
 // band selector's rows. The decodes already shown stay.
 void Ft8PocDialog::applyMode()
 {
     const Ft8Mode mode = m_model->mode();
-    if (m_title) m_title->setText(Ft8ModeInfo::name(mode));
     m_clock->setMode(mode);
     m_clock->setStages(m_model->stageSeconds());
     m_waterfall->setMode(mode);
@@ -1259,13 +1268,9 @@ void Ft8PocDialog::onBandActivated(int index)
 }
 
 // "Monitor returns to last used frequency" (WSJT-X mainwindow.cpp on_monitorButton_clicked):
-// Start puts the slice back on the dial the tool last used.
-void Ft8PocDialog::onStartClicked()
+// starting puts the slice back on the dial the tool last used.
+void Ft8PocDialog::startMonitoring()
 {
-    if (m_model->isRunning()) {
-        m_model->stop();
-        return;
-    }
     showWarning(QString());   // a new start: what it finds wrong is shown afresh
     const Ft8PocConfig::Transmit& t = m_model->config().transmit;
     if (t.monitorLastUsed && t.lastDialHz > 0 && m_model->slice() && !txBusy()) {
@@ -1274,14 +1279,14 @@ void Ft8PocDialog::onStartClicked()
     m_model->start();
 }
 
-// While decoding, the dial in use is the one Start returns to (WSJT-X keeps
+// While decoding, the dial in use is the one starting returns to (WSJT-X keeps
 // m_lastMonitoredFrequency up to date while monitoring, mainwindow.cpp:12523).
 void Ft8PocDialog::rememberDial()
 {
     SliceModel* s = m_model->slice();
     if (!s) return;
     const qint64 hz = qint64(std::llround(s->frequency() * 1.0e6));
-    // The slice may still be on its old dial while a Start tune is on its way.
+    // The slice may still be on its old dial while a start tune is on its way.
     if (hz <= 0 || hz == m_model->config().transmit.lastDialHz || m_bandPendingMhz > 0) return;
     Ft8PocConfig cfg = m_model->config();
     cfg.transmit.lastDialHz = hz;
@@ -1605,7 +1610,7 @@ void Ft8PocDialog::refreshMap()
 
 void Ft8PocDialog::onRunningChanged(bool running)
 {
-    // The UDP server runs while the tool decodes: Heartbeat and Status at Start, Close at Stop.
+    // The UDP server runs while the tool decodes: Heartbeat and Status at the start, Close at the stop.
     if (running) {
         sendUdpStatus();
         m_udp->start();
@@ -1615,7 +1620,6 @@ void Ft8PocDialog::onRunningChanged(bool running)
         m_udp->stop();
         m_psk->stop();   // sends what is queued
     }
-    m_startBtn->setText(running ? tr("Stop") : tr("Start"));
     m_clock->setRunning(running);
 }
 

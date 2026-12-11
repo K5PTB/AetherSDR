@@ -6,6 +6,7 @@
 #include "core/TxKeyingMarker.h"
 #include "gui/Ft8FoxLogWindow.h"
 #include "gui/Ft8FoxWidgets.h"
+#include "gui/Ft8InputMeter.h"
 #include "gui/Ft8PocDialog.h"
 #include "gui/Ft8QrzCard.h"
 #include "gui/Ft8QsoPanel.h"
@@ -13,8 +14,11 @@
 #include "models/RadioModel.h"
 
 #include "core/AppSettings.h"
+#include "core/ThemeManager.h"
 #include "gui/Ft8WaterfallWidget.h"
 
+#include <QAbstractButton>
+#include <QAbstractSpinBox>
 #include <QAction>
 #include <QApplication>
 #include <QLayout>
@@ -40,9 +44,11 @@
 #include <QThread>
 #include <QElapsedTimer>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <vector>
 
 using namespace AetherSDR;
 
@@ -178,8 +184,10 @@ int main(int argc, char** argv)
                     panel ? panel->minimumSizeHint().width() : 0, panel ? panel->minimumSizeHint().height() : 0);
         check(dialog.minimumSize() == dialog.minimumSizeHint(),
               "the window's minimum size is what its layout needs, so it can never clip the panes");
-        check(dialog.minimumWidth() <= 1000 && dialog.minimumHeight() <= 690,
-              "the window's minimum fits a 1024x768 screen less a taskbar or a menu bar and Dock (at most 1000x690)");
+        // Layout v3 took the header to a bar and the info row out: about 545 high (690 is the screen's limit; 600 keeps
+        // the room that was won from creeping back unnoticed).
+        check(dialog.minimumWidth() <= 1000 && dialog.minimumHeight() <= 600,
+              "the window's minimum fits a 1024x768 screen less a taskbar or a menu bar and Dock (at most 1000x600)");
         if (panel) {
             QStringList asked;
             panel->setLookupFunction([&asked](const QString& c) { asked << c; });
@@ -219,7 +227,7 @@ int main(int argc, char** argv)
                       && middle->geometry().right() <= right->geometry().left(),
                   "...in left, middle, right order and side by side");
             check(left->findChild<QPushButton*>(QStringLiteral("ft8EnableTx")) && left->findChild<QLineEdit*>(QStringLiteral("ft8DxCall"))
-                      && left->findChild<QSpinBox*>(QStringLiteral("ft8TxOffset")) && left->findChild<QLabel*>(QStringLiteral("ft8TxState"))
+                      && left->findChild<QSpinBox*>(QStringLiteral("ft8TxOffset"))
                       && middle->findChild<QLineEdit*>(QStringLiteral("ft8Tx1Text")) && !middle->findChild<QPushButton*>(QStringLiteral("ft8EnableTx")),
                   "...the controls on the left, Tx1-Tx6 in the middle");
         }
@@ -295,19 +303,80 @@ int main(int argc, char** argv)
             activity->setProperty("ft8UserCols", false);
         }
 
-        // The footer is in the header: Start, Mode, the slot clock, File and Settings sit under the canon header.
+        // Layout v3: the header is a bar as tall as the close button holding the two badges; the band, mode, File
+        // and Settings are row 0 of the left grid; Pwr, the input meter, the slot clock and the watchdog are a strip
+        // along the foot.
         const auto inHeader = [&](const char* name) {
             QWidget* w = dialog.findChild<QWidget*>(QString::fromLatin1(name));
             for (QWidget* p = w ? w->parentWidget() : nullptr; p; p = p->parentWidget())
-                if (p->objectName() == QLatin1String("canonHeader")) return true;
+                if (p->objectName() == QLatin1String("ft8Header")) return true;
             return false;
         };
-        check(inHeader("ft8StartBtn") && inHeader("ft8Mode") && inHeader("ft8SlotClock") && inHeader("ft8FileBtn")
-                  && inHeader("ft8SettingsBtn"),
-              "Start, Mode, the slot clock, File and Settings live in the header");
-        QWidget* start = dialog.findChild<QWidget*>(QStringLiteral("ft8StartBtn"));
-        check(start && panel && start->mapTo(&dialog, QPoint(0, 0)).y() < left->mapTo(&dialog, QPoint(0, 0)).y() - 200,
-              "...above the panes, nothing of them at the foot of the window");
+        QWidget* header = dialog.findChild<QWidget*>(QStringLiteral("ft8Header"));
+        check(header != nullptr, "(the header bar is found)");
+        if (header) {
+            check(header->findChildren<QAbstractButton*>().isEmpty() && header->findChildren<QComboBox*>().isEmpty()
+                      && header->findChildren<QLineEdit*>().isEmpty() && header->findChildren<QAbstractSpinBox*>().isEmpty(),
+                  "the header bar has no button, combo, line edit or spin box");
+            check(inHeader("ft8Activity") && inHeader("ft8Warning"), "the header bar holds the two badges");
+            int closeHeight = 0;
+            for (QToolButton* b : dialog.findChildren<QToolButton*>(QString(), Qt::FindDirectChildrenOnly)) closeHeight = b->height();
+            std::printf("      header bar %d high, close button %d\n", header->height(), closeHeight);
+            check(closeHeight > 0 && header->height() <= closeHeight + 10, "the header bar is at most the close button + 10 px high");
+            check(!inHeader("ft8SlotClock") && !inHeader("ft8Mode") && !inHeader("ft8FileBtn") && !inHeader("ft8SettingsBtn"),
+                  "the slot clock, mode, File and Settings are not in it");
+        }
+        check(dialog.findChild<QWidget*>(QStringLiteral("ft8StartBtn")) == nullptr, "there is no Start button anywhere in the window");
+        check(dialog.findChild<QWidget*>(QStringLiteral("ft8Info")) == nullptr && dialog.findChild<QWidget*>(QStringLiteral("ft8TxState")) == nullptr
+                  && dialog.findChild<QWidget*>(QStringLiteral("ft8RfPower")) == nullptr,
+              "no info row, no state label, no RF read-out");
+        const auto yOf = [&](const char* name) {
+            QWidget* w = dialog.findChild<QWidget*>(QString::fromLatin1(name));
+            return w ? w->mapTo(&dialog, QPoint(0, 0)).y() : -1;
+        };
+        const auto xOf = [&](const char* name) {
+            QWidget* w = dialog.findChild<QWidget*>(QString::fromLatin1(name));
+            return w ? w->mapTo(&dialog, QPoint(0, 0)).x() : -1;
+        };
+        if (left) {
+            for (const char* n : {"ft8BandCombo", "ft8Mode", "ft8FileBtn", "ft8SettingsBtn"}) {
+                QWidget* w = left->findChild<QWidget*>(QString::fromLatin1(n));
+                check(w && yOf(n) + w->height() <= yOf("ft8DxCall"), (std::string(n) + " is in the left grid, above DX Call").c_str());
+            }
+            check(xOf("ft8BandCombo") < xOf("ft8Mode") && xOf("ft8Mode") < xOf("ft8FileBtn") && xOf("ft8FileBtn") < xOf("ft8SettingsBtn"),
+                  "band, mode, File, Settings: left to right");
+            // One height for every control of the grid: no taller than the Enable Tx button + 2 px.
+            const int limit = left->findChild<QPushButton*>(QStringLiteral("ft8EnableTx"))->height() + 2;
+            QStringList tall;
+            for (QWidget* w : left->findChildren<QWidget*>()) {
+                if (!w->isVisible() || !(qobject_cast<QLineEdit*>(w) || qobject_cast<QAbstractSpinBox*>(w) || qobject_cast<QComboBox*>(w)
+                                         || qobject_cast<QAbstractButton*>(w)))
+                    continue;
+                if (qobject_cast<QCheckBox*>(w)) continue;   // text boxes have their own, platform indicator height
+                if (w->height() > limit) tall << QStringLiteral("%1 %2").arg(w->objectName()).arg(w->height());
+            }
+            std::printf("      left grid control height limit %d; too tall: %s\n", limit, qPrintable(tall.join(QLatin1String(", "))));
+            check(tall.isEmpty(), "every control in the left grid is at most the Enable Tx button + 2 px high");
+        }
+        // The bottom strip: below the QSO panel, Pwr, the input meter, the slot clock (and the watchdog), at the right.
+        {
+            QWidget* strip = dialog.findChild<QWidget*>(QStringLiteral("ft8BottomStrip"));
+            check(strip && panel && strip->mapTo(&dialog, QPoint(0, 0)).y() >= panel->mapTo(&dialog, QPoint(0, 0)).y() + panel->height(),
+                  "the bottom strip is below the QSO panel");
+            check(xOf("ft8Pwr") < xOf("ft8InputMeter") && xOf("ft8InputMeter") < xOf("ft8SlotClock"),
+                  "the strip reads Pwr, input meter, slot clock from left to right");
+            const int bottom = strip ? strip->mapTo(&dialog, QPoint(0, 0)).y() + strip->height() : 0;
+            bool inStrip = strip != nullptr;
+            for (const char* n : {"ft8Pwr", "ft8InputMeter", "ft8SlotClock"}) {
+                QWidget* w = dialog.findChild<QWidget*>(QString::fromLatin1(n));
+                inStrip = inStrip && w && strip->isAncestorOf(w) && yOf(n) + w->height() <= bottom;
+            }
+            check(inStrip, "Pwr, the meter and the clock are in the strip");
+            QWidget* clock = dialog.findChild<QWidget*>(QStringLiteral("ft8SlotClock"));
+            check(clock && dialog.width() - (clock->mapTo(&dialog, QPoint(0, 0)).x() + clock->width()) <= 30,
+                  "the slot clock's right edge is within about 20 px of the window's right edge");
+            check(strip && strip->height() <= 32, "the strip is as short as its controls");
+        }
         auto* fileBtn = dialog.findChild<QToolButton*>(QStringLiteral("ft8FileBtn"));
         bool outputAction = false;
         for (QAction* a : fileBtn ? fileBtn->menu()->actions() : QList<QAction*>{})
@@ -319,8 +388,8 @@ int main(int argc, char** argv)
         check(fileItems.contains(QStringLiteral("Contest log...")) && fileItems.contains(QStringLiteral("Export Cabrillo log..."))
                   && fileItems.contains(QStringLiteral("Reset Cabrillo log...")),
               "the File menu has the contest log, its export and its reset");
-        check(inHeader("ft8Activity") && !dialog.findChild<QLabel*>(QStringLiteral("ft8Activity"))->isVisible(),
-              "the activity indicator is in the header and hidden with no activity");
+        check(!dialog.findChild<QLabel*>(QStringLiteral("ft8Activity"))->isVisible(),
+              "the activity indicator is hidden with no activity");
         check(!dialog.findChild<QLabel*>(QStringLiteral("ft8Muted")) || dialog.findChild<QLabel*>(QStringLiteral("ft8Muted"))->text().isEmpty()
                   || !dialog.findChild<QLabel*>(QStringLiteral("ft8Muted"))->text().startsWith(QLatin1String("Logging to")),
               "no \"Logging to <folder>\" line");
@@ -340,6 +409,102 @@ int main(int argc, char** argv)
         check(dialog.warningText() == QLatin1String("Saving failed: disk full"), "a later problem replaces it");
         QTest_mouseClick(chip);
         check(chip && !chip->isVisible() && dialog.warningText().isEmpty(), "a click on the chip dismisses it");
+
+        // With no My Call the chip says so (the info row that used to say it is gone), but never over another problem.
+        const Ft8PocConfig withCall = model.config();
+        Ft8PocConfig noCall = withCall;
+        noCall.station.myCall.clear();
+        model.setConfig(noCall);
+        settle(1300);   // the window's 1 s tick
+        check(chip && chip->isVisible() && dialog.warningText().startsWith(QLatin1String("My Call is not set")),
+              "with no My Call the warning chip asks for it");
+        emit model.statusChanged(QStringLiteral("Saving failed: disk full"));
+        settle(1300);
+        check(dialog.warningText() == QLatin1String("Saving failed: disk full"), "...but never replaces another problem");
+        model.setConfig(withCall);
+        QTest_mouseClick(chip);
+        settle(1300);
+        check(withCall.station.myCall.isEmpty() || dialog.warningText().isEmpty(), "...and is gone once My Call is set");
+    }
+
+    // Layout v3: the slot clock's tooltip is the QSO panel's state text (the "Receiving" label is gone).
+    {
+        auto* panel = dialog.findChild<Ft8QsoPanel*>();
+        QWidget* clock = dialog.findChild<QWidget*>(QStringLiteral("ft8SlotClock"));
+        check(panel && clock, "(panel and slot clock found)");
+        if (panel && clock) {
+            panel->refreshState();
+            check(clock->toolTip() == QLatin1String("Receiving"), "the slot clock's tooltip says Receiving with nothing keyed");
+            panel->onEngineStatus(QStringLiteral("Tx disabled: no slice"));
+            check(clock->toolTip() == QLatin1String("Tx disabled: no slice"), "...and carries the engine's status after a state change");
+            panel->onEngineStatus(QString());
+        }
+    }
+
+    // The input level: WSJT-X's symspec on a block of int16 values, and the meter that shows it.
+    {
+        float px = -1, pxMax = -1;
+        std::vector<qint16> block(3456, 0);
+        Ft8Jt9PocModel::blockLevel(block.data(), int(block.size()), &px, &pxMax);
+        check(px == 0.0f && pxMax == 0.0f, "level: silence reads 0 and 0");
+        for (size_t i = 0; i < block.size(); ++i) block[i] = i % 2 ? 1000 : -1000;
+        Ft8Jt9PocModel::blockLevel(block.data(), int(block.size()), &px, &pxMax);
+        check(std::abs(px - 60.0f) < 0.01f && std::abs(pxMax - 60.0f) < 0.01f, "level: a +/-1000 square wave is 60.0 dB and 60.0 dB peak");
+        for (size_t i = 0; i < block.size(); ++i) block[i] = i % 2 ? 32767 : -32767;
+        Ft8Jt9PocModel::blockLevel(block.data(), int(block.size()), &px, &pxMax);
+        check(pxMax > 85.0f, "level: a full-scale square wave peaks above 85 dB");
+
+        Ft8InputMeter meter;
+        check(meter.objectName() == QLatin1String("ft8InputMeter") && meter.accessibleName() == QLatin1String("Rx Signal")
+                  && meter.toolTip() == QLatin1String("30dB recommended when only noise present\nGreen when good\n"
+                                                      "Red when clipping may occur\nYellow when too low"),
+              "meter: its name, accessible name and WSJT-X's tooltip");
+        const QColor danger = ThemeManager::instance().color(QStringLiteral("color.accent.danger"));
+        const QColor warning = ThemeManager::instance().color(QStringLiteral("color.accent.warning"));
+        const QColor success = ThemeManager::instance().color(QStringLiteral("color.accent.success"));
+        meter.setLevel(60.0f, 86.0f);
+        check(meter.state() == Ft8InputMeter::Level::Clipping && meter.barColor() == danger, "meter: a peak above 85 dB is the danger colour");
+        meter.setLevel(60.0f, 85.0f);
+        check(meter.state() == Ft8InputMeter::Level::Good && meter.barColor() == success, "meter: 85 dB exactly is not clipping; a good level is success");
+        Ft8InputMeter low;
+        for (int i = 0; i < 10; ++i) low.setLevel(10.0f, 20.0f);
+        check(low.state() == Ft8InputMeter::Level::TooLow && low.barColor() == warning, "meter: a 10-reading peak under 15 dB is the warning colour");
+        low.setLevel(40.0f, 45.0f);
+        check(low.peakHold() == 40.0f && low.state() == Ft8InputMeter::Level::Good, "meter: one good reading lifts the peak hold and the colour");
+        for (int i = 0; i < 9; ++i) low.setLevel(10.0f, 20.0f);
+        check(low.peakHold() == 40.0f, "meter: the peak is held for 10 readings");
+        low.setLevel(10.0f, 20.0f);
+        check(low.peakHold() == 10.0f && low.state() == Ft8InputMeter::Level::TooLow, "meter: ...and then falls to the new maximum");
+        check(Ft8InputMeter::readingText(29.4f) == QLatin1String("29 dB") && Ft8InputMeter::readingText(29.5f) == QLatin1String("30 dB")
+                  && Ft8InputMeter::readingText(0.0f) == QLatin1String("0 dB"),
+              "meter: the reading is int(px + 0.5) dB");
+        meter.setLevel(61.2f, 70.0f);
+        check(meter.readingText() == QLatin1String("61 dB"), "meter: it shows the last reading");
+        meter.setLevel(0.0f, 0.0f);
+        check(meter.readingText() == QLatin1String("0 dB"), "meter: stopping shows 0");
+    }
+
+    // The window decodes when it opens: an old "monitorOff": true in the settings file is ignored, and the old
+    // Start button is not there to be pressed.
+    {
+        const Ft8PocConfig saved = model.config();
+        QJsonObject doc = Ft8PocConfig::toDocument({}, saved);
+        QJsonObject set = doc.value(QStringLiteral("sets")).toObject().value(QStringLiteral("Default")).toObject();
+        QJsonObject txo = set.value(QStringLiteral("transmit")).toObject();
+        txo.insert(QStringLiteral("monitorOff"), true);
+        set.insert(QStringLiteral("transmit"), txo);
+        QJsonObject sets = doc.value(QStringLiteral("sets")).toObject();
+        sets.insert(QStringLiteral("Default"), set);
+        doc.insert(QStringLiteral("sets"), sets);
+        const Ft8PocConfig old = Ft8PocConfig::fromDocument(doc);
+        check(old.station.myCall == saved.station.myCall, "a settings file that still has monitorOff loads");
+        model.setConfig(old);
+        model.stop();
+        dialog.startMonitoringAtOpen();
+        check(model.isRunning() || !dialog.warningText().isEmpty(),
+              "startMonitoringAtOpen() starts decoding (or says why it cannot) whatever the old file said");
+        model.stop();
+        model.setConfig(saved);
     }
 
     // The control: the same decode, live, does place a station on the map and is written.

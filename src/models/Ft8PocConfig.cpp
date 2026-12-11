@@ -656,7 +656,6 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     c.transmit.lastDialHz = int64Or(tx, "lastDialHz", c.transmit.lastDialHz);
     {
         Transmit& t = c.transmit;
-        t.monitorOff = boolOr(tx, "monitorOff", t.monitorOff);
         t.singleDecode = boolOr(tx, "singleDecode", t.singleDecode);
         t.watchdogMinutes = intOr(tx, "watchdogMinutes", t.watchdogMinutes);
         t.tuneWatchdog = boolOr(tx, "tuneWatchdog", t.tuneWatchdog);
@@ -968,7 +967,6 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     tx.insert(QStringLiteral("lastDialHz"), double(c.transmit.lastDialHz));
     {
         const Transmit& t = c.transmit;
-        tx.insert(QStringLiteral("monitorOff"), t.monitorOff);
         tx.insert(QStringLiteral("singleDecode"), t.singleDecode);
         tx.insert(QStringLiteral("watchdogMinutes"), t.watchdogMinutes);
         tx.insert(QStringLiteral("tuneWatchdog"), t.tuneWatchdog);
@@ -988,6 +986,7 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
         tx.insert(QStringLiteral("autoSeq"), t.autoSeq);
         tx.insert(QStringLiteral("respond"), t.respondCq);
         tx.remove(QStringLiteral("call1st"));
+        tx.remove(QStringLiteral("monitorOff"));   // "Monitor off at startup" is gone: the window always decodes
         tx.insert(QStringLiteral("waitFeatures"), t.waitFeatures);
         tx.insert(QStringLiteral("holdTxFreq"), t.holdTxFreq);
         tx.insert(QStringLiteral("txFirst"), t.txFirst);
