@@ -21,6 +21,7 @@
 #include "core/MaidenheadLocator.h"
 #include "core/ThemeManager.h"
 #include "map/MapDisplayWidget.h"
+#include "GuardedSlider.h"
 #include "models/BandSettings.h"
 #include "models/Ft8AlertPlayer.h"
 #include "models/Ft8CabrilloLog.h"
@@ -452,6 +453,12 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_nearBtn->setChecked(true);
     connect(m_nearBtn, &QToolButton::clicked, this, [this] { setMapNear(true); });
     connect(m_worldBtn, &QToolButton::clicked, this, [this] { setMapNear(false); });
+    m_viewBtn = new QToolButton(bodyWidget());
+    m_viewBtn->setObjectName(QStringLiteral("ft8MapViewBtn"));
+    m_viewBtn->setProperty("chip", true);
+    m_viewBtn->setToolTip(tr("Stations I hear (decoded here) / stations that hear me (PSK Reporter reports of my "
+                             "signal). Click to switch."));
+    connect(m_viewBtn, &QToolButton::clicked, this, [this] { setMapView(!heardByView()); });
     m_mapDisplayBtn = new QToolButton(bodyWidget());
     m_mapDisplayBtn->setObjectName(QStringLiteral("ft8MapDisplayBtn"));
     m_mapDisplayBtn->setText(tr("Display"));
@@ -459,7 +466,9 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_mapDisplayBtn->setToolTip(tr("How long stations stay, which ones, and callsign labels"));
     m_mapPanel = buildMapPanel();
     connect(m_mapDisplayBtn, &QToolButton::clicked, this, &Ft8PocDialog::showMapPanel);
-    QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_nearBtn, m_worldBtn, m_mapDisplayBtn});
+    m_viewBtn->setText(m_model->config().map.view == QLatin1String("heardBy") ? tr("Hear me") : tr("I hear"));
+    applyMapLook();
+    QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_nearBtn, m_worldBtn, m_viewBtn, m_mapDisplayBtn});
 
     m_activity = makeTable(bodyWidget());
     m_clearChip = new QToolButton(bodyWidget());
@@ -664,6 +673,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     // A map double-click: the shared map reports a press on a marker (markerClicked); the double-click that follows
     // is caught in eventFilter, before the map would zoom on it.
     connect(m_map, &MapDisplayWidget::markerClicked, this, [this](const MapDisplayWidget::Marker& m) {
+        if (heardByView()) return;   // a receiver has no decode here
         m_mapPressCall = m.tooltip.section(QLatin1Char(' '), 0, 0).trimmed();   // refreshMap's "CALL  -10 dB\n..."
         m_mapPressMs = QDateTime::currentMSecsSinceEpoch();
     });
@@ -773,7 +783,10 @@ void Ft8PocDialog::setTxController(Ft8TxController* ctl)
     connect(ctl, &Ft8TxController::enabledChanged, m_qsoPanel, &Ft8QsoPanel::onEnabledChanged);
     connect(ctl, &Ft8TxController::tuningChanged, m_qsoPanel, &Ft8QsoPanel::onTuningChanged);
     connect(ctl, &Ft8TxController::overStarted, this,
-            [this](const QString& message, qint64) { m_qsoPanel->onOverStarted(message); });
+            [this](const QString& message, qint64 slotStartMs) {
+                noteMyOver(slotStartMs);
+                m_qsoPanel->onOverStarted(message);
+            });
     connect(ctl, &Ft8TxController::overFinished, this,
             [this](const QString&, bool) { m_qsoPanel->onOverFinished(); });
     // (A stop that is a fault or a watchdog has already been warned of, by its Warning status.)
@@ -808,6 +821,7 @@ void Ft8PocDialog::pushTxSettings()
 
 void Ft8PocDialog::startMonitoringAtOpen()
 {
+    startHeardBy();
     if (m_model->isRunning()) {
         return;
     }
@@ -938,7 +952,7 @@ bool Ft8PocDialog::eventFilter(QObject* watched, QEvent* event)
     // A double-click on a station marker on the map (Settings, the same option as the waterfall's; default off): the
     // station's latest decode, worked as its Band activity line. The map itself would zoom on a double-click; on a
     // marker it does not. A real mouse double-click only (the bridge's are not spontaneous).
-    if (event->type() == QEvent::MouseButtonDblClick && event->spontaneous() && m_map
+    if (event->type() == QEvent::MouseButtonDblClick && event->spontaneous() && m_map && !heardByView()
         && m_model->config().decoder.labelDoubleClick && !m_model->config().decoder.disableWaterfallClicks) {
         auto* w = qobject_cast<QWidget*>(watched);
         const auto* me = static_cast<QMouseEvent*>(event);
@@ -1182,6 +1196,7 @@ void Ft8PocDialog::hideEvent(QHideEvent* event)
     // Closing the window (close button, Escape, Cmd/Ctrl+W) stops decoding, so
     // no jt9 runs unseen; minimising does not.
     if (!event->spontaneous()) {
+        stopHeardBy();
         // Closing the window halts and disables transmit, before anything else.
         if (m_txCtl) {
             m_txCtl->shutdown();
@@ -1233,6 +1248,7 @@ void Ft8PocDialog::tick()
         showWarning(tr("My Call is not set: enter your callsign in Settings before transmitting"));
     }
     m_clock->update();
+    if (currentMapBand() != m_mapBand) refreshMap();   // the band changed: its stations at once
     sendUdpStatus();
 }
 
@@ -1261,6 +1277,12 @@ void Ft8PocDialog::openSettings()
     rerenderFromKept();                      // the Filters
     m_saveTimer->stop();                     // the whole config is on disk now
     m_myCall = Ft8Message::baseCall(m_model->myCall());   // 5
+    if (m_heardByClient && m_heardByClient->isRunning()
+        && Ft8Message::baseCall(m_heardByClient->callsign()) != m_myCall) {
+        stopHeardBy();   // a new My Call: its reports, not the old one's
+        m_heardBy.clear();
+        startHeardBy();
+    }
     applyMyGrid();                           // 4: the map home and the call/grid row
     m_qsoPanel->setConfig(m_model->config(), m_model->myCall(), m_model->myGrid());   // Transmit, Tx Macros
     m_waterfall->setTxOffset(m_qsoPanel->txOffset());
@@ -1677,6 +1699,41 @@ QFrame* Ft8PocDialog::buildMapPanel()
     form->addWidget(m_mapShow, 1, 1);
     form->addWidget(m_mapLabels, 2, 0, 1, 2);
 
+    // The basemap, as AetherMap's: Globe, Paths, Day/night, Dark map and Brightness.
+    m_mapGlobe = new QCheckBox(tr("Globe"), panel);
+    m_mapGlobe->setObjectName(QStringLiteral("ft8MapGlobe"));
+    m_mapGlobe->setToolTip(tr("Switch between the flat world map and an interactive globe"));
+    m_mapPaths = new QCheckBox(tr("Paths"), panel);
+    m_mapPaths->setObjectName(QStringLiteral("ft8MapPaths"));
+    m_mapPaths->setToolTip(tr("Draw a great-circle path from My Grid to each station"));
+    m_mapDayNight = new QCheckBox(tr("Day/night"), panel);
+    m_mapDayNight->setObjectName(QStringLiteral("ft8MapDayNight"));
+    m_mapDayNight->setToolTip(tr("Show the current night shadow on the map"));
+    m_mapDark = new QCheckBox(tr("Dark map"), panel);
+    m_mapDark->setObjectName(QStringLiteral("ft8MapDark"));
+    m_mapDark->setToolTip(tr("Remap the map to dark backgrounds and light printed labels"));
+    m_mapBrightness = new GuardedSlider(Qt::Horizontal, panel);
+    m_mapBrightness->setObjectName(QStringLiteral("ft8MapBrightness"));
+    m_mapBrightness->setRange(20, 100);
+    m_mapBrightness->setFocusPolicy(Qt::StrongFocus);
+    m_mapBrightness->setToolTip(tr("Dim the basemap without dimming the stations"));
+    m_mapBrightnessValue = new QLabel(tr("%1%").arg(m_mapBrightness->value()), panel);
+    form->addWidget(m_mapGlobe, 3, 0, 1, 2);
+    form->addWidget(m_mapPaths, 4, 0, 1, 2);
+    form->addWidget(m_mapDayNight, 5, 0, 1, 2);
+    form->addWidget(m_mapDark, 6, 0, 1, 2);
+    form->addWidget(new QLabel(tr("Brightness"), panel), 7, 0);
+    auto* brightRow = new QHBoxLayout;
+    brightRow->addWidget(m_mapBrightness, 1);
+    brightRow->addWidget(m_mapBrightnessValue);
+    form->addLayout(brightRow, 7, 1);
+
+    for (QCheckBox* box : {m_mapGlobe, m_mapPaths, m_mapDayNight, m_mapDark})
+        connect(box, &QCheckBox::toggled, this, [this] { onMapDisplayChanged(); });
+    connect(m_mapBrightness, &QSlider::valueChanged, this, [this](int v) {
+        m_mapBrightnessValue->setText(tr("%1%").arg(v));
+        onMapDisplayChanged();
+    });
     connect(m_mapAge, &QSpinBox::valueChanged, this, [this] { onMapDisplayChanged(); });
     connect(m_mapShow, &QComboBox::currentIndexChanged, this, [this] { onMapDisplayChanged(); });
     connect(m_mapLabels, &QCheckBox::toggled, this, [this] { onMapDisplayChanged(); });
@@ -1699,6 +1756,12 @@ void Ft8PocDialog::syncMapControls()
     m_mapAge->setValue(mp.ageMinutes);
     m_mapShow->setCurrentIndex(std::max(0, m_mapShow->findData(mp.show)));
     m_mapLabels->setChecked(mp.labels);
+    m_mapGlobe->setChecked(mp.globe);
+    m_mapPaths->setChecked(mp.paths);
+    m_mapDayNight->setChecked(mp.dayNight);
+    m_mapDark->setChecked(mp.dark);
+    m_mapBrightness->setValue(mp.brightness);
+    m_mapBrightnessValue->setText(tr("%1%").arg(mp.brightness));
     m_syncing = false;
 }
 
@@ -1710,10 +1773,187 @@ void Ft8PocDialog::onMapDisplayChanged()
     cfg.map.ageMinutes = m_mapAge->value();
     cfg.map.show = m_mapShow->currentData().toString();
     cfg.map.labels = m_mapLabels->isChecked();
+    cfg.map.globe = m_mapGlobe->isChecked();
+    cfg.map.paths = m_mapPaths->isChecked();
+    cfg.map.dayNight = m_mapDayNight->isChecked();
+    cfg.map.dark = m_mapDark->isChecked();
+    cfg.map.brightness = m_mapBrightness->value();
     m_model->setConfig(cfg);
     m_pendingSave = m_model->config();
     m_saveTimer->start();
+    applyMapLook();
     refreshMap();
+}
+
+void Ft8PocDialog::applyMapLook()
+{
+    const Ft8PocConfig::Map& mp = m_model->config().map;
+    m_map->setProjectionMode(mp.globe ? MapDisplayWidget::ProjectionMode::Globe : MapDisplayWidget::ProjectionMode::Flat);
+    m_map->setPathsVisible(mp.paths);
+    m_map->setDayNightTerminatorVisible(mp.dayNight);
+    m_map->setBasemapDarkEnabled(mp.dark);
+    m_map->setBasemapBrightness(mp.brightness);
+}
+
+QString Ft8PocDialog::currentMapBand() const
+{
+    SliceModel* slice = m_model->slice();
+    return slice ? BandSettings::bandForFrequency(slice->frequency()) : m_bandNoSlice;
+}
+
+void Ft8PocDialog::setMapBandWithoutSlice(const QString& band)
+{
+    m_bandNoSlice = band;
+    if (currentMapBand() != m_mapBand) refreshMap();
+}
+
+bool Ft8PocDialog::heardByView() const
+{
+    return m_model->config().map.view == QLatin1String("heardBy");
+}
+
+void Ft8PocDialog::setMapView(bool heardBy)
+{
+    Ft8PocConfig cfg = m_model->config();
+    cfg.map.view = heardBy ? QStringLiteral("heardBy") : QStringLiteral("hear");
+    m_model->setConfig(cfg);
+    m_pendingSave = m_model->config();
+    m_saveTimer->start();
+    m_viewBtn->setText(heardBy ? tr("Hear me") : tr("I hear"));
+    m_legend.clear();   // the legend differs between the views
+    refreshMap();
+}
+
+// ---- Hear me: who reports my signal on PSK Reporter ----------------------------------
+
+void Ft8PocDialog::setHeardByClient(PskReporterClient* client)
+{
+    if (m_heardByClient) m_heardByClient->disconnect(this);
+    m_heardByClient = client;
+    if (client)
+        connect(client, &PskReporterClient::spotsUpdated, this, [this] { onHeardBySpots(m_heardByClient->spots()); });
+}
+
+// Started with My Call, 30 minutes back (the longest Stations stay); not without a call.
+void Ft8PocDialog::startHeardBy()
+{
+    if (!m_heardByClient || m_heardByClient->isRunning()) return;
+    const QString call = Ft8Message::baseCall(m_model->myCall());
+    if (call.isEmpty()) return;
+    m_heardByClient->setCallsign(call);
+    m_heardByClient->setLookbackSeconds(30 * 60);
+    m_heardByClient->start(PskReporterClient::kLiveMqtt);
+    onHeardBySpots(m_heardByClient->spots());
+}
+
+void Ft8PocDialog::stopHeardBy()
+{
+    if (m_heardByClient) m_heardByClient->stop();
+}
+
+// Kept: the reports of My Call's signal that carry a locator. The band, the mode and the time window are applied
+// when the map is drawn, so a band change or a longer Stations stay needs no new report.
+void Ft8PocDialog::onHeardBySpots(const QVector<PskReporterSpot>& spots)
+{
+    const QString mine = Ft8Message::baseCall(m_model->myCall());
+    m_heardBy.clear();
+    if (!mine.isEmpty()) {
+        for (const PskReporterSpot& sp : spots) {
+            if (Ft8Message::baseCall(sp.senderCallsign) != mine) continue;
+            HeardByReport r;
+            if (!MaidenheadLocator::toLatLon(sp.receiverLocator, r.lat, r.lon)) continue;
+            r.call = sp.receiverCallsign.trimmed().toUpper();
+            if (r.call.isEmpty()) continue;
+            r.mode = sp.mode.trimmed().toUpper();
+            r.freqHz = sp.frequencyHz;
+            r.snr = sp.snr;
+            r.flowStartS = sp.flowStartSeconds;
+            m_heardBy.append(r);
+        }
+    }
+    if (heardByView()) refreshMap();
+}
+
+void Ft8PocDialog::noteMyOver(qint64 slotStartMs)
+{
+    m_myOverSlotMs = slotStartMs;
+    if (heardByView()) refreshMap();
+}
+
+// "Hear me": one marker per receiver (its latest report) on the slice's band and in the window's mode, coloured
+// by the report's SNR.
+void Ft8PocDialog::refreshHeardByMap()
+{
+    const Ft8PocConfig::Map& mapCfg = m_model->config().map;
+    const qint64 nowS = QDateTime::currentSecsSinceEpoch();
+    const bool live = mapCfg.ageMinutes == 0;
+    const QString band = currentMapBand();
+    m_mapBand = band;
+    const QString mode = m_model->config().decoder.mode.toUpper();
+    constexpr qint64 kSlackS = 1;   // either side of my over's slot
+    const qint64 slotS = m_myOverSlotMs / 1000;
+    const qint64 slotLenS = Ft8ModeInfo::slotMs(Ft8ModeInfo::fromName(m_model->config().decoder.mode)) / 1000;
+
+    QHash<QString, HeardByReport> latest;
+    for (const HeardByReport& r : m_heardBy) {
+        if (band.isEmpty() || BandSettings::bandForFrequency(double(r.freqHz) / 1e6) != band) continue;
+        if (r.mode != mode) continue;
+        if (live) {
+            if (m_myOverSlotMs < 0 || r.flowStartS < slotS - kSlackS || r.flowStartS > slotS + slotLenS + kSlackS)
+                continue;
+        } else if (r.flowStartS < nowS - qint64(mapCfg.ageMinutes) * 60) {
+            continue;
+        }
+        const auto have = latest.constFind(r.call);
+        if (have == latest.cend() || r.flowStartS >= have->flowStartS) latest.insert(r.call, r);
+    }
+
+    const bool paths = mapCfg.paths && m_haveHome;
+    QStringList calls = latest.keys();
+    calls.sort();
+    QVector<MapDisplayWidget::Marker> markers;
+    m_mapShown.clear();
+    for (const QString& call : calls) {
+        const HeardByReport& r = latest.value(call);
+        MapDisplayWidget::Marker mk;
+        mk.lat = r.lat;
+        mk.lon = r.lon;
+        mk.label = mapCfg.labels ? call : QString();
+        const QString snrText = r.snr == -999 ? tr("SNR not reported") : tr("%1 dB").arg(r.snr);
+        mk.tooltip = tr("%1  %2\nheard me on %3 MHz at %4 UTC")
+                         .arg(call, snrText)
+                         .arg(double(r.freqHz) / 1e6, 0, 'f', 3)
+                         .arg(QDateTime::fromSecsSinceEpoch(r.flowStartS, QTimeZone::UTC).toString(QStringLiteral("hh:mm")));
+        mk.color = token(Ft8MapSelection::snrToken(r.snr));
+        mk.pathEnabled = paths;
+        if (paths) {
+            mk.hasPathOrigin = true;
+            mk.pathFromLat = m_homeLat;
+            mk.pathFromLon = m_homeLon;
+        }
+        markers.append(mk);
+        m_mapShown.append(call);
+    }
+    m_map->setMarkers(markers);
+
+    const QVector<QPair<QString, QColor>> legend = {
+        {tr("0 dB or better"), token("color.map.snr.strong")},
+        {tr("-1 to -10 dB"), token("color.map.snr.good")},
+        {tr("-11 to -15 dB"), token("color.map.snr.fair")},
+        {tr("-16 to -20 dB"), token("color.map.snr.weak")},
+        {tr("below -20 dB"), token("color.map.snr.faint")},
+    };
+    if (legend != m_legend) {
+        m_legend = legend;
+        m_map->setLegend(legend);
+    }
+    setMapSubtitle(int(markers.size()), live, mapCfg.ageMinutes);
+}
+
+void Ft8PocDialog::setMapSubtitle(int stations, bool live, int ageMinutes)
+{
+    const QString count = stations == 1 ? tr("1 station") : tr("%1 stations").arg(stations);
+    m_mapSub->setText(live ? tr("%1, Live").arg(count) : tr("%1, last %2 min").arg(count).arg(ageMinutes));
 }
 
 void Ft8PocDialog::setMapNear(bool near)
@@ -1724,6 +1964,10 @@ void Ft8PocDialog::setMapNear(bool near)
 
 void Ft8PocDialog::refreshMap()
 {
+    if (heardByView()) {
+        refreshHeardByMap();
+        return;
+    }
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const Ft8PocConfig::Map& mapCfg = m_model->config().map;
     QVector<MapDisplayWidget::Marker> markers;
@@ -1735,13 +1979,15 @@ void Ft8PocDialog::refreshMap()
     const QColor mapBackground = token("color.map.darkBackground");   // the map's (dark basemap) surface
     // Live (0): only the last slot decoded to the end; stations are kept 30 min, as the longest setting would.
     const bool live = mapCfg.ageMinutes == 0;
+    const QString band = currentMapBand();
+    m_mapBand = band;
     m_mapShown.clear();
     for (auto it = m_stations.begin(); it != m_stations.end();) {
         if (Ft8MapSelection::expired(it->heardMs, now, live ? 30 : mapCfg.ageMinutes)) {
             it = m_stations.erase(it);
             continue;
         }
-        if ((live && it->heardMs != m_liveSlotMs)
+        if (it->band != band || (live && it->heardMs != m_liveSlotMs)
             || !Ft8MapSelection::shown(mapCfg.show, it->priority != Station::kNoRule, it->cq)) {
             ++it;
             continue;
@@ -1760,7 +2006,12 @@ void Ft8PocDialog::refreshMap()
                                                                     : Ft8PocConfig::Highlight::ruleName(it->rule),
                            mk.color});
         }
-        mk.pathEnabled = false;
+        mk.pathEnabled = mapCfg.paths && m_haveHome;   // in the highlight colour: the marker's
+        if (mk.pathEnabled) {
+            mk.hasPathOrigin = true;
+            mk.pathFromLat = m_homeLat;
+            mk.pathFromLon = m_homeLon;
+        }
         markers.append(mk);
         m_mapShown.append(it.key());
         ++it;
@@ -1771,14 +2022,7 @@ void Ft8PocDialog::refreshMap()
         m_legend = legend;
         m_map->setLegend(legend);
     }
-    const QString grid = m_model->myGrid();
-    m_mapSub->setText(live ? tr("%1%2 station(s) with a grid, last slot")
-                                 .arg(grid.isEmpty() ? QString() : grid + QStringLiteral(" · "))
-                                 .arg(markers.size())
-                           : tr("%1%2 station(s) with a grid, last %3 min")
-                                 .arg(grid.isEmpty() ? QString() : grid + QStringLiteral(" · "))
-                                 .arg(markers.size())
-                                 .arg(mapCfg.ageMinutes));
+    setMapSubtitle(int(markers.size()), live, mapCfg.ageMinutes);
 }
 
 void Ft8PocDialog::onRunningChanged(bool running)
@@ -2012,6 +2256,7 @@ void Ft8PocDialog::noteDecode(const Ft8PocDecode& d, const Ft8Message& msg, cons
     st->lastMessage = d.message;
     st->cq = msg.cq;
     st->snr = d.snr;
+    st->band = BandSettings::bandForFrequency(d.dialMhz);
 }
 
 void Ft8PocDialog::onStageFinished(int slotUtc, int stage, int decodes, double startS, double doneS)
@@ -2911,6 +3156,7 @@ QJsonObject Ft8PocDialog::automationSnapshot(const QString& selectorIn, int limi
             {QStringLiteral("myCall"), m_model->myCall()},
             {QStringLiteral("myGrid"), m_model->myGrid()},
             {QStringLiteral("mapStations"), m_stations.size()},
+            {QStringLiteral("mapView"), cfg.map.view},
             {QStringLiteral("mapShown"), QJsonArray::fromStringList(m_mapShown)},
             {QStringLiteral("bandActivityRows"), m_activity->rowCount()},
         };

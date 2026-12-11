@@ -43,5 +43,12 @@ int main()
     check(!Ft8MapSelection::shown(QStringLiteral("cq"), true, false), "cq: a matched non-CQ is hidden");
     check(Ft8MapSelection::shown(QStringLiteral("cq"), false, true), "cq: an unmatched CQ is shown");
     check(Ft8MapSelection::shown(QStringLiteral("nonsense"), false, false), "an unknown value shows all");
+
+    const auto tok = [](int snr) { return QString::fromLatin1(Ft8MapSelection::snrToken(snr)); };
+    check(tok(10) == "color.map.snr.strong" && tok(0) == "color.map.snr.strong", "0 dB and better: strong");
+    check(tok(-1) == "color.map.snr.good" && tok(-10) == "color.map.snr.good", "-1 and -10: good");
+    check(tok(-11) == "color.map.snr.fair" && tok(-15) == "color.map.snr.fair", "-11 and -15: fair");
+    check(tok(-16) == "color.map.snr.weak" && tok(-20) == "color.map.snr.weak", "-16 and -20: weak");
+    check(tok(-21) == "color.map.snr.faint" && tok(-999) == "color.map.snr.faint", "-21 and not reported: faint");
     return failures == 0 ? 0 : 1;
 }

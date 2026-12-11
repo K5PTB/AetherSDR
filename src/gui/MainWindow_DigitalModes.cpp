@@ -257,6 +257,11 @@ void MainWindow::showFt8PocDialog()
             m_ft8Tx = std::make_unique<Ft8TxController>(&m_radioModel, m_audio);
         }
         m_ft8PocDialog->setTxController(m_ft8Tx.get());
+        // The map's "Hear me" view: PSK Reporter reports of My Call, from the moment the tool opens.
+        if (!m_ft8HeardBy) {
+            m_ft8HeardBy = new PskReporterClient(this);
+        }
+        m_ft8PocDialog->setHeardByClient(m_ft8HeardBy);
     }
     m_ft8PocDialog->refreshSlice();
     m_ft8PocDialog->showAndActivate();

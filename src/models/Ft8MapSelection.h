@@ -26,6 +26,17 @@ inline bool shown(const QString& show, bool highlighted, bool lastWasCq)
     return true;
 }
 
+// "Hear me": the theme token for a report's SNR (dB; -999 = not reported, the weakest). Paul's scale: 0 or better,
+// -1 to -10, -11 to -15, -16 to -20, below -20.
+inline const char* snrToken(int snr)
+{
+    if (snr >= 0) return "color.map.snr.strong";
+    if (snr >= -10) return "color.map.snr.good";
+    if (snr >= -15) return "color.map.snr.fair";
+    if (snr >= -20) return "color.map.snr.weak";
+    return "color.map.snr.faint";
+}
+
 } // namespace Ft8MapSelection
 
 } // namespace AetherSDR
