@@ -8,6 +8,7 @@
 // transmit engine (Ft8TxController).
 
 #include "CanonWindow.h"
+#include "core/PskReporterClient.h"
 #include "models/Ft8Alerts.h"
 #include "models/Ft8DecodeFilter.h"
 #include "models/Ft8FalseDecodeFilter.h"
@@ -39,6 +40,7 @@ class QDoubleSpinBox;
 class QFrame;
 class QPushButton;
 class QShowEvent;
+class QSlider;
 class QSpinBox;
 class QSplitter;
 class QStackedWidget;
@@ -85,6 +87,10 @@ public:
     void setTxController(Ft8TxController* controller);
     // Decoding starts when the window opens, unless it is running already.
     void startMonitoringAtOpen();
+    // The PSK Reporter subscription behind the map's "Hear me" view (not owned; null: that view is empty, and
+    // nothing ever contacts the service). The window starts it with My Call when it opens, stops it when it
+    // closes, and restarts it when My Call changes.
+    void setHeardByClient(PskReporterClient* client);
 
     // ---- automation support (sprint item 17) ----
     // The read-only state snapshot behind `get ft8`: selector "" (a summary), decodes, qso, tx, config or
@@ -96,6 +102,13 @@ public:
     // `ft8 inject`: a simulated decode through the receive path. It reaches no file, spot, UDP client, map
     // or real log (Ft8PocDecode::simulated).
     bool injectDecode(const Ft8Jt9PocModel::Injection& injection, QString* error);
+    // The map's "Hear me" view: the reports of My Call's signal (the client's spots, as `spotsUpdated` hands them).
+    void onHeardBySpots(const QVector<PskReporterSpot>& spots);
+    // The slot (epoch ms) of my latest over: "Live" in Hear me shows the reports of that transmission.
+    void noteMyOver(qint64 slotStartMs);
+    PskReporterClient* heardByClientForTest() const { return m_heardByClient; }
+    // The band the map shows: the slice's. With no slice (tests), the band set here; empty: none.
+    void setMapBandWithoutSlice(const QString& band);
 
 signals:
     // The band selector (or "Monitor returns to last used frequency") wants the
@@ -362,6 +375,7 @@ private:
         QString lastMessage;
         bool cq = false;       // its last message was a CQ
         int snr = 0;
+        QString band;          // the band of its last decode: the map shows the slice's band only
     };
     QHash<QString, Station> m_stations;   // by sender call
     // The last grid each station sent (a CQ or a reply that carries one), kept while the window is open: a station
@@ -374,6 +388,36 @@ private:
     qint64 m_mapPressMs = 0;
     void onMapStationDoubleClicked(const QString& call);
     QString mapStationAt(QWidget* where, const QPoint& pos) const;
+    QString currentMapBand() const;
+    QString m_mapBand;          // the band the map was last drawn for
+    QString m_bandNoSlice;
+
+    // The map's two views (Ft8PocConfig::Map::view): "I hear" (decoded here) and "Hear me" (PSK Reporter reports).
+    bool heardByView() const;
+    void setMapView(bool heardBy);
+    void refreshHeardByMap();
+    void setMapSubtitle(int stations, bool live, int ageMinutes);
+    void applyMapLook();   // Globe, Paths, Day/night, Dark map and Brightness, from the config
+    void startHeardBy();
+    void stopHeardBy();
+    QToolButton* m_viewBtn{nullptr};
+    QCheckBox* m_mapGlobe{nullptr};
+    QCheckBox* m_mapPaths{nullptr};
+    QCheckBox* m_mapDayNight{nullptr};
+    QCheckBox* m_mapDark{nullptr};
+    QSlider* m_mapBrightness{nullptr};
+    QLabel* m_mapBrightnessValue{nullptr};
+    QPointer<PskReporterClient> m_heardByClient;
+    struct HeardByReport {
+        QString call;          // the receiver
+        double lat = 0, lon = 0;   // its locator's centre
+        QString mode;
+        qint64 freqHz = 0;
+        int snr = -999;
+        qint64 flowStartS = 0;
+    };
+    QVector<HeardByReport> m_heardBy;   // reports of my signal with a locator
+    qint64 m_myOverSlotMs = -1;         // the slot of my latest over
 };
 
 } // namespace AetherSDR

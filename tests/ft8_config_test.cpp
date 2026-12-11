@@ -42,6 +42,8 @@ int testDefaults()
         || !w.showLabels || w.labelKinds != "all" || w.labelFontPx != 11)
         return fail("waterfall defaults");
     if (c.map.ageMinutes != 2 || c.map.show != "all" || !c.map.labels) return fail("map defaults");
+    if (c.map.view != "hear" || c.map.globe || c.map.paths || !c.map.dayNight || c.map.dark || c.map.brightness != 100)
+        return fail("map view and basemap defaults");
     if (c.decoder.hideAp || c.decoder.reduceFalseDecodes) return fail("decoder display defaults");
     // WSJT-X: RxFreq 1500 (mainwindow.cpp:1872), DisableClicksOnWaterfall false (:1999).
     if (c.decoder.rxOffsetHz != 1500 || c.decoder.disableWaterfallClicks) return fail("Rx offset defaults");
@@ -184,6 +186,12 @@ int testRoundTrip()
     c.map.ageMinutes = 12;
     c.map.show = QStringLiteral("cq");
     c.map.labels = false;
+    c.map.view = QStringLiteral("heardBy");
+    c.map.globe = true;
+    c.map.paths = true;
+    c.map.dayNight = false;
+    c.map.dark = true;
+    c.map.brightness = 55;
     c.decoder.hideAp = true;
     c.decoder.reduceFalseDecodes = true;
     c.decoder.rxOffsetHz = 1234;
@@ -236,6 +244,13 @@ int testNormalize()
     c.map.ageMinutes = -3;
     c.normalize();
     if (c.map.ageMinutes != 0) return fail("map age below 0 clamps to 0 (Live)");
+    c.map.brightness = 5;
+    c.map.view = QStringLiteral("nonsense");
+    c.normalize();
+    if (c.map.brightness != 20 || c.map.view != "hear") return fail("map brightness clamps up to 20, unknown view falls back");
+    c.map.brightness = 500;
+    c.normalize();
+    if (c.map.brightness != 100) return fail("map brightness clamps down to 100");
     if (c.display.fontFamily != "Menlo" || c.display.fontPt != 48) return fail("font is trimmed and clamped");
     c.display.fontPt = 2;
     c.normalize();

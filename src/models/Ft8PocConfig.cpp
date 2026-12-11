@@ -19,6 +19,7 @@ const QStringList kPalettes = {
     QStringLiteral("glacier"), QStringLiteral("grayscale"), QStringLiteral("plasma"),
     QStringLiteral("purple"),
 };
+const QStringList kMapViews = {QStringLiteral("hear"), QStringLiteral("heardBy")};
 const QStringList kMapShows = {QStringLiteral("all"), QStringLiteral("highlighted"), QStringLiteral("cq")};
 const QStringList kLabelKinds = {
     QStringLiteral("all"), QStringLiteral("cqAndMe"), QStringLiteral("meOnly"),
@@ -537,6 +538,8 @@ void Ft8PocConfig::normalize()
 
     map.ageMinutes = std::clamp(map.ageMinutes, 0, 30);   // 0: Live
     if (!kMapShows.contains(map.show)) map.show = QStringLiteral("all");
+    if (!kMapViews.contains(map.view)) map.view = QStringLiteral("hear");
+    map.brightness = std::clamp(map.brightness, 20, 100);
 }
 
 Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
@@ -832,6 +835,12 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     c.map.ageMinutes = intOr(mp, "ageMinutes", c.map.ageMinutes);
     c.map.show = stringOr(mp, "show", c.map.show);
     c.map.labels = boolOr(mp, "labels", c.map.labels);
+    c.map.view = stringOr(mp, "view", c.map.view);
+    c.map.globe = boolOr(mp, "globe", c.map.globe);
+    c.map.paths = boolOr(mp, "paths", c.map.paths);
+    c.map.dayNight = boolOr(mp, "dayNight", c.map.dayNight);
+    c.map.dark = boolOr(mp, "dark", c.map.dark);
+    c.map.brightness = intOr(mp, "brightness", c.map.brightness);
 
     c.normalize();
     return c;
@@ -1150,6 +1159,12 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     mp.insert(QStringLiteral("ageMinutes"), c.map.ageMinutes);
     mp.insert(QStringLiteral("show"), c.map.show);
     mp.insert(QStringLiteral("labels"), c.map.labels);
+    mp.insert(QStringLiteral("view"), c.map.view);
+    mp.insert(QStringLiteral("globe"), c.map.globe);
+    mp.insert(QStringLiteral("paths"), c.map.paths);
+    mp.insert(QStringLiteral("dayNight"), c.map.dayNight);
+    mp.insert(QStringLiteral("dark"), c.map.dark);
+    mp.insert(QStringLiteral("brightness"), c.map.brightness);
     set.insert(QStringLiteral("map"), mp);
 
     sets.insert(active, set);

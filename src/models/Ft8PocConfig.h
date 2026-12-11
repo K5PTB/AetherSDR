@@ -75,6 +75,13 @@ struct Ft8PocConfig {
         int ageMinutes = 2;                 // a station leaves this long after its last decode, 1-30; 0 = Live: the last slot only
         QString show = QStringLiteral("all");   // "all", "highlighted" (a colour rule matched), "cq" (last message a CQ)
         bool labels = true;                 // callsign labels on the markers
+        QString view = QStringLiteral("hear");   // "hear" (stations I decode) or "heardBy" (PSK Reporter reports of me)
+        // As AetherMap's: Globe off, Paths off, Day/night on, Dark map off, Brightness 100.
+        bool globe = false;
+        bool paths = false;                 // a line from My Grid to each station
+        bool dayNight = true;               // the day/night terminator
+        bool dark = false;                  // the dark basemap
+        int brightness = 100;               // the basemap's brightness, 20-100 %
         bool operator==(const Map&) const = default;
     } map;
 

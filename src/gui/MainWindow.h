@@ -214,6 +214,7 @@ class CallsignLookupDialog;
 class LiveCwContactsDialog;
 class Ax25HfPacketDecodeDialog;
 class Ft8PocDialog;
+class PskReporterClient;
 class PskReporterMapDialog;
 class GpsLocationDialog;
 class MultiFlexDialog;
@@ -1986,6 +1987,7 @@ private:
     QSystemTrayIcon* m_trayIcon{nullptr};
     QPointer<Ax25HfPacketDecodeDialog> m_ax25HfPacketDecodeDialog;
     QPointer<Ft8PocDialog> m_ft8PocDialog;
+    PskReporterClient* m_ft8HeardBy{nullptr};   // the FT8 tool's "Hear me" subscription (owned by this window)
 #ifdef AETHER_ASR_ENABLED
     QPointer<CopyAssistController> m_copyAssistController;
     QPointer<PanadapterApplet> m_copyAssistApplet;
