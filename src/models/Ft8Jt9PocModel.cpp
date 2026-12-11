@@ -489,8 +489,10 @@ bool Ft8Jt9PocModel::start()
     qCInfo(lcFt8Poc).noquote() << QStringLiteral("jt9 running (%1), depth %2, mycall '%3', grid '%4'; output in %5")
         .arg(jt9).arg(d.config.decoder.depth).arg(myCall(), myGrid(), d.runDir);
     emit runningChanged(true);
-    emit statusChanged(d.slice ? tr("Listening. Decodes start with the next full slot.")
-                               : tr("Running, but there is no active slice."));
+    // Listening is routine and says nothing; only a missing slice is a problem worth a word.
+    if (!d.slice) {
+        emit statusChanged(tr("Running, but there is no active slice."));
+    }
     return true;
 }
 
@@ -520,7 +522,6 @@ void Ft8Jt9PocModel::stop()
     d.stageFile.close();
     qCInfo(lcFt8Poc) << "stopped";
     emit runningChanged(false);
-    emit statusChanged(tr("Stopped."));
 }
 
 void Ft8Jt9PocModel::setSlice(SliceModel* slice)
