@@ -1138,7 +1138,7 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     m_rxOffset->setRange(m_result.waterfall.startHz, m_result.waterfall.endHz);
     m_rxOffset->setSuffix(tr(" Hz"));
     m_rxOffset->setValue(m_result.decoder.rxOffsetHz);
-    m_rxOffset->setToolTip(tr("The Rx audio offset: the Rx Frequency pane's centre, and the frequency "
+    m_rxOffset->setToolTip(tr("The Rx audio offset: the RX Frequency pane's centre, and the frequency "
                               "jt9 favours. A click on the waterfall sets it."));
     auto* rxRow = new QHBoxLayout;
     rxRow->addWidget(new QLabel(tr("Rx offset")));
@@ -1359,10 +1359,10 @@ QWidget* Ft8ConfigDialog::buildDecodeListsPage()
     align->setToolTip(tr("Always: AetherSDR shows these in columns"));
     av->addWidget(align);
     m_eraseOnBand = check("ft8CfgEraseOnBand", tr("Erase decodes after band change"), d.eraseOnBandChange,
-                          tr("Erase Band activity and the Rx Frequency pane when the band changes."));
+                          tr("Erase Band activity and the RX Frequency pane when the band changes."));
     m_alternateErase = check("ft8CfgAlternateErase", tr("Alternate Erase button behavior"), d.alternateErase,
-                             tr("Clear chip: click erases Band activity, right-click the Rx Frequency pane, "
-                                "double-click both. Unchecked: click erases the Rx Frequency pane, "
+                             tr("Clear chip: click erases Band activity, right-click the RX Frequency pane, "
+                                "double-click both. Unchecked: click erases the RX Frequency pane, "
                                 "double-click both."));
     av->addWidget(m_eraseOnBand);
     av->addWidget(m_alternateErase);
@@ -1690,7 +1690,7 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
     QVBoxLayout* lv = nullptr;
     QGroupBox* lists = makeGroup(tr("Band Activity filters"), &lv);
     lv->addWidget(hint(tr("Filters for the Band activity list, the map and the waterfall labels. "
-                          "The Rx Frequency pane is never filtered. Entries are callsigns or keywords.")));
+                          "The RX Frequency pane is never filtered. Entries are callsigns or keywords.")));
     m_hideListOn = check("ft8CfgHideListOn", tr("Hide messages containing the following callsigns or keywords"),
                          f.hideListOn);
     m_hideList = makeListEditor("ft8CfgHideList", f.hideList).list;

@@ -17,6 +17,7 @@
 #include <QImage>
 #include <QString>
 #include <QVector>
+#include <QMap>
 #include <QWidget>
 
 #include <array>
@@ -50,6 +51,9 @@ public:
     // FT8 (15 s slots, a 50 Hz signal) or FT4 (7.5 s slots, 83 Hz): the slot lines, the labels'
     // band in the slot and the Rx bracket's width follow it. A new mode drops the labels.
     void setMode(Ft8Mode mode);
+    // The band the slice is on now (empty: none). Each slot keeps the band it started on, drawn above its time.
+    void setBand(const QString& band);
+    QString slotBand(qint64 slotStartMs) const { return m_slotBands.value(slotStartMs); }
     Ft8Mode mode() const { return m_mode; }
 
     // The Rx offset marker, drawn on the frequency scale strip: a bracket one signal wide (50 Hz FT8, 83 Hz FT4) from `hz`.
@@ -98,6 +102,8 @@ private:
     bool m_clicksEnabled = true;
     Ft8Mode m_mode = Ft8Mode::Ft8;
     int m_columns = 960;                      // kColumnHz each
+    QString m_band;
+    QMap<qint64, QString> m_slotBands;        // slot start (ms) -> the band it started on
     int m_rows = 750;                         // kRowMs each: 120 s, eight slots
     double m_floorAlpha = 0.05;               // per row
 

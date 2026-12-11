@@ -330,6 +330,8 @@ QTableWidget#ft8Table {
     font-size: 13px;
 }
 QHeaderView::section { padding: 3px 6px; font-size: 11px; }
+/* A divider between columns: where a drag resizes one (Paul: no scanning for it with the pointer). */
+QTableView QHeaderView::section:horizontal { border-right: 1px solid {{color.canon.muted}}; }
 QToolButton[chip="true"] {
     color: {{color.canon.inkSoft}};
     background: {{color.canon.control}};
@@ -516,7 +518,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
             m_colTimer->start();
         });
     }
-    QWidget* qsoCard = makeCard(tr("Rx Frequency"), &m_qsoSub, m_qso);
+    QWidget* qsoCard = makeCard(tr("RX Frequency"), &m_qsoSub, m_qso);
     updateRxSubtitle();
     m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
     m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
@@ -622,11 +624,11 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
             });
     }
     m_activity->setAccessibleName(tr("FT8 Band activity"));
-    m_qso->setAccessibleName(tr("FT8 Rx Frequency"));
+    m_qso->setAccessibleName(tr("FT8 RX Frequency"));
     m_waterfall->setObjectName(QStringLiteral("ft8Waterfall"));
     m_map->setObjectName(QStringLiteral("ft8Map"));
     m_activitySub->setAccessibleName(tr("FT8 Band activity summary"));
-    m_qsoSub->setAccessibleName(tr("FT8 Rx Frequency summary"));
+    m_qsoSub->setAccessibleName(tr("FT8 RX Frequency summary"));
     m_waterfallSub->setAccessibleName(tr("FT8 waterfall summary"));
     m_mapSub->setAccessibleName(tr("FT8 map summary"));
     connect(m_activity, &QTableWidget::cellDoubleClicked, this,
@@ -1111,6 +1113,7 @@ void Ft8PocDialog::tick()
     if (s) {
         m_qsoPanel->setBand(BandSettings::bandForFrequency(s->frequency()));   // the power memory by band
     }
+    m_waterfall->setBand(s ? BandSettings::bandForFrequency(s->frequency()) : QString());   // each slot's band label
     if (m_qsoPanel->foxMode()) {
         // The slot of the last decode is over 16 s after it began: its callers are final (and age on).
         if (m_foxPeriodMs != 0 && QDateTime::currentMSecsSinceEpoch() - m_foxPeriodMs > 16000) {
@@ -2005,8 +2008,8 @@ void Ft8PocDialog::applyDisplayConfig()
     for (auto it = m_headers.cbegin(); it != m_headers.cend(); ++it) presentHeader(it.key());
     presentQsoHeaders();
     m_clearChip->setToolTip(dp.alternateErase
-        ? tr("Click: erase Band activity. Right-click: erase the Rx Frequency pane. Double-click: both.")
-        : tr("Click: erase the Rx Frequency pane. Double-click: both panes."));
+        ? tr("Click: erase Band activity. Right-click: erase the RX Frequency pane. Double-click: both.")
+        : tr("Click: erase the RX Frequency pane. Double-click: both panes."));
     keepTopSlotInView();
 }
 

@@ -270,7 +270,7 @@ int main(int argc, char** argv)
         // Decode columns: each at least as wide as its widest item, in both tables.
         QTableWidget* rx = nullptr;
         for (QTableWidget* t : dialog.findChildren<QTableWidget*>())
-            if (t->accessibleName() == QLatin1String("FT8 Rx Frequency")) rx = t;
+            if (t->accessibleName() == QLatin1String("FT8 RX Frequency")) rx = t;
         check(activity && rx, "(both decode tables found)");
         for (QTableWidget* t : {activity, rx}) {
             if (!t) continue;
@@ -350,6 +350,31 @@ int main(int argc, char** argv)
                       (std::string(n) + " is in the left grid, below the DX Call row with a gap").c_str());
             }
             check(xOf("ft8BandCombo") < xOf("ft8Mode"), "band, then mode, left to right");
+            // A divider at each column's right edge in Band activity and RX Frequency: where a drag resizes it.
+            {
+                bool dividers = true;
+                QStringList missing;
+                for (QTableWidget* t : dialog.findChildren<QTableWidget*>(QStringLiteral("ft8Table"))) {
+                    if (!t->isVisible()) continue;
+                    QHeaderView* h = t->horizontalHeader();
+                    const QImage img = h->grab().toImage();
+                    const qreal dpr = img.devicePixelRatio();
+                    for (int c = 0; c + 1 < h->count(); ++c) {
+                        if (h->isSectionHidden(c)) continue;
+                        const int x = h->sectionViewportPosition(c) + h->sectionSize(c) - 1;
+                        if (x <= 0 || x >= h->width()) continue;
+                        // The divider stands out from the header beside it (by at least 60 in lightness).
+                        const QColor at = img.pixelColor(int(x * dpr), int(h->height() / 2 * dpr));
+                        const QColor beside = img.pixelColor(int((x - 3) * dpr), int(h->height() / 2 * dpr));
+                        if (std::abs(at.lightness() - beside.lightness()) < 60) {
+                            dividers = false;
+                            missing << QStringLiteral("%1:%2").arg(t->accessibleName()).arg(c);
+                        }
+                    }
+                }
+                if (!dividers) std::printf("      no divider at: %s\n", qPrintable(missing.join(QLatin1String(", "))));
+                check(dividers, "each column in Band activity and RX Frequency has a divider at its right edge in the header");
+            }
             // The four buttons used most (Paul, 2026-12-11): half as tall again as DX Call, one width that spans the DX
             // row as at the window's smallest, kept when the window is wider; the band and mode are as tall.
             {
