@@ -343,6 +343,8 @@ QLineEdit[compact="true"] { padding: 1px 6px; }
 QComboBox[compact="true"] { padding: 1px 6px; min-height: 0px; }
 QSpinBox[compact="true"] { padding: 1px 16px 1px 6px; min-height: 0px; }   /* the right padding is the steppers' */
 QPushButton[compact="true"] { padding: 1px 6px; }
+/* The four buttons used most (Enable TX, Halt TX, Tune, Log QSO): larger, bold. */
+QPushButton[big="true"], QComboBox[big="true"] { font-size: 15px; font-weight: 700; }
 /* A plain drop-down list, not the Mac's menu-style popup: under this sheet the Mac popup opened as a 7 px strip
    (only the current item could be seen). */
 QComboBox { combobox-popup: 0; }

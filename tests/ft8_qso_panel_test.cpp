@@ -1236,7 +1236,7 @@ void stationControlsRow()
     const auto x = [&](QWidget* w) { return w->mapTo(&r.panel, QPoint(0, 0)).x(); };
     QWidget* dx = r.w<QWidget>("ft8DxCall");
     for (QWidget* w : {static_cast<QWidget*>(band), static_cast<QWidget*>(mode)}) {
-        check(y(w) + w->height() <= y(dx), "a station control is above the DX Call row");
+        check(y(w) >= y(dx) + dx->height(), "a station control is below the DX Call row");
         check(w->property("compact").toBool(), "and compact");
         check(w->sizePolicy().horizontalPolicy() == QSizePolicy::Fixed, "and as wide as its content");
     }

@@ -238,7 +238,7 @@ int main(int argc, char** argv)
         }
         // Tx fields: about 26 characters, the same for the five boxes and the Tx5 combo, and not stretched.
         const QFontMetrics fm(panel ? panel->font() : dialog.font());
-        const int chars26 = fm.horizontalAdvance(QString(26, QLatin1Char('0')));
+        const int chars26 = fm.horizontalAdvance(QString(Ft8QsoPanel::kTxBoxChars, QLatin1Char('0')));
         const auto txBox = [&](int n) -> QWidget* {
             if (!panel) return nullptr;
             return n == 5 ? static_cast<QWidget*>(panel->findChild<QComboBox*>(QStringLiteral("ft8Tx5")))
@@ -251,8 +251,8 @@ int main(int argc, char** argv)
             sized = sized && w >= chars26 && w <= chars26 + 60;
             same = same && w == narrow.first();
         }
-        std::printf("      Tx box widths %d %d %d %d %d %d (26 chars = %d px)\n", narrow[0], narrow[1], narrow[2], narrow[3], narrow[4], narrow[5], chars26);
-        check(sized && same, "the six Tx fields are about 26 characters wide, the Tx5 combo the same");
+        std::printf("      Tx box widths %d %d %d %d %d %d (22 chars = %d px)\n", narrow[0], narrow[1], narrow[2], narrow[3], narrow[4], narrow[5], chars26);
+        check(sized && same, "the six Tx fields are about 22 characters wide, the Tx5 combo the same");
         const QSize before = dialog.size();
         dialog.resize(before.width() + 400, before.height());
         settle();
@@ -346,9 +346,49 @@ int main(int argc, char** argv)
         if (left) {
             for (const char* n : {"ft8BandCombo", "ft8Mode"}) {
                 QWidget* w = left->findChild<QWidget*>(QString::fromLatin1(n));
-                check(w && yOf(n) + w->height() <= yOf("ft8DxCall"), (std::string(n) + " is in the left grid, above DX Call").c_str());
+                check(w && yOf(n) >= yOf("ft8DxCall") + left->findChild<QWidget*>(QStringLiteral("ft8DxCall"))->height() + 8,
+                      (std::string(n) + " is in the left grid, below the DX Call row with a gap").c_str());
             }
             check(xOf("ft8BandCombo") < xOf("ft8Mode"), "band, then mode, left to right");
+            // The four buttons used most (Paul, 2026-12-11): half as tall again as DX Call, one width that spans the DX
+            // row as at the window's smallest, kept when the window is wider; the band and mode are as tall.
+            {
+                auto* dxBtn = left->findChild<QPushButton*>(QStringLiteral("ft8WaitCall"));
+                auto* pounce = left->findChild<QPushButton*>(QStringLiteral("ft8Pounce"));
+                QList<QPushButton*> big;
+                for (const char* n : {"ft8EnableTx", "ft8HaltTx", "ft8Tune", "ft8LogQso"}) big << left->findChild<QPushButton*>(QString::fromLatin1(n));
+                const int bigH = qRound(dxBtn->sizeHint().height() * 1.5);
+                bool tall = true, oneWidth = true;
+                for (QPushButton* b : big) {
+                    tall = tall && b && std::abs(b->height() - bigH) <= 1 && b->font().bold();
+                    oneWidth = oneWidth && b && b->width() == big.first()->width();
+                }
+                check(big.first()->text() == QLatin1String("Enable TX") && big[1]->text() == QLatin1String("Halt TX"),
+                      "the buttons read Enable TX and Halt TX");
+                check(tall && oneWidth, "Enable TX, Halt TX, Tune and Log QSO: one width, 1.5 times the DX Call button's height, bold");
+                check(xOf("ft8EnableTx") < xOf("ft8HaltTx") && xOf("ft8HaltTx") < xOf("ft8Tune") && xOf("ft8Tune") < xOf("ft8LogQso")
+                          && yOf("ft8EnableTx") + big.first()->height() <= yOf("ft8WaitCall"),
+                      "in that order, above the DX Call row");
+                const int rowLeft = xOf("ft8WaitCall"), rowRight = xOf("ft8Pounce") + pounce->width();
+                check(std::abs(xOf("ft8EnableTx") - rowLeft) <= 1 && std::abs(xOf("ft8LogQso") + big.last()->width() - rowRight) <= 4,
+                      "together they span the DX row (DX Call to Pounce)");
+                check(xOf("ft8WaitCall") < xOf("ft8DxCall") && xOf("ft8DxCall") < xOf("ft8AutoSeq") && xOf("ft8AutoSeq") < xOf("ft8Respond")
+                          && xOf("ft8Respond") < xOf("ft8Pounce"),
+                      "the DX row: DX Call, the call, Auto Seq, the respond box, Pounce");
+                const int w0 = big.first()->width();
+                const QSize before = dialog.size();
+                dialog.resize(before.width() + 300, before.height());
+                settle(100);
+                check(big.first()->width() == w0, "a wider window leaves the big buttons as they are");
+                dialog.resize(before);
+                settle(100);
+                for (const char* n : {"ft8BandCombo", "ft8Mode"}) {
+                    QWidget* w = left->findChild<QWidget*>(QString::fromLatin1(n));
+                    check(w && std::abs(w->height() - bigH) <= 1, (std::string(n) + " is as tall as the big buttons").c_str());
+                }
+                check(dialog.findChild<QLineEdit*>(QStringLiteral("ft8DxGrid")) && !dialog.findChild<QLineEdit*>(QStringLiteral("ft8DxGrid"))->isVisible(),
+                      "the DX Grid box is kept but not shown");
+            }
             // Each control is as wide as its content needs, however wide the window (Paul, 2026-12-11): a combo or
             // spin box or button no wider than its hint, DX Call and DX Grid no wider than their longest entry.
             {
@@ -684,9 +724,10 @@ int main(int argc, char** argv)
             std::printf("      listed: offList %d bold %d weight %d colour %s tip %d\n", band->property("offList").toBool(), band->font().bold(),
                         int(band->font().weight()), qPrintable(band->palette().color(QPalette::ButtonText).name()),
                         band->toolTip().contains(QLatin1String("not on a frequency")));
-            check(!band->property("offList").toBool() && !band->font().bold() && band->palette().color(QPalette::ButtonText) != danger
+            // (bold either way now: the band and mode are large, like the four big buttons; red marks "Other")
+            check(!band->property("offList").toBool() && band->palette().color(QPalette::ButtonText) != danger
                       && !band->toolTip().contains(QLatin1String("not on a frequency")),
-                  "on a listed frequency it is normal weight and colour, with the ordinary tooltip");
+                  "on a listed frequency it is the ordinary colour, with the ordinary tooltip");
             band->setCurrentIndex(0);
             settle(150);
             check(band->font().bold(), "...and back to Other it is bold again");
@@ -746,6 +787,9 @@ int main(int argc, char** argv)
                 bool inGroup = false;
                 for (QWidget* x : g) inGroup = inGroup || x == w;
                 if (inGroup) continue;
+                // Only what shares the group's rows (the big buttons and the DX row span the panel above it).
+                const int top = g[0]->mapTo(&dialog, QPoint(0, 0)).y();
+                if (w->mapTo(&dialog, QPoint(0, 0)).y() + w->height() <= top) continue;
                 if (xIn(w) + w->width() > xIn(g[0])) { right = false; rest << w->objectName(); }
             }
             check(right, "the group is right of every remaining left control");
