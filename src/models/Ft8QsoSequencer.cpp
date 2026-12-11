@@ -119,17 +119,25 @@ Ft8QsoSequencer::Ft8QsoSequencer() = default;
 bool Ft8QsoSequencer::guessStandard(const QString& message)
 {
     // An approximation of stdmsg_ (pack, unpack, compare): the whole message
-    // is "call call [grid | report | R report | RRR | RR73 | 73]".
-    const QString m = stripBrackets(message.trimmed());
+    // is "call call [grid | report | R report | RRR | RR73 | 73]", or one of the contest exchanges
+    // ("call call [R] 6A WI", "call call [R] 579 NJ", "call call R grid"), optionally behind "TU; ".
+    QString m = stripBrackets(message.trimmed());
+    if (m.left(4) == QLatin1String("TU; ")) m = m.mid(4);
     const auto match = tokensRe().match(m);
-    if (!match.hasMatch() || match.capturedLength() != m.size()) return false;
-    if (match.captured(QStringLiteral("word2")).isEmpty()) return false;
-    const QString w3 = match.captured(QStringLiteral("word3"));
-    if (!match.captured(QStringLiteral("word4")).isEmpty()) return false;
-    if (w3.isEmpty()) return true;
-    static const QRegularExpression ok(
-        QStringLiteral(R"(^(RRR|RR73|73|R?[-+][0-9]{2}|(?!RR73)[A-R]{2}[0-9]{2})$)"));
-    return ok.match(w3).hasMatch();
+    if (match.hasMatch() && match.capturedLength() == m.size() && !match.captured(QStringLiteral("word2")).isEmpty()
+        && match.captured(QStringLiteral("word4")).isEmpty()) {
+        const QString w3 = match.captured(QStringLiteral("word3"));
+        static const QRegularExpression ok(
+            QStringLiteral(R"(^(RRR|RR73|73|R?[-+][0-9]{2}|(?!RR73)[A-R]{2}[0-9]{2})$)"));
+        if (w3.isEmpty() || ok.match(w3).hasMatch()) return true;
+    }
+    // The activities' exchanges: Field Day "6A SNJ", FT Roundup "579 NJ" / "579 0001", the grid after R, and
+    // EU VHF "570001 JO65AB" (its calls are in brackets in WSJT-X's text).
+    static const QRegularExpression contest(QStringLiteral(
+        R"(^(?:(?:CQ|DE|QRZ)(?: ?DX| [A-Z]{1,4}| \d{3})|[A-Z0-9/]+) [A-Z0-9/]+ )"
+        R"((?:R )?(?:\d{1,2}[A-F] [A-Z]{2,3}|5[2-9]9 (?:[A-Z]{2,3}|\d{4})|(?!RR73)[A-R]{2}[0-9]{2}|)"
+        R"(5[0-9]{5} [A-R]{2}[0-9]{2}[A-X]{2})$)"));
+    return contest.match(m).hasMatch();
 }
 
 QString Ft8QsoSequencer::baseCallsign(const QString& call)
@@ -274,6 +282,9 @@ Ft8SeqUpdate Ft8QsoSequencer::regenerate(bool unconditional)
         in.report = m_report;
         in.sendRR73 = m_s.sendRR73 || m_s.ft4;      // 8717, 8793
         in.unconditional = unconditional;
+        // 9658-9666: FT4 FT Roundup, a double-click within 15 s of our last over and 3 s of an RR73.
+        if (m_doubleClicking && m_s.ft4 && m_s.specOp == Ft8SpecOp::Rtty && m_sentTx3.isValid() && m_rcvdRr73.isValid())
+            in.tuMessage = m_sentTx3.secsTo(now()) < 15 && m_rcvdRr73.secsTo(now()) < 3;
         const QString oldTx5 = m_tx.tx[4];
         m_tx = m_generator(in);
         if (m_tx.keepTx5) m_tx.tx[4] = oldTx5;
@@ -410,6 +421,15 @@ Ft8QsoComplete Ft8QsoSequencer::currentQso() const
         : off.addSecs(-(m_ntx - 2) * int(trPeriod()) - int(std::fmod(double(off.time().second()), trPeriod())));
     c.off = off < c.on ? c.on : off;
     c.txFreq = m_txFreq;
+    if (m_s.specOp != Ft8SpecOp::None) {
+        const Ft8Contest::LogFields f = Ft8Contest::logFields(m_s.specOp, m_s.myGrid, m_dxGrid, m_xSent, m_xRcvd,
+                                                              m_rptSent, m_rptRcvd, m_s.zz00);
+        c.xSent = f.xSent;
+        c.xRcvd = f.xRcvd;
+        c.rptSent = f.rptSent;
+        c.rptRcvd = f.rptRcvd;
+        c.dxGrid = f.hisGrid;
+    }
     return c;
 }
 
@@ -439,7 +459,8 @@ bool Ft8QsoSequencer::processMessage(const Ft8SeqDecode& d, Ft8SeqModifiers mod,
     if (p.words.size() < 3) return false;                         // 8967
 
     QString hiscall = p.deCall;
-    const QString hisgrid = p.grid;
+    QString hisgrid = p.grid;
+    const Ft8SpecOp op = m_s.specOp;
 
     if (doubleClicked && hiscall == base) return false;            // 8977
 
@@ -462,6 +483,15 @@ bool Ft8QsoSequencer::processMessage(const Ft8SeqDecode& d, Ft8SeqModifiers mod,
     }
 
     const QStringList w = p.msg.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const int nw = w.size();
+    if (nw >= 4) {                                                 // 8994-9001: an EU VHF exchange names the caller
+        if (p.words.size() < 4) return false;
+        const int n = w.at(nw - 2).toInt();
+        if (n >= 520001 && n <= 592047) {
+            hiscall = w.at(1);
+            hisgrid = w.at(nw - 1);
+        }
+    }
     const bool is73 = p.is73;
     if (!is73 && !p.standard && !p.raw.contains(QLatin1Char('<'))) return false;   // 9004
 
@@ -484,12 +514,83 @@ bool Ft8QsoSequencer::processMessage(const Ft8SeqDecode& d, Ft8SeqModifiers mod,
 
     if (forMe) {
         const QStringList& mw = p.words;
+        // 9054-9101: what the exchange of an activity looks like. `t` is the message's words with the brackets
+        // (WSJT-X's t also holds the five columns before the message, so its n-2 is our size-2).
+        QString w2;
+        if (nw >= 3) w2 = w.at(2);
+        int nrpt = w2.toInt();
+        QString w34;
+        if (nw >= 4) {
+            nrpt = w.at(nw - 2).toInt();
+            w34 = w.at(nw - 1);
+        }
+        const bool bRtty = nrpt >= 529 && nrpt <= 599;
+        const bool bEuVhfW2 = nrpt >= 520001 && nrpt <= 594000;
+        if (bEuVhfW2 && op != Ft8SpecOp::EuVhf)
+            u.activityHint = QObject::tr("Should you switch to EU VHF Contest mode? Select it on the Special "
+                                         "Operating Activity page of the settings.");
+        const QStringList t = p.raw.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        const int n = int(t.size());
+        QString t0 = n >= 2 ? t.at(n - 2) : QString();
+        const QString t1 = t0.right(1);
+        bool bFieldDay = n >= 4 && t1 >= QLatin1String("A") && t1 <= QLatin1String("F") && t0.size() <= 3;
+        QString t0Num = t0;
+        if (t0Num.remove(t1).toInt() < 1) bFieldDay = false;
+        if (bFieldDay) {
+            m_xRcvd = t.at(n - 2) + QLatin1Char(' ') + t.at(n - 1);
+            t0 = t.at(n - 3);
+        }
+        if (bFieldDay && op != Ft8SpecOp::FieldDay)
+            u.activityHint = QObject::tr("Should you switch to ARRL Field Day mode? Select it on the Special "
+                                         "Operating Activity page of the settings.");
+        if (bRtty && op != Ft8SpecOp::Rtty)
+            u.activityHint = QObject::tr("Should you switch to FT Roundup mode? Select it on the Special "
+                                         "Operating Activity page of the settings.");
+        // 9098: double-clicking a message with an unknown hashed call would crash WSJT-X's exchange code
+        if ((op == Ft8SpecOp::EuVhf || op == Ft8SpecOp::Rtty || op == Ft8SpecOp::FieldDay)
+            && p.raw.contains(QStringLiteral("<...>")))
+            return false;
+        if (op == Ft8SpecOp::EuVhf && mw.value(2).contains(base) && !mw.value(3).contains(partnerBase) && !doubleClicked)
+            return false;                                          // 9101: only the station we are working
         if (mw.size() > 4                                          // 9094
             && (mw.at(2).contains(base) || mw.at(2) == QLatin1String("DE"))
-            && (mw.at(3).contains(partnerBase) || doubleClicked || m_progress == P::Calling)) {
-            if (isGrid(mw.at(4))) {                                // 9098
-                setNtx(2);
-                setProgress(P::Report);
+            && (mw.at(3).contains(partnerBase) || doubleClicked || bEuVhfW2 || m_progress == P::Calling)) {
+            if (isGrid(mw.at(4)) && op != Ft8SpecOp::EuVhf) {      // 9111
+                if (op == Ft8SpecOp::NaVhf || op == Ft8SpecOp::WwDigi || op == Ft8SpecOp::ArrlDigi) {
+                    setNtx(3);                                     // 9112-9116: the exchange is the grid, send Tx3 at once
+                    setProgress(P::RogerReport);
+                } else {
+                    setNtx(2);
+                    setProgress(P::Report);
+                }
+            } else if (isGrid(w34) && op == Ft8SpecOp::EuVhf) {    // 9138: EU VHF
+                if (nrpt == 0) {
+                    setNtx(2);
+                    setProgress(P::Report);
+                } else if (w2 == QLatin1String("R")) {
+                    setNtx(4);
+                    setProgress(P::Rogers);
+                } else {
+                    setNtx(3);
+                    setProgress(P::RogerReport);
+                }
+            } else if (op == Ft8SpecOp::Rtty && bRtty) {           // 9152
+                if (w2 == QLatin1String("R")) {
+                    setNtx(4);
+                    setProgress(P::Rogers);
+                } else {
+                    setNtx(3);
+                    setProgress(P::RogerReport);
+                }
+                m_xRcvd = t.at(n - 2) + QLatin1Char(' ') + t.at(n - 1);
+            } else if (op == Ft8SpecOp::FieldDay && bFieldDay) {   // 9161
+                if (t0 == QLatin1String("R")) {
+                    setNtx(4);
+                    setProgress(P::Rogers);
+                } else {
+                    setNtx(3);
+                    setProgress(P::RogerReport);
+                }
             } else {                                               // 9164: no grid on the end
                 const QString word3 = mw.at(4);
                 const int word3AsNumber = word3.toInt();
@@ -497,6 +598,7 @@ bool Ft8QsoSequencer::processMessage(const Ft8SeqDecode& d, Ft8SeqModifiers mod,
                     || (word3AsNumber == 73 && m_progress == P::Rogers)
                     || word3 == QLatin1String("RR73")
                     || (word3 == QLatin1String("R") && m_progress != P::Report)) {
+                    if (m_s.ft4 && word3 == QLatin1String("RR73")) m_rcvdRr73 = now();   // 9176
                     static const QRegularExpression rNotRR(QStringLiteral("^R(?!R73|RR)"));
                     static const QRegularExpression rrr(QStringLiteral("^RR(?:R|73)$"));
                     if (word3.contains(rNotRR) && m_progress != P::RogerReport) {
@@ -522,10 +624,17 @@ bool Ft8QsoSequencer::processMessage(const Ft8SeqDecode& d, Ft8SeqModifiers mod,
                            && word3.startsWith(QLatin1Char('R'))) {
                     setNtx(4);
                     setProgress(P::Rogers);
+                    if (op == Ft8SpecOp::Rtty) {                   // 9256-9260
+                        const int nRpt = t.at(n - 2).toInt();
+                        if (nRpt >= 529 && nRpt <= 599) m_xRcvd = t.at(n - 2) + QLatin1Char(' ') + t.at(n - 1);
+                    }
                 } else {                                           // 9262: m_QSOProgress >= CALLING is always true
                     if ((word3AsNumber >= -50 && word3AsNumber <= 49)
                         || (word3AsNumber >= 529 && word3AsNumber <= 599)) {
-                        if (word3.startsWith(QStringLiteral("R-")) || word3.startsWith(QStringLiteral("R+"))) {
+                        if (op == Ft8SpecOp::EuVhf || op == Ft8SpecOp::FieldDay || op == Ft8SpecOp::Rtty) {   // 9267-9273
+                            setNtx(2);
+                            setProgress(P::Report);
+                        } else if (word3.startsWith(QStringLiteral("R-")) || word3.startsWith(QStringLiteral("R+"))) {
                             setNtx(4);
                             setProgress(P::Rogers);
                         } else {
@@ -580,7 +689,9 @@ bool Ft8QsoSequencer::processMessage(const Ft8SeqDecode& d, Ft8SeqModifiers mod,
     // FT8 / FT4 always take the report from this decode (9426-9441)
     m_report = qBound(-50, d.snr, 49);
 
+    m_doubleClicking = doubleClicked;
     u.messagesChanged = regenerate().messagesChanged;              // 9443
+    m_doubleClicking = false;
     if (m_transmitting) u.restartTx = true;                        // 9446
     if (m_s.quickCall && doubleClicked) setTxEnabledInternal(true, u);   // 9450
 
@@ -608,6 +719,15 @@ void Ft8QsoSequencer::autoSequence(const Ft8SeqDecode& d, int startTol, int stop
 
     const QStringList w = p.msg.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     const QString w2 = w.size() > 2 ? w.at(2) : QString();
+    // 7519-7531: an EU VHF exchange addressed to us is kept as the exchange received, whatever else happens.
+    int nrpt = 0;
+    if (w.size() > 3) {
+        nrpt = w2.toInt();
+        if (w2 == QLatin1String("R")) nrpt = w.at(3).toInt();
+    }
+    const bool bEuVhf = nrpt >= 520001 && nrpt <= 594000;
+    if (bEuVhf && p.raw.contains(QLatin1Char('<') + m_s.myCall + QStringLiteral("> ")))
+        m_xRcvd = p.raw.trimmed().right(13);
 
     static const QRegularExpression cq(QStringLiteral("^(CQ|QRZ)"));
     // auto stop to avoid accidental QRM (7532-7540)
@@ -623,7 +743,7 @@ void Ft8QsoSequencer::autoSequence(const Ft8SeqDecode& d, int startTol, int stop
     const bool sentFirst73 = m_sentFirst73 && m_txEnabled;         // 8181
     if (m_txEnabled && m_s.autoSeq
         && ((!m_callingCq && !sentFirst73
-             && ((mw.at(2).contains(base) && mw.at(3).contains(baseCallsign(m_dxCall)))
+             && ((mw.at(2).contains(base) && (mw.at(3).contains(baseCallsign(m_dxCall)) || bEuVhf))
                  || mw.at(1) == base
                  || (withinTolerance
                      && (acceptable73
@@ -980,6 +1100,19 @@ Ft8SeqUpdate Ft8QsoSequencer::onTxStarted()
         m_bestSpArmed = false;
     }
     m_transmitting = true;
+    if (m_s.ft4) m_sentTx3 = now();                                // 12673: any FT4 over (the name is WSJT-X's)
+    // 8055-8066: the exchange being sent, read from the Tx2 box
+    if (m_s.specOp == Ft8SpecOp::EuVhf) {
+        if (m_ntx == 2) m_xSent = m_tx.tx[1].right(13);
+        if (m_ntx == 3) m_xSent = m_tx.tx[2].right(13);
+    }
+    if (m_s.specOp == Ft8SpecOp::FieldDay || m_s.specOp == Ft8SpecOp::Rtty) {
+        if (m_ntx == 2 || m_ntx == 3) {
+            const QStringList t = m_tx.tx[1].split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            const int n = int(t.size());
+            if (n > 3) m_xSent = t.at(n - 2) + QLatin1Char(' ') + t.at(n - 1);
+        }
+    }
     const QString cur = txMessage();
     static const QRegularExpression cq(QStringLiteral(R"(^(CQ|QRZ) )"));
     m_callingCq = m_ntx == 6 || cur.contains(cq);                  // 8079

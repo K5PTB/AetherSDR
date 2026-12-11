@@ -1,8 +1,9 @@
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9), transmit: the standard messages Tx1..Tx6
 // for a QSO, WSJT-X 3.0.2's MainWindow::genStdMsgs and genCQMsg
-// (widgets/mainwindow.cpp:9564-9783, 9466-9527), FT8 / FT4 only (77-bit modes,
-// no special operating activity). Pure: no Qt objects beyond QString, no state.
+// (widgets/mainwindow.cpp:9564-9783, 9466-9527), FT8 / FT4 only (77-bit modes), with the special operating
+// activities of item 14 (NA VHF, EU VHF, Field Day, FT Roundup, WW Digi, ARRL Digi: 9636-9668, 9505-9526).
+// Pure: no Qt objects beyond QString, no state.
 //
 // Tx1 reply with grid        Tx2 report        Tx3 R+report
 // Tx4 RR73 (or RRR)          Tx5 73            Tx6 CQ
@@ -16,11 +17,13 @@
 //    returns at line 9723 for 77-bit modes before reaching them: FT8 and FT4
 //    send compound / non-standard calls as type 4 messages with <hashed>
 //    calls instead. They apply to JT65 / JT9 only.
-//  - Special operating activities (Field Day, contests, Fox / Hound), later.
+//  - Fox / Hound (item 15), Q65 Pileup and the Hound's Tx1 rules.
 //
 // One deliberate difference: with an empty My Call every message is empty.
 // WSJT-X would generate text with a blank callsign; nothing here may be sent
 // without an operator callsign (TX-DESIGN safety).
+
+#include "models/Ft8Contest.h"
 
 #include <QString>
 
@@ -39,6 +42,15 @@ struct Ft8StdMsgInput {
     // changes, or when there was none (lines 9712-9720).
     bool unconditional = false;
     QString lastCallsign;           // base call Tx5 was last generated for
+    // The special operating activity (item 14). `myGrid` is the full grid then (EU VHF sends 6 characters).
+    Ft8SpecOp specOp = Ft8SpecOp::None;
+    QString fieldDayExchange;       // Field_Day_Exchange: "6A SNJ"
+    QString rttyExchange;           // RTTY_Exchange: "NJ", "DX", "#"
+    int serial = 1;                 // sbSerialNumber: EU VHF, and FT Roundup with "DX" or "#"
+    QString contestName;            // Contest_Name, used after CQ when individualContestName
+    bool individualContestName = false;
+    // FT4 FT Roundup: "TU; " goes in front of Tx3 (9657-9666). The sequencer decides: it knows the times.
+    bool tuMessage = false;
 };
 
 struct Ft8StdMsgs {

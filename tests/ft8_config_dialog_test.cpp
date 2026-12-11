@@ -447,11 +447,23 @@ void notYetControlsAreDisabled()
     check(sawDisabledCheck, "a sample check box (Tx messages to Rx frequency window) is disabled with the not-yet tooltip");
     check(find<QCheckBox>(d, "ft8CfgEnableAp")->isEnabled() && find<QLineEdit>(d, "ft8CfgMyCall")->isEnabled(),
           "the wired controls are enabled");
-    bool pageMarked = false;
-    for (auto* it : d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Special Operating Activity (not yet)"),
-                                                                       Qt::MatchRecursive))
-        pageMarked |= it != nullptr;
-    check(pageMarked, "an unbuilt page is listed as \"(not yet)\"");
+    // Item 14 built the last unbuilt page: it is listed without "(not yet)", and its Fox, Hound, Q65 Pileup and OTP
+    // controls stay disabled with the not-yet tooltip.
+    check(d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Special Operating Activity (not yet)"),
+                                                              Qt::MatchRecursive).isEmpty()
+              && !d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Special Operating Activity"),
+                                                                     Qt::MatchRecursive).isEmpty(),
+          "the Special Operating Activity page is built: listed without \"(not yet)\"");
+    for (const char* n : {"ft8CfgActFox", "ft8CfgActHound", "ft8CfgActQ65"}) {
+        auto* r = find<QRadioButton>(d, n);
+        check(r && !r->isEnabled() && r->toolTip().contains(QLatin1String("Not yet")), n);
+    }
+    bool otpDisabled = false, nccDisabled = false;
+    for (auto* c : d.findChildren<QCheckBox*>()) {
+        otpDisabled |= c->text() == QLatin1String("OTP") && !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet"));
+        nccDisabled |= c->text() == QLatin1String("NCCC Sprint") && !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet"));
+    }
+    check(otpDisabled && nccDisabled, "OTP and NCCC Sprint stay disabled (not yet)");
     check(d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Filters (not yet)"),
                                                               Qt::MatchRecursive).isEmpty()
               && !d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Filters"),
@@ -840,6 +852,86 @@ void colorsPageRoundTrip()
     check(d3.config().highlight.rules == Ft8PocConfig::Highlight::scheme1(), "Reset Highlighting to Default 1");
 }
 
+// Item 14: the Special Operating Activity page.
+void contestPageRoundTrip()
+{
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        check(find<QRadioButton>(d, "ft8CfgActNone")->isChecked(), "the default activity is None");
+        for (const char* n : {"ft8CfgActNone", "ft8CfgActNaVhf", "ft8CfgActEuVhf", "ft8CfgActFieldDay", "ft8CfgActRtty",
+                              "ft8CfgActWwDigi", "ft8CfgActArrlDigi"})
+            check(find<QRadioButton>(d, n)->isEnabled(), n);
+        check(!find<QLineEdit>(d, "ft8CfgFdExch")->isEnabled() && !find<QLineEdit>(d, "ft8CfgRttyExch")->isEnabled()
+                  && !find<QCheckBox>(d, "ft8CfgContestIndividual")->isEnabled() && !find<QLineEdit>(d, "ft8CfgContestName")->isEnabled(),
+              "with no activity the exchange and name boxes are off (check_visibility)");
+        find<QRadioButton>(d, "ft8CfgActFieldDay")->setChecked(true);
+        check(find<QLineEdit>(d, "ft8CfgFdExch")->isEnabled() && !find<QLineEdit>(d, "ft8CfgRttyExch")->isEnabled()
+                  && find<QCheckBox>(d, "ft8CfgContestIndividual")->isEnabled(),
+              "Field Day turns its exchange on");
+        find<QRadioButton>(d, "ft8CfgActRtty")->setChecked(true);
+        check(!find<QLineEdit>(d, "ft8CfgFdExch")->isEnabled() && find<QLineEdit>(d, "ft8CfgRttyExch")->isEnabled(),
+              "FT Roundup turns its exchange on and Field Day's off");
+        find<QCheckBox>(d, "ft8CfgContestIndividual")->setChecked(true);
+        check(find<QLineEdit>(d, "ft8CfgContestName")->isEnabled(), "the contest name follows its check box");
+        check(find<QLineEdit>(d, "ft8CfgContestName")->maxLength() == 4, "the contest name takes 4 characters");
+        find<QRadioButton>(d, "ft8CfgActEuVhf")->setChecked(true);
+        check(!find<QLabel>(d, "ft8CfgContestNote")->text().isEmpty(), "EU VHF with a 4-character grid says it needs 6");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QRadioButton>(d, "ft8CfgActFieldDay")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgFdExch")->setText(QStringLiteral("6a snj"));
+        find<QCheckBox>(d, "ft8CfgContestIndividual")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgContestName")->setText(QStringLiteral("sprt"));
+        find<QCheckBox>(d, "ft8CfgLogSpecOp")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8PocConfig c = d.config();
+        check(d.result() == QDialog::Accepted && c.contest.enabled && c.contest.selected == 3
+                  && c.contest.fieldDayExchange == QLatin1String("6A SNJ") && c.contest.individualContestName
+                  && c.contest.contestName == QLatin1String("SPRT") && c.logging.specOpInComments,
+              "Field Day, its exchange (upper case, spaced), the contest name and the comments option come back");
+    }
+    {
+        // A valid exchange is needed only for the activity chosen (Configuration.cpp:3181-3200).
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QRadioButton>(d, "ft8CfgActFieldDay")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgFdExch")->setText(QStringLiteral("99Z"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgContestError")->text().isEmpty(),
+              "an invalid Field Day exchange blocks OK and says why");
+        find<QLineEdit>(d, "ft8CfgFdExch")->setText(QStringLiteral("6A SNJ"));
+        find<QRadioButton>(d, "ft8CfgActRtty")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgRttyExch")->setText(QStringLiteral("ZZ"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() != QDialog::Accepted, "an invalid FT Roundup exchange blocks OK");
+        find<QLineEdit>(d, "ft8CfgRttyExch")->setText(QStringLiteral("dx"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config().contest.selected == 4 && d.config().contest.rttyExchange == QLatin1String("DX"),
+              "a valid FT Roundup exchange is accepted");
+    }
+    {
+        // Another activity's exchange is not checked: None with a bad Field Day exchange left in the box is fine.
+        Ft8PocConfig in = configured();
+        in.contest.enabled = true;
+        in.contest.selected = 1;
+        in.contest.fieldDayExchange = QStringLiteral("junk");
+        Ft8ConfigDialog d(in, QString(), QString());
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config().contest.selected == 1 && d.config().contest.enabled,
+              "NA VHF keeps its place and does not check Field Day's exchange");
+    }
+    {
+        // An activity stored by another program (Fox) is kept as it was.
+        Ft8PocConfig in = configured();
+        in.contest.enabled = true;
+        in.contest.selected = 6;
+        Ft8ConfigDialog d(in, QString(), QString());
+        check(find<QRadioButton>(d, "ft8CfgActFox")->isChecked(), "a stored Fox selection is shown");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().contest.enabled && d.config().contest.selected == 6, "...and kept through OK");
+    }
+}
+
 void filtersPageRoundTrip()
 {
     {   // WSJT-X's defaults are shown, enabled, and come back unchanged.
@@ -1082,10 +1174,9 @@ void loggingPageRoundTrip()
             allLive &= find<QLineEdit>(d, n)->isEnabled();
         allLive &= find<QSpinBox>(d, "ft8CfgN1mmPort")->isEnabled() && find<QPushButton>(d, "ft8CfgCloudlogTest")->isEnabled();
         check(allLive, "every Logging control is enabled");
-        bool soaStays = false;
-        for (auto* c : d.findChildren<QCheckBox*>())
-            soaStays |= c->text() == QLatin1String("Special operating activity to comments") && !c->isEnabled();
-        check(soaStays, "'Special operating activity to comments' stays not yet");
+        check(find<QCheckBox>(d, "ft8CfgLogSpecOp")->isEnabled()
+                  && find<QCheckBox>(d, "ft8CfgLogSpecOp")->text() == QLatin1String("Special operating activity to comments"),
+              "'Special operating activity to comments' is live");
         check(find<QLineEdit>(d, "ft8CfgCloudlogKey")->text() == QLatin1String("old-key")
                   && find<QLineEdit>(d, "ft8CfgCloudlogKey")->echoMode() == QLineEdit::Password
                   && find<QLineEdit>(d, "ft8CfgEqslPassword")->echoMode() == QLineEdit::Password,
@@ -1200,6 +1291,7 @@ int main(int argc, char** argv)
     alertsPageRoundTrip();
     networkPageRoundTrip();
     loggingPageRoundTrip();
+    contestPageRoundTrip();
     filtersPageRoundTrip();
     frequenciesAndRegionRoundTrip();
     territoryGuide();

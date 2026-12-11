@@ -189,6 +189,10 @@ Ft8LogQsoDialog::Ft8LogQsoDialog(const Ft8LogQso& q, const Ft8PocConfig::Logging
     syncSatellite();
 
     layout->addStretch(1);
+    m_error = new QLabel;
+    m_error->setObjectName(QStringLiteral("ft8LogError"));
+    m_error->setWordWrap(true);
+    layout->addWidget(m_error);
     auto* buttons = new QHBoxLayout;
     buttons->addStretch(1);
     auto* cancel = new QPushButton(tr("Cancel"));
@@ -258,7 +262,15 @@ Ft8PocConfig::Logging::Remember Ft8LogQsoDialog::remember() const
 
 void Ft8LogQsoDialog::accept()
 {
-    emit qsoAccepted(qso(), remember());
+    // LogQSO::accept (logqso.cpp:379-426): an activity's rewrites, and the window stays open when the exchange
+    // is missing.
+    Ft8LogQso q = qso();
+    QString why;
+    if (!Ft8Contest::finalizeQso(q.specOp, q, &why)) {
+        m_error->setText(why);
+        return;
+    }
+    emit qsoAccepted(q, remember());
     QDialog::accept();
 }
 

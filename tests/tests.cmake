@@ -5910,6 +5910,15 @@ target_link_libraries(ft8_log_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME ft8_log_test COMMAND ft8_log_test)
 set_tests_properties(ft8_log_test PROPERTIES TIMEOUT 60)
 
+# FT8 PoC special operating activities (sprint item 14): the activity rules, the messages of each activity against
+# WSJT-X's code paths (each one packed with ft8code where it is built), a sequencer transcript per activity with
+# the contest log line, the Cabrillo file, and the ADIF contest fields.
+add_executable(ft8_contest_test tests/ft8_contest_test.cpp)
+target_include_directories(ft8_contest_test PRIVATE src tests)
+target_link_libraries(ft8_contest_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_contest_test COMMAND ft8_contest_test)
+set_tests_properties(ft8_contest_test PROPERTIES TIMEOUT 120)
+
 # FT8 PoC settings window (Ft8ConfigDialog) on CanonWindow: OK and Cancel,
 # validation, the unbuilt controls, and the radio's suggestions.
 add_executable(ft8_config_dialog_test
@@ -6018,6 +6027,7 @@ add_executable(ft8_poc_dialog_test
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/Ft8ConfigDialog.cpp
     src/gui/Ft8LogQsoDialog.cpp
+    src/gui/Ft8CabrilloWindow.cpp
     src/gui/map/MapProviderNetworkAccessManager.cpp
     src/gui/map/CityLightsItem.cpp
     src/gui/map/CityLightsSource.cpp

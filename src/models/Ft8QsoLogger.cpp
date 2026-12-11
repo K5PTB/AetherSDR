@@ -1,5 +1,6 @@
 #include "Ft8QsoLogger.h"
 
+#include "models/Ft8CabrilloLog.h"
 #include "models/Ft8LogSecrets.h"
 #include "models/Ft8LogUploads.h"
 #include "models/Ft8UdpServer.h"
@@ -32,6 +33,17 @@ bool Ft8QsoLogger::acceptSimulated(const Ft8LogQso& q, QString* error)
 
 bool Ft8QsoLogger::accept(const Ft8LogQso& q, QString* error)
 {
+    m_refused = false;
+    // 0. the contest log (logqso.cpp:417): a QSO of an activity that cannot be added is not logged at all.
+    if (q.specOp != Ft8SpecOp::None && m_cabrillo) {
+        QString why;
+        if (!m_cabrillo->add(q.dialHz, q.mode, q.off, q.call, q.xSent, q.xRcvd, &why)) {
+            if (error) *error = why;
+            m_refused = true;
+            emit warning(why);
+            return false;
+        }
+    }
     const QByteArray adif = Ft8Log::qsoToAdif(q);
 
     // 1. our own log file, and 2. worked-before (WorkedBefore::add does both, and only for a call).

@@ -82,6 +82,8 @@ private:
     QWidget* buildSavingPage();
     QWidget* buildNetworkPage();
     QWidget* buildLoggingPage();
+    QWidget* buildContestPage();
+    void syncContestControls();
     void syncNetworkControls();
     void addFrequencyRow(const Ft8FrequencyItem& item);
     void applyFrequencyFilter();
@@ -115,6 +117,17 @@ private:
     QTreeWidgetItem* m_savingPage{nullptr};
     QTreeWidgetItem* m_networkPage{nullptr};
     QTreeWidgetItem* m_loggingPage{nullptr};
+    QTreeWidgetItem* m_contestPage{nullptr};
+
+    // Special Operating Activity (item 14)
+    QButtonGroup* m_activityGroup{nullptr};
+    QLineEdit* m_fdExch{nullptr};
+    QLineEdit* m_rttyExch{nullptr};
+    QCheckBox* m_contestIndividual{nullptr};
+    QLineEdit* m_contestName{nullptr};
+    QLabel* m_contestError{nullptr};
+    QLabel* m_contestNote{nullptr};
+    QCheckBox* m_logSpecOp{nullptr};
 
     QLineEdit* m_myCall{nullptr};
     QLineEdit* m_myGrid{nullptr};

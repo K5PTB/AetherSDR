@@ -5,6 +5,8 @@
 // (m_lastCallsign, mainwindow.cpp:9712-9720) and whether Tx1 is elided (ui->tx1->isEnabled()).
 // Pure: no widgets, no radio.
 
+#include "models/Ft8Contest.h"
+#include "models/Ft8PocConfig.h"
 #include "models/Ft8QsoSequencer.h"
 
 #include <QString>
@@ -14,6 +16,10 @@ namespace AetherSDR {
 class Ft8QsoGen {
 public:
     void setStation(const QString& myCall, const QString& myGrid);
+    // The Special Operating Activity page and the serial number box (sbSerialNumber).
+    void setContest(const Ft8PocConfig::Contest& contest);
+    void setSerial(int serial) { m_serial = serial; }
+    Ft8SpecOp specOp() const { return m_specOp; }
     // The Tx6 text, as on_tx6_editingFinished reads it (mainwindow.cpp:10075).
     void setCqTypeFromTx6(const QString& tx6Text);
     const QString& cqType() const { return m_cqType; }
@@ -37,6 +43,12 @@ private:
     QString m_cqType = QStringLiteral("CQ");
     QString m_lastCallsign;
     bool m_tx1Enabled = true;
+    Ft8SpecOp m_specOp = Ft8SpecOp::None;
+    QString m_fieldDayExchange;
+    QString m_rttyExchange;
+    QString m_contestName;
+    bool m_individualContestName = false;
+    int m_serial = 1;
 };
 
 } // namespace AetherSDR

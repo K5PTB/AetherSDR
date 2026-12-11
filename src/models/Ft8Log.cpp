@@ -22,10 +22,10 @@ QStringList words(const QString& s)
 
 } // namespace
 
-Action decide(const Ft8PocConfig::Logging& l)
+Action decide(const Ft8PocConfig::Logging& l, Ft8SpecOp op)
 {
     if (!l.promptToLog && !l.autoLog) return Action::None;
-    if (l.autoLog && !l.contestingOnly) return Action::Auto;
+    if (l.autoLog && (op != Ft8SpecOp::None || !l.contestingOnly)) return Action::Auto;
     return Action::Prompt;
 }
 
@@ -74,7 +74,12 @@ QByteArray qsoToAdif(const Ft8LogQso& q)
                 t += QStringLiteral(" <srx:%1>%2").arg(w.at(1).size()).arg(w.at(1));
             else if (w.at(0).toUInt() && w.at(0).size() > 3)
                 t += QStringLiteral(" <srx:%1>%2").arg(w.at(0).mid(2).size()).arg(w.at(0).mid(2));
-            // else: the Field Day and RTTY exchanges (logbook.cpp:165-176), special activities
+            else if (q.specOp == Ft8SpecOp::FieldDay)
+                // DX is included as an ARRL_SECT value although it is not in the ADIF enumeration, as N1MM does
+                t += QStringLiteral(" <contest_id:14>ARRL-FIELD-DAY <SRX_STRING:%1>%2 <class:%3>%4 <arrl_sect:%5>%6")
+                         .arg(q.xRcvd.size()).arg(q.xRcvd).arg(w.at(0).size()).arg(w.at(0)).arg(w.at(1).size()).arg(w.at(1));
+            else if (q.specOp == Ft8SpecOp::Rtty)
+                t += QStringLiteral(" <state:%1>%2").arg(w.at(1).size()).arg(w.at(1));
         }
     }
     return t.toLatin1();
@@ -117,9 +122,11 @@ QString logFilePath(const QString& dir) { return QDir(dir).absoluteFilePath(logF
 QString testLogFileName() { return QStringLiteral("SIMULATED_TEST_QSOS_NOT_REAL.adi"); }
 QString testLogFilePath(const QString& dir) { return QDir(dir).absoluteFilePath(testLogFileName()); }
 
-// logqso.cpp:214-345 (call/grid 229-235, power 237, Rx freq 245, comments 253-262, mode 270, operator 280) without the contest-name comments (no special activity).
+// logqso.cpp:214-345 (call/grid 229-235, power 237, Rx freq 245, comments 253-262 and the activity's name
+// 296-349, mode 270, operator 280).
 Ft8LogQso initialQso(const Ft8QsoComplete& c, const QString& modeIn, quint64 dialHz, const QString& band,
-                     const QString& myCall, const QString& myGrid, const Ft8PocConfig::Logging& l)
+                     const QString& myCall, const QString& myGrid, const Ft8PocConfig::Logging& l,
+                     const Ft8PocConfig::Contest& contest)
 {
     Ft8LogQso q;
     q.call = c.dxCall;
@@ -136,6 +143,11 @@ Ft8LogQso initialQso(const Ft8QsoComplete& c, const QString& modeIn, quint64 dia
         if (!c.rptRcvd.isEmpty()) t += QStringLiteral("  Rcvd: ") + c.rptRcvd;
         q.comments = t;
     }
+    const Ft8SpecOp op = Ft8Contest::activity(contest);
+    q.comments = Ft8Contest::commentsFor(op, contest, l, q.comments);
+    q.specOp = op;
+    q.xSent = c.xSent;
+    q.xRcvd = c.xRcvd;
     if (l.logAsRtty && mode.startsWith(QLatin1String("JT9"))) mode = QStringLiteral("RTTY");
     q.mode = mode;
     q.rptSent = c.rptSent;
