@@ -26,6 +26,7 @@
 #include "models/Ft8Saver.h"
 #include "models/Ft8TxEncoder.h"
 #include "models/Ft8UdpServer.h"
+#include "models/Ft8WsjtxImport.h"
 
 #include <QAbstractButton>
 #include <QButtonGroup>
@@ -63,6 +64,7 @@
 #include <QTimer>
 #include <QTableWidget>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -441,6 +443,230 @@ private:
     std::array<QPushButton*, 4> m_use{};
 };
 
+// The "Import from WSJT-X..." window: a checklist of what a WSJT-X.ini could bring in (Ft8WsjtxImport), styled like
+// the settings window. It only reads (a copy of) the file; OK hands the accepted rows to the settings window.
+class WsjtxImportDialog : public CanonWindow {
+public:
+    using AcceptFn = std::function<void(const QList<Ft8WsjtxImport::Item>&)>;
+
+    WsjtxImportDialog(const Ft8PocConfig& pending, bool secretsAvailable, const QString& path, AcceptFn accept,
+                      QWidget* parent)
+        : CanonWindow(QObject::tr("Import from WSJT-X"), parent)
+        , m_pending(pending)
+        , m_secrets(secretsAvailable)
+        , m_accept(std::move(accept))
+    {
+        setObjectName(QStringLiteral("Ft8WsjtxImportDialog"));
+        theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
+        setGeometryKey(QStringLiteral("Ft8WsjtxImportDialogGeometry"));
+        setAttribute(Qt::WA_DeleteOnClose);
+        setWindowModality(Qt::WindowModal);
+        FramelessResizer::install(this);
+        setMinimumSize(640, 500);
+        resize(860, 640);
+        applyCanonSheet(bodyWidget(), [] {
+            return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
+                   + ft8ConfigRules() + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules()
+                   + canonItemCheckRules(QStringLiteral("QTreeWidget")) + QStringLiteral(R"(
+QTreeWidget#ft8ImportList, QTreeWidget#ft8ImportNotImported {
+    color: {{color.canon.inkSoft}};
+    background: {{color.canon.nested}};
+    border: 1px solid {{color.canon.line}};
+    border-radius: 6px;
+    outline: none;
+}
+QTreeWidget#ft8ImportList::item:selected, QTreeWidget#ft8ImportNotImported::item:selected {
+    background: {{color.canon.control}};
+    color: {{color.canon.ink}};
+}
+)");
+        });
+
+        auto* layout = new QVBoxLayout(bodyWidget());
+        layout->setContentsMargins(22, 18, 22, 20);
+        layout->setSpacing(10);
+        layout->addWidget(makeCanonHeader(QObject::tr("Import from WSJT-X")));
+        layout->addWidget(hint(QObject::tr(
+            "Lists the settings of a WSJT-X.ini that are not at WSJT-X's own default and that this tool has an equivalent for. "
+            "The file is only read (a copy of it); nothing is written to it. Tick what to bring in: it goes into the "
+            "settings window's pending values and is stored only when you press OK there.")));
+
+        m_path = new QLineEdit(QDir::toNativeSeparators(path));
+        m_path->setObjectName(QStringLiteral("ft8ImportPath"));
+        m_path->setReadOnly(true);
+        auto* choose = plainButton(QObject::tr("Choose file..."));
+        choose->setObjectName(QStringLiteral("ft8ImportChoose"));
+        auto* pathRow = new QHBoxLayout;
+        pathRow->addWidget(new QLabel(QObject::tr("File:")));
+        pathRow->addWidget(m_path, 1);
+        pathRow->addWidget(choose);
+        layout->addLayout(pathRow);
+
+        m_config = new QComboBox;
+        m_config->setObjectName(QStringLiteral("ft8ImportConfig"));
+        m_config->setToolTip(QObject::tr("WSJT-X's Configurations menu: the current one first"));
+        layout->addWidget(formRow(QObject::tr("Configuration:"), m_config));
+
+        m_status = errorLabel("ft8ImportStatus");
+        layout->addWidget(m_status);
+
+        m_list = new QTreeWidget;
+        m_list->setObjectName(QStringLiteral("ft8ImportList"));
+        m_list->setColumnCount(3);
+        m_list->setHeaderLabels({QObject::tr("Setting"), QObject::tr("In WSJT-X"), QObject::tr("Now here")});
+        m_list->setRootIsDecorated(true);
+        m_list->setUniformRowHeights(false);
+        m_list->setWordWrap(true);
+        m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+        m_list->header()->setSectionResizeMode(1, QHeaderView::Interactive);
+        m_list->header()->setSectionResizeMode(2, QHeaderView::Interactive);
+        m_list->setColumnWidth(1, 230);
+        m_list->setColumnWidth(2, 170);
+        layout->addWidget(m_list, 1);
+
+        m_skippedButton = plainButton(QObject::tr("Show what was not imported"));
+        m_skippedButton->setObjectName(QStringLiteral("ft8ImportShowSkipped"));
+        m_skippedButton->setCheckable(true);
+        layout->addWidget(m_skippedButton, 0, Qt::AlignLeft);
+        m_skipped = new QTreeWidget;
+        m_skipped->setObjectName(QStringLiteral("ft8ImportNotImported"));
+        m_skipped->setColumnCount(2);
+        m_skipped->setHeaderLabels({QObject::tr("WSJT-X key"), QObject::tr("Why not")});
+        m_skipped->setRootIsDecorated(false);
+        m_skipped->header()->setSectionResizeMode(0, QHeaderView::Interactive);
+        m_skipped->setColumnWidth(0, 330);
+        m_skipped->setMinimumHeight(120);
+        m_skipped->setVisible(false);
+        layout->addWidget(m_skipped);
+
+        auto* buttons = new QHBoxLayout;
+        buttons->addStretch(1);
+        auto* cancel = plainButton(QObject::tr("Cancel"));
+        cancel->setObjectName(QStringLiteral("ft8ImportCancel"));
+        m_ok = new QPushButton(QObject::tr("OK"));
+        m_ok->setObjectName(QStringLiteral("ft8ImportOk"));
+        m_ok->setDefault(true);
+        buttons->addWidget(cancel);
+        buttons->addWidget(m_ok);
+        layout->addLayout(buttons);
+
+        QObject::connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+        QObject::connect(m_ok, &QPushButton::clicked, this, [this] { commit(); });
+        QObject::connect(m_skippedButton, &QPushButton::toggled, this, [this](bool on) {
+            m_skipped->setVisible(on);
+            m_skippedButton->setText(on ? QObject::tr("Hide what was not imported") : QObject::tr("Show what was not imported"));
+        });
+        QObject::connect(choose, &QPushButton::clicked, this, [this] {
+            const QString start = QFileInfo(m_path->text()).absolutePath();
+            const QString file = QFileDialog::getOpenFileName(this, QObject::tr("Choose a WSJT-X settings file"), start,
+                                                              QObject::tr("WSJT-X settings (*.ini);;All files (*)"));
+            if (file.isEmpty()) return;
+            m_path->setText(QDir::toNativeSeparators(file));
+            load(QString());
+        });
+        QObject::connect(m_config, &QComboBox::activated, this, [this] { rescan(m_config->currentText()); });
+
+        load(QString());   // the overt step: the button that opened this window
+    }
+
+private:
+    // Reads the file's configurations and lists the first (the current one) or `configuration`.
+    void load(const QString& configuration)
+    {
+        const QString path = QDir::fromNativeSeparators(m_path->text());
+        QString error;
+        const QStringList names = Ft8WsjtxImport::configurations(path, &error);
+        {
+            const QSignalBlocker block(m_config);
+            m_config->clear();
+            m_config->addItems(names);
+            m_config->setEnabled(names.size() > 1);
+        }
+        if (names.isEmpty()) {
+            showFailure(error.isEmpty() ? QObject::tr("This file has no WSJT-X settings") : error);
+            return;
+        }
+        rescan(configuration.isEmpty() ? names.first() : configuration);
+    }
+
+    void showFailure(const QString& text)
+    {
+        m_scan = {};
+        m_list->clear();
+        m_skipped->clear();
+        m_status->setText(text);
+        m_ok->setEnabled(false);
+    }
+
+    void rescan(const QString& configuration)
+    {
+        const QSignalBlocker block(m_config);
+        m_config->setCurrentText(configuration);
+        m_scan = Ft8WsjtxImport::scan(QDir::fromNativeSeparators(m_path->text()), configuration, m_pending, m_secrets);
+        m_list->clear();
+        m_skipped->clear();
+        if (!m_scan.ok) {
+            showFailure(m_scan.error);
+            return;
+        }
+        m_ok->setEnabled(true);
+        m_status->setText(m_scan.items.isEmpty()
+                              ? QObject::tr("Nothing in this configuration differs from WSJT-X's defaults, or has an equivalent here.")
+                              : QString());
+        QTreeWidgetItem* group = nullptr;
+        QString groupName;
+        for (int n = 0; n < m_scan.items.size(); ++n) {
+            const Ft8WsjtxImport::Item& it = m_scan.items[n];
+            if (!group || it.page != groupName) {
+                groupName = it.page;
+                group = new QTreeWidgetItem(m_list, {it.page});
+                group->setFlags(Qt::ItemIsEnabled);
+                QFont f = group->font(0);
+                f.setBold(true);
+                group->setFont(0, f);
+                group->setExpanded(true);
+            }
+            auto* row = new QTreeWidgetItem(group, {it.name, it.wsjtxValue, it.currentValue});
+            row->setData(0, Qt::UserRole, n);
+            row->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+            row->setCheckState(0, it.readable && it.checkedByDefault ? Qt::Checked : Qt::Unchecked);
+            if (!it.readable) row->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);   // nothing to bring in
+            row->setToolTip(0, QObject::tr("%1: %2").arg(it.id, it.source));
+            for (const QString& d : it.details) {
+                auto* detail = new QTreeWidgetItem(row, {d});
+                detail->setFlags(Qt::ItemIsEnabled);
+                detail->setFirstColumnSpanned(true);
+            }
+        }
+        for (const Ft8WsjtxImport::NotImported& n : m_scan.notImported)
+            new QTreeWidgetItem(m_skipped, {n.key, n.reason});
+    }
+
+    void commit()
+    {
+        QList<Ft8WsjtxImport::Item> picked;
+        for (QTreeWidgetItemIterator it(m_list); *it; ++it) {
+            const QVariant index = (*it)->data(0, Qt::UserRole);
+            if (!index.isValid() || !((*it)->flags() & Qt::ItemIsUserCheckable) || (*it)->checkState(0) != Qt::Checked) continue;
+            picked.append(m_scan.items.value(index.toInt()));
+        }
+        if (m_accept) m_accept(picked);
+        accept();
+    }
+
+    Ft8PocConfig m_pending;
+    bool m_secrets;
+    AcceptFn m_accept;
+    Ft8WsjtxImport::Scan m_scan;
+    QLineEdit* m_path{nullptr};
+    QComboBox* m_config{nullptr};
+    QLabel* m_status{nullptr};
+    QTreeWidget* m_list{nullptr};
+    QTreeWidget* m_skipped{nullptr};
+    QPushButton* m_skippedButton{nullptr};
+    QPushButton* m_ok{nullptr};
+};
+
 bool gridOk(const QString& g)
 {
     if (g.isEmpty()) return true;
@@ -458,6 +684,9 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
                                  Ft8LogSecrets* secrets)
     : CanonWindow(QStringLiteral("FT8 Settings"), parent)
     , m_result(current)
+    , m_original(current)
+    , m_radioCall(radioCall)
+    , m_gpsGrid(gpsGrid)
     , m_dxcc(dxcc)
     , m_lotw(lotw)
     , m_cty(cty ? cty : (dxcc ? dxcc->ctyParser() : nullptr))
@@ -518,6 +747,246 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
     content->setStretchFactor(1, 1);
     content->setSizes({240, 660});
     layout->addWidget(content, 1);
+
+    connect(m_nav, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
+        if (!item || item->data(0, Qt::UserRole).isNull()) return;
+        m_pages->setCurrentIndex(item->data(0, Qt::UserRole).toInt());
+        m_pageTitle->setText(item->data(0, Qt::UserRole + 2).toString());
+    });
+    connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {
+        const QString needle = text.trimmed().toLower();
+        QTreeWidgetItem* first = nullptr;
+        for (int c = 0; c < m_nav->topLevelItemCount(); ++c) {
+            QTreeWidgetItem* cat = m_nav->topLevelItem(c);
+            bool any = false;
+            for (int i = 0; i < cat->childCount(); ++i) {
+                QTreeWidgetItem* page = cat->child(i);
+                const bool match = needle.isEmpty()
+                    || page->data(0, Qt::UserRole + 2).toString().toLower().contains(needle)
+                    || page->data(0, Qt::UserRole + 1).toString().contains(needle);
+                page->setHidden(!match);
+                if (match && !first) first = page;
+                any |= match;
+            }
+            cat->setHidden(!any);
+        }
+        m_firstMatch = needle.isEmpty() ? nullptr : first;
+    });
+    connect(search, &QLineEdit::returnPressed, this, [this] {
+        if (m_firstMatch) m_nav->setCurrentItem(m_firstMatch);
+    });
+    m_search = search;
+    buildPages();
+
+    auto* buttons = new QHBoxLayout;
+    m_importButton = plainButton(tr("Import from WSJT-X..."));
+    m_importButton->setObjectName(QStringLiteral("ft8CfgImportWsjtx"));
+    m_importButton->setToolTip(tr("Read a WSJT-X.ini and choose which of its settings to bring in. "
+                                  "Nothing is read until you press this, and nothing changes until OK."));
+    buttons->addWidget(m_importButton);
+    buttons->addStretch(1);
+    auto* cancel = plainButton(tr("Cancel"));
+    cancel->setObjectName(QStringLiteral("ft8CfgCancel"));
+    auto* ok = new QPushButton(tr("OK"));
+    ok->setObjectName(QStringLiteral("ft8CfgOk"));
+    ok->setDefault(true);
+    buttons->addWidget(cancel);
+    buttons->addWidget(ok);
+    layout->addLayout(buttons);
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);   // Escape does the same
+    connect(ok, &QPushButton::clicked, this, &Ft8ConfigDialog::onOk);
+    connect(m_importButton, &QPushButton::clicked, this, [this] { openWsjtxImport(); });
+}
+
+// The controls of the pages are gone with the pages: forget them, so that nothing built next reads a stale pointer.
+void Ft8ConfigDialog::forgetPageControls()
+{
+    m_stationPage = nullptr;
+    m_decoderPage = nullptr;
+    m_decodeListsPage = nullptr;
+    m_waterfallPage = nullptr;
+    m_colorsPage = nullptr;
+    m_filtersPage = nullptr;
+    m_alertsPage = nullptr;
+    m_frequenciesPage = nullptr;
+    m_savingPage = nullptr;
+    m_networkPage = nullptr;
+    m_loggingPage = nullptr;
+    m_contestPage = nullptr;
+    m_fdExch = nullptr;
+    m_rttyExch = nullptr;
+    m_contestIndividual = nullptr;
+    m_contestName = nullptr;
+    m_contestError = nullptr;
+    m_contestNote = nullptr;
+    m_superFox = nullptr;
+    m_logSpecOp = nullptr;
+    m_myCall = nullptr;
+    m_myGrid = nullptr;
+    m_autoGrid = nullptr;
+    m_region = nullptr;
+    m_callError = nullptr;
+    m_gridError = nullptr;
+    m_enableAp = nullptr;
+    m_rxOffset = nullptr;
+    m_disableClicks = nullptr;
+    m_jt9Path = nullptr;
+    m_jt9Version = nullptr;
+    m_startHz = nullptr;
+    m_endHz = nullptr;
+    m_rangeError = nullptr;
+    m_reduceFalse = nullptr;
+    m_hideAp = nullptr;
+    m_mtEnabled = nullptr;
+    m_mtThreads = nullptr;
+    m_mtCycles = nullptr;
+    m_mtSensitivity = nullptr;
+    m_mtStart = nullptr;
+    m_mtRxSens = nullptr;
+    m_mtWideDx = nullptr;
+    m_mtHideDupes = nullptr;
+    m_showDxcc = nullptr;
+    m_insertBlank = nullptr;
+    m_detailedBlank = nullptr;
+    m_fromTop = nullptr;
+    m_principalPrefix = nullptr;
+    m_dxccAll = nullptr;
+    m_miles = nullptr;
+    m_showDistance = nullptr;
+    m_showAzimuth = nullptr;
+    m_eraseOnBand = nullptr;
+    m_alternateErase = nullptr;
+    m_fontButton = nullptr;
+    m_fontLabel = nullptr;
+    m_ruleTable = nullptr;
+    m_hlByMode = nullptr;
+    m_hlWae = nullptr;
+    m_hlOnlyFields = nullptr;
+    m_hl73 = nullptr;
+    m_hlAllFrom = nullptr;
+    m_lotwUrl = nullptr;
+    m_lotwDays = nullptr;
+    m_hideListOn = nullptr;
+    m_showOnlyOn = nullptr;
+    m_alwaysPassOn = nullptr;
+    m_hideList = nullptr;
+    m_showOnly = nullptr;
+    m_alwaysPass = nullptr;
+    m_ignoreList = nullptr;
+    m_callingOnly = nullptr;
+    m_twoDays = nullptr;
+    m_cqOnly = nullptr;
+    m_forWaitAndPounce = nullptr;
+    m_ignoreWorkedBand = nullptr;
+    m_ignoreWorkedToday = nullptr;
+    m_ignoreIgnored = nullptr;
+    m_hideWorkedBand = nullptr;
+    m_hideWorkedToday = nullptr;
+    m_hideIgnored = nullptr;
+    m_territory = {};
+    m_territoryCount = {};
+    m_hideTerritory = {};
+    m_hideContinents.clear();
+    m_filterHl.clear();
+    m_alertsEnabled = nullptr;
+    m_alertCategories.clear();
+    m_alertWanted = nullptr;
+    m_alertsTest = nullptr;
+    m_alertsError = nullptr;
+    m_freqFilter = nullptr;
+    m_freqTable = nullptr;
+    m_stationTable = nullptr;
+    m_freqError = nullptr;
+    m_monitorLast = nullptr;
+    m_txWatchdog = nullptr;
+    m_tuneWatchdog = nullptr;
+    m_tuneWatchdogS = nullptr;
+    m_disableAfter73 = nullptr;
+    m_cwIdAfter73 = nullptr;
+    m_cwIdInterval = nullptr;
+    m_quickCall = nullptr;
+    m_forceCall1st = nullptr;
+    m_allowTxQsy = nullptr;
+    m_pwrTxMemory = nullptr;
+    m_pwrTuneMemory = nullptr;
+    m_monitorOff = nullptr;
+    m_rxToTx = nullptr;
+    m_clearDxCall = nullptr;
+    m_clearDxGrid = nullptr;
+    m_singleDecode = nullptr;
+    m_progressRed = nullptr;
+    m_altBindings = nullptr;
+    m_seqAuto = nullptr;
+    m_seqRespond = nullptr;
+    m_waitFeatures = nullptr;
+    m_seqHold = nullptr;
+    m_seqTxFirst = nullptr;
+    m_txDelay = nullptr;
+    m_macros = nullptr;
+    m_macrosNote = nullptr;
+    m_macrosPage = nullptr;
+    m_removeOld = nullptr;
+    m_saveDir = nullptr;
+    m_allTxtDir = nullptr;
+    m_saveError = nullptr;
+    m_udpServer = nullptr;
+    m_udpPort = nullptr;
+    m_udpInterfaces = nullptr;
+    m_udpTtl = nullptr;
+    m_acceptUdp = nullptr;
+    m_notifyUdp = nullptr;
+    m_restoreUdp = nullptr;
+    m_pskEnabled = nullptr;
+    m_pskTcp = nullptr;
+    m_networkError = nullptr;
+    m_promptLog = nullptr;
+    m_autoLog = nullptr;
+    m_contestingOnly = nullptr;
+    m_opCall = nullptr;
+    m_logRtty = nullptr;
+    m_dbComments = nullptr;
+    m_log4 = nullptr;
+    m_zz00 = nullptr;
+    m_cloudEnabled = nullptr;
+    m_cloudUrl = nullptr;
+    m_cloudKey = nullptr;
+    m_cloudStation = nullptr;
+    m_cloudTest = nullptr;
+    m_cloudResult = nullptr;
+    m_eqslEnabled = nullptr;
+    m_eqslUser = nullptr;
+    m_eqslPass = nullptr;
+    m_eqslNick = nullptr;
+    m_n1mmEnabled = nullptr;
+    m_n1mmServer = nullptr;
+    m_n1mmPort = nullptr;
+    m_loggingError = nullptr;
+}
+
+// Builds every page and the navigation from m_result. Also the rebuild after an import: the edits so far are
+// carried in m_result by then (gather()).
+void Ft8ConfigDialog::buildPages()
+{
+    // What a rebuild replaces.
+    const QString shown = m_pageTitle->text();
+    delete m_macroTimer;
+    delete m_cloudlog;
+    delete m_depth;
+    delete m_saveWav;
+    delete m_allTxt;
+    delete m_activityGroup;
+    m_macroTimer = nullptr;
+    m_cloudlog = nullptr;
+    m_depth = m_saveWav = m_allTxt = m_activityGroup = nullptr;
+    m_nav->clear();
+    while (m_pages->count() > 0) {
+        QWidget* w = m_pages->widget(0);
+        m_pages->removeWidget(w);
+        delete w;
+    }
+    forgetPageControls();
+    m_firstMatch = nullptr;
+    const QString radioCall = m_radioCall, gpsGrid = m_gpsGrid;
 
     auto addCategory = [this](const char* name) {
         auto* item = new QTreeWidgetItem(m_nav, {QString::fromLatin1(name)});
@@ -580,48 +1049,12 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
                             QStringLiteral("network services udp server port multicast ttl interface accept requests notify gridtracker jtalert psk reporter"),
                             buildNetworkPage(), false);
 
-    connect(m_nav, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
-        if (!item || item->data(0, Qt::UserRole).isNull()) return;
-        m_pages->setCurrentIndex(item->data(0, Qt::UserRole).toInt());
-        m_pageTitle->setText(item->data(0, Qt::UserRole + 2).toString());
-    });
-    connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {
-        const QString needle = text.trimmed().toLower();
-        QTreeWidgetItem* first = nullptr;
-        for (int c = 0; c < m_nav->topLevelItemCount(); ++c) {
-            QTreeWidgetItem* cat = m_nav->topLevelItem(c);
-            bool any = false;
-            for (int i = 0; i < cat->childCount(); ++i) {
-                QTreeWidgetItem* page = cat->child(i);
-                const bool match = needle.isEmpty()
-                    || page->data(0, Qt::UserRole + 2).toString().toLower().contains(needle)
-                    || page->data(0, Qt::UserRole + 1).toString().contains(needle);
-                page->setHidden(!match);
-                if (match && !first) first = page;
-                any |= match;
-            }
-            cat->setHidden(!any);
-        }
-        m_firstMatch = needle.isEmpty() ? nullptr : first;
-    });
-    connect(search, &QLineEdit::returnPressed, this, [this] {
-        if (m_firstMatch) m_nav->setCurrentItem(m_firstMatch);
-    });
+    m_search->clear();
     m_nav->expandAll();
-    m_nav->setCurrentItem(m_stationPage);
-
-    auto* buttons = new QHBoxLayout;
-    buttons->addStretch(1);
-    auto* cancel = plainButton(tr("Cancel"));
-    cancel->setObjectName(QStringLiteral("ft8CfgCancel"));
-    auto* ok = new QPushButton(tr("OK"));
-    ok->setObjectName(QStringLiteral("ft8CfgOk"));
-    ok->setDefault(true);
-    buttons->addWidget(cancel);
-    buttons->addWidget(ok);
-    layout->addLayout(buttons);
-    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);   // Escape does the same
-    connect(ok, &QPushButton::clicked, this, &Ft8ConfigDialog::onOk);
+    QTreeWidgetItem* back = m_stationPage;
+    for (QTreeWidgetItemIterator it(m_nav); *it; ++it)
+        if (!shown.isEmpty() && (*it)->data(0, Qt::UserRole + 2).toString() == shown) back = *it;
+    m_nav->setCurrentItem(back);
 }
 
 QTreeWidgetItem* Ft8ConfigDialog::addPage(QTreeWidgetItem* category, const QString& name,
@@ -2522,73 +2955,19 @@ bool Ft8ConfigDialog::fail(QTreeWidgetItem* page, QLabel* error, const QString& 
     return false;
 }
 
-void Ft8ConfigDialog::onOk()
+// Every control's value on top of m_result (which carries what has no control). Unvalidated: onOk() checks the
+// call, the grid, the range and the exchanges first; false only when a table cell cannot be read.
+bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
 {
-    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError, m_networkError, m_loggingError,
-                      m_contestError}) e->clear();
-
     const QString call = m_myCall->text().trimmed().toUpper();
     const QString grid = m_myGrid->text().trimmed().toUpper();
-    if (!call.isEmpty() && !Ft8Message::looksLikeCall(Ft8Message::bareCall(call))) {
-        fail(m_stationPage, m_callError, tr("Not a callsign"), m_myCall);
-        return;
-    }
-    if (!gridOk(grid)) {
-        fail(m_stationPage, m_gridError, tr("A grid is 4 or 6 characters, like EM13 or EM13xx"), m_myGrid);
-        return;
-    }
-    if (m_endHz->value() < m_startHz->value() + 500) {
-        fail(m_waterfallPage, m_rangeError, tr("End must be at least 500 Hz above Start"), m_endHz);
-        return;
-    }
-
-    for (QLineEdit* dirField : {m_saveDir, m_allTxtDir}) {
-        const QString path = dirField->text().trimmed();
-        if (!path.isEmpty() && QFileInfo::exists(path) && !QFileInfo(path).isDir()) {
-            fail(m_savingPage, m_saveError, tr("%1 is a file, not a directory").arg(path), dirField);
-            return;
-        }
-    }
-
-    // Configuration.cpp:3181-3200: the exchange of the activity chosen must be valid.
     const int activityId = m_activityGroup->checkedId();
     const QString fdExchange = Ft8Contest::normalizeFieldDayExchange(m_fdExch->text().trimmed());
     const QString rttyExchange = m_rttyExch->text().trimmed().toUpper();
-    if (activityId == Ft8Contest::id(Ft8SpecOp::FieldDay) && !Ft8Contest::validFieldDayExchange(fdExchange)) {
-        fail(m_contestPage, m_contestError, tr("You must input a valid ARRL Field Day exchange, like 6A SNJ"), m_fdExch);
-        return;
-    }
-    if (activityId == Ft8Contest::id(Ft8SpecOp::Rtty) && !Ft8Contest::validRttyExchange(rttyExchange)) {
-        fail(m_contestPage, m_contestError, tr("You must input a valid ARRL RTTY Roundup exchange, like NJ, DX or 0001"),
-             m_rttyExch);
-        return;
-    }
-
-    // The UDP server: an address or a host name, empty for none; never the IPv4 broadcast address
-    // (WSJT-X: "IPv4 broadcast not supported").
     const QString udpServer = m_udpServer->text().trimmed();
-    if (!udpServer.isEmpty()) {
-        static const QRegularExpression hostName(QStringLiteral(R"(^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$)"));
-        const QHostAddress address(udpServer);
-        if (address.isNull() && !hostName.match(udpServer).hasMatch()) {
-            fail(m_networkPage, m_networkError, tr("Not an address or a host name"), m_udpServer);
-            return;
-        }
-        if (address.isBroadcast()) {
-            fail(m_networkPage, m_networkError,
-                 tr("IPv4 broadcast is not supported: use the loopback address, a server address or a multicast group"),
-                 m_udpServer);
-            return;
-        }
-    }
-
     QList<Ft8FrequencyItem> frequencies;
     QList<Ft8StationItem> stations;
-    QString tableError;
-    if (!readFrequencies(&frequencies, &tableError) || !readStations(&stations, &tableError)) {
-        fail(m_frequenciesPage, m_freqError, tableError, m_freqTable);
-        return;
-    }
+    if (!readFrequencies(&frequencies, tableError) || !readStations(&stations, tableError)) return false;
 
     Ft8PocConfig c = m_result;
     Ft8PocConfig::Logging& lg = c.logging;
@@ -2648,7 +3027,6 @@ void Ft8ConfigDialog::onOk()
     tx.holdTxFreq = m_seqHold->isChecked();
     tx.txFirst = m_seqTxFirst->isChecked();
     tx.macros = macroTexts();
-    checkMacros();   // marks what would not be sent as written; the macros are kept either way
     c.saving.wav = Ft8PocConfig::Saving::Wav(m_saveWav->checkedId());
     c.saving.removeOld = m_removeOld->isChecked();
     c.saving.allTxt = Ft8PocConfig::Saving::AllTxt(m_allTxt->checkedId());
@@ -2741,6 +3119,77 @@ void Ft8ConfigDialog::onOk()
     d.alternateErase = m_alternateErase->isChecked();
     d.fontFamily = m_fontFamily;
     d.fontPt = m_fontPt;
+    *out = c;
+    return true;
+}
+
+void Ft8ConfigDialog::onOk()
+{
+    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError, m_networkError, m_loggingError,
+                      m_contestError}) e->clear();
+
+    const QString call = m_myCall->text().trimmed().toUpper();
+    const QString grid = m_myGrid->text().trimmed().toUpper();
+    if (!call.isEmpty() && !Ft8Message::looksLikeCall(Ft8Message::bareCall(call))) {
+        fail(m_stationPage, m_callError, tr("Not a callsign"), m_myCall);
+        return;
+    }
+    if (!gridOk(grid)) {
+        fail(m_stationPage, m_gridError, tr("A grid is 4 or 6 characters, like EM13 or EM13xx"), m_myGrid);
+        return;
+    }
+    if (m_endHz->value() < m_startHz->value() + 500) {
+        fail(m_waterfallPage, m_rangeError, tr("End must be at least 500 Hz above Start"), m_endHz);
+        return;
+    }
+
+    for (QLineEdit* dirField : {m_saveDir, m_allTxtDir}) {
+        const QString path = dirField->text().trimmed();
+        if (!path.isEmpty() && QFileInfo::exists(path) && !QFileInfo(path).isDir()) {
+            fail(m_savingPage, m_saveError, tr("%1 is a file, not a directory").arg(path), dirField);
+            return;
+        }
+    }
+
+    // Configuration.cpp:3181-3200: the exchange of the activity chosen must be valid.
+    const int activityId = m_activityGroup->checkedId();
+    const QString fdExchange = Ft8Contest::normalizeFieldDayExchange(m_fdExch->text().trimmed());
+    const QString rttyExchange = m_rttyExch->text().trimmed().toUpper();
+    if (activityId == Ft8Contest::id(Ft8SpecOp::FieldDay) && !Ft8Contest::validFieldDayExchange(fdExchange)) {
+        fail(m_contestPage, m_contestError, tr("You must input a valid ARRL Field Day exchange, like 6A SNJ"), m_fdExch);
+        return;
+    }
+    if (activityId == Ft8Contest::id(Ft8SpecOp::Rtty) && !Ft8Contest::validRttyExchange(rttyExchange)) {
+        fail(m_contestPage, m_contestError, tr("You must input a valid ARRL RTTY Roundup exchange, like NJ, DX or 0001"),
+             m_rttyExch);
+        return;
+    }
+
+    // The UDP server: an address or a host name, empty for none; never the IPv4 broadcast address
+    // (WSJT-X: "IPv4 broadcast not supported").
+    const QString udpServer = m_udpServer->text().trimmed();
+    if (!udpServer.isEmpty()) {
+        static const QRegularExpression hostName(QStringLiteral(R"(^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$)"));
+        const QHostAddress address(udpServer);
+        if (address.isNull() && !hostName.match(udpServer).hasMatch()) {
+            fail(m_networkPage, m_networkError, tr("Not an address or a host name"), m_udpServer);
+            return;
+        }
+        if (address.isBroadcast()) {
+            fail(m_networkPage, m_networkError,
+                 tr("IPv4 broadcast is not supported: use the loopback address, a server address or a multicast group"),
+                 m_udpServer);
+            return;
+        }
+    }
+
+    QString tableError;
+    Ft8PocConfig c;
+    if (!gather(&c, &tableError)) {
+        fail(m_frequenciesPage, m_freqError, tableError, m_freqTable);
+        return;
+    }
+    checkMacros();   // marks what would not be sent as written; the macros are kept either way
     c.normalize();
     // The secrets go to the keychain, never into the config; only a change is written.
     if (m_secrets) {
@@ -2749,6 +3198,40 @@ void Ft8ConfigDialog::onOk()
     }
     m_result = c;
     accept();
+}
+
+void Ft8ConfigDialog::reject()
+{
+    m_result = m_original;
+    CanonWindow::reject();
+}
+
+void Ft8ConfigDialog::openWsjtxImport(const QString& path)
+{
+    for (QLabel* e : {m_freqError}) e->clear();
+    Ft8PocConfig pending;
+    QString tableError;
+    if (!gather(&pending, &tableError)) {
+        fail(m_frequenciesPage, m_freqError, tableError, m_freqTable);
+        return;
+    }
+    pending.normalize();
+    auto* dialog = new WsjtxImportDialog(
+        pending, m_secrets != nullptr, path.isEmpty() ? Ft8WsjtxImport::defaultPath() : path,
+        [this, pending](const QList<Ft8WsjtxImport::Item>& accepted) {
+            Ft8PocConfig c = pending;
+            const Ft8WsjtxImport::Secrets secrets = Ft8WsjtxImport::apply(c, accepted);
+            c.normalize();
+            // The pages are rebuilt from the new values; the secret fields hold what is typed, not the config's.
+            const QString cloudKey = secrets.hasCloudlogApiKey ? secrets.cloudlogApiKey : m_cloudKey->text();
+            const QString eqslPass = secrets.hasEqslPassword ? secrets.eqslPassword : m_eqslPass->text();
+            m_result = c;
+            buildPages();
+            m_cloudKey->setText(cloudKey);
+            m_eqslPass->setText(eqslPass);
+        },
+        this);
+    dialog->show();
 }
 
 } // namespace AetherSDR
