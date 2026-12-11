@@ -801,6 +801,7 @@ void Ft8Jt9PocModel::finishStage()
         resolveSave(d.busySlotStartMs);
     }
     emit stageFinished(d.busyNutc, d.busyStage, d.busyDecodes, d.busyStart, done);
+    if (d.busyLast) emit slotDecodesFinal(d.busySlotStartMs);
     // pending is cleared at every slot boundary, so all of it is this slot's.
     if (!d.pending.empty()) {
         const auto [stage, trigger] = d.pending.front();

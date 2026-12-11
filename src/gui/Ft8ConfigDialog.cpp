@@ -1152,7 +1152,7 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
                                    "(Alt+click still does)."));
     m_disableClicks->setChecked(m_result.decoder.disableWaterfallClicks);
     v->addWidget(m_disableClicks);
-    m_labelDoubleClick = new QCheckBox(tr("Double-click a callsign on the waterfall to call it"));
+    m_labelDoubleClick = new QCheckBox(tr("Double-click a callsign on the waterfall or a station on the map to call it"));
     m_labelDoubleClick->setObjectName(QStringLiteral("ft8CfgLabelDoubleClick"));
     m_labelDoubleClick->setToolTip(tr("As a double-click on its Band activity line: DX Call, the messages and the offsets; "
                                       "Enable TX only if \"Double-click on call sets Tx enable\" is on. "

@@ -16,6 +16,9 @@
 #include "core/AppSettings.h"
 #include "core/ThemeManager.h"
 #include "gui/Ft8WaterfallWidget.h"
+#include <QTimeZone>
+#include "gui/map/MapDisplayWidget.h"
+#include <QTest>
 
 #include <QAbstractButton>
 #include <QAbstractSpinBox>
@@ -689,6 +692,97 @@ int main(int argc, char** argv)
             QKeyEvent f4(QEvent::KeyPress, Qt::Key_F4, Qt::NoModifier);   // clear DX Call for what follows
             panel->handleKey(&f4);
         }
+    }
+
+    // Paul (2026-12-11): the map's Live interval (only the last slot decoded to the end, replaced when the next one
+    // ends), the grid cache (a station is placed by the grid it sent earlier, even after it aged off the map), and a
+    // double-click on a station marker (the shared option, default off; a real mouse double-click only).
+    {
+        auto* age = dialog.findChild<QSpinBox*>(QStringLiteral("ft8MapAge"));
+        check(age && age->minimum() == 0 && age->specialValueText() == QLatin1String("Live"), "the map's Stations stay goes down to Live");
+        const auto shown = [&] {
+            QStringList l;
+            for (const QJsonValue& v : dialog.automationSnapshot(QString(), 50).value(QStringLiteral("window")).toObject()
+                                           .value(QStringLiteral("mapShown")).toArray())
+                l << v.toString();
+            l.sort();
+            return l;
+        };
+        const Ft8PocConfig before = model.config();
+        Ft8PocConfig c = before;
+        c.map.ageMinutes = 0;
+        model.setConfig(c);
+        const auto dec = [&](const QString& message, int hz, qint64 slotMs) {
+            Ft8PocDecode d = live;
+            d.slotStartMs = slotMs;
+            d.slotUtc = int(QDateTime::fromMSecsSinceEpoch(slotMs, QTimeZone::UTC).toString(QStringLiteral("hhmmss")).toInt());
+            d.hz = hz;
+            d.message = message;
+            d.raw = QStringLiteral("%1  -6  0.0 %2 ~  %3").arg(d.slotUtc, 6, 10, QLatin1Char('0')).arg(hz).arg(message);
+            emit model.decoded(d);
+        };
+        const qint64 slotA = live.slotStartMs + 60000, slotB = slotA + 15000, slotC = slotB + 15000;
+        dec(QStringLiteral("CQ KA1AAA FN42"), 600, slotA);
+        dec(QStringLiteral("CQ KB2BBB EM12"), 900, slotA);
+        emit model.slotDecodesFinal(slotA);
+        settle(100);
+        check(shown() == (QStringList{QStringLiteral("KA1AAA"), QStringLiteral("KB2BBB")}), "Live: the slot decoded to the end is shown");
+        dec(QStringLiteral("K5PTB KA1AAA -10"), 600, slotB);    // no grid now: placed by the one it sent
+        dec(QStringLiteral("CQ KC3CCC"), 1200, slotB);          // never sent a grid: not on the map
+        dec(QStringLiteral("KD4DDD KE5EEE EM10"), 1500, slotB);
+        settle(100);
+        check(shown() == (QStringList{QStringLiteral("KA1AAA"), QStringLiteral("KB2BBB")}),
+              "...and stays until the next slot's decoding ends");
+        emit model.slotDecodesFinal(slotB);
+        settle(100);
+        check(shown() == (QStringList{QStringLiteral("KA1AAA"), QStringLiteral("KE5EEE")}),
+              "...then the next slot's replace them: KA1AAA by its earlier grid, KC3CCC (no grid ever) not at all");
+        // The cache outlives the station: a grid heard 40 min ago, the station gone from the map, then heard without one.
+        dec(QStringLiteral("CQ KF6FFF DM79"), 700, live.slotStartMs - 40 * 60000);
+        emit model.slotDecodesFinal(slotB);   // a refresh: KF6FFF (40 min old) leaves the station list
+        settle(100);
+        dec(QStringLiteral("K5PTB KF6FFF R-12"), 700, slotC);
+        emit model.slotDecodesFinal(slotC);
+        settle(100);
+        check(shown() == (QStringList{QStringLiteral("KF6FFF")}), "a grid from 40 minutes ago still places the station (the cache)");
+        c.map.ageMinutes = 2;
+        model.setConfig(c);
+        emit model.slotDecodesFinal(slotC);
+        settle(100);
+        check(shown().contains(QLatin1String("KA1AAA")) && shown().contains(QLatin1String("KF6FFF")) && !shown().contains(QLatin1String("KC3CCC")),
+              "2 min: every station of the last 2 minutes with a grid, sent now or earlier");
+
+        // The map double-click. The shared map reports the press on a marker; the double-click follows on the map.
+        auto* map = dialog.findChild<QWidget*>(QStringLiteral("ft8Map"));
+        auto* dx = dialog.findChild<QLineEdit*>(QStringLiteral("ft8DxCall"));
+        auto* panel = dialog.findChild<Ft8QsoPanel*>();
+        MapDisplayWidget::Marker mk;
+        mk.tooltip = QStringLiteral("KE5EEE  -6 dB\nKD4DDD KE5EEE EM10");
+        const auto doubleClickMarker = [&](bool real) {
+            emit static_cast<MapDisplayWidget*>(map)->markerClicked(mk);
+            const QPoint at(map->width() / 2, map->height() / 2);
+            if (real) {
+                QTest::mouseDClick(map, Qt::LeftButton, Qt::NoModifier, at);
+            } else {
+                QMouseEvent dbl(QEvent::MouseButtonDblClick, QPointF(at), map->mapToGlobal(QPointF(at)), Qt::LeftButton,
+                                Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(map, &dbl);
+            }
+            settle(100);
+        };
+        QKeyEvent f4(QEvent::KeyPress, Qt::Key_F4, Qt::NoModifier);
+        panel->handleKey(&f4);
+        doubleClickMarker(true);
+        check(dx->text().isEmpty(), "map double-click: off by default, nothing");
+        c.decoder.labelDoubleClick = true;
+        model.setConfig(c);
+        doubleClickMarker(false);
+        check(dx->text().isEmpty(), "...the automation bridge's (synthetic) double-click never works a station");
+        doubleClickMarker(true);
+        check(dx->text() == QLatin1String("KE5EEE"), "...a real double-click on a marker works the station's latest decode");
+        panel->handleKey(&f4);
+        model.setConfig(before);
+        settle(50);
     }
 
     // Item 12h, through the real window: a pounce picks a live CQ and never a simulated one, and "Use filters for Wait

@@ -229,10 +229,13 @@ int testNormalize()
     c.display.fontPt = 400;
     c.normalize();
     if (c.map.ageMinutes != 30 || c.map.show != "all") return fail("map age clamps to 30, unknown show falls back");
-    c.map.ageMinutes = 0;
+    c.map.ageMinutes = 0;   // Live (Paul, 2026-12-11): a valid setting now
     c.map.show = QStringLiteral("highlighted");
     c.normalize();
-    if (c.map.ageMinutes != 1 || c.map.show != "highlighted") return fail("map age clamps to 1, a known show stays");
+    if (c.map.ageMinutes != 0 || c.map.show != "highlighted") return fail("map age 0 (Live) stays, a known show stays");
+    c.map.ageMinutes = -3;
+    c.normalize();
+    if (c.map.ageMinutes != 0) return fail("map age below 0 clamps to 0 (Live)");
     if (c.display.fontFamily != "Menlo" || c.display.fontPt != 48) return fail("font is trimmed and clamped");
     c.display.fontPt = 2;
     c.normalize();
