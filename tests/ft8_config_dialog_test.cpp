@@ -20,6 +20,7 @@
 #include <QTreeWidgetItemIterator>
 #include <QJsonDocument>
 #include <QCheckBox>
+#include <QStackedWidget>
 #include <QDoubleSpinBox>
 #include <QComboBox>
 #include <QDir>
@@ -102,6 +103,17 @@ void rxOffsetAndClicksRoundTrip()
         find<QSpinBox>(d, "ft8CfgRxOffset")->setValue(2210);
         find<QCheckBox>(d, "ft8CfgDisableClicks")->setChecked(true);
         check(!find<QCheckBox>(d, "ft8CfgLabelDoubleClick")->isChecked(), "the waterfall label double-click is off by default");
+        {   // Paul (2026-12-11): it sits on the Waterfall page, with the Start/End range
+            QWidget* box = find<QCheckBox>(d, "ft8CfgLabelDoubleClick");
+            QWidget* startHz = find<QSpinBox>(d, "ft8CfgStartHz");
+            QWidget* disable = find<QCheckBox>(d, "ft8CfgDisableClicks");
+            const auto pageOf = [](QWidget* w) {
+                while (w && w->parentWidget() && !qobject_cast<QStackedWidget*>(w->parentWidget())) w = w->parentWidget();
+                return w;
+            };
+            check(pageOf(box) == pageOf(startHz) && pageOf(box) != pageOf(disable),
+                  "the double-click option is on the Waterfall page (not the Decoder page)");
+        }
         find<QCheckBox>(d, "ft8CfgLabelDoubleClick")->setChecked(true);
         find<QPushButton>(d, "ft8CfgOk")->click();
         check(d.result() == QDialog::Accepted && d.config().decoder.rxOffsetHz == 2210
