@@ -2,7 +2,6 @@
 
 #include <QHBoxLayout>
 #include <QImage>
-#include <QImageReader>
 #include <QLabel>
 #include <QPixmap>
 #include <QVBoxLayout>
@@ -11,7 +10,6 @@ namespace AetherSDR {
 
 namespace {
 
-constexpr int kPhotoEdge = 72;
 
 QLabel* makeLabel(const char* object, QWidget* parent)
 {
@@ -27,7 +25,7 @@ Ft8QrzCard::Ft8QrzCard(QWidget* parent)
     : QFrame(parent)
 {
     setObjectName(QStringLiteral("ft8QrzCard"));
-    setMinimumWidth(176);   // the photo and a column of text (long lines clip); the left panel's new group needs the room for 1024
+    setMinimumWidth(176);   // a column of text (long lines clip); the left panel's new group needs the room for 1024
     setMaximumWidth(330);
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(8, 4, 8, 4);
@@ -58,10 +56,7 @@ Ft8QrzCard::Ft8QrzCard(QWidget* parent)
     text->addWidget(m_azLabel);   // the bottom line
     row->addLayout(text, 1);
 
-    m_photoLabel = makeLabel("ft8QrzPhoto", this);
-    m_photoLabel->setFixedSize(kPhotoEdge, kPhotoEdge);
-    m_photoLabel->setAlignment(Qt::AlignCenter);
-    row->addWidget(m_photoLabel, 0, Qt::AlignTop);
+    // No photo (Paul, 2026-12-11): too small to read, and it made the card change size.
     clear();
 }
 
@@ -110,8 +105,6 @@ void Ft8QrzCard::clear()
     setNote(tr("Set a DX Call to look the station up."));
     m_linkLabel->clear();
     m_linkLabel->hide();
-    m_photoLabel->clear();
-    m_photoLabel->hide();
 }
 
 void Ft8QrzCard::showLooking(const QString& call)
@@ -163,8 +156,6 @@ void Ft8QrzCard::showInfo(const CallsignInfo& info, bool /*fromCache*/)
     m_linkLabel->setText(QStringLiteral("<a href=\"https://www.qrz.com/db/%1\">QRZ</a>").arg(info.call.toHtmlEscaped()));
     m_linkLabel->setToolTip(tr("Open %1 on qrz.com").arg(info.call));
     m_linkLabel->setVisible(!info.prefixOnly);
-    m_photoLabel->clear();
-    m_photoLabel->hide();
 }
 
 void Ft8QrzCard::showFailed(const QString& call, const QString& message)
@@ -176,27 +167,6 @@ void Ft8QrzCard::showFailed(const QString& call, const QString& message)
     m_callLabel->setText(call);
     setNote(message.isEmpty() ? tr("No lookup result.") : message);
     refreshRows();
-}
-
-void Ft8QrzCard::setPhoto(const QString& call, const QString& imagePath)
-{
-    if (call != m_call || (m_state != State::Info)) {
-        return;
-    }
-    // The size is read before the image is decoded: a small file with huge dimensions must not stall the window.
-    QImageReader reader(imagePath);
-    const QSize dim = reader.size();
-    if (!dim.isValid() || dim.width() > 4096 || dim.height() > 4096) {
-        return;
-    }
-    reader.setAutoTransform(true);
-    const QImage img = reader.read();
-    if (img.isNull()) {
-        return;
-    }
-    m_photoLabel->setPixmap(QPixmap::fromImage(img).scaled(kPhotoEdge, kPhotoEdge, Qt::KeepAspectRatio,
-                                                           Qt::SmoothTransformation));
-    m_photoLabel->show();
 }
 
 QJsonObject Ft8QrzCard::toJson() const
@@ -221,6 +191,5 @@ QString Ft8QrzCard::azimuthText() const { return m_azLabel->text(); }
 QString Ft8QrzCard::classText() const { return m_classLabel->text(); }
 QString Ft8QrzCard::noteText() const { return m_noteLabel->isVisibleTo(this) ? m_noteLabel->text() : QString(); }
 QString Ft8QrzCard::linkText() const { return m_linkLabel->isVisibleTo(this) ? m_linkLabel->text() : QString(); }
-bool Ft8QrzCard::hasPhoto() const { return m_photoLabel->isVisibleTo(this) && !m_photoLabel->pixmap().isNull(); }
 
 } // namespace AetherSDR

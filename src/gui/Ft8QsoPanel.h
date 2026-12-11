@@ -175,7 +175,7 @@ public:
     // The QRZ card (bottom right) follows DX Call: a lookup is made when it becomes a new valid call (typing waits
     // for 800 ms of quiet or the end of the edit), never one per decode, and none for a call heard only in a
     // simulated decode. The lookup is a function so a test supplies a fake; without one nothing is looked up.
-    // useLookupService() wires AetherSDR's CallsignLookupService (Radio Setup's QRZ login, its cache, its photos);
+    // useLookupService() wires AetherSDR's CallsignLookupService (Radio Setup's QRZ login, its cache);
     // the answers come back through the three on... slots below, which a test may also call.
     using LookupFunction = std::function<void(const QString& call)>;
     using SimulatedCheck = std::function<bool(const QString& call)>;
@@ -184,7 +184,6 @@ public:
     void useLookupService();
     void onLookupInfo(const AetherSDR::CallsignInfo& info, bool fromCache);
     void onLookupFailed(const QString& call, const QString& message);
-    void onLookupPhoto(const QString& call, const QString& imagePath);
     Ft8QrzCard* qrzCard() const { return m_qrz; }
     // The country and continent of a call from cty.dat ("United States", "NA"; empty name: unknown), for the card's
     // second line. The window supplies it (its DXCC data); without one the line is blank.

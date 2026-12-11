@@ -1488,7 +1488,6 @@ void Ft8QsoPanel::useLookupService()
     m_lookup = [](const QString& call) { CallsignLookupService::instance().lookup(call); };
     connect(&svc, &CallsignLookupService::infoReady, this, &Ft8QsoPanel::onLookupInfo);
     connect(&svc, &CallsignLookupService::lookupFailed, this, &Ft8QsoPanel::onLookupFailed);
-    connect(&svc, &CallsignLookupService::photoReady, this, &Ft8QsoPanel::onLookupPhoto);
 }
 
 // The service answers every window's lookups: only the call this card asked for is shown.
@@ -1510,14 +1509,6 @@ void Ft8QsoPanel::onLookupFailed(const QString& call, const QString& message)
     const bool off = message.contains(QLatin1String("disabled"), Qt::CaseInsensitive);
     m_qrz->showFailed(m_lookupKey, off ? tr("QRZ lookups are off (Radio Setup).") : message);
     refreshCard();
-}
-
-void Ft8QsoPanel::onLookupPhoto(const QString& call, const QString& imagePath)
-{
-    if (m_lookupKey.isEmpty() || call.toUpper() != m_lookupKey) {
-        return;
-    }
-    m_qrz->setPhoto(m_qrz->call(), imagePath);
 }
 
 QJsonObject Ft8QsoPanel::qrzSnapshot() const { return m_qrz->toJson(); }
