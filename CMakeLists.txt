@@ -1340,6 +1340,7 @@ set(MODEL_SOURCES
     src/models/Ft8QsoGen.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8MacroCheck.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8TxController.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
+    src/models/Ft8PowerMemory.cpp # FT8 PoC transmit (item 12g): the Pwr slider's memory by band
     src/models/Ft8AlertPlayer.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8LotwUsers.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8Saver.cpp # FT8 PoC (local branch poc/ft8-jt9)

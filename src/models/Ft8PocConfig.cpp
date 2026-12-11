@@ -438,6 +438,14 @@ void Ft8PocConfig::normalize()
             if (!v.isEmpty()) macros.append(v);
         }
         t.macros = macros;
+        t.outAttenuation = std::clamp(t.outAttenuation, 0, 450);   // the slider's range
+        for (QMap<QString, int>* table : {&t.pwrBandTxTable, &t.pwrBandTuneTable}) {
+            QMap<QString, int> kept;
+            for (auto it = table->cbegin(); it != table->cend(); ++it) {
+                if (!it.key().trimmed().isEmpty()) kept.insert(it.key().trimmed(), std::clamp(it.value(), 0, 450));
+            }
+            *table = kept;
+        }
     }
     saving.saveDir = saving.saveDir.trimmed();
     saving.allTxtDir = saving.allTxtDir.trimmed();
@@ -641,6 +649,17 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
         t.txFirst = boolOr(tx, "txFirst", t.txFirst);
         t.sendRR73 = boolOr(tx, "sendRR73", t.sendRR73);
         t.txOffsetHz = intOr(tx, "txOffsetHz", t.txOffsetHz);
+        t.outAttenuation = intOr(tx, "outAttenuation", t.outAttenuation);
+        t.pwrBandTxMemory = boolOr(tx, "pwrBandTxMemory", t.pwrBandTxMemory);
+        t.pwrBandTuneMemory = boolOr(tx, "pwrBandTuneMemory", t.pwrBandTuneMemory);
+        for (const auto& [key, table] : {std::pair{"pwrBandTxTable", &t.pwrBandTxTable},
+                                         std::pair{"pwrBandTuneTable", &t.pwrBandTuneTable}}) {
+            if (!tx.contains(QLatin1String(key))) continue;
+            table->clear();
+            const QJsonObject o = tx.value(QLatin1String(key)).toObject();
+            for (auto it = o.begin(); it != o.end(); ++it)
+                if (it.value().isDouble()) table->insert(it.key(), it.value().toInt());
+        }
         // Absent: WSJT-X's one default macro. Present and empty: the operator deleted them all.
         if (tx.contains(QLatin1String("macros"))) t.macros = stringListOr(tx, "macros");
     }
@@ -894,6 +913,15 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
         tx.insert(QStringLiteral("sendRR73"), t.sendRR73);
         tx.insert(QStringLiteral("txOffsetHz"), t.txOffsetHz);
         tx.insert(QStringLiteral("macros"), toJson(t.macros));
+        tx.insert(QStringLiteral("outAttenuation"), t.outAttenuation);
+        tx.insert(QStringLiteral("pwrBandTxMemory"), t.pwrBandTxMemory);
+        tx.insert(QStringLiteral("pwrBandTuneMemory"), t.pwrBandTuneMemory);
+        for (const auto& [key, table] : {std::pair{"pwrBandTxTable", &t.pwrBandTxTable},
+                                         std::pair{"pwrBandTuneTable", &t.pwrBandTuneTable}}) {
+            QJsonObject o;
+            for (auto it = table->cbegin(); it != table->cend(); ++it) o.insert(it.key(), it.value());
+            tx.insert(QLatin1String(key), o);
+        }
     }
     set.insert(QStringLiteral("transmit"), tx);
 

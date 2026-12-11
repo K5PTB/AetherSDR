@@ -122,6 +122,8 @@ public:
     // window's empty fields, never used to decode.
     QString radioCallsign() const;
     QString radioGpsGrid() const;
+    // The radio's RF power setting in percent, for display (item 12g); -1 until a radio has reported it.
+    int radioRfPower() const;
     // The radio is transmitting (the band selector is ignored then).
     bool isTransmitting() const;
     // The transmit engine (Ft8TxController::transmittingChanged) has keyed or is about to: from now the

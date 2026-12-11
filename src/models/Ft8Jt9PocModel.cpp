@@ -356,6 +356,12 @@ QString Ft8Jt9PocModel::radioCallsign() const { return m->radio.callsign(); }
 
 QString Ft8Jt9PocModel::radioGpsGrid() const { return m->radio.gpsGrid(); }
 
+int Ft8Jt9PocModel::radioRfPower() const
+{
+    const TransmitModel& tx = m->radio.transmitModel();
+    return tx.haveTransmitStatus() ? tx.rfPower() : -1;
+}
+
 bool Ft8Jt9PocModel::isTransmitting() const { return m->radio.transmitModel().isTransmitting(); }
 
 // The radio reports its transmit state a few hundred ms after the key, and a late start (up to 75% into

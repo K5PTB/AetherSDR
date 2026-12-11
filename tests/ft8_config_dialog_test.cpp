@@ -500,12 +500,15 @@ void transmitPageRoundTrip()
                   && !cb(d, "ft8CfgAltBindings")->isChecked() && !cb(d, "ft8CfgAllowTxQsy")->isChecked(),
               "Monitor off, Single decode, alternate bindings and Tx QSY are off");
         check(find<QDoubleSpinBox>(d, "ft8CfgTxDelay")->value() == 0.2, "Tx delay 0.2 s");
+        check(!cb(d, "ft8CfgPwrTxMemory")->isChecked() && !cb(d, "ft8CfgPwrTuneMemory")->isChecked(),
+              "Remember power settings by band: both off by default (Configuration.cpp:2678-2679)");
         bool allLive = true;
         for (const char* n : {"ft8CfgTxWatchdog", "ft8CfgTuneWatchdog", "ft8CfgDisableAfter73", "ft8CfgQuickCall",
                               "ft8CfgForceCall1st", "ft8CfgAllowTxQsy", "ft8CfgMonitorOff", "ft8CfgMonitorLast",
                               "ft8CfgRxToTx", "ft8CfgClearDxCall", "ft8CfgClearDxGrid", "ft8CfgSingleDecode",
                               "ft8CfgProgressRed", "ft8CfgAltBindings", "ft8CfgSeqAuto", "ft8CfgSeqCall1st",
-                              "ft8CfgSeqHold", "ft8CfgSeqTxFirst", "ft8CfgTxDelay"})
+                              "ft8CfgSeqHold", "ft8CfgSeqTxFirst", "ft8CfgTxDelay", "ft8CfgPwrTxMemory",
+                              "ft8CfgPwrTuneMemory"})
             allLive = allLive && d.findChild<QWidget*>(QLatin1String(n)) && d.findChild<QWidget*>(QLatin1String(n))->isEnabled();
         check(allLive, "every wired control on the page is enabled");
         find<QPushButton>(d, "ft8CfgOk")->click();
@@ -518,7 +521,8 @@ void transmitPageRoundTrip()
         find<QSpinBox>(d, "ft8CfgTuneWatchdogS")->setValue(30);
         for (const char* n : {"ft8CfgForceCall1st", "ft8CfgAllowTxQsy", "ft8CfgMonitorOff", "ft8CfgRxToTx",
                               "ft8CfgClearDxCall", "ft8CfgClearDxGrid", "ft8CfgSingleDecode", "ft8CfgAltBindings",
-                              "ft8CfgSeqAuto", "ft8CfgSeqCall1st", "ft8CfgSeqHold", "ft8CfgSeqTxFirst"})
+                              "ft8CfgSeqAuto", "ft8CfgSeqCall1st", "ft8CfgSeqHold", "ft8CfgSeqTxFirst",
+                              "ft8CfgPwrTxMemory", "ft8CfgPwrTuneMemory"})
             cb(d, n)->setChecked(true);
         for (const char* n : {"ft8CfgDisableAfter73", "ft8CfgQuickCall", "ft8CfgProgressRed"}) cb(d, n)->setChecked(false);
         find<QDoubleSpinBox>(d, "ft8CfgTxDelay")->setValue(0.4);
@@ -527,7 +531,8 @@ void transmitPageRoundTrip()
         check(d.result() == QDialog::Accepted && t.watchdogMinutes == 0 && !t.tuneWatchdog && t.tuneWatchdogS == 30
                   && t.forceCall1st && t.allowTxQsy && t.monitorOff && t.rxToTxAfterQso && t.clearDxCall && t.clearDxGrid
                   && t.singleDecode && t.alternateBindings && t.autoSeq && t.call1st && t.holdTxFreq && t.txFirst
-                  && !t.disableTxAfter73 && !t.quickCall && !t.progressRed && t.txDelayS == 0.4,
+                  && !t.disableTxAfter73 && !t.quickCall && !t.progressRed && t.txDelayS == 0.4
+                  && t.pwrBandTxMemory && t.pwrBandTuneMemory,
               "every edited Transmit control comes back");
     }
     {   // the window's own boxes are the same setting: what the config holds is what the page shows
@@ -549,10 +554,10 @@ void transmitPageRoundTrip()
         for (auto* c : d.findChildren<QCheckBox*>()) {
             if (c->isEnabled()) continue;
             if (c->text() == QLatin1String("Enable Wait features") && c->toolTip().contains(QLatin1String("12h"))) ++named;
-            if ((c->text() == QLatin1String("Transmit") || c->text() == QLatin1String("Tune"))
-                && c->toolTip().contains(QLatin1String("12g"))) ++named;
         }
-        check(named == 3, "Enable Wait (12h) and the power memory (12g) stay disabled and say why");
+        check(named == 1, "Enable Wait (12h) stays disabled and says why; the power memory (12g) is live");
+        check(cb(d, "ft8CfgPwrTxMemory")->isEnabled() && cb(d, "ft8CfgPwrTuneMemory")->isEnabled(),
+              "the power memory options are enabled");
     }
 }
 

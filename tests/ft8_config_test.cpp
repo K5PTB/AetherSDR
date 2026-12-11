@@ -776,7 +776,9 @@ int testTransmit()
         || !t.disableTxAfter73 || !t.quickCall || t.forceCall1st || t.allowTxQsy || t.rxToTxAfterQso
         || t.clearDxCall || t.clearDxGrid || !t.progressRed || t.alternateBindings || t.txDelayS != 0.2
         || t.cwIdAfter73 || t.cwIdIntervalMin != 0 || t.autoSeq || t.call1st || t.holdTxFreq || t.txFirst || t.sendRR73 || t.txOffsetHz != 1500
-        || t.macros != QStringList{"TNX 73 GL"})
+        || t.macros != QStringList{"TNX 73 GL"}
+        || t.outAttenuation != 0 || t.pwrBandTxMemory || t.pwrBandTuneMemory
+        || !t.pwrBandTxTable.isEmpty() || !t.pwrBandTuneTable.isEmpty())
         return fail("Transmit defaults are WSJT-X's");
 
     Ft8PocConfig c;
@@ -792,6 +794,10 @@ int testTransmit()
     x.autoSeq = x.call1st = x.holdTxFreq = x.txFirst = x.sendRR73 = true;
     x.txOffsetHz = 2100;
     x.macros = {"73 GL", "QRZ?"};
+    x.outAttenuation = 123;                    // the Pwr slider and its memory by band (item 12g)
+    x.pwrBandTxMemory = x.pwrBandTuneMemory = true;
+    x.pwrBandTxTable = {{"20m", 60}, {"40m", 0}};
+    x.pwrBandTuneTable = {{"20m", 300}};
     c.normalize();
     const QJsonObject doc = Ft8PocConfig::toDocument({}, c);
     const Ft8PocConfig back = Ft8PocConfig::fromDocument(doc);
@@ -819,6 +825,8 @@ int testTransmit()
 
     // Clamps: the spin boxes' ranges.
     Ft8PocConfig wild;
+    wild.transmit.outAttenuation = 900;
+    wild.transmit.pwrBandTxTable = {{"20m", -5}, {"40m", 9999}, {"  ", 10}};
     wild.transmit.watchdogMinutes = 500;
     wild.transmit.tuneWatchdogS = 0;
     wild.transmit.txDelayS = 3.0;
@@ -827,6 +835,9 @@ int testTransmit()
     if (wild.transmit.watchdogMinutes != 99 || wild.transmit.tuneWatchdogS != 1 || wild.transmit.txDelayS != 0.5
         || wild.transmit.txOffsetHz != wild.waterfall.endHz)
         return fail("Transmit values are clamped to their ranges");
+    if (wild.transmit.outAttenuation != 450 || wild.transmit.pwrBandTxTable.size() != 2
+        || wild.transmit.pwrBandTxTable.value("20m") != 0 || wild.transmit.pwrBandTxTable.value("40m") != 450)
+        return fail("Pwr is clamped to 0..450, its band tables too, and a blank band name is dropped");
     return 0;
 }
 

@@ -5985,6 +5985,12 @@ add_test(NAME ft8_qso_sequencer_test COMMAND ft8_qso_sequencer_test)
 # controller that keys. NOTHING here reaches a radio: the controller test drives the production
 # RadioModel / FlexBackend / TxCoordinator through an injected command sink behind the real
 # operation-fenced writer.
+# FT8 PoC transmit (item 12g): the Pwr slider's level mapping and the power memory by band.
+add_executable(ft8_tx_level_test tests/ft8_tx_level_test.cpp)
+target_include_directories(ft8_tx_level_test PRIVATE src)
+target_link_libraries(ft8_tx_level_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_tx_level_test COMMAND ft8_tx_level_test)
+
 add_executable(ft8_tx_timing_test tests/ft8_tx_timing_test.cpp)
 target_include_directories(ft8_tx_timing_test PRIVATE src)
 target_link_libraries(ft8_tx_timing_test PRIVATE Qt6::Core)
