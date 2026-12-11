@@ -234,15 +234,16 @@ void Ft8QsoPanel::build()
     m_rxOffset->setSuffix(tr(" Hz"));
     m_rxOffset->setKeyboardTracking(false);
     m_rxOffset->setToolTip(tr("Rx audio offset: the Rx Frequency pane's centre. A plain click on the waterfall sets it."));
-    addLeftRow(1, {m_waitCall, m_dxCall, m_dxGrid});
-    addLeftRow(2, {m_logQso});
+    // The DX Grid box has no place on screen (Paul, 2026-12-11: the QRZ card shows the grid). It is kept, hidden: a
+    // decode fills it, and the card, the log and the sequencer read it.
+    m_dxGrid->hide();
     // Rows 3-5: transmit controls and the sequencing boxes. (Pwr, the watchdog and the state live in the
     // window's bottom strip.)
-    m_enable = plainButton(tr("Enable Tx"), "ft8EnableTx", this);
+    m_enable = plainButton(tr("Enable TX"), "ft8EnableTx", this);
     m_enable->setCheckable(true);
     m_enable->setToolTip(tr("Arm transmit: the next Tx message goes out in your Tx slot (Alt+N). Red while armed. "
                             "It turns itself off after 73, on Halt, and when the Tx watchdog runs out."));
-    m_halt = plainButton(tr("Halt Tx"), "ft8HaltTx", this);
+    m_halt = plainButton(tr("Halt TX"), "ft8HaltTx", this);
     m_halt->setToolTip(tr("Stop transmitting now and turn Enable Tx off (Alt+H, Esc)"));
     m_tune = plainButton(tr("Tune"), "ft8Tune", this);
     m_tune->setCheckable(true);
@@ -331,10 +332,26 @@ void Ft8QsoPanel::build()
     pwrRow->addWidget(m_pwr);
     pwrRow->addWidget(m_pwrValue);
     m_watchdog->setParent(m_pwrBox);     // out of the way in a standalone panel; the window moves it
-    addLeftRow(3, {m_enable, m_pounce, m_halt, m_tune});
-    addLeftRow(4, {m_autoSeq, m_respond});
-    addLeftRow(5, {m_bestSp, m_rxAll, m_serial});   // Best S+P (FT4) and Rx All Freqs (Hound) are never both shown
-    lg->setRowStretch(6, 1);
+    // Paul's order (2026-12-11): the four buttons used most, larger and across the panel (they narrow with the
+    // window); under them the station to work and how; then the band and mode (row 2, setStationControls) with the
+    // TX/RX group at their right.
+    {
+        auto* big = new QHBoxLayout;
+        big->setContentsMargins(0, 0, 0, 0);
+        big->setSpacing(4);
+        for (QPushButton* b : {m_enable, m_halt, m_tune, m_logQso}) {
+            b->setProperty("big", true);
+            b->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+            big->addWidget(b);   // fixed: their width at the window's smallest (refitToFonts), wider windows too
+        }
+        big->addStretch(1);
+        lg->addLayout(big, 0, 0, 1, 2);
+    }
+    addLeftRow(1, {m_waitCall, m_dxCall, m_autoSeq, m_respond, m_pounce}, 2);
+    // Row 2 is a gap that sets the band and mode apart (Paul: "so they stand out in that box").
+    lg->setRowMinimumHeight(2, 8);
+    addLeftRow(4, {m_bestSp, m_rxAll, m_serial});   // Best S+P (FT4) and Rx All Freqs (Hound) are never both shown
+    lg->setRowStretch(5, 1);
     // The group at the right of the panel (Paul, 2026-12-11), top to bottom as WSJT-X's main window has them.
     auto* group = new QVBoxLayout;
     group->setContentsMargins(0, 0, 0, 0);
@@ -343,9 +360,9 @@ void Ft8QsoPanel::build()
         group->addWidget(w, 0, Qt::AlignLeft);
     }
     group->addStretch(1);
-    lg->addLayout(group, 0, 1, 7, 1, Qt::AlignTop);
-    for (QWidget* w : std::initializer_list<QWidget*>{m_waitCall, m_dxCall, m_dxGrid, m_report, m_logQso,
-                                                       m_txOffset, m_rxOffset, m_enable, m_pounce, m_halt, m_tune,
+    lg->addLayout(group, 3, 1, 3, 1, Qt::AlignTop);
+    for (QWidget* w : std::initializer_list<QWidget*>{m_waitCall, m_dxCall, m_dxGrid, m_report,
+                                                       m_txOffset, m_rxOffset, m_pounce,
                                                        m_autoSeq, m_respond, m_hold, m_txFirst, m_bestSp, m_rxAll,
                                                        m_serial}) {
         fitToContent(w);
@@ -353,9 +370,9 @@ void Ft8QsoPanel::build()
     root->addWidget(left, 1);
 
     // Tx1..Tx6 in one compact column. A row is the Next radio, the text and a small Now button. The text boxes
-    // are sized for a long standard message and do not stretch: a free text is 13 characters, a compound-call
-    // message such as "<PJ4/VK2ABC> ZL1XYZ RR73" 24, and a contest exchange (up to 37) scrolls in the box, with
-    // the whole text in its tooltip.
+    // are sized for a standard message (22 characters, kTxBoxChars) and do not stretch: a free text is 13
+    // characters; a rare compound-call message such as "<PJ4/VK2ABC> ZL1XYZ RR73" (24) or a contest exchange (up
+    // to 37) scrolls in the box, with the whole text in its tooltip.
     auto* middle = new QWidget(this);
     middle->setObjectName(QStringLiteral("ft8QsoTxColumn"));
     auto* grid = new QGridLayout(middle);
@@ -1282,30 +1299,33 @@ void Ft8QsoPanel::leaveTunePower()
 // tall hint under the sheet, so it is capped to it).
 int Ft8QsoPanel::compactHeightCap() const
 {
-    m_enable->ensurePolished();
-    return m_enable->sizeHint().height() + 2;
+    m_waitCall->ensurePolished();   // an ordinary compact button (Enable TX is one of the large ones)
+    return m_waitCall->sizeHint().height() + 2;
 }
 
 void Ft8QsoPanel::setStationControls(QWidget* band, QWidget* mode)
 {
+    // As large as the four big buttons (Paul, 2026-12-11), after a gap: they set what everything else is on.
     for (QWidget* w : {band, mode}) {
         w->setProperty("compact", true);
-        w->setMaximumHeight(compactHeightCap());
+        w->setProperty("big", true);
         if (auto* c = qobject_cast<QComboBox*>(w)) c->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         fitToContent(w);
+        m_bigCombos.append(w);
     }
-    addLeftRow(0, {band, mode});
+    addLeftRow(3, {band, mode});
+    refitToFonts();
 }
 
 // One row of the left grid: its controls packed to the left, the rest of the width empty.
-void Ft8QsoPanel::addLeftRow(int row, std::initializer_list<QWidget*> widgets)
+void Ft8QsoPanel::addLeftRow(int row, std::initializer_list<QWidget*> widgets, int columns)
 {
     auto* box = new QHBoxLayout;
     box->setContentsMargins(0, 0, 0, 0);
     box->setSpacing(4);
     for (QWidget* w : widgets) box->addWidget(w);
     box->addStretch(1);
-    m_leftGrid->addLayout(box, row, 0);
+    m_leftGrid->addLayout(box, row, 0, 1, columns);
 }
 
 // A control of the left grid keeps its own width (its hint).
@@ -1324,7 +1344,8 @@ void Ft8QsoPanel::refitToFonts()
     if (m_refitting) return;
     m_refitting = true;
     const QFontMetrics fm(m_dxCall->font());
-    m_dxCall->setFixedWidth(fm.horizontalAdvance(QStringLiteral("VK9/WW9WWW/P")) + 18);
+    // Ten characters: a rare longer compound call scrolls in the box (Paul, 2026-12-11).
+    m_dxCall->setFixedWidth(fm.horizontalAdvance(QStringLiteral("VK9/WW9WWW")) + 18);
     m_dxGrid->setFixedWidth(fm.horizontalAdvance(QStringLiteral("WW00WW00")) + 18);
     // TX, RX and Report are one width: the widest of the three (TX 3100 Hz), with this font and sheet.
     int w = 0;
@@ -1333,6 +1354,24 @@ void Ft8QsoPanel::refitToFonts()
         w = std::max(w, box->sizeHint().width());
     }
     for (QSpinBox* box : {m_txOffset, m_rxOffset, m_report}) box->setFixedWidth(w);
+    // The four large buttons: half as tall again as the compact ones.
+    m_waitCall->ensurePolished();
+    const int bigHeight = qRound(m_waitCall->sizeHint().height() * 1.5);
+    // One width for the four, filling the DX row's width (DX Call, the call, Auto Seq, the respond box and Pounce):
+    // how they look at the window's smallest, kept when the window is wider (Paul, 2026-12-11).
+    int row = 4 * 4;   // the DX row's four gaps
+    for (QWidget* w : std::initializer_list<QWidget*>{m_waitCall, m_dxCall, m_autoSeq, m_respond, m_pounce}) {
+        w->ensurePolished();
+        const bool fixedWidth = w->minimumWidth() > 0 && w->minimumWidth() == w->maximumWidth();   // the call box
+        row += fixedWidth ? w->minimumWidth()
+                          : std::max({w->sizeHint().width(), w->minimumSizeHint().width(), w->minimumWidth()});
+    }
+    const int bigWidth = std::max((row - 3 * 4) / 4, 0);
+    for (QPushButton* b : {m_enable, m_halt, m_tune, m_logQso}) {
+        b->setFixedHeight(bigHeight);
+        b->setFixedWidth(std::max(bigWidth, b->sizeHint().width()));
+    }
+    for (QWidget* w : std::as_const(m_bigCombos)) w->setFixedHeight(bigHeight);
     m_leftGrid->invalidate();   // the hints above are the new ones
     m_refitting = false;
 }

@@ -194,7 +194,7 @@ public:
     QJsonObject qrzSnapshot() const;
     static constexpr int kLookupDebounceMs = 800;
     // The visible width of a Tx text box, in characters (layout v2): longer messages scroll.
-    static constexpr int kTxBoxChars = 26;
+    static constexpr int kTxBoxChars = 22;   // longer messages scroll in the box (Paul, 2026-12-11: rare)
     // Saved files are being decoded: Enable Tx and Tune are refused ("Replaying files"); Halt works.
     void setReplaying(bool on);
     bool isReplaying() const { return m_replaying; }
@@ -308,7 +308,8 @@ private:
     void fitToContent(QWidget* w);
     void refitToFonts();
     bool m_refitting = false;
-    void addLeftRow(int row, std::initializer_list<QWidget*> widgets);
+    QList<QWidget*> m_bigCombos;   // the band and mode selectors, as tall as the big buttons
+    void addLeftRow(int row, std::initializer_list<QWidget*> widgets, int columns = 1);
 
     Ft8QsoSequencer m_seq;
     Ft8QsoGen m_gen;
