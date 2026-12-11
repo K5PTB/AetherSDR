@@ -160,6 +160,9 @@ struct Ft8PocConfig {
         std::array<bool, 4> hideTerritory{};         // "HideTerritory1-4"
         QStringList ignoreList;                      // WSJT-X's ignore.list file
         bool cqOnly = false;                         // "CQonly" (the Band Activity chip)
+        // "BypassFilters" (the BP chip): the filters below stop hiding decodes and stop keeping them out of the picks;
+        // CQ only is not bypassed (mainwindow.cpp:2705, 8454).
+        bool bypass = false;
         // "FiltersForWaitAndPounceOnly" (Configuration.cpp:2649): a filtered decode stays on screen, and the
         // filters only keep it out of the Wait and pounce picks (CQ: First and the others).
         bool forWaitAndPounceOnly = false;

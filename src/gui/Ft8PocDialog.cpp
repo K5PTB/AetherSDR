@@ -233,7 +233,7 @@ private:
 // model's schedule).
 class Ft8SlotClock : public QWidget {
 public:
-    explicit Ft8SlotClock(QWidget* parent) : QWidget(parent) { setMinimumSize(150, 24); }
+    explicit Ft8SlotClock(QWidget* parent) : QWidget(parent) { setMinimumSize(225, 24); }   // 150 + 50% (Paul)
     void setRunning(bool running) { m_running = running; update(); }
     void setStages(const QVector<double>& seconds) { m_stages = seconds; update(); }
     void setMode(Ft8Mode mode) { m_mode = mode; update(); }
@@ -241,7 +241,7 @@ public:
     void setReplay(const QString& text) { m_replay = text; update(); }
     // "Turn progress bar red while transmitting": the fill is the Tx colour while this is on.
     void setTransmitting(bool on) { if (on != m_transmitting) { m_transmitting = on; update(); } }
-    QSize sizeHint() const override { return {170, 24}; }
+    QSize sizeHint() const override { return {255, 24}; }
 
 protected:
     void paintEvent(QPaintEvent*) override
@@ -342,17 +342,14 @@ QToolButton[chip="true"]:checked { color: {{color.canon.onAccent}}; background: 
 QLineEdit[compact="true"] { padding: 1px 6px; }
 QComboBox[compact="true"] { padding: 1px 6px; min-height: 0px; }
 QSpinBox[compact="true"] { padding: 1px 16px 1px 6px; min-height: 0px; }   /* the right padding is the steppers' */
-QPushButton[compact="true"] { padding: 1px 0px; }
-/* File sits beside the Settings button in the left grid and looks like it. */
-QToolButton#ft8FileBtn {
-    color: {{color.canon.ink}};
-    background: {{color.canon.control}};
-    border: 1px solid {{color.canon.lineHi}};
-    border-radius: 6px;
-    padding: 1px 6px;
-}
-QToolButton#ft8FileBtn:hover { border-color: {{color.canon.cyan}}; }
-QToolButton#ft8FileBtn::menu-indicator { image: none; width: 0px; }
+QPushButton[compact="true"] { padding: 1px 6px; }
+/* A plain drop-down list, not the Mac's menu-style popup: under this sheet the Mac popup opened as a 7 px strip
+   (only the current item could be seen). */
+QComboBox { combobox-popup: 0; }
+/* The dial is on none of the frequency list's entries: the band selector says "Other" in bold red (syncBandCombo). */
+QComboBox[offList="true"] { color: {{color.accent.danger}}; font-weight: 700; }
+/* File is a push button with a menu, like Settings beside it; no arrow. */
+QPushButton#ft8FileBtn::menu-indicator { image: none; width: 0px; }
 QFrame#ft8QrzCard {
     background: {{color.canon.nested}};
     border: 1px solid {{color.canon.line}};
@@ -467,11 +464,9 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     connect(m_clearChip, &QToolButton::customContextMenuRequested, this, [this] { onEraseClicked(true); });
     m_cqChip = new QToolButton(bodyWidget());
     m_cqChip->setObjectName(QStringLiteral("ft8CqOnlyChip"));
-    m_cqChip->setText(tr("CQ only"));
     m_cqChip->setProperty("chip", true);
     m_cqChip->setCheckable(true);
-    m_cqChip->setToolTip(tr("Show only CQ, CQDX and QRZ messages in Band activity, on the map and on the waterfall"));
-    m_cqChip->setChecked(m_model->config().filters.cqOnly);
+    m_cqChip->setChecked(m_model->config().filters.cqOnly);   // its text and tooltip: syncFilterChips
     connect(m_cqChip, &QToolButton::toggled, this, [this](bool on) {
         if (m_syncing) return;
         Ft8PocConfig cfg = m_model->config();
@@ -479,6 +474,22 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         applyWaterfallConfig(cfg);
         rerenderFromKept();
     });
+    // BP (WSJT-X's cbBypass, mainwindow.ui:726): the Filters page stops hiding decodes. CQ only still does.
+    m_bpChip = new QToolButton(bodyWidget());
+    m_bpChip->setObjectName(QStringLiteral("ft8BypassChip"));
+    m_bpChip->setText(tr("BP"));
+    m_bpChip->setProperty("chip", true);
+    m_bpChip->setCheckable(true);
+    m_bpChip->setToolTip(tr("Bypass Filters toggled via Settings or the Filters menu."));
+    m_bpChip->setChecked(m_model->config().filters.bypass);
+    connect(m_bpChip, &QToolButton::toggled, this, [this](bool on) {
+        if (m_syncing) return;
+        Ft8PocConfig cfg = m_model->config();
+        cfg.filters.bypass = on;
+        applyWaterfallConfig(cfg);
+        rerenderFromKept();
+    });
+    syncFilterChips();
     // In Fox mode the list of Hounds calling takes the place of Band activity (WSJT-X's left window, 11023-11026).
     m_foxCallers = new Ft8FoxCallersTable(bodyWidget());
     m_activityStack = new QStackedWidget(bodyWidget());
@@ -486,7 +497,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_activityStack->addWidget(m_activity);
     m_activityStack->addWidget(m_foxCallers);
     m_foxCallers->setMinimumHeight(0);
-    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activityStack, {m_cqChip, m_clearChip});
+    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activityStack, {m_cqChip, m_bpChip, m_clearChip});
     m_activityTitle = activityCard->findChild<QLabel*>(QStringLiteral("ft8CardTitle"));
 
     m_qso = makeTable(bodyWidget());
@@ -589,6 +600,11 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_qsoPanel->setFoxContinent([this](const QString& call) {
         const DxccEntity* e = m_cty ? m_cty->entityForCallsign(call) : nullptr;
         return e ? e->continent : QString();
+    });
+    // The QRZ card's country line works without a QRZ record: cty.dat's country and continent.
+    m_qsoPanel->setCountryLookup([this](const QString& call) {
+        const DxccEntity* e = m_cty ? m_cty->entityForCallsign(call) : nullptr;
+        return e ? std::make_pair(e->name, e->continent) : std::pair<QString, QString>();
     });
     Ft8QsoPanel::gateDecodeTable(
         m_foxCallers, [] { return true; },
@@ -877,8 +893,8 @@ QWidget* Ft8PocDialog::buildHeaderBar()
     return bar;
 }
 
-// Row 0 of the QSO panel's left grid: the band, the mode, File and Settings. Created here (their signals and tooltips
-// are the window's), placed by the panel.
+// The band and the mode (row 0 of the QSO panel's left grid, placed by the panel), File and Settings (the bottom
+// strip's left end). Created here: their signals and tooltips are the window's.
 void Ft8PocDialog::buildStationControls()
 {
     // The band selector: tunes the slice and sets DIGU.
@@ -886,18 +902,20 @@ void Ft8PocDialog::buildStationControls()
     m_band->setObjectName(QStringLiteral("ft8BandCombo"));
     m_band->setMinimumContentsLength(6);   // narrow: it must not widen the left grid
     m_band->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_band->setToolTip(tr("Tune the slice to a working frequency and set its mode to DIGU. "
-                          "The list is the Frequencies page's, for the IARU region on the Station page."));
+    const QString bandTip = tr("Tune the slice to a working frequency and set its mode to DIGU. "
+                               "The list is the Frequencies page's, for the IARU region on the Station page.");
+    m_band->setToolTip(bandTip);
+    m_band->setProperty("baseTip", bandTip);   // updateBandOffList adds the off-list line
+    connect(m_band, &QComboBox::currentIndexChanged, this, [this] { updateBandOffList(); });
     m_mode = new QComboBox(bodyWidget());
     m_mode->setObjectName(QStringLiteral("ft8Mode"));
     m_mode->addItems({QStringLiteral("FT8"), QStringLiteral("FT4")});
     m_mode->setCurrentText(Ft8ModeInfo::name(m_model->mode()));
     m_mode->setToolTip(tr("Mode: FT8 (15 s slots) or FT4 (7.5 s slots). Switching retunes to the new mode's "
                           "frequency on the same band, as WSJT-X does."));
-    m_fileBtn = new QToolButton(bodyWidget());
+    m_fileBtn = new QPushButton(tr("File"), bodyWidget());
     m_fileBtn->setObjectName(QStringLiteral("ft8FileBtn"));
-    m_fileBtn->setText(tr("File"));
-    m_fileBtn->setPopupMode(QToolButton::InstantPopup);
+    m_fileBtn->setAutoDefault(false);
     m_fileBtn->setToolTip(tr("Decode saved slot .wav files (WSJT-X's File > Open); Tx is off while it runs."));
     {
         auto* menu = new QMenu(m_fileBtn);
@@ -922,17 +940,20 @@ void Ft8PocDialog::buildStationControls()
         });
         m_fileBtn->setMenu(menu);
     }
-    m_settingsBtn = new QPushButton(QString::fromUtf8("\xe2\x9a\x99"), bodyWidget());
+    m_settingsBtn = new QPushButton(tr("Settings"), bodyWidget());
     m_settingsBtn->setObjectName(QStringLiteral("ft8SettingsBtn"));
-    m_settingsBtn->setToolTip(tr("Settings: my call and grid, decoder, waterfall range and the rest"));
+    m_settingsBtn->setToolTip(tr("My call and grid, decoder, waterfall range and the rest"));
     m_settingsBtn->setAccessibleName(tr("FT8 settings"));
-    m_settingsBtn->setFixedWidth(28);
     connect(m_settingsBtn, &QPushButton::clicked, this, &Ft8PocDialog::openSettings);
-    m_qsoPanel->setStationControls(m_band, m_mode, m_fileBtn, m_settingsBtn);
+    for (QWidget* w : {static_cast<QWidget*>(m_fileBtn), static_cast<QWidget*>(m_settingsBtn)}) {
+        w->setProperty("compact", true);
+        w->setSizePolicy(QSizePolicy::Fixed, w->sizePolicy().verticalPolicy());
+    }
+    m_qsoPanel->setStationControls(m_band, m_mode);
 }
 
-// The bottom strip, along the window's foot: Pwr, the input level meter, the slot clock and the Tx watchdog, at the
-// right. Pwr and the watchdog are the QSO panel's (it keeps their logic); they are moved in here.
+// The bottom strip, along the window's foot: File and Settings at the left; Pwr, the input level meter, the slot
+// clock and the Tx watchdog at the right. Pwr and the watchdog are the QSO panel's (it keeps their logic); they are moved in here.
 QWidget* Ft8PocDialog::buildBottomStrip()
 {
     auto* strip = new QWidget(bodyWidget());
@@ -940,6 +961,11 @@ QWidget* Ft8PocDialog::buildBottomStrip()
     auto* row = new QHBoxLayout(strip);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(10);
+    // File and Settings at the left (Paul, 2026-12-11), the meters at the right.
+    m_fileBtn->setParent(strip);
+    m_settingsBtn->setParent(strip);
+    row->addWidget(m_fileBtn);
+    row->addWidget(m_settingsBtn);
     row->addStretch(1);
     QWidget* pwr = m_qsoPanel->powerControl();
     pwr->setParent(strip);
@@ -1127,6 +1153,7 @@ void Ft8PocDialog::openSettings()
     cfg.save();                              // 1
     applyWaterfallConfig(cfg);               // 2, 3 (and the panel)
     applyDisplayConfig();                    // the Decode Lists and Display settings
+    syncFilterChips();                       // CQ/73 follows Highlight 73
     m_clock->setStages(m_model->stageSeconds());   // the decoder's stages
     rerenderFromKept();                      // the Filters
     m_saveTimer->stop();                     // the whole config is on disk now
@@ -1252,6 +1279,24 @@ void Ft8PocDialog::syncBandCombo(SliceModel* slice)
     }
     const int row = m_band->findData(entry);
     if (row >= 0 && row != m_band->currentIndex()) m_band->setCurrentIndex(row);
+    updateBandOffList();
+}
+
+// "Other" (the dial is on no entry of the list) is shown bold and red, so it is not missed: a property the window's
+// sheet styles, re-polished so it follows a theme change too.
+void Ft8PocDialog::updateBandOffList()
+{
+    const bool off = m_band->currentData().toInt() < 0;
+    if (m_band->property("offList").toBool() != off) {
+        m_band->setProperty("offList", off);
+        m_band->style()->unpolish(m_band);
+        m_band->style()->polish(m_band);
+        m_band->update();
+    }
+    const QString baseTip = m_band->property("baseTip").toString();
+    m_band->setToolTip(off ? baseTip + QLatin1Char('\n')
+                                 + tr("The dial is not on a frequency in the list (Settings, Frequencies)")
+                           : baseTip);
 }
 
 void Ft8PocDialog::onBandActivated(int index)
@@ -1395,6 +1440,20 @@ QFrame* Ft8PocDialog::buildDisplayPanel()
     return panel;
 }
 
+// The CQ chip and the BP chip from the config. WSJT-X labels the first "CQ/73" while Highlight 73 is on
+// (mainwindow.cpp:8500-8506).
+void Ft8PocDialog::syncFilterChips()
+{
+    const Ft8PocConfig& cfg = m_model->config();
+    const bool also73 = cfg.highlight.also73;
+    m_cqChip->setText(also73 ? tr("CQ/73") : tr("CQ only"));
+    m_cqChip->setToolTip(also73 ? tr("CQ or 73 messages only.") : tr("CQ messages only."));
+    const QSignalBlocker cq(m_cqChip);
+    const QSignalBlocker bp(m_bpChip);
+    m_cqChip->setChecked(cfg.filters.cqOnly);
+    m_bpChip->setChecked(cfg.filters.bypass);
+}
+
 void Ft8PocDialog::showDisplayPanel()
 {
     syncDisplayControls();
@@ -1420,7 +1479,7 @@ void Ft8PocDialog::syncDisplayControls()
     m_labelKinds->setCurrentIndex(std::max(0, m_labelKinds->findData(w.labelKinds)));
     m_labelFont->setValue(w.labelFontPx);
     m_callsChip->setChecked(w.showLabels);
-    m_cqChip->setChecked(m_model->config().filters.cqOnly);
+    syncFilterChips();
     // Only the fields of the mode in force are live.
     const bool autoLevels = w.levelMode == QLatin1String("auto");
     for (QWidget* f : {static_cast<QWidget*>(m_autoOffset), static_cast<QWidget*>(m_autoRange),
@@ -2100,6 +2159,7 @@ Ft8FilterContext Ft8PocDialog::filterContext(const Ft8PocDecode& d) const
     ctx.cty = m_cty;
     ctx.also73 = cfg.highlight.also73;
     ctx.today = QDateTime::currentDateTimeUtc().date();
+    ctx.bypass = cfg.filters.bypass;
     return ctx;
 }
 
@@ -2110,7 +2170,7 @@ bool Ft8PocDialog::filteredOut(const Ft8PocDecode& d) const
 {
     const Ft8PocConfig& cfg = m_model->config();
     if (cfg.filters.cqOnly && !Ft8DecodeFilter::isCqMessage(d.message, cfg.highlight.also73)) return true;
-    if (cfg.filters.forWaitAndPounceOnly) return false;
+    if (cfg.filters.forWaitAndPounceOnly || cfg.filters.bypass) return false;
     return filteredForPicks(d);
 }
 
@@ -2136,7 +2196,8 @@ Ft8SeqDecode Ft8PocDialog::sequencerDecode(const Ft8PocDecode& d) const
     const QSet<QString> keys = Ft8DecodeFilter::highlightKeys(d.message, f, ctx);
     sd.ignored = (f.ignoreIgnored && keys.contains(QStringLiteral("ignored")))
         || (f.ignoreWorkedToday && keys.contains(QStringLiteral("workedToday")));
-    sd.ignoredWorkedBand = f.ignoreWorkedBand && keys.contains(QStringLiteral("workedBand"));
+    // The BP chip also lifts the Ignore "worked before on band" (mainwindow.cpp:3008, 6832).
+    sd.ignoredWorkedBand = f.ignoreWorkedBand && !f.bypass && keys.contains(QStringLiteral("workedBand"));
     const Ft8Message msg = Ft8Message::parse(d.message);
     // `txLog.contains(deCall)`: the call is in our log on any band (the pick modes skip it).
     sd.loggedBefore = m_dxcc && msg.hasSender() && m_dxcc->workedStatus().callWorked(msg.from, QString(), QString());
@@ -2537,6 +2598,7 @@ void Ft8PocDialog::updateActivityIndicator()
         const bool fox = op == Ft8SpecOp::Fox;
         m_activityStack->setCurrentIndex(fox ? 1 : 0);
         m_cqChip->setVisible(!fox);
+        m_bpChip->setVisible(!fox);
         if (m_activityTitle) {
             m_activityTitle->setText(fox ? tr("Stations calling DXpedition %1").arg(m_model->myCall()) : tr("Band activity"));
         }

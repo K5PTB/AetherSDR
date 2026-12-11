@@ -345,6 +345,7 @@ const QList<Row>& rows()
     SIMPLE("Configuration/Territory4", Kind::String, QVariant(QStringLiteral("")), "Filters", "Territory 4", "Configuration.cpp:2397", QString, filters.territory[3], QString(), 0),
     SIMPLE("Configuration/FiltersForWaitAndPounceOnly", Kind::Bool, QVariant(false), "Filters", "Use filters for Wait and Pounce, CQ: First, etc. only", "Configuration.cpp:2649", bool, filters.forWaitAndPounceOnly, QString(), 0),
     SIMPLE("Common/CQonly", Kind::Bool, QVariant(false), "Filters", "CQ only", "mainwindow.cpp:1992", bool, filters.cqOnly, QString(), 0),
+    SIMPLE("Common/BypassFilters", Kind::Bool, QVariant(false), "Filters", "BP (bypass filters)", "mainwindow.cpp:1993", bool, filters.bypass, QString(), 0),
     SIMPLE("Common/HideB4", Kind::Bool, QVariant(false), "Filters", "Hide stations: worked before on band", "mainwindow.cpp:1844", bool, filters.hideWorkedBand, QString(), 0),
     SIMPLE("Common/HideToday", Kind::Bool, QVariant(false), "Filters", "Hide stations: worked today or yesterday", "mainwindow.cpp:1845", bool, filters.hideWorkedToday, QString(), 0),
     SIMPLE("Common/HideIgnored", Kind::Bool, QVariant(false), "Filters", "Hide stations: from the Ignore List", "mainwindow.cpp:1846", bool, filters.hideIgnored, QString(), 0),

@@ -157,6 +157,8 @@ private:
     QFrame* buildDisplayPanel();
     void showDisplayPanel();
     void syncDisplayControls();
+    void syncFilterChips();
+    void updateBandOffList();
     void onDisplayChanged();
     void applyWaterfallConfig(const Ft8PocConfig& cfg);
     void flushSave();
@@ -300,7 +302,8 @@ private:
     int m_qsoHeaderSlot = -1;         // the slot of the pane's newest separator row
     QString m_qsoLastFrom;            // the last station to call me, for the subtitle
     QToolButton* m_clearChip{nullptr};
-    QToolButton* m_cqChip{nullptr};   // "CQ only" (WSJT-X's cbCQonly)
+    QToolButton* m_cqChip{nullptr};   // "CQ only" / "CQ/73" (WSJT-X's cbCQonly)
+    QToolButton* m_bpChip{nullptr};   // "BP": bypass the filters (WSJT-X's cbBypass)
     Ft8AlertGate m_alertGate;
     Ft8AlertPlayer* m_alertPlayer{nullptr};   // audio alerts, on the default output
     Ft8PskReporterSpotter* m_psk{nullptr};   // PSK Reporter spotting; runs while decoding
@@ -325,7 +328,7 @@ private:
     QString m_lastBand;               // for "Erase decodes after band change"
     qint64 m_msErase = 0;             // the last Clear click, for the double-click
     int m_topSlot = -1;               // the newest slot with a header, for "decodes at top"
-    QToolButton* m_fileBtn{nullptr};   // File: Open / Decode remaining files / Open folder
+    QPushButton* m_fileBtn{nullptr};   // File: Open / Decode remaining files / Open folder
     QSet<QString> m_simCalls;          // base calls heard in a simulated decode: a QSO with one goes to the test log
     QString m_lastReplayNote;          // what the last replay did, for `get ft8`
     QComboBox* m_mode{nullptr};

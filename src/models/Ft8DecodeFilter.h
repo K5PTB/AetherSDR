@@ -37,6 +37,7 @@ struct Ft8FilterContext {
     const CtyDatParser* cty = nullptr;    // null: no entity is known
     bool also73 = true;                   // "Highlight also messages with 73 or RR73": CQ only keeps them
     QDate today = QDate::currentDate();   // UTC date of the log's QSOs
+    bool bypass = false;                  // the BP chip: every filter but CQ only is skipped (mainwindow.cpp:2705 ...)
 };
 
 class Ft8DecodeFilter {

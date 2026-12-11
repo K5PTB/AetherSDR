@@ -6,6 +6,7 @@
 #include "gui/Ft8KeyGuard.h"
 #include "gui/Ft8QrzCard.h"
 #include "gui/Ft8QsoPanel.h"
+#include "core/MaidenheadLocator.h"
 #include "models/RadioModel.h"
 #include "models/Ft8Respond.h"
 #include "models/TxController.h"
@@ -908,10 +909,15 @@ void qrzCard()
     check(card->state() == Ft8QrzCard::State::Looking, "an answer for another call is ignored");
     r.panel.onLookupInfo(stationInfo(QStringLiteral("W1AW")), false);
     check(card->state() == Ft8QrzCard::State::Info && card->call() == QLatin1String("W1AW") && card->nameText() == QLatin1String("Hiram Maxim")
-              && card->locationText() == QLatin1String("Newington, CT, United States") && card->gridText().startsWith(QLatin1String("FN31"))
-              && card->gridText().contains(QLatin1String("78")) && card->classText().contains(QLatin1String("Extra"))
+              && card->locationText() == QLatin1String("Newington, CT, United States") && card->gridText() == QLatin1String("FN31")
+              && card->classText().contains(QLatin1String("Extra"))
               && card->linkText().contains(QLatin1String("https://www.qrz.com/db/W1AW")),
-          "the card shows call, name, location, grid with distance and bearing, class and the QRZ link");
+          "the card shows call, name, QRZ's address, QRZ's grid (the DX Grid box is empty), class and the QRZ link");
+    check(card->noteText().isEmpty(), "...and no derivation note (not \"from the lookup cache\" either)");
+    {
+        r.panel.onLookupInfo(stationInfo(QStringLiteral("W1AW")), true);
+        check(card->noteText().isEmpty(), "an answer from the cache has no note");
+    }
     const QJsonObject snap = r.panel.qrzSnapshot();
     check(snap.value(QStringLiteral("call")).toString() == QLatin1String("W1AW") && snap.value(QStringLiteral("name")).toString() == QLatin1String("Hiram Maxim")
               && snap.value(QStringLiteral("grid")).toString() == QLatin1String("FN31") && snap.contains(QStringLiteral("location"))
@@ -970,9 +976,9 @@ void qrzCard()
     pre.country = QStringLiteral("United States");
     pre.prefixOnly = true;
     r.panel.onLookupInfo(pre, false);
-    check(card->state() == Ft8QrzCard::State::Prefix && card->locationText() == QLatin1String("United States") && card->linkText().isEmpty()
-              && card->noteText().contains(QLatin1String("prefix")),
-          "a prefix-only answer shows the country and no QRZ link");
+    check(card->state() == Ft8QrzCard::State::Prefix && card->locationText().isEmpty() && card->linkText().isEmpty()
+              && !card->noteText().contains(QLatin1String("prefix"), Qt::CaseInsensitive),
+          "a prefix-only answer has no QRZ link and no \"prefix only\" note (the country line is the window's own, cty.dat)");
 }
 
 void qrzSimulatedAndNoFunction()
@@ -993,7 +999,8 @@ void qrzSimulatedAndNoFunction()
     {
         Rig r;   // no lookup function: nothing is looked up, nothing breaks
         r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
-        check(r.panel.qrzCard()->state() == Ft8QrzCard::State::Empty, "with no lookup function the card stays empty");
+        check(r.panel.qrzCard()->state() == Ft8QrzCard::State::Local && r.panel.qrzCard()->call() == QLatin1String("W1AW"),
+              "with no lookup function the card shows the call and what the window knows of it");
     }
     {
         Rig r;   // the layout: six Tx rows in one column, left of the card
@@ -1005,6 +1012,104 @@ void qrzSimulatedAndNoFunction()
         check(r.panel.qrzCard()->mapTo(&r.panel, QPoint(0, 0)).x() > t1->mapTo(&r.panel, QPoint(0, 0)).x() + t1->width() / 2,
               "the QRZ card is to the right of the Tx column");
     }
+}
+
+// The card with no QRZ record: the country and continent from cty.dat, the DX Grid box's grid and, at the bottom,
+// the azimuth and distance from My Grid to it (WSJT-X's labAz). The lookup is a fake that never answers.
+void qrzCardWithoutQrz()
+{
+    Ft8PocConfig cfg = config();   // My Grid EM10
+    Rig r(cfg);
+    LookupLog log;
+    r.panel.setLookupFunction(log.fn());
+    r.panel.setCountryLookup([](const QString& call) {
+        return call == QLatin1String("W1AW") ? std::make_pair(QStringLiteral("United States"), QStringLiteral("NA"))
+                                              : std::pair<QString, QString>();
+    });
+    Ft8QrzCard* card = r.panel.qrzCard();
+    auto* grid = r.w<QLineEdit>("ft8DxGrid");
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    check(card->state() == Ft8QrzCard::State::Looking && card->locationText() == QStringLiteral("United States \u00b7 NA"),
+          "before a lookup answers: the country and continent from cty.dat");
+    check(grid->text() == QLatin1String("FN31") && card->gridText() == QLatin1String("FN31"),
+          "...and the grid in the DX Grid box");
+    double km = 0, bearing = 0;
+    check(MaidenheadLocator::gridDistance(QStringLiteral("EM10"), QStringLiteral("FN31"), km, bearing), "(known pair)");
+    const QString expectKm = QStringLiteral("Az %1\u00b0 \u00b7 %2 km").arg(qRound(bearing)).arg(qRound(km));
+    check(card->azimuthText() == expectKm, "...and the azimuth and distance, from My Grid, in km");
+    std::printf("      the line: %s\n", qPrintable(card->azimuthText()));
+
+    r.panel.onLookupFailed(QStringLiteral("W1AW"), QStringLiteral("not found"));
+    check(card->state() == Ft8QrzCard::State::Failed && card->locationText() == QStringLiteral("United States \u00b7 NA")
+              && card->azimuthText() == expectKm,
+          "after a failed lookup the same lines stay");
+    check(!card->noteText().contains(QLatin1String("prefix"), Qt::CaseInsensitive)
+              && !card->noteText().contains(QLatin1String("cache"), Qt::CaseInsensitive),
+          "...and no derivation note");
+
+    grid->setText(QStringLiteral("JO62"));   // the box changed: the lines follow
+    double km2 = 0, bearing2 = 0;
+    MaidenheadLocator::gridDistance(QStringLiteral("EM10"), QStringLiteral("JO62"), km2, bearing2);
+    check(card->gridText() == QLatin1String("JO62")
+              && card->azimuthText() == QStringLiteral("Az %1\u00b0 \u00b7 %2 km").arg(qRound(bearing2)).arg(qRound(km2)),
+          "the grid line and the azimuth follow the DX Grid box");
+
+    // QRZ's record: its address replaces line 2; the bottom line still comes from the box.
+    r.panel.onLookupInfo(stationInfo(QStringLiteral("W1AW")), false);
+    check(card->locationText() == QLatin1String("Newington, CT, United States") && card->gridText() == QLatin1String("JO62")
+              && card->azimuthText().startsWith(QLatin1String("Az ")),
+          "with a QRZ record: QRZ's address, the box's grid, the bottom line from the box");
+    grid->clear();
+    check(card->gridText() == QLatin1String("FN31") && card->azimuthText().isEmpty() == false,
+          "...with the box empty QRZ's grid may be used");
+
+    {   // no grid anywhere: blank; never an estimate from the country
+        Rig r2(cfg);
+        LookupLog log2;
+        r2.panel.setLookupFunction(log2.fn());
+        r2.panel.setCountryLookup([](const QString&) { return std::make_pair(QStringLiteral("United States"), QStringLiteral("NA")); });
+        r2.panel.onUdpConfigure(QStringLiteral("W9XYZ"), QString(), false);
+        check(r2.panel.qrzCard()->locationText() == QStringLiteral("United States \u00b7 NA") && r2.panel.qrzCard()->gridText().isEmpty()
+                  && r2.panel.qrzCard()->azimuthText().isEmpty(),
+              "no DX grid: the grid line and the bottom line are blank");
+        CallsignInfo noGrid = stationInfo(QStringLiteral("W9XYZ"));
+        noGrid.grid.clear();
+        r2.panel.onLookupInfo(noGrid, false);
+        check(r2.panel.qrzCard()->azimuthText().isEmpty(), "...also with a QRZ record that has no grid either");
+    }
+    {   // no My Grid: blank
+        Ft8PocConfig noMy = config();
+        noMy.station.myGrid.clear();
+        Rig r3(noMy);
+        LookupLog log3;
+        r3.panel.setLookupFunction(log3.fn());
+        r3.panel.onUdpConfigure(QStringLiteral("W1AW"), QStringLiteral("FN31"), false);
+        check(r3.panel.qrzCard()->gridText() == QLatin1String("FN31") && r3.panel.qrzCard()->azimuthText().isEmpty(),
+              "no My Grid: the bottom line is blank");
+    }
+    {   // Miles
+        Ft8PocConfig mi = config();
+        mi.display.miles = true;
+        Rig r4(mi);
+        LookupLog log4;
+        r4.panel.setLookupFunction(log4.fn());
+        r4.panel.onUdpConfigure(QStringLiteral("W1AW"), QStringLiteral("FN31"), false);
+        const QString expectMi = QStringLiteral("Az %1\u00b0 \u00b7 %2 mi").arg(qRound(bearing)).arg(qRound(km * 0.621371));
+        check(r4.panel.qrzCard()->azimuthText() == expectMi, "Settings, Miles: the distance is in miles");
+    }
+    {   // a simulated call is not looked up but may show its cty and grid lines
+        Rig r5(cfg);
+        LookupLog log5;
+        r5.panel.setLookupFunction(log5.fn());
+        r5.panel.setSimulatedCheck([](const QString& c) { return c == QLatin1String("K1SIM"); });
+        r5.panel.setCountryLookup([](const QString&) { return std::make_pair(QStringLiteral("United States"), QStringLiteral("NA")); });
+        r5.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ K1SIM FN42"), -8, 1000), Qt::NoModifier);
+        check(log5.calls.isEmpty() && r5.panel.qrzCard()->state() == Ft8QrzCard::State::Simulated
+                  && r5.panel.qrzCard()->locationText() == QStringLiteral("United States \u00b7 NA")
+                  && r5.panel.qrzCard()->gridText() == QLatin1String("FN42") && !r5.panel.qrzCard()->azimuthText().isEmpty(),
+              "a simulated call: never looked up, but it shows the cty and grid lines");
+    }
+    check(!card->noteText().contains(QLatin1String("prefix only")), "(no \"prefix only\" text on the card)");
 }
 
 // Item 12g: the Pwr slider, its memory by band, and what the engine is told.
@@ -1122,23 +1227,20 @@ void stationControlsRow()
     band->setObjectName(QStringLiteral("ft8BandCombo"));
     auto* mode = new QComboBox(&r.panel);
     mode->setObjectName(QStringLiteral("ft8Mode"));
-    auto* file = new QToolButton(&r.panel);
-    file->setObjectName(QStringLiteral("ft8FileBtn"));
-    auto* settings = new QPushButton(&r.panel);
-    settings->setObjectName(QStringLiteral("ft8SettingsBtn"));
-    r.panel.setStationControls(band, mode, file, settings);
+    mode->addItems({QStringLiteral("FT8"), QStringLiteral("FT4")});
+    r.panel.setStationControls(band, mode);
     r.panel.resize(r.panel.minimumSizeHint().expandedTo(QSize(900, 200)));
     r.panel.layout()->activate();
     QCoreApplication::processEvents();
     const auto y = [&](QWidget* w) { return w->mapTo(&r.panel, QPoint(0, 0)).y(); };
     const auto x = [&](QWidget* w) { return w->mapTo(&r.panel, QPoint(0, 0)).x(); };
     QWidget* dx = r.w<QWidget>("ft8DxCall");
-    for (QWidget* w : {static_cast<QWidget*>(band), static_cast<QWidget*>(mode), static_cast<QWidget*>(file),
-                       static_cast<QWidget*>(settings)}) {
+    for (QWidget* w : {static_cast<QWidget*>(band), static_cast<QWidget*>(mode)}) {
         check(y(w) + w->height() <= y(dx), "a station control is above the DX Call row");
         check(w->property("compact").toBool(), "and compact");
+        check(w->sizePolicy().horizontalPolicy() == QSizePolicy::Fixed, "and as wide as its content");
     }
-    check(x(band) < x(mode) && x(mode) < x(file) && x(file) < x(settings), "band, mode, File, Settings: left to right");
+    check(x(band) < x(mode), "band, then mode, left to right");
 }
 
 // Item 14: the special operating activity in the panel: the serial number box, Tx1 left out, the messages, the
@@ -1558,6 +1660,7 @@ int main(int argc, char** argv)
     udpRequests();
     qrzCard();
     qrzSimulatedAndNoFunction();
+    qrzCardWithoutQrz();
     pwrSlider();
     pwrIsHandedOut();
     stationControlsRow();

@@ -4,7 +4,6 @@
 #include <QImage>
 #include <QImageReader>
 #include <QLabel>
-#include <QLocale>
 #include <QPixmap>
 #include <QVBoxLayout>
 
@@ -13,18 +12,6 @@ namespace AetherSDR {
 namespace {
 
 constexpr int kPhotoEdge = 72;
-
-// "2,412 mi @ 078°": the unit follows the locale; "~" marks a DXCC-country-centre estimate.
-QString distanceBearing(double km, double bearingDeg, bool approx)
-{
-    const bool imperial = QLocale().measurementSystem() != QLocale::MetricSystem;
-    const double value = imperial ? km * 0.621371 : km;
-    return QStringLiteral("%1%L2 %3 @ %4°")
-        .arg(approx ? QStringLiteral("~") : QString())
-        .arg(qRound(value))
-        .arg(imperial ? QStringLiteral("mi") : QStringLiteral("km"))
-        .arg(qRound(bearingDeg) % 360, 3, 10, QLatin1Char('0'));
-}
 
 QLabel* makeLabel(const char* object, QWidget* parent)
 {
@@ -40,7 +27,7 @@ Ft8QrzCard::Ft8QrzCard(QWidget* parent)
     : QFrame(parent)
 {
     setObjectName(QStringLiteral("ft8QrzCard"));
-    setMinimumWidth(220);   // the photo and a column of text (long lines clip); 250 made the window too wide for 1024
+    setMinimumWidth(176);   // the photo and a column of text (long lines clip); the left panel's new group needs the room for 1024
     setMaximumWidth(330);
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(8, 4, 8, 4);
@@ -56,6 +43,7 @@ Ft8QrzCard::Ft8QrzCard(QWidget* parent)
     m_locationLabel = makeLabel("ft8QrzLocation", this);
     m_gridLabel = makeLabel("ft8QrzGrid", this);
     m_classLabel = makeLabel("ft8QrzClass", this);
+    m_azLabel = makeLabel("ft8QrzAz", this);
     m_noteLabel = makeLabel("ft8Muted", this);
     m_noteLabel->setObjectName(QStringLiteral("ft8QrzNote"));
     m_noteLabel->setWordWrap(true);
@@ -67,6 +55,7 @@ Ft8QrzCard::Ft8QrzCard(QWidget* parent)
         text->addWidget(l);
     }
     text->addStretch(1);
+    text->addWidget(m_azLabel);   // the bottom line
     row->addLayout(text, 1);
 
     m_photoLabel = makeLabel("ft8QrzPhoto", this);
@@ -82,12 +71,29 @@ void Ft8QrzCard::setNote(const QString& text)
     m_noteLabel->setVisible(!text.isEmpty());
 }
 
-// The rows that carry a station's data; hidden while the card shows only a line.
-void Ft8QrzCard::setPlainRows(bool visible)
+// The rows from the QRZ record and from the window's own knowledge. Line 2 is QRZ's address, else the country
+// from cty.dat; line 3 the DX Grid box's grid, else QRZ's; the bottom line is the panel's (never a guess).
+// Nothing is shown while the card is empty.
+void Ft8QrzCard::refreshRows()
 {
-    for (QLabel* l : {m_nameLabel, m_locationLabel, m_gridLabel, m_classLabel}) {
-        l->setVisible(visible && !l->text().isEmpty());
+    const bool on = m_state != State::Empty;
+    const bool info = m_state == State::Info;
+    m_nameLabel->setText(on && info ? m_name : QString());
+    m_locationLabel->setText(on ? (info && !m_location.isEmpty() ? m_location : m_localLocation) : QString());
+    m_gridLabel->setText(on ? (m_localGrid.isEmpty() && info ? m_grid : m_localGrid) : QString());
+    m_classLabel->setText(on && info && !m_class.isEmpty() ? tr("Class: %1").arg(m_class) : QString());
+    m_azLabel->setText(on ? m_localAz : QString());
+    for (QLabel* l : {m_nameLabel, m_locationLabel, m_gridLabel, m_classLabel, m_azLabel}) {
+        l->setVisible(!l->text().isEmpty());
     }
+}
+
+void Ft8QrzCard::setLocal(const QString& country, const QString& grid, const QString& azimuthDistance)
+{
+    m_localLocation = country;
+    m_localGrid = grid;
+    m_localAz = azimuthDistance;
+    refreshRows();
 }
 
 void Ft8QrzCard::clear()
@@ -100,10 +106,7 @@ void Ft8QrzCard::clear()
     m_class.clear();
     m_callLabel->setText(tr("QRZ lookup"));
     m_callLabel->setEnabled(false);
-    for (QLabel* l : {m_nameLabel, m_locationLabel, m_gridLabel, m_classLabel}) {
-        l->clear();
-    }
-    setPlainRows(false);
+    refreshRows();   // (the window's own lines are kept: the panel sets them with each change)
     setNote(tr("Set a DX Call to look the station up."));
     m_linkLabel->clear();
     m_linkLabel->hide();
@@ -119,6 +122,18 @@ void Ft8QrzCard::showLooking(const QString& call)
     m_callLabel->setEnabled(true);
     m_callLabel->setText(call);
     setNote(tr("Looking up…"));
+    refreshRows();
+}
+
+void Ft8QrzCard::showLocal(const QString& call)
+{
+    clear();
+    m_state = State::Local;
+    m_call = call;
+    m_callLabel->setEnabled(true);
+    m_callLabel->setText(call);
+    setNote(QString());
+    refreshRows();
 }
 
 void Ft8QrzCard::showSimulated(const QString& call)
@@ -129,9 +144,10 @@ void Ft8QrzCard::showSimulated(const QString& call)
     m_callLabel->setEnabled(true);
     m_callLabel->setText(call);
     setNote(tr("Simulated station: not looked up."));
+    refreshRows();
 }
 
-void Ft8QrzCard::showInfo(const CallsignInfo& info, bool fromCache)
+void Ft8QrzCard::showInfo(const CallsignInfo& info, bool /*fromCache*/)
 {
     m_state = info.prefixOnly ? State::Prefix : State::Info;
     m_call = info.call;
@@ -141,18 +157,9 @@ void Ft8QrzCard::showInfo(const CallsignInfo& info, bool fromCache)
     m_class = info.licenseClass;
     m_callLabel->setEnabled(true);
     m_callLabel->setText(info.call);
-    m_nameLabel->setText(m_name);
-    m_locationLabel->setText(m_location);
-    QString grid = info.grid;
-    if (info.distanceKm >= 0.0 && info.bearingDeg >= 0.0) {
-        const QString db = distanceBearing(info.distanceKm, info.bearingDeg, info.distanceApprox);
-        grid = grid.isEmpty() ? db : tr("%1 · %2").arg(grid, db);
-    }
-    m_gridLabel->setText(grid);
-    m_classLabel->setText(info.licenseClass.isEmpty() ? QString() : tr("Class: %1").arg(info.licenseClass));
-    setPlainRows(true);
-    setNote(info.prefixOnly ? tr("Country from the call's prefix only (no QRZ record).")
-                            : (fromCache ? tr("From the lookup cache.") : QString()));
+    if (info.prefixOnly) m_location.clear();   // the country line is the window's own (cty.dat)
+    refreshRows();
+    setNote(QString());
     m_linkLabel->setText(QStringLiteral("<a href=\"https://www.qrz.com/db/%1\">QRZ</a>").arg(info.call.toHtmlEscaped()));
     m_linkLabel->setToolTip(tr("Open %1 on qrz.com").arg(info.call));
     m_linkLabel->setVisible(!info.prefixOnly);
@@ -168,6 +175,7 @@ void Ft8QrzCard::showFailed(const QString& call, const QString& message)
     m_callLabel->setEnabled(true);
     m_callLabel->setText(call);
     setNote(message.isEmpty() ? tr("No lookup result.") : message);
+    refreshRows();
 }
 
 void Ft8QrzCard::setPhoto(const QString& call, const QString& imagePath)
@@ -193,19 +201,23 @@ void Ft8QrzCard::setPhoto(const QString& call, const QString& imagePath)
 
 QJsonObject Ft8QrzCard::toJson() const
 {
-    static const char* const names[] = {"empty", "looking", "info", "prefix", "failed", "simulated"};
+    static const char* const names[] = {"empty", "looking", "info", "prefix", "failed", "simulated", "local"};
     return QJsonObject{
         {QStringLiteral("state"), QLatin1String(names[int(m_state)])},
         {QStringLiteral("call"), m_call},
         {QStringLiteral("name"), m_name},
         {QStringLiteral("location"), m_location},
         {QStringLiteral("grid"), m_grid},
+        {QStringLiteral("country"), m_localLocation},
+        {QStringLiteral("dxGrid"), m_localGrid},
+        {QStringLiteral("azimuthDistance"), m_localAz},
     };
 }
 
 QString Ft8QrzCard::nameText() const { return m_nameLabel->text(); }
 QString Ft8QrzCard::locationText() const { return m_locationLabel->text(); }
 QString Ft8QrzCard::gridText() const { return m_gridLabel->text(); }
+QString Ft8QrzCard::azimuthText() const { return m_azLabel->text(); }
 QString Ft8QrzCard::classText() const { return m_classLabel->text(); }
 QString Ft8QrzCard::noteText() const { return m_noteLabel->isVisibleTo(this) ? m_noteLabel->text() : QString(); }
 QString Ft8QrzCard::linkText() const { return m_linkLabel->isVisibleTo(this) ? m_linkLabel->text() : QString(); }

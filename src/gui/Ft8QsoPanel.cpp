@@ -3,6 +3,7 @@
 #include "Ft8FoxWidgets.h"
 #include "Ft8QrzCard.h"
 #include "core/CallsignLookupService.h"
+#include "core/MaidenheadLocator.h"
 #include "core/TxKeyingMarker.h"
 #include "models/Ft8KeyMap.h"
 #include "models/Ft8Log.h"
@@ -30,6 +31,7 @@
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <QSlider>
+#include <QStyleOptionButton>
 #include <QToolTip>
 #include <QCursor>
 #include <QSpinBox>
@@ -60,6 +62,38 @@ const QRegularExpression& gridPattern()
     static const QRegularExpression re(QStringLiteral("^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2}([0-9]{2})?)?$"));
     return re;
 }
+
+// A check box whose size hint holds its whole label. Under the window's sheet (the canon look paints its own
+// indicator) QCheckBox's hint is short of it, and a row sized to the hint clipped the label ("Hold Tx Fre"). The hint
+// is where the style starts the label, past the indicator and the spacing, plus the label, worked out when asked.
+class FitCheckBox : public QCheckBox {
+public:
+    FitCheckBox(const QString& text, QWidget* parent) : QCheckBox(text, parent)
+    {
+        // The Mac style lays a check box out by its visual rect, smaller than the widget: boxes overlapped.
+        setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    }
+    QSize sizeHint() const override
+    {
+        QSize s = QCheckBox::sizeHint();
+        QStyleOptionButton opt;
+        initStyleOption(&opt);
+        opt.rect = QRect(0, 0, 1000, s.height());
+        const int start = style()->subElementRect(QStyle::SE_CheckBoxContents, &opt, this).left();
+        s.setWidth(std::max(s.width(), start + fontMetrics().horizontalAdvance(text()) + 4));
+        return s;
+    }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    // The hint depends on the style and font, which the window's sheet sets after the layout first asked: ask again.
+    void changeEvent(QEvent* event) override
+    {
+        QCheckBox::changeEvent(event);
+        if (event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange || event->type() == QEvent::Polish)
+            updateGeometry();
+    }
+};
 
 QPushButton* plainButton(const QString& text, const char* object, QWidget* parent)
 {
@@ -133,8 +167,8 @@ void Ft8QsoPanel::build()
     // Three panels across: every control above the Tx column on the left, Tx1..Tx6 in the middle, the QRZ
     // card on the right (layout v2, 2026-12-10). The left panel is a grid of short rows.
     auto* root = new QHBoxLayout(this);
-    root->setContentsMargins(12, 8, 12, 8);
-    root->setSpacing(10);
+    root->setContentsMargins(8, 8, 8, 8);
+    root->setSpacing(6);
     auto* left = new QWidget(this);
     left->setObjectName(QStringLiteral("ft8QsoLeft"));
     auto* lg = new QGridLayout(left);
@@ -142,10 +176,10 @@ void Ft8QsoPanel::build()
     lg->setContentsMargins(0, 0, 0, 0);
     lg->setHorizontalSpacing(4);
     lg->setVerticalSpacing(3);
-    for (int c = 0; c < 4; ++c) {
-        lg->setColumnStretch(c, 1);
-        lg->setColumnMinimumWidth(c, 52);
-    }
+    // Every control is as wide as its own text, longest item or longest expected entry needs (Paul, 2026-12-11).
+    // Each row packs its controls to the left (a shared column grid made every column as wide as its widest
+    // control, and the panel wider than before); the space the window gives beyond that is at the right.
+    lg->setColumnStretch(0, 1);
 
     // Row 0 is the window's station controls (band, mode, File, Settings: setStationControls). Rows 1-3: the
     // station worked, the report, the offsets.
@@ -168,7 +202,7 @@ void Ft8QsoPanel::build()
     m_report = new QSpinBox(this);
     m_report->setObjectName(QStringLiteral("ft8Report"));
     m_report->setRange(-50, 49);
-    m_report->setPrefix(tr("Rpt "));
+    m_report->setPrefix(tr("Report "));
     m_report->setToolTip(tr("The report you send, in dB (WSJT-X's Report box). Changing it rewrites Tx2 and Tx3."));
     // WSJT-X's sbSerialNumber (mainwindow.ui:2033): "Tx# ", 1 to 4095, shown for EU VHF and for FT Roundup with
     // a "DX" or "#" exchange (mainwindow.cpp:10793-10799). It counts up after each logged QSO of an activity.
@@ -188,7 +222,7 @@ void Ft8QsoPanel::build()
     m_txOffset = new QSpinBox(this);
     m_txOffset->setObjectName(QStringLiteral("ft8TxOffset"));
     m_txOffset->setRange(100, 3100);
-    m_txOffset->setPrefix(tr("Tx "));
+    m_txOffset->setPrefix(tr("TX "));
     m_txOffset->setSuffix(tr(" Hz"));
     m_txOffset->setKeyboardTracking(false);
     m_txOffset->setToolTip(tr("Tx audio offset: tone 0 of your transmission. Shift-click or right-click on the "
@@ -196,19 +230,13 @@ void Ft8QsoPanel::build()
     m_rxOffset = new QSpinBox(this);
     m_rxOffset->setObjectName(QStringLiteral("ft8RxOffset"));
     m_rxOffset->setRange(100, 3100);
-    m_rxOffset->setPrefix(tr("Rx "));
+    m_rxOffset->setPrefix(tr("RX "));
     m_rxOffset->setSuffix(tr(" Hz"));
     m_rxOffset->setKeyboardTracking(false);
     m_rxOffset->setToolTip(tr("Rx audio offset: the Rx Frequency pane's centre. A plain click on the waterfall sets it."));
-    lg->addWidget(m_waitCall, 1, 0);
-    lg->addWidget(m_dxCall, 1, 1, 1, 2);
-    lg->addWidget(m_dxGrid, 1, 3);
-    lg->addWidget(m_report, 2, 0);
-    lg->addWidget(m_genStd, 2, 1, 1, 2);
-    lg->addWidget(m_logQso, 2, 3);
-    lg->addWidget(m_txOffset, 3, 0, 1, 2);
-    lg->addWidget(m_rxOffset, 3, 2, 1, 2);
-    // Rows 4-7: transmit controls and the sequencing boxes. (Pwr, the watchdog and the state live in the
+    addLeftRow(1, {m_waitCall, m_dxCall, m_dxGrid});
+    addLeftRow(2, {m_logQso});
+    // Rows 3-5: transmit controls and the sequencing boxes. (Pwr, the watchdog and the state live in the
     // window's bottom strip.)
     m_enable = plainButton(tr("Enable Tx"), "ft8EnableTx", this);
     m_enable->setCheckable(true);
@@ -220,7 +248,7 @@ void Ft8QsoPanel::build()
     m_tune->setCheckable(true);
     m_tune->setToolTip(tr("A steady carrier at the Tx offset, for the tuner (Alt+T). It stops by itself "
                           "when the Tune watchdog runs out."));
-    m_autoSeq = new QCheckBox(tr("Auto Seq"), this);
+    m_autoSeq = new FitCheckBox(tr("Auto Seq"), this);
     m_autoSeq->setObjectName(QStringLiteral("ft8AutoSeq"));
     m_autoSeq->setToolTip(tr("Pick the next message from what the other station sends"));
     m_respond = new QComboBox(this);
@@ -242,15 +270,15 @@ void Ft8QsoPanel::build()
     m_bestSp->setToolTip(tr("FT4: answer the first CQ that is a new call on this band, then a new DXCC (Alt+B). "
                             "Armed for 2 minutes, or until you transmit."));
     m_bestSp->setVisible(false);
-    m_hold = new QCheckBox(tr("Hold Tx Freq"), this);
+    m_hold = new FitCheckBox(tr("Hold TX Freq"), this);
     m_hold->setObjectName(QStringLiteral("ft8HoldTx"));
     m_hold->setToolTip(tr("Keep the Tx offset when a station is picked"));
-    m_txFirst = new QCheckBox(tr("Tx even/1st"), this);
+    m_txFirst = new FitCheckBox(tr("TX even/1st"), this);
     m_txFirst->setObjectName(QStringLiteral("ft8TxFirst"));
     m_txFirst->setToolTip(tr("Transmit in the first half of the minute (FT8: seconds 0 and 30; FT4: the even 7.5 s slots). "
                              "Ctrl+E on, Shift+E off."));
     // A Hound's "Rx All Freqs" (cbRxAll, mainwindow.ui:1503), a Fox's "Show Already Worked": the same box.
-    m_rxAll = new QCheckBox(tr("Rx All Freqs"), this);
+    m_rxAll = new FitCheckBox(tr("Rx All Freqs"), this);
     m_rxAll->setObjectName(QStringLiteral("ft8RxAll"));
     m_rxAll->setToolTip(tr("Decode other Hounds calling above 1000 Hz audio offset"));
     m_rxAll->setVisible(false);
@@ -270,6 +298,11 @@ void Ft8QsoPanel::build()
             w->setMaximumHeight(compactHeightCap());
         }
     }
+    // One width each: what its content needs. A text box is sized for its longest expected entry (a compound call;
+    // an 8-character locator), plus the compact padding; the rest take their own hint (a spin box's range and
+    // affixes, a combo's longest item, a button's or box's label).
+    m_respond->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    refitToFonts();   // again on show and on a style or font change: the window's sheet may come later
     // The Pwr slider (WSJT-X's outAttenuation, a vertical slider there; horizontal here to fit the row). Right
     // is full level, so the inverted appearance puts 0 (no attenuation) at the right.
     // The three live in a container the window puts in its bottom strip; a standalone panel keeps it hidden.
@@ -298,18 +331,25 @@ void Ft8QsoPanel::build()
     pwrRow->addWidget(m_pwr);
     pwrRow->addWidget(m_pwrValue);
     m_watchdog->setParent(m_pwrBox);     // out of the way in a standalone panel; the window moves it
-    lg->addWidget(m_enable, 4, 0);
-    lg->addWidget(m_pounce, 4, 1);
-    lg->addWidget(m_halt, 4, 2);
-    lg->addWidget(m_tune, 4, 3);
-    lg->addWidget(m_autoSeq, 5, 0, 1, 2);
-    lg->addWidget(m_respond, 5, 2, 1, 2);
-    lg->addWidget(m_hold, 6, 0, 1, 2);
-    lg->addWidget(m_txFirst, 6, 2, 1, 2);
-    lg->addWidget(m_bestSp, 7, 0, 1, 2);
-    lg->addWidget(m_rxAll, 7, 0, 1, 2);      // never visible together with Best S+P (FT4)
-    lg->addWidget(m_serial, 7, 2, 1, 2);
-    lg->setRowStretch(8, 1);
+    addLeftRow(3, {m_enable, m_pounce, m_halt, m_tune});
+    addLeftRow(4, {m_autoSeq, m_respond});
+    addLeftRow(5, {m_bestSp, m_rxAll, m_serial});   // Best S+P (FT4) and Rx All Freqs (Hound) are never both shown
+    lg->setRowStretch(6, 1);
+    // The group at the right of the panel (Paul, 2026-12-11), top to bottom as WSJT-X's main window has them.
+    auto* group = new QVBoxLayout;
+    group->setContentsMargins(0, 0, 0, 0);
+    group->setSpacing(3);
+    for (QWidget* w : std::initializer_list<QWidget*>{m_txFirst, m_hold, m_txOffset, m_rxOffset, m_report}) {
+        group->addWidget(w, 0, Qt::AlignLeft);
+    }
+    group->addStretch(1);
+    lg->addLayout(group, 0, 1, 7, 1, Qt::AlignTop);
+    for (QWidget* w : std::initializer_list<QWidget*>{m_waitCall, m_dxCall, m_dxGrid, m_report, m_logQso,
+                                                       m_txOffset, m_rxOffset, m_enable, m_pounce, m_halt, m_tune,
+                                                       m_autoSeq, m_respond, m_hold, m_txFirst, m_bestSp, m_rxAll,
+                                                       m_serial}) {
+        fitToContent(w);
+    }
     root->addWidget(left, 1);
 
     // Tx1..Tx6 in one compact column. A row is the Next radio, the text and a small Now button. The text boxes
@@ -354,9 +394,9 @@ void Ft8QsoPanel::build()
         }
         // The combo keeps its tall hint under the sheet: a row is as high as its text field.
         box->setMaximumHeight(m_txEdit[i]->fontMetrics().height() + 10);
-        grid->addWidget(m_next[i], i, 0);
-        grid->addWidget(box, i, 1);
-        grid->addWidget(m_now[i], i, 2);
+        grid->addWidget(m_next[i], i + 1, 0);
+        grid->addWidget(box, i + 1, 1);
+        grid->addWidget(m_now[i], i + 1, 2);
         connect(m_next[i], &QRadioButton::toggled, this, [this, n](bool on) {
             if (on && m_syncing == 0) {
                 selectNext(n, false);
@@ -370,7 +410,11 @@ void Ft8QsoPanel::build()
         m_next[i]->installEventFilter(this);
         m_now[i]->installEventFilter(this);
     }
-    grid->setRowStretch(6, 1);
+    // Generate Std Msgs above Tx1, as in WSJT-X, left-aligned with the text boxes. It goes with the column: in Fox
+    // mode the Fox page replaces both, as WSJT-X's Fox tab replaces the tab that holds the button.
+    fitToContent(m_genStd);
+    grid->addWidget(m_genStd, 0, 1, 1, 2, Qt::AlignLeft);
+    grid->setRowStretch(7, 1);
     // In Fox mode the Fox page takes the place of Tx1..Tx6, as WSJT-X's Fox tab does.
     m_middleStack = new QStackedWidget(this);
     m_middleStack->setObjectName(QStringLiteral("ft8QsoMiddle"));
@@ -390,6 +434,7 @@ void Ft8QsoPanel::build()
     connect(m_dxCall, &QLineEdit::textEdited, this, &Ft8QsoPanel::onDxCallEdited);
     connect(m_dxCall, &QLineEdit::editingFinished, this, [this] { updateLookup(true); });
     connect(m_dxGrid, &QLineEdit::textEdited, this, &Ft8QsoPanel::onDxGridEdited);
+    connect(m_dxGrid, &QLineEdit::textChanged, this, [this] { refreshCard(); });   // typed, or set by a decode
     connect(m_report, &QSpinBox::valueChanged, this, &Ft8QsoPanel::onReportChanged);
     connect(m_serial, &QSpinBox::valueChanged, this, [this](int v) {
         m_gen.setSerial(v);
@@ -613,6 +658,8 @@ void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, cons
     m_myCall = myCall.trimmed().toUpper();
     m_hasStation = !m_myCall.isEmpty();
     m_myGrid = myGrid.trimmed().toUpper();
+    m_miles = cfg.display.miles;
+    refreshCard();
     m_gen.setStation(m_myCall, myGrid);
     // The activity (item 14): the messages, the sequencer, the serial box and whether Tx1 is left out.
     m_contest = cfg.contest;
@@ -1239,20 +1286,67 @@ int Ft8QsoPanel::compactHeightCap() const
     return m_enable->sizeHint().height() + 2;
 }
 
-void Ft8QsoPanel::setStationControls(QWidget* band, QWidget* mode, QWidget* file, QWidget* settings)
+void Ft8QsoPanel::setStationControls(QWidget* band, QWidget* mode)
 {
-    for (QWidget* w : {band, mode, file, settings}) {
+    for (QWidget* w : {band, mode}) {
         w->setProperty("compact", true);
         w->setMaximumHeight(compactHeightCap());
+        if (auto* c = qobject_cast<QComboBox*>(w)) c->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        fitToContent(w);
     }
-    auto* fileRow = new QHBoxLayout;
-    fileRow->setContentsMargins(0, 0, 0, 0);
-    fileRow->setSpacing(4);
-    fileRow->addWidget(file);
-    fileRow->addWidget(settings);
-    m_leftGrid->addWidget(band, 0, 0, 1, 2);
-    m_leftGrid->addWidget(mode, 0, 2);
-    m_leftGrid->addLayout(fileRow, 0, 3);
+    addLeftRow(0, {band, mode});
+}
+
+// One row of the left grid: its controls packed to the left, the rest of the width empty.
+void Ft8QsoPanel::addLeftRow(int row, std::initializer_list<QWidget*> widgets)
+{
+    auto* box = new QHBoxLayout;
+    box->setContentsMargins(0, 0, 0, 0);
+    box->setSpacing(4);
+    for (QWidget* w : widgets) box->addWidget(w);
+    box->addStretch(1);
+    m_leftGrid->addLayout(box, row, 0);
+}
+
+// A control of the left grid keeps its own width (its hint).
+void Ft8QsoPanel::fitToContent(QWidget* w)
+{
+    w->setAttribute(Qt::WA_LayoutUsesWidgetRect);   // (the Mac style would lay a control out by a smaller visual rect)
+    QSizePolicy p = w->sizePolicy();
+    p.setHorizontalPolicy(QSizePolicy::Fixed);
+    w->setSizePolicy(p);
+}
+
+// The widths that come from the font the window's sheet sets: DX Call and DX Grid, for their longest entry (the check
+// boxes work theirs out when asked: FitCheckBox).
+void Ft8QsoPanel::refitToFonts()
+{
+    if (m_refitting) return;
+    m_refitting = true;
+    const QFontMetrics fm(m_dxCall->font());
+    m_dxCall->setFixedWidth(fm.horizontalAdvance(QStringLiteral("VK9/WW9WWW/P")) + 18);
+    m_dxGrid->setFixedWidth(fm.horizontalAdvance(QStringLiteral("WW00WW00")) + 18);
+    // TX, RX and Report are one width: the widest of the three (TX 3100 Hz), with this font and sheet.
+    int w = 0;
+    for (QSpinBox* box : {m_txOffset, m_rxOffset, m_report}) {
+        box->ensurePolished();
+        w = std::max(w, box->sizeHint().width());
+    }
+    for (QSpinBox* box : {m_txOffset, m_rxOffset, m_report}) box->setFixedWidth(w);
+    m_leftGrid->invalidate();   // the hints above are the new ones
+    m_refitting = false;
+}
+
+void Ft8QsoPanel::showEvent(QShowEvent* event)
+{
+    refitToFonts();
+    QFrame::showEvent(event);
+}
+
+void Ft8QsoPanel::changeEvent(QEvent* event)
+{
+    if (event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange) refitToFonts();
+    QFrame::changeEvent(event);
 }
 
 QWidget* Ft8QsoPanel::powerControl() const
@@ -1310,6 +1404,7 @@ void Ft8QsoPanel::updateLookup(bool now)
         m_lookupKey.clear();
         m_typedCall.clear();
         m_qrz->clear();
+        refreshCard();
         return;
     }
     if (call == m_lookupCall) {
@@ -1328,19 +1423,23 @@ void Ft8QsoPanel::updateLookup(bool now)
     const QString key = Ft8Message::baseCall(call);
     if (!Ft8Message::looksLikeCall(key)) {
         m_qrz->clear();
+        refreshCard();
         return;
     }
     // A station heard only in a simulated decode is not a station: nothing about it leaves the process.
     if (m_isSimulated && m_isSimulated(key)) {
         m_qrz->showSimulated(key);
+        refreshCard();
         return;
     }
     if (!m_lookup) {
-        m_qrz->clear();
+        m_qrz->showLocal(key);
+        refreshCard();
         return;
     }
     m_lookupKey = key;
     m_qrz->showLooking(key);
+    refreshCard();
     m_lookup(key);
 }
 
@@ -1360,6 +1459,7 @@ void Ft8QsoPanel::onLookupInfo(const CallsignInfo& info, bool fromCache)
         return;
     }
     m_qrz->showInfo(info, fromCache);
+    refreshCard();
 }
 
 void Ft8QsoPanel::onLookupFailed(const QString& call, const QString& message)
@@ -1370,6 +1470,7 @@ void Ft8QsoPanel::onLookupFailed(const QString& call, const QString& message)
     // One quiet line. With lookups off the service says only that; the prefix card needs the QRZ login too.
     const bool off = message.contains(QLatin1String("disabled"), Qt::CaseInsensitive);
     m_qrz->showFailed(m_lookupKey, off ? tr("QRZ lookups are off (Radio Setup).") : message);
+    refreshCard();
 }
 
 void Ft8QsoPanel::onLookupPhoto(const QString& call, const QString& imagePath)
@@ -1381,6 +1482,29 @@ void Ft8QsoPanel::onLookupPhoto(const QString& call, const QString& imagePath)
 }
 
 QJsonObject Ft8QsoPanel::qrzSnapshot() const { return m_qrz->toJson(); }
+
+// What the window knows of the station worked, for the QRZ card: the country and continent from cty.dat, the DX Grid
+// box's grid (QRZ's when the box is empty), and WSJT-X's labAz line (mainwindow.cpp:10468-10492): azimuth and
+// distance from My Grid, in km or miles by Settings, Miles. No grid on either side: no line, never an estimate.
+void Ft8QsoPanel::refreshCard()
+{
+    QString country;
+    if (m_country && !m_qrz->call().isEmpty()) {
+        const auto [name, continent] = m_country(m_qrz->call());
+        country = name.isEmpty() ? QString() : continent.isEmpty() ? name : tr("%1 · %2").arg(name, continent);
+    }
+    const bool shown = m_qrz->state() != Ft8QrzCard::State::Empty;
+    const QString boxGrid = m_dxGrid->text().trimmed().toUpper();
+    const QString grid = boxGrid.isEmpty() ? m_qrz->qrzGrid() : boxGrid;
+    QString az;
+    double km = 0.0;
+    double bearing = 0.0;
+    if (shown && MaidenheadLocator::gridDistance(m_myGrid, grid, km, bearing)) {
+        const double d = m_miles ? km * 0.621371 : km;
+        az = tr("Az %1° · %2 %3").arg(qRound(bearing) % 360).arg(qRound(d)).arg(m_miles ? tr("mi") : tr("km"));
+    }
+    m_qrz->setLocal(country, boxGrid, az);
+}
 
 void Ft8QsoPanel::onDxGridEdited(const QString& text)
 {

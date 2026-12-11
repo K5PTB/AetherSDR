@@ -294,8 +294,8 @@ void applyingRows()
     using W = Ft8PocConfig::Saving;
     check(all.saving.wav == W::Wav::All && all.saving.allTxt == W::AllTxt::Yearly, "the save choices (several check marks) become one each");
     check(all.filters.hideListOn && all.filters.hideList == QStringList({QStringLiteral("K1ZZZ"), QStringLiteral("W2YYY")})
-              && all.filters.hideContinents == QStringList({QStringLiteral("EU")}) && all.filters.cqOnly,
-          "filters: the twelve-entry list, a continent, CQ only");
+              && all.filters.hideContinents == QStringList({QStringLiteral("EU")}) && all.filters.cqOnly && all.filters.bypass,
+          "filters: the twelve-entry list, a continent, CQ only, BP (BypassFilters)");
     bool workedBandOn = false;
     for (const auto& r : all.highlight.rules) if (r.key == QLatin1String("workedBand")) workedBandOn = r.enabled;
     check(workedBandOn && all.alerts.enabled && all.alerts.categories.contains(QStringLiteral("cq"))

@@ -119,6 +119,8 @@ bool Ft8DecodeFilter::hidden(const QString& message, const Ft8PocConfig::Filters
 {
     // CQ only (displaytext.cpp:515): everything but CQ, CQDX, QRZ (and 73 / RR73) is kept out.
     if (f.cqOnly && !isCqMessage(message, ctx.also73)) return true;
+    // BP: WSJT-X tests !cbBypass at each of the rules below; CQ only is not one of them (8454-8459).
+    if (ctx.bypass) return false;
 
     const QString text = filterText(message);
     const Ft8Message msg = Ft8Message::parse(message.toUpper());

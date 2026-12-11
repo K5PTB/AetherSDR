@@ -22,6 +22,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QLayout>
+#include <QStyle>
+#include <QStyleOptionButton>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QCheckBox>
@@ -41,9 +43,12 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <QTimer>
+#include <QDialog>
 #include <QThread>
 #include <QElapsedTimer>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -339,12 +344,61 @@ int main(int argc, char** argv)
             return w ? w->mapTo(&dialog, QPoint(0, 0)).x() : -1;
         };
         if (left) {
-            for (const char* n : {"ft8BandCombo", "ft8Mode", "ft8FileBtn", "ft8SettingsBtn"}) {
+            for (const char* n : {"ft8BandCombo", "ft8Mode"}) {
                 QWidget* w = left->findChild<QWidget*>(QString::fromLatin1(n));
                 check(w && yOf(n) + w->height() <= yOf("ft8DxCall"), (std::string(n) + " is in the left grid, above DX Call").c_str());
             }
-            check(xOf("ft8BandCombo") < xOf("ft8Mode") && xOf("ft8Mode") < xOf("ft8FileBtn") && xOf("ft8FileBtn") < xOf("ft8SettingsBtn"),
-                  "band, mode, File, Settings: left to right");
+            check(xOf("ft8BandCombo") < xOf("ft8Mode"), "band, then mode, left to right");
+            // Each control is as wide as its content needs, however wide the window (Paul, 2026-12-11): a combo or
+            // spin box or button no wider than its hint, DX Call and DX Grid no wider than their longest entry.
+            {
+                const QSize before = dialog.size();
+                dialog.resize(before.width() + 400, before.height());
+                settle(100);
+                QStringList wide;
+                for (QWidget* w : left->findChildren<QWidget*>()) {
+                    if (!w->isVisible() || qobject_cast<QLineEdit*>(w)) continue;
+                    if (!(qobject_cast<QAbstractSpinBox*>(w) || qobject_cast<QComboBox*>(w) || qobject_cast<QAbstractButton*>(w))) continue;
+                    const int own = std::max({w->sizeHint().width(), w->minimumSizeHint().width(), w->minimumWidth()});
+                    if (w->width() > own + 1) wide << QStringLiteral("%1 %2>%3").arg(w->objectName()).arg(w->width()).arg(own);
+                }
+                for (const char* n : {"ft8DxCall", "ft8DxGrid"}) {
+                    auto* e = left->findChild<QLineEdit*>(QString::fromLatin1(n));
+                    const int need = e ? e->fontMetrics().horizontalAdvance(QLatin1String(std::string(n) == "ft8DxCall" ? "VK9/WW9WWW/P" : "WW00WW00")) + 24 : 0;
+                    if (e && e->width() > need) wide << QStringLiteral("%1 %2>%3").arg(e->objectName()).arg(e->width()).arg(need);
+                }
+                QStringList clipped;   // a check box's label must fit beside its indicator
+                for (QCheckBox* b : left->findChildren<QCheckBox*>()) {
+                    // Where the style starts the label (past the painted indicator and the spacing), and the label.
+                    QStyleOptionButton opt;
+                    opt.initFrom(b);
+                    opt.text = b->text();
+                    opt.rect = QRect(0, 0, 1000, b->height());
+                    const int start = b->style()->subElementRect(QStyle::SE_CheckBoxContents, &opt, b).left();
+                    const int need = start + b->fontMetrics().horizontalAdvance(b->text()) + 2;
+                    if (b->isVisible() && b->width() < need)
+                        clipped << QStringLiteral("%1 %2<%3").arg(b->objectName()).arg(b->width()).arg(need);
+                }
+                std::printf("      check boxes too narrow for their label: %s\n", qPrintable(clipped.join(QLatin1String(", "))));
+                check(clipped.isEmpty(), "every check box is wide enough for its label");
+                std::printf("      wider than their content: %s\n", qPrintable(wide.join(QLatin1String(", "))));
+                check(wide.isEmpty(), "every control in the left grid is as wide as its content needs, not stretched");
+                dialog.resize(before);
+                settle(100);
+            }
+            // Each drop-down opens as a full list (the Mac's popup under the sheet was a 7 px strip showing one item).
+            for (const char* n : {"ft8Mode", "ft8BandCombo", "ft8Respond"}) {
+                auto* c = dialog.findChild<QComboBox*>(QString::fromLatin1(n));
+                if (!c || c->count() == 0) continue;
+                c->showPopup();
+                settle(300);
+                const int rows = std::min(c->count(), c->maxVisibleItems());
+                const int need = rows * c->view()->sizeHintForRow(0);
+                std::printf("      %s list %d high for %d row(s) of %d\n", n, c->view()->height(), rows, c->view()->sizeHintForRow(0));
+                check(c->view()->height() >= need - 2, (std::string(n) + " opens showing its items").c_str());
+                c->hidePopup();
+                settle(100);
+            }
             // One height for every control of the grid: no taller than the Enable Tx button + 2 px.
             const int limit = left->findChild<QPushButton*>(QStringLiteral("ft8EnableTx"))->height() + 2;
             QStringList tall;
@@ -363,21 +417,28 @@ int main(int argc, char** argv)
             QWidget* strip = dialog.findChild<QWidget*>(QStringLiteral("ft8BottomStrip"));
             check(strip && panel && strip->mapTo(&dialog, QPoint(0, 0)).y() >= panel->mapTo(&dialog, QPoint(0, 0)).y() + panel->height(),
                   "the bottom strip is below the QSO panel");
-            check(xOf("ft8Pwr") < xOf("ft8InputMeter") && xOf("ft8InputMeter") < xOf("ft8SlotClock"),
-                  "the strip reads Pwr, input meter, slot clock from left to right");
+            check(xOf("ft8FileBtn") < xOf("ft8SettingsBtn") && xOf("ft8SettingsBtn") < xOf("ft8Pwr")
+                      && xOf("ft8Pwr") < xOf("ft8InputMeter") && xOf("ft8InputMeter") < xOf("ft8SlotClock"),
+                  "the strip reads File, Settings, Pwr, input meter, slot clock from left to right");
+            check(strip && xOf("ft8FileBtn") - strip->mapTo(&dialog, QPoint(0, 0)).x() <= 2,
+                  "File is at the strip's left end");
+            auto* settingsBtn = dialog.findChild<QPushButton*>(QStringLiteral("ft8SettingsBtn"));
+            check(settingsBtn && settingsBtn->text() == QLatin1String("Settings"), "the Settings button says Settings");
+            QWidget* clk = dialog.findChild<QWidget*>(QStringLiteral("ft8SlotClock"));
+            check(clk && clk->width() >= 255 && clk->minimumWidth() >= 225, "the slot clock is half as wide again (255, at least 225)");
             const int bottom = strip ? strip->mapTo(&dialog, QPoint(0, 0)).y() + strip->height() : 0;
             bool inStrip = strip != nullptr;
-            for (const char* n : {"ft8Pwr", "ft8InputMeter", "ft8SlotClock"}) {
+            for (const char* n : {"ft8FileBtn", "ft8SettingsBtn", "ft8Pwr", "ft8InputMeter", "ft8SlotClock"}) {
                 QWidget* w = dialog.findChild<QWidget*>(QString::fromLatin1(n));
                 inStrip = inStrip && w && strip->isAncestorOf(w) && yOf(n) + w->height() <= bottom;
             }
-            check(inStrip, "Pwr, the meter and the clock are in the strip");
+            check(inStrip, "File, Settings, Pwr, the meter and the clock are in the strip");
             QWidget* clock = dialog.findChild<QWidget*>(QStringLiteral("ft8SlotClock"));
             check(clock && dialog.width() - (clock->mapTo(&dialog, QPoint(0, 0)).x() + clock->width()) <= 30,
                   "the slot clock's right edge is within about 20 px of the window's right edge");
             check(strip && strip->height() <= 32, "the strip is as short as its controls");
         }
-        auto* fileBtn = dialog.findChild<QToolButton*>(QStringLiteral("ft8FileBtn"));
+        auto* fileBtn = dialog.findChild<QPushButton*>(QStringLiteral("ft8FileBtn"));
         bool outputAction = false;
         for (QAction* a : fileBtn ? fileBtn->menu()->actions() : QList<QAction*>{})
             outputAction = outputAction || a->text() == QLatin1String("Show output folder");
@@ -595,6 +656,209 @@ int main(int argc, char** argv)
             panel->sequencer().onHalt();
             QKeyEvent f4(QEvent::KeyPress, Qt::Key_F4, Qt::NoModifier);
             panel->handleKey(&f4);   // F4: DX Call and the QRZ card cleared again, as before
+        }
+    }
+
+    // Layout v4 (Paul, 2026-12-11): the band selector's "Other", Generate Std Msgs above Tx1, the new group at the right
+    // of the left panel, the BP chip and the CQ/73 label.
+    {
+        auto* panel = dialog.findChild<Ft8QsoPanel*>();
+        auto* left = dialog.findChild<QWidget*>(QStringLiteral("ft8QsoLeft"));
+        auto* band = dialog.findChild<QComboBox*>(QStringLiteral("ft8BandCombo"));
+        const QColor danger = ThemeManager::instance().color(QStringLiteral("color.accent.danger"));
+        if (band) {
+            // No slice here, so the dial is on none of the list's entries: "Other" is current.
+            check(band->currentText() == QLatin1String("Other") && band->property("offList").toBool(), "the band selector reads Other off the list");
+            band->ensurePolished();
+            check(band->font().bold() && band->palette().color(QPalette::ButtonText) == danger,
+                  "...in bold, in the danger colour");
+            check(band->toolTip().contains(QLatin1String("The dial is not on a frequency in the list (Settings, Frequencies)")),
+                  "...and its tooltip says why");
+            int listed = -1;
+            for (int i = 0; i < band->count(); ++i)
+                if (band->itemData(i).toInt() >= 0) { listed = i; break; }
+            check(listed > 0, "(the list has an entry)");
+            // Checked at once: with no slice the window's tick puts "Other" back within a second (as it should).
+            band->setCurrentIndex(listed);
+            band->ensurePolished();
+            std::printf("      listed: offList %d bold %d weight %d colour %s tip %d\n", band->property("offList").toBool(), band->font().bold(),
+                        int(band->font().weight()), qPrintable(band->palette().color(QPalette::ButtonText).name()),
+                        band->toolTip().contains(QLatin1String("not on a frequency")));
+            check(!band->property("offList").toBool() && !band->font().bold() && band->palette().color(QPalette::ButtonText) != danger
+                      && !band->toolTip().contains(QLatin1String("not on a frequency")),
+                  "on a listed frequency it is normal weight and colour, with the ordinary tooltip");
+            band->setCurrentIndex(0);
+            settle(150);
+            check(band->font().bold(), "...and back to Other it is bold again");
+        }
+
+        QWidget* txCol = dialog.findChild<QWidget*>(QStringLiteral("ft8QsoTxColumn"));
+        if (left && panel)
+            std::printf("      panel parts: left %d, Tx column %d, card %d\n", left->minimumSizeHint().width(),
+                        dialog.findChild<QWidget*>(QStringLiteral("ft8QsoTxColumn"))->minimumSizeHint().width(),
+                        panel->qrzCard()->minimumSizeHint().width());
+        QWidget* gen = dialog.findChild<QWidget*>(QStringLiteral("ft8GenStd"));
+        auto yIn = [&](QWidget* w) { return w->mapTo(&dialog, QPoint(0, 0)).y(); };
+        auto xIn = [&](QWidget* w) { return w->mapTo(&dialog, QPoint(0, 0)).x(); };
+        QWidget* tx1 = dialog.findChild<QWidget*>(QStringLiteral("ft8TxNext1"));
+        QWidget* tx1Text = dialog.findChild<QWidget*>(QStringLiteral("ft8Tx1Text"));
+        check(txCol && gen && txCol->isAncestorOf(gen) && !(left && left->isAncestorOf(gen)),
+              "Generate Std Msgs is in the Tx column, not in the left panel");
+        check(gen && tx1 && tx1Text && yIn(gen) + gen->height() <= yIn(tx1) && yIn(gen) + gen->height() <= yIn(tx1Text),
+              "...above Tx1");
+        check(gen && tx1Text && xIn(gen) == xIn(tx1Text), "...left-aligned with the Tx text boxes");
+        if (gen) check(gen->width() <= gen->sizeHint().width() + 1, "...as wide as its own label");
+
+        // The group at the right of the left panel.
+        const char* const names[] = {"ft8TxFirst", "ft8HoldTx", "ft8TxOffset", "ft8RxOffset", "ft8Report"};
+        QWidget* g[5] = {};
+        bool found = left != nullptr;
+        for (int i = 0; i < 5; ++i) {
+            g[i] = dialog.findChild<QWidget*>(QString::fromLatin1(names[i]));
+            found = found && g[i] && left->isAncestorOf(g[i]);
+        }
+        check(found, "the group is in the left panel");
+        if (found) {
+            bool ordered = true;
+            for (int i = 1; i < 5; ++i) ordered = ordered && yIn(g[i - 1]) < yIn(g[i]) && xIn(g[i]) == xIn(g[0]);
+            for (int i = 0; i < 5; ++i)
+                std::printf("      %s geometry %dx%d+%d+%d hint %dx%d min %dx%d\n", names[i], g[i]->width(), g[i]->height(), g[i]->x(), g[i]->y(),
+                            g[i]->sizeHint().width(), g[i]->sizeHint().height(), g[i]->minimumSizeHint().width(), g[i]->minimumSizeHint().height());
+            check(ordered, "TX even/1st, Hold TX Freq, TX, RX, Report: one column, top to bottom");
+            check(static_cast<QCheckBox*>(g[0])->text() == QLatin1String("TX even/1st")
+                      && static_cast<QCheckBox*>(g[1])->text() == QLatin1String("Hold TX Freq")
+                      && static_cast<QSpinBox*>(g[2])->prefix() == QLatin1String("TX ")
+                      && static_cast<QSpinBox*>(g[3])->prefix() == QLatin1String("RX ")
+                      && static_cast<QSpinBox*>(g[4])->prefix() == QLatin1String("Report ")
+                      && static_cast<QSpinBox*>(g[2])->suffix() == QLatin1String(" Hz"),
+                  "labels and prefixes exactly: TX even/1st, Hold TX Freq, \"TX \", \"RX \", \"Report \"");
+            auto* t = static_cast<QSpinBox*>(g[2]);
+            auto* rx = static_cast<QSpinBox*>(g[3]);
+            auto* rp = static_cast<QSpinBox*>(g[4]);
+            const int need = std::max({t->sizeHint().width(), rx->sizeHint().width(), rp->sizeHint().width()});
+            std::printf("      TX/RX/Report widths %d %d %d (largest hint %d)\n", t->width(), rx->width(), rp->width(), need);
+            check(t->width() == rx->width() && rx->width() == rp->width() && t->width() >= need,
+                  "TX, RX and Report are one width: the largest of their size hints");
+            bool right = true;
+            QStringList rest;
+            for (QWidget* w : left->findChildren<QWidget*>()) {
+                if (!w->isVisibleTo(left) || w->parentWidget() != left) continue;
+                bool inGroup = false;
+                for (QWidget* x : g) inGroup = inGroup || x == w;
+                if (inGroup) continue;
+                if (xIn(w) + w->width() > xIn(g[0])) { right = false; rest << w->objectName(); }
+            }
+            check(right, "the group is right of every remaining left control");
+            if (!right) std::printf("      overlapping: %s\n", qPrintable(rest.join(QLatin1String(", "))));
+        }
+        // No two visible controls of the left panel overlap (the check-box label overlap was the old bug).
+        if (left) {
+            QStringList overlaps;
+            const QList<QWidget*> kids = left->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly);
+            for (int i = 0; i < kids.size(); ++i)
+                for (int j = i + 1; j < kids.size(); ++j)
+                    if (kids[i]->isVisibleTo(left) && kids[j]->isVisibleTo(left) && kids[i]->geometry().intersects(kids[j]->geometry()))
+                        overlaps << QStringLiteral("%1 %2x%3+%4+%5 / %6 %7x%8+%9+%10")
+                                       .arg(kids[i]->objectName()).arg(kids[i]->width()).arg(kids[i]->height()).arg(kids[i]->x()).arg(kids[i]->y())
+                                       .arg(kids[j]->objectName()).arg(kids[j]->width()).arg(kids[j]->height()).arg(kids[j]->x()).arg(kids[j]->y());
+            check(overlaps.isEmpty(), "no two visible controls of the left panel overlap");
+            if (!overlaps.isEmpty()) std::printf("      overlaps: %s\n", qPrintable(overlaps.join(QLatin1String(", "))));
+        }
+
+        // BP and the CQ chip. Hide list names DL2XYZ; a live decode is fed in.
+        auto* bp = dialog.findChild<QToolButton*>(QStringLiteral("ft8BypassChip"));
+        auto* cq = dialog.findChild<QToolButton*>(QStringLiteral("ft8CqOnlyChip"));
+        check(bp && cq && bp->isCheckable() && bp->text() == QLatin1String("BP")
+                  && bp->toolTip() == QLatin1String("Bypass Filters toggled via Settings or the Filters menu."),
+              "the BP chip: its text and WSJT-X's tooltip");
+        if (bp && cq && activity) {
+            auto rowsWith = [&](const QString& text) {
+                int n = 0;
+                for (int r = 0; r < activity->rowCount(); ++r)
+                    if (activity->item(r, 4) && activity->item(r, 4)->text().contains(text)) ++n;
+                return n;
+            };
+            auto live = [&](const char* msg, int slotOffset) {
+                Ft8PocDecode d;
+                d.mode = QStringLiteral("FT8");
+                d.slotUtc = 130000 + slotOffset * 15;
+                d.slotStartMs = QDateTime::currentMSecsSinceEpoch() / 15000 * 15000 + qint64(slotOffset) * 15000;
+                d.dialMhz = 14.074;
+                d.snr = -8;
+                d.hz = 1700;
+                d.message = QString::fromLatin1(msg);
+                d.raw = QStringLiteral("130000  -8  0.0 1700 ~  ") + d.message;
+                emit model.slotStarted(d.slotUtc, QStringLiteral("20m"), 14.074, true);   // the slot's header, as a real one has
+                emit model.decoded(d);
+                settle(250);
+            };
+            Ft8PocConfig bc = model.config();
+            bc.filters.hideListOn = true;
+            bc.filters.hideList = {QStringLiteral("DL2XYZ")};
+            bc.filters.forWaitAndPounceOnly = false;
+            bc.filters.cqOnly = false;
+            bc.filters.bypass = false;
+            model.setConfig(bc);
+            live("CQ DL2XYZ JO62", 20);
+            check(rowsWith(QStringLiteral("CQ DL2XYZ JO62")) == 0, "(control) the hide list keeps the decode off the screen");
+            bp->setChecked(true);
+            settle(250);
+            check(rowsWith(QStringLiteral("CQ DL2XYZ JO62")) == 1, "BP on: the decode the hide list hid is shown");
+            check(model.config().filters.bypass, "...and BP is in the config");
+            Ft8PocConfig rt = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument(QJsonObject(), model.config()));
+            check(rt.filters.bypass, "...and it survives a config round trip");
+            live("DL2XYZ W9XYZ -10", 21);
+            check(rowsWith(QStringLiteral("DL2XYZ W9XYZ -10")) == 1, "BP on: a new decode on the hide list is shown");
+            cq->setChecked(true);
+            settle(250);
+            check(rowsWith(QStringLiteral("DL2XYZ W9XYZ -10")) == 0 && rowsWith(QStringLiteral("CQ DL2XYZ JO62")) == 1,
+                  "CQ only with BP on: the non-CQ decode is hidden, the CQ stays (BP does not bypass CQ only)");
+            live("DL2XYZ K6XX -11", 22);
+            check(rowsWith(QStringLiteral("DL2XYZ K6XX -11")) == 0, "...also for a new non-CQ decode");
+            cq->setChecked(false);
+            bp->setChecked(false);
+            settle(250);
+            check(rowsWith(QStringLiteral("CQ DL2XYZ JO62")) == 0, "BP off again: the hide list hides it again");
+            bc.filters.hideListOn = false;
+            model.setConfig(bc);
+        }
+        // The CQ chip follows Settings, Highlight also 73 (WSJT-X: "CQ/73", "CQ or 73 messages only.").
+        if (cq) {
+            auto* settingsBtn = dialog.findChild<QPushButton*>(QStringLiteral("ft8SettingsBtn"));
+            auto viaSettings = [&](bool also73) {
+                QTimer drive;
+                drive.setInterval(200);
+                int tries = 0;
+                QObject::connect(&drive, &QTimer::timeout, [&] {
+                    for (QWidget* w : QApplication::topLevelWidgets()) {
+                        if (auto* c = w->findChild<QCheckBox*>(QStringLiteral("ft8CfgHl73"))) {
+                            c->setChecked(also73);
+                            if (auto* ok = w->findChild<QPushButton*>(QStringLiteral("ft8CfgOk"))) ok->click();
+                            drive.stop();
+                            return;
+                        }
+                    }
+                    if (++tries > 25) {   // never leave a modal dialog up
+                        for (QWidget* w : QApplication::topLevelWidgets())
+                            if (auto* d = qobject_cast<QDialog*>(w)) d->reject();
+                        std::printf("      (the Settings window was not found)\n");
+                        drive.stop();
+                    }
+                });
+                drive.start();
+                settingsBtn->click();
+                settle(100);
+            };
+            if (settingsBtn) {
+                viaSettings(true);
+                check(model.config().highlight.also73 && cq->text() == QLatin1String("CQ/73")
+                          && cq->toolTip() == QLatin1String("CQ or 73 messages only."),
+                      "Highlight 73 on: the chip reads CQ/73, with WSJT-X's tooltip");
+                viaSettings(false);
+                check(!model.config().highlight.also73 && cq->text() == QLatin1String("CQ only")
+                          && cq->toolTip() == QLatin1String("CQ messages only."),
+                      "Highlight 73 off: the chip reads CQ only, with WSJT-X's tooltip");
+            }
         }
     }
 
