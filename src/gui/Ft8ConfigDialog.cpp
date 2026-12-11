@@ -1152,13 +1152,6 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
                                    "(Alt+click still does)."));
     m_disableClicks->setChecked(m_result.decoder.disableWaterfallClicks);
     v->addWidget(m_disableClicks);
-    m_labelDoubleClick = new QCheckBox(tr("Double-click a callsign on the waterfall or a station on the map to call it"));
-    m_labelDoubleClick->setObjectName(QStringLiteral("ft8CfgLabelDoubleClick"));
-    m_labelDoubleClick->setToolTip(tr("As a double-click on its Band activity line: DX Call, the messages and the offsets; "
-                                      "Enable TX only if \"Double-click on call sets Tx enable\" is on. "
-                                      "Not while clicks on the waterfall are disabled."));
-    m_labelDoubleClick->setChecked(m_result.decoder.labelDoubleClick);
-    v->addWidget(m_labelDoubleClick);
     v->addWidget(hint(tr("WSJT-X: Decode menu")));
 
     QVBoxLayout* pv = nullptr;
@@ -1917,9 +1910,19 @@ QWidget* Ft8ConfigDialog::buildWaterfallPage()
     connect(m_startHz, &QSpinBox::valueChanged, this, keepRxInRange);
     connect(m_endHz, &QSpinBox::valueChanged, this, keepRxInRange);
 
+    // Paul (2026-12-11): the double-click option lives with the waterfall it acts on.
+    QGroupBox* clicks = makeGroup(tr("Clicks"), &v);
+    m_labelDoubleClick = new QCheckBox(tr("Double-click a callsign on the waterfall or a station on the map to call it"));
+    m_labelDoubleClick->setObjectName(QStringLiteral("ft8CfgLabelDoubleClick"));
+    m_labelDoubleClick->setToolTip(tr("As a double-click on its Band activity line: DX Call, the messages and the offsets; "
+                                      "Enable TX only if \"Double-click on call sets Tx enable\" is on. "
+                                      "Not while clicks on the waterfall are disabled."));
+    m_labelDoubleClick->setChecked(m_result.decoder.labelDoubleClick);
+    v->addWidget(m_labelDoubleClick);
+
     auto* note = hint(tr("Palette, levels, time span and callsign labels are on the waterfall card's "
                          "Display panel, and change at once."));
-    return scrollPage({freq, note});
+    return scrollPage({freq, clicks, note});
 }
 
 // ---- the Frequencies and Transmit pages -------------------------------------------
