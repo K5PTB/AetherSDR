@@ -39,7 +39,7 @@ Ft8WaterfallWidget::Ft8WaterfallWidget(QWidget* parent)
 {
     m_floorAlpha = 1.0 - std::exp(-double(kRowMs) / 1000.0 / m_cfg.floorTrackS);
     setAttribute(Qt::WA_OpaquePaintEvent);
-    setMinimumSize(320, 160);
+    setMinimumSize(320, 100);   // the scale strip and 78 rows: small enough for a 768-high screen
     setCursor(Qt::PointingHandCursor);
     rebuildLut();
     m_image.fill(0);

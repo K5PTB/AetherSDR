@@ -40,7 +40,7 @@ Ft8QrzCard::Ft8QrzCard(QWidget* parent)
     : QFrame(parent)
 {
     setObjectName(QStringLiteral("ft8QrzCard"));
-    setMinimumWidth(250);
+    setMinimumWidth(220);   // the photo and a column of text (long lines clip); 250 made the window too wide for 1024
     setMaximumWidth(330);
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(8, 4, 8, 4);
