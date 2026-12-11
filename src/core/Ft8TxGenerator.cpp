@@ -51,6 +51,7 @@ bool Ft8TxGenerator::start(Ft8TxMode mode, const std::vector<int>& tones, double
     }
     m_pendingMode.store(mode == Ft8TxMode::Ft8 ? 0 : 1, std::memory_order_relaxed);
     m_pendingTune.store(false, std::memory_order_relaxed);
+    m_pendingWave.store(false, std::memory_order_relaxed);
     m_pendingF0Hz.store(std::clamp(f0Hz, 200.0, 4000.0), std::memory_order_relaxed);
     m_pendingLevelDb.store(std::clamp(levelDb, -60.0f, -3.0f), std::memory_order_relaxed);
     m_pendingPreRollFrames.store(std::max(0, preRollFrames), std::memory_order_relaxed);
@@ -67,10 +68,44 @@ bool Ft8TxGenerator::start(Ft8TxMode mode, const std::vector<int>& tones, double
     return true;
 }
 
+bool Ft8TxGenerator::startWave(const float* samples, int count, float levelDb, int preRollFrames,
+                               int messageSkipFrames)
+{
+    if (samples == nullptr || count < 1 || count > kMaxWaveSamples || m_sampleRate != kSampleRate) {
+        return false;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (!std::isfinite(samples[i])) { return false; }
+    }
+    if (!m_waveBuffers[0]) {
+        for (auto& b : m_waveBuffers) { b = std::make_unique<float[]>(size_t(kMaxWaveSamples)); }
+    }
+    m_active.store(false, std::memory_order_release);
+    const int index = int(m_waveTurn++ % m_waveBuffers.size());
+    std::copy(samples, samples + count, m_waveBuffers[size_t(index)].get());
+    m_pendingWave.store(true, std::memory_order_relaxed);
+    m_pendingWaveIndex.store(index, std::memory_order_relaxed);
+    m_pendingWaveCount.store(count, std::memory_order_relaxed);
+    m_pendingTune.store(false, std::memory_order_relaxed);
+    m_pendingMode.store(0, std::memory_order_relaxed);
+    m_pendingF0Hz.store(1500.0, std::memory_order_relaxed);
+    m_pendingLevelDb.store(std::clamp(levelDb, -60.0f, -3.0f), std::memory_order_relaxed);
+    m_pendingPreRollFrames.store(std::max(0, preRollFrames), std::memory_order_relaxed);
+    m_pendingSkipFrames.store(std::clamp(messageSkipFrames, 0, count - 1), std::memory_order_relaxed);
+    m_lagFrames.store(m_sampleRate, std::memory_order_relaxed);
+    m_catchUpFrames.store(m_ft8.nsps / 2, std::memory_order_relaxed);
+    m_complete.store(false, std::memory_order_relaxed);
+    m_framesDone.store(0, std::memory_order_relaxed);
+    m_version.fetch_add(1, std::memory_order_release);
+    m_active.store(true, std::memory_order_release);
+    return true;
+}
+
 void Ft8TxGenerator::startTune(double f0Hz, float levelDb, int preRollFrames)
 {
     m_active.store(false, std::memory_order_release);
     m_pendingTune.store(true, std::memory_order_relaxed);
+    m_pendingWave.store(false, std::memory_order_relaxed);
     m_pendingF0Hz.store(std::clamp(std::isfinite(f0Hz) ? f0Hz : 1500.0, 200.0, 4000.0),
                         std::memory_order_relaxed);
     m_pendingLevelDb.store(std::clamp(levelDb, -60.0f, -3.0f), std::memory_order_relaxed);
@@ -147,7 +182,15 @@ void Ft8TxGenerator::beginPendingTransmission() noexcept
     m_phasePerSample = kTwoPi * m_f0Hz / double(m_sampleRate);
     m_phase = 0.0;
     m_k = 0;
-    if (!m_tune) {
+    m_wave = nullptr;
+    m_waveCount = 0;
+    if (!m_tune && m_pendingWave.load(std::memory_order_relaxed)) {
+        // A Fox over: the samples are played as they are, from the start the late start asks for.
+        m_wave = m_waveBuffers[size_t(m_pendingWaveIndex.load(std::memory_order_relaxed))].get();
+        m_waveCount = m_pendingWaveCount.load(std::memory_order_relaxed);
+        m_k = std::clamp<int64_t>(m_pendingSkipFrames.load(std::memory_order_relaxed), 0, m_waveCount - 1);
+        m_framesDone.store(m_k, std::memory_order_relaxed);
+    } else if (!m_tune) {
         // A late start begins mid-message, so the phase must be what the whole
         // waveform has reached by then: the same recurrence as the reference.
         const Table& t = table(m_mode);
@@ -188,6 +231,17 @@ float Ft8TxGenerator::nextFrameSample() noexcept
         const float sample = static_cast<float>(std::sin(m_phase) * m_amplitude);
         m_phase += m_phasePerSample;
         if (m_phase >= kTwoPi) { m_phase -= kTwoPi; }
+        return sample;
+    }
+    if (m_waveCount > 0) {
+        if (m_k >= m_waveCount) {
+            return 0.0f;
+        }
+        const float sample = static_cast<float>(double(m_wave[m_k]) * m_amplitude);
+        ++m_k;
+        if (m_k >= m_waveCount) {
+            m_complete.store(true, std::memory_order_release);
+        }
         return sample;
     }
     const Table& t = table(m_mode);

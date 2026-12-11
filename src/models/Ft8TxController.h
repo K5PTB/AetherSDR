@@ -75,6 +75,7 @@ public:
         int tuneWatchdogS = 90;         // Configuration.cpp:2627
         int outAttenuation = 0;         // the Pwr slider, tenths of a dB below the beacon policy's level (Ft8TxLevel.h)
         QString toolDir;                // the folder with ft8code (the jt9 in use)
+        bool fox = false;               // Fox mode (item 15): the message is a plan "m1|m2|..." sent as one summed waveform
     };
 
     enum class State { Off, Armed, Transmitting, Tuning };
@@ -194,6 +195,8 @@ private:
 
     QString refusal() const;            // the preconditions shared by Enable Tx and Tune
     bool encodeMessage(QString* text, Ft8TxEncoding* encoding, QString* error);
+    Ft8TxEncoding encodeFox(const QString& joined, int freqHz,
+                            const std::function<Ft8TxEncoding(const QString&)>& encodeOne) const;
     void preEncode(qint64 nowMs);
     qint64 now() const;
     void setStatus(const QString& text, Level level);

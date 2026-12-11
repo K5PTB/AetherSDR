@@ -5892,6 +5892,7 @@ add_test(NAME ft8_qso_helpers_test COMMAND ft8_qso_helpers_test)
 add_executable(ft8_qso_panel_test
     tests/ft8_qso_panel_test.cpp
     src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8FoxWidgets.cpp
     src/gui/Ft8QrzCard.cpp
 )
 target_include_directories(ft8_qso_panel_test PRIVATE src)
@@ -5918,6 +5919,28 @@ target_include_directories(ft8_contest_test PRIVATE src tests)
 target_link_libraries(ft8_contest_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_contest_test COMMAND ft8_contest_test)
 set_tests_properties(ft8_contest_test PROPERTIES TIMEOUT 120)
+
+# FT8 PoC Fox and Hound (sprint item 15): the Hound's sequencing against a simulated regular Fox.
+add_executable(ft8_hound_test tests/ft8_hound_test.cpp)
+target_include_directories(ft8_hound_test PRIVATE src tests)
+target_link_libraries(ft8_hound_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_hound_test COMMAND ft8_hound_test)
+set_tests_properties(ft8_hound_test PROPERTIES TIMEOUT 60)
+
+# FT8 PoC Fox (item 15): the multi-signal waveform against WSJT-X's own foxgen (golden data from a Fortran harness).
+add_executable(ft8_fox_waveform_test tests/ft8_fox_waveform_test.cpp)
+target_include_directories(ft8_fox_waveform_test PRIVATE src tests)
+target_compile_definitions(ft8_fox_waveform_test PRIVATE FT8_FOXGEN_GOLDEN="${CMAKE_CURRENT_LIST_DIR}/ft8_foxgen_golden.txt")
+target_link_libraries(ft8_fox_waveform_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_fox_waveform_test COMMAND ft8_fox_waveform_test)
+set_tests_properties(ft8_fox_waveform_test PROPERTIES TIMEOUT 120)
+
+# FT8 PoC Fox (item 15): the queues, the slots of an over, the Fox log.
+add_executable(ft8_fox_sequencer_test tests/ft8_fox_sequencer_test.cpp)
+target_include_directories(ft8_fox_sequencer_test PRIVATE src tests)
+target_link_libraries(ft8_fox_sequencer_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_fox_sequencer_test COMMAND ft8_fox_sequencer_test)
+set_tests_properties(ft8_fox_sequencer_test PROPERTIES TIMEOUT 120)
 
 # FT8 PoC settings window (Ft8ConfigDialog) on CanonWindow: OK and Cancel,
 # validation, the unbuilt controls, and the radio's suggestions.
@@ -6023,11 +6046,13 @@ add_executable(ft8_poc_dialog_test
     tests/ft8_poc_dialog_test.cpp
     src/gui/Ft8PocDialog.cpp
     src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8FoxWidgets.cpp
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/Ft8ConfigDialog.cpp
     src/gui/Ft8LogQsoDialog.cpp
     src/gui/Ft8CabrilloWindow.cpp
+    src/gui/Ft8FoxLogWindow.cpp
     src/gui/map/MapProviderNetworkAccessManager.cpp
     src/gui/map/CityLightsItem.cpp
     src/gui/map/CityLightsSource.cpp
@@ -6062,6 +6087,7 @@ set_tests_properties(ft8_poc_dialog_test PROPERTIES
 add_executable(ft8_automation_test
     tests/ft8_automation_test.cpp
     src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8FoxWidgets.cpp
     src/gui/Ft8QrzCard.cpp
 )
 target_include_directories(ft8_automation_test PRIVATE src tests)

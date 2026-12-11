@@ -24,8 +24,11 @@ QStringList words(const QString& s)
 
 Action decide(const Ft8PocConfig::Logging& l, Ft8SpecOp op)
 {
+    // logqso.cpp:352-358: Fox always logs by itself ("allowed to be a robot"), whatever the Logging page says
+    // (foxTxSequencer calls on_logQSOButton_clicked directly, 14871); a contest does when Auto Log is on.
+    if (op == Ft8SpecOp::Fox) return Action::Auto;
     if (!l.promptToLog && !l.autoLog) return Action::None;
-    if (l.autoLog && (op != Ft8SpecOp::None || !l.contestingOnly)) return Action::Auto;
+    if (l.autoLog && (Ft8Contest::isContest(op) || !l.contestingOnly)) return Action::Auto;
     return Action::Prompt;
 }
 
@@ -143,7 +146,7 @@ Ft8LogQso initialQso(const Ft8QsoComplete& c, const QString& modeIn, quint64 dia
         if (!c.rptRcvd.isEmpty()) t += QStringLiteral("  Rcvd: ") + c.rptRcvd;
         q.comments = t;
     }
-    const Ft8SpecOp op = Ft8Contest::activity(contest);
+    const Ft8SpecOp op = Ft8Contest::forMode(Ft8Contest::activity(contest), modeIn == QLatin1String("FT4"));
     q.comments = Ft8Contest::commentsFor(op, contest, l, q.comments);
     q.specOp = op;
     q.xSent = c.xSent;

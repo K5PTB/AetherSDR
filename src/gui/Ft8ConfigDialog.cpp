@@ -304,11 +304,11 @@ const std::vector<NyPage>& notYetPages()
     return pages;
 }
 
-// The Special Operating Activity page's unbuilt groups (item 15 and the excluded ones).
+// The Special Operating Activity page's unbuilt groups (the excluded ones: SuperFox is a checkbox of its own,
+// see buildContestPage()).
 const std::vector<NyGroup>& contestNotYet()
 {
     static const std::vector<NyGroup> g = {
-        {"Fox/Hound", {{'c', "SuperFox mode"}}},
         {"OTP", {
             {'c', "OTP"}, {'t', "Key"}, {'n', "Interval", "1|99|10"},
             {'c', "Show OTP messages"}, {'t', "OTP URL"}}}};
@@ -2374,7 +2374,8 @@ QWidget* Ft8ConfigDialog::buildLoggingPage()
 }
 
 // REPORTING... OPERATING > Special Operating Activity (WSJT-X's Settings > Advanced, Special operating activity).
-// The six activities that use FT8 / FT4 messages are live; Q65 Pileup, Fox and Hound are shown disabled. The
+// The six contests that use FT8 / FT4 messages, Fox and Hound are live; Q65 Pileup is shown disabled, and so is
+// SuperFox (excluded: Paul, 2026-12-10). The
 // exchanges follow Configuration.cpp:4640-4690 (check_visibility).
 QWidget* Ft8ConfigDialog::buildContestPage()
 {
@@ -2397,13 +2398,22 @@ QWidget* Ft8ConfigDialog::buildContestPage()
     radio("ft8CfgActWwDigi", tr("WW Digi Contest"), Ft8Contest::id(Ft8SpecOp::WwDigi));
     radio("ft8CfgActArrlDigi", tr("ARRL Digi Contest"), Ft8Contest::id(Ft8SpecOp::ArrlDigi));
     markNotYet(radio("ft8CfgActQ65", tr("Q65 Pileup"), 9));
-    markNotYet(radio("ft8CfgActFox", tr("Fox"), 6));
-    markNotYet(radio("ft8CfgActHound", tr("Hound"), 7));
+    radio("ft8CfgActFox", tr("Fox"), Ft8Contest::id(Ft8SpecOp::Fox))
+        ->setToolTip(tr("FT8 DXpedition mode, Fox (the DXpedition): several Hounds answered in one transmission. FT8 only."));
+    radio("ft8CfgActHound", tr("Hound"), Ft8Contest::id(Ft8SpecOp::Hound))
+        ->setToolTip(tr("FT8 DXpedition mode, Hound (calling the DX). FT8 only."));
     // An unsupported activity stored by another program stays as it was (it is shown, disabled).
     QAbstractButton* current = m_activityGroup->button(k.enabled ? k.selected : 0);
     (current ? current : m_activityGroup->button(0))->setChecked(true);
+    // SuperFox is WSJT-X's own waveform and decoder; it is not part of this tool.
+    m_superFox = new QCheckBox(tr("SuperFox mode"));
+    m_superFox->setObjectName(QStringLiteral("ft8CfgSuperFox"));
+    m_superFox->setEnabled(false);
+    m_superFox->setToolTip(tr("SuperFox is not supported; use WSJT-X for SuperFox"));
+    v->addWidget(m_superFox);
     v->addWidget(hint(tr("The activity changes the messages Tx2 and Tx3, \"CQ\", what is logged, and what jt9 decodes. "
-                         "The Cabrillo log and its export are in the FT8 window's File menu.")));
+                         "The Cabrillo log and its export are in the FT8 window's File menu. Fox and Hound are FT8 only; "
+                         "their queues and options are in the FT8 window.")));
     m_contestNote = errorLabel("ft8CfgContestNote");
     v->addWidget(m_contestNote);
 
@@ -2456,7 +2466,7 @@ void Ft8ConfigDialog::syncContestControls()
     const int id = m_activityGroup->checkedId();
     const bool fieldDay = id == Ft8Contest::id(Ft8SpecOp::FieldDay);
     const bool rtty = id == Ft8Contest::id(Ft8SpecOp::Rtty);
-    const bool ours = Ft8Contest::fromId(id) != Ft8SpecOp::None;   // an activity that has these boxes
+    const bool ours = Ft8Contest::isContest(Ft8Contest::fromId(id));   // an activity that has these boxes (4659)
     m_fdExch->setEnabled(fieldDay);
     m_rttyExch->setEnabled(rtty);
     m_contestIndividual->setEnabled(ours);

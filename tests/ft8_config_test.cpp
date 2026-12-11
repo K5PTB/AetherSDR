@@ -880,6 +880,44 @@ int testTransmit()
 
 // Item 14: the Special Operating Activity section, at WSJT-X's stored defaults (Configuration.cpp:2351-2353, 2644-2645,
 // 2657): no activity, NA VHF selected, the exchanges empty.
+// Item 15: the DXpedition (Fox / Hound) options, WSJT-X's readSettings defaults, clamped, round-tripped, and the
+// unknown keys of the section kept.
+int testFox()
+{
+    using namespace AetherSDR;
+    const Ft8PocConfig d;
+    if (d.fox.nSlots != 3 || d.fox.nList != 12 || d.fox.houndSort != 3 || d.fox.workDupes || d.fox.rxAll
+        || !d.fox.freeText.isEmpty())
+        return fail("Fox defaults: 3 slots, list 12, sort S/N, no dupes, no Rx All, no free text");
+    Ft8PocConfig c;
+    c.fox.nSlots = 9;
+    c.fox.nList = 1;
+    c.fox.houndSort = 12;
+    c.fox.workDupes = true;
+    c.fox.rxAll = true;
+    c.fox.freeText = " 73 from the island, thanks to all of you ";
+    c.normalize();
+    if (c.fox.nSlots != 5 || c.fox.nList != 5 || c.fox.houndSort != 7 || c.fox.freeText.size() != 13
+        || c.fox.freeText != c.fox.freeText.toUpper())
+        return fail("Fox: slots 1-5, list 5-100, sort 0-7, the free text upper case and 13 characters");
+    QJsonObject existing;
+    QJsonObject extra;
+    extra.insert(QStringLiteral("future"), 1);
+    QJsonObject sets;
+    QJsonObject def;
+    def.insert(QStringLiteral("fox"), extra);
+    sets.insert(QStringLiteral("Default"), def);
+    existing.insert(QStringLiteral("sets"), sets);
+    existing.insert(QStringLiteral("active"), QStringLiteral("Default"));
+    const QJsonObject doc = Ft8PocConfig::toDocument(existing, c);
+    const Ft8PocConfig back = Ft8PocConfig::fromDocument(doc);
+    if (!(back.fox == c.fox)) return fail("Fox: the options survive a round trip");
+    const QJsonObject fx = doc.value(QStringLiteral("sets")).toObject().value(QStringLiteral("Default")).toObject()
+                               .value(QStringLiteral("fox")).toObject();
+    if (fx.value(QStringLiteral("future")).toInt() != 1) return fail("Fox: an unknown key of the section is kept");
+    return 0;
+}
+
 int testContest()
 {
     using namespace AetherSDR;
@@ -949,6 +987,7 @@ int main()
     if (int rc = testNetwork()) return rc;
     if (int rc = testLogging()) return rc;
     if (int rc = testContest()) return rc;
+    if (int rc = testFox()) return rc;
     if (int rc = testPskReporter()) return rc;
     if (int rc = testAlerts()) return rc;
     if (int rc = testNormalize()) return rc;

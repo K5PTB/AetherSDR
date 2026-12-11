@@ -10,6 +10,7 @@
 #include "core/AudioEngine.h"
 #include "core/Ft8TxGenerator.h"
 #include "core/GeneratedTxSource.h"
+#include "models/Ft8FoxWaveform.h"
 
 #include <QDateTime>
 #include <QLoggingCategory>
@@ -710,8 +711,13 @@ void Ft8TxController::keyOver(const Ft8TxTiming::KeyPlan& planned, qint64)
 
     // Arm the independent generator before keying. The generated-silence lead-in also gives the
     // radio's MOX edge, and the mode/filter re-assert, time to settle before the first symbol.
-    if (!generator->start(txMode(mode), encoding.tones, m_settings.txFreqHz, levelDb(),
-                          preRollFrames, skipFrames)) {
+    // A Fox over plays the waveform made ahead of it (foxgen's sum of up to five signals); every other message is
+    // sent from its tones.
+    const bool started = encoding.foxWave.empty()
+        ? generator->start(txMode(mode), encoding.tones, m_settings.txFreqHz, levelDb(), preRollFrames, skipFrames)
+        : generator->startWave(encoding.foxWave.data(), int(encoding.foxWave.size()), levelDb(), preRollFrames,
+                               skipFrames);
+    if (!started) {
         stopSession(tr("FT8 audio unavailable"), StopKind::Fault);
         return;
     }
@@ -744,8 +750,9 @@ void Ft8TxController::keyOver(const Ft8TxTiming::KeyPlan& planned, qint64)
     m_overSlotMs = plan.slotStartMs;
     m_tailEndsMs = 0;
     m_overMessage = encoding.message;
-    // A new message is progress, not idling (mainwindow.cpp:8187-8191).
-    if (m_overMessage != m_lastSentMessage) {
+    // A new message is progress, not idling (mainwindow.cpp:8187-8191). A Fox's msgsent never changes (foxTxSequencer
+    // does not set it), so a Fox's watchdog runs on the operator's actions alone.
+    if (encoding.foxWave.empty() && m_overMessage != m_lastSentMessage) {
         m_watchdog.reset();
         m_lastSentMessage = m_overMessage;
     }
@@ -904,6 +911,42 @@ void Ft8TxController::endOver(const QString& status, Outcome outcome)
 
 // ---- the encoder ----
 
+// A Fox's over (item 15): up to five messages, each packed by the encoder, and foxgen's sum of them at the Tx offset.
+// Refused (not ok, with the reason) unless the mode is FT8, there are one to five messages, every one packs, and the
+// offset is one foxgen filters for.
+Ft8TxEncoding Ft8TxController::encodeFox(const QString& joined, int freqHz,
+                                         const std::function<Ft8TxEncoding(const QString&)>& encodeOne) const
+{
+    Ft8TxEncoding out;
+    if (m_settings.mode != Ft8Mode::Ft8) {
+        out.error = tr("Fox transmits FT8 only");
+        return out;
+    }
+    const QStringList parts = joined.split(QLatin1Char('|'), Qt::SkipEmptyParts);
+    if (parts.isEmpty() || parts.size() > Ft8FoxWaveform::kMaxSlots) {
+        out.error = tr("A Fox over carries one to five messages");
+        return out;
+    }
+    for (const QString& part : parts) {
+        const Ft8TxEncoding one = encodeOne(part.trimmed());
+        if (!one.ok || int(one.tones.size()) != Ft8FoxWaveform::kSymbols) {
+            out.error = one.error.isEmpty() ? tr("The message could not be encoded") : one.error;
+            return out;
+        }
+        out.foxTones.push_back(one.tones);
+    }
+    out.foxWave = Ft8FoxWaveform::wave24k(out.foxTones, freqHz);
+    if (out.foxWave.empty()) {
+        out.error = tr("The Fox waveform could not be made at a Tx offset of %1 Hz").arg(freqHz);
+        return out;
+    }
+    out.ok = true;
+    out.tones = out.foxTones.front();
+    out.message = joined;
+    out.foxFreq = freqHz;
+    return out;
+}
+
 // The message as it stands now, encoded. The result is kept by its text, so the process runs once
 // ahead of the slot (preEncode) and the key finds it ready.
 bool Ft8TxController::encodeMessage(QString* text, Ft8TxEncoding* encoding, QString* error)
@@ -914,10 +957,22 @@ bool Ft8TxController::encodeMessage(QString* text, Ft8TxEncoding* encoding, QStr
         *error = tr("No message to send");
         return false;
     }
-    if (!(m_cached.ok && m_cachedText == normalised && m_cachedMode == m_settings.mode)) {
+    // In Fox mode the message is "m1|m2|..." (Ft8FoxSequencer's plan): each one is packed, and the waveform is made for
+    // the Tx offset. Outside Fox mode a '|' is not special: the encoder refuses it.
+    const bool fox = m_settings.fox;
+    const int foxFreq = int(std::lround(m_settings.txFreqHz));
+    if (!(m_cached.ok && m_cachedText == normalised && m_cachedMode == m_settings.mode
+          && m_cached.foxWave.empty() != fox && (!fox || m_cached.foxFreq == foxFreq))) {
         const QString modeName = Ft8ModeInfo::name(m_settings.mode);
-        Ft8TxEncoding fresh = m_encoder ? m_encoder(modeName, normalised)
-                                        : Ft8TxEncoder::encode(modeName, normalised, m_settings.toolDir);
+        const auto encodeOne = [&](const QString& msg) {
+            return m_encoder ? m_encoder(modeName, msg) : Ft8TxEncoder::encode(modeName, msg, m_settings.toolDir);
+        };
+        Ft8TxEncoding fresh;
+        if (fox) {
+            fresh = encodeFox(normalised, foxFreq, encodeOne);
+        } else {
+            fresh = encodeOne(normalised);
+        }
         if (!fresh.ok) {
             m_cachedText.clear();
             m_cached = {};

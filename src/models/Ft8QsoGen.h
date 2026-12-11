@@ -18,6 +18,8 @@ public:
     void setStation(const QString& myCall, const QString& myGrid);
     // The Special Operating Activity page and the serial number box (sbSerialNumber).
     void setContest(const Ft8PocConfig::Contest& contest);
+    // The activity in force (item 15: Fox and Hound are FT8 only, so in FT4 it is None whatever the page says).
+    void setActivity(Ft8SpecOp op) { m_specOp = op; }
     void setSerial(int serial) { m_serial = serial; }
     Ft8SpecOp specOp() const { return m_specOp; }
     // The Tx6 text, as on_tx6_editingFinished reads it (mainwindow.cpp:10075).
@@ -27,8 +29,9 @@ public:
     void setTx1Enabled(bool on) { m_tx1Enabled = on; }
     bool tx1Enabled() const { return m_tx1Enabled; }
     // elide_tx1_not_allowed (mainwindow.cpp:8662): a call that does not pack as a standard one must
-    // keep Tx1, because Tx1 is the message that carries it. Shortened: WSJT-X's shortList() prefix
-    // test is a type 2 / JT65 matter and does not apply to the 77-bit modes.
+    // keep Tx1, because Tx1 is the message that carries it, and so must a Hound (8671: it calls with Tx1 and
+    // answers with Tx3). Shortened: WSJT-X's shortList() prefix test is a type 2 / JT65 matter and does not
+    // apply to the 77-bit modes.
     bool elideTx1Allowed() const;
 
     const QString& lastCallsign() const { return m_lastCallsign; }

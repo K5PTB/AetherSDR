@@ -2,6 +2,7 @@
 // a FAKE engine behind Ft8QsoPort: no radio, no audio, no Ft8TxController. Each claim about what the
 // operator sees is read off the widgets, and each claim about transmit off the fake's call log.
 #include "core/TxKeyingMarker.h"
+#include "gui/Ft8FoxWidgets.h"
 #include "gui/Ft8KeyGuard.h"
 #include "gui/Ft8QrzCard.h"
 #include "gui/Ft8QsoPanel.h"
@@ -24,6 +25,7 @@
 #include <QRadioButton>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
@@ -1334,6 +1336,159 @@ void waitFeatures()
     }
 }
 
+// Item 15: Hound mode in the panel and against a simulated regular Fox.
+void houndMode()
+{
+    Ft8PocConfig cfg = config();
+    cfg.contest.enabled = true;
+    cfg.contest.selected = Ft8Contest::id(Ft8SpecOp::Hound);
+    cfg.transmit.txFirst = true;
+    cfg.transmit.holdTxFreq = false;
+    cfg.transmit.txOffsetHz = 1500;
+    Rig r(cfg);
+    check(r.panel.specOp() == Ft8SpecOp::Hound, "Hound: the panel's activity");
+    bool offOk = true, onOk = true;
+    for (int n : {2, 4, 5, 6}) {
+        offOk = offOk && !r.w<QRadioButton>(QStringLiteral("ft8TxNext%1").arg(n).toLatin1().constData())->isEnabled()
+            && !r.w<QPushButton>(QStringLiteral("ft8TxNow%1").arg(n).toLatin1().constData())->isEnabled();
+    }
+    for (int n : {1, 3})
+        onOk = onOk && r.w<QRadioButton>(QStringLiteral("ft8TxNext%1").arg(n).toLatin1().constData())->isEnabled()
+            && r.w<QPushButton>(QStringLiteral("ft8TxNow%1").arg(n).toLatin1().constData())->isEnabled();
+    check(offOk && onOk, "Hound: Tx2, 4, 5 and 6 are off; Tx1 and Tx3 stay (11073-11080)");
+    check(!r.w<QCheckBox>("ft8AutoSeq")->isEnabled() && !r.w<QCheckBox>("ft8TxFirst")->isEnabled()
+              && !r.w<QCheckBox>("ft8TxFirst")->isChecked() && r.w<QCheckBox>("ft8HoldTx")->isChecked(),
+          "Hound: Auto Seq and Tx even/1st are locked, Tx even/1st is off, Hold Tx Freq is on");
+    check(!r.w<QComboBox>("ft8Respond")->isEnabled() && !r.w<QPushButton>("ft8Pounce")->isEnabled(),
+          "Hound: no respond picks, no pounce");
+    auto* rxAll = r.w<QCheckBox>("ft8RxAll");
+    check(rxAll && !rxAll->isHidden() && rxAll->text() == QLatin1String("Rx All Freqs"), "Hound: Rx All Freqs is shown");
+    QSignalSpy rxAllSpy(&r.panel, &Ft8QsoPanel::rxAllChanged);
+    rxAll->click();
+    check(rxAllSpy.count() == 1 && rxAllSpy.at(0).at(0).toBool() && r.panel.rxAll(), "Hound: Rx All Freqs says so, and is saved");
+    Ft8PocConfig::Fox fox;
+    r.panel.collect(fox);
+    check(fox.rxAll, "Hound: the box is collected");
+    check(r.w<QStackedWidget>("ft8QsoMiddle")->currentIndex() == 0, "Hound: the Tx column stays");
+
+    QSignalSpy qsoSpy(&r.panel, &Ft8QsoPanel::logQsoRequested);
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ KH1/KH7Z AJ10"), -4, 412, 30), Qt::NoModifier);
+    check(r.panel.sequencer().dxCall() == QLatin1String("KH1/KH7Z") && r.next() == 1, "Hound: a double-click on the Fox's CQ");
+    check(r.panel.nextMessage() == QLatin1String("<KH1/KH7Z> K5PTB EM10"), "Hound: Tx1 calls the Fox");
+    check(r.panel.txOffset() == 1500 && !r.w<QCheckBox>("ft8TxFirst")->isChecked(),
+          "Hound: the Tx offset does not follow the Fox, and it does not transmit first");
+    check(r.port.enabled, "Hound: the double-click armed Tx (Quick Call)");
+    r.overStarts();
+    r.overEnds();
+    r.panel.onDecode(dec(QStringLiteral("K5PTB KH7Z -12"), -9, 416, 0));
+    check(r.next() == 3 && r.panel.nextMessage() == QLatin1String("<KH1/KH7Z> K5PTB R-09") && r.panel.txOffset() == 416,
+          "Hound: the Fox's report: Tx3, on the Fox's frequency");
+    r.overStarts();
+    r.overEnds();
+    check(r.panel.txOffset() == 716, "Hound: a second Tx3 moves 300 Hz off the Fox");
+    r.panel.onDecode(dec(QStringLiteral("K5PTB KH7Z RR73"), -9, 416, 30));
+    check(qsoSpy.count() == 1 && r.port.haltCalls >= 1, "Hound: RR73 stops Tx and logs the QSO");
+    if (qsoSpy.count() == 1) {
+        const auto q = qsoSpy.at(0).at(0).value<Ft8QsoComplete>();
+        check(q.dxCall == QLatin1String("KH1/KH7Z") && q.rptSent == QLatin1String("-09") && q.rptRcvd == QLatin1String("-12"),
+              "Hound: the QSO as logged");
+    }
+
+    // The Hound's own watchdog shows in the Tx watchdog's place, and FT4 has no Hound.
+    Ft8PocConfig ft4 = cfg;
+    ft4.decoder.mode = QStringLiteral("FT4");
+    Rig f(ft4);
+    check(f.panel.specOp() == Ft8SpecOp::None && f.w<QCheckBox>("ft8AutoSeq")->isEnabled(), "Hound: not in FT4");
+}
+
+// Item 15: the Fox page replaces the Tx column, the plan of an over, the commit at the start of the over, Halt.
+void foxMode()
+{
+    Ft8PocConfig cfg = config();
+    cfg.contest.enabled = true;
+    cfg.contest.selected = Ft8Contest::id(Ft8SpecOp::Fox);
+    cfg.transmit.txOffsetHz = 1500;
+    Rig r(cfg);
+    const qint64 slot = 1796000000000LL / 30000 * 30000;          // a Fox's Tx slot (even)
+    qint64 nowMs = slot - 20000;
+    r.panel.setFoxClock([&nowMs] { return nowMs; });
+    check(r.panel.foxMode() && r.w<QStackedWidget>("ft8QsoMiddle")->currentIndex() == 1, "Fox: the Fox page takes the Tx column's place");
+    check(r.panel.txOffset() == 500 && r.w<QSpinBox>("ft8TxOffset")->maximum() == 900, "Fox: Tx at 500 Hz, and not above 900");
+    check(r.w<QCheckBox>("ft8TxFirst")->isChecked() && !r.w<QCheckBox>("ft8TxFirst")->isEnabled()
+              && !r.w<QCheckBox>("ft8AutoSeq")->isEnabled() && r.w<QCheckBox>("ft8HoldTx")->isChecked(),
+          "Fox: Tx even/1st is on and locked, Auto Seq is locked, Hold Tx Freq is on");
+    check(r.w<QCheckBox>("ft8RxAll")->isHidden(), "Fox: no Show Already Worked (it does nothing in 3.0.2)");
+
+    r.panel.setBand(QStringLiteral("20m"));
+    for (const char* m : {"K5PTB W9XYZ EM10", "K5PTB N5J EM13", "K5PTB K1ABC FN42"})
+        r.panel.onFoxDecode(QString::fromLatin1(m), -8, 1200, slot - 15000);
+    r.panel.foxEndPeriod(slot - 15000);
+    check(r.panel.foxCallers().size() == 3, "Fox: three callers");
+    check(r.panel.foxSelectHound(QStringLiteral("W9XYZ"), false) && r.panel.foxSelectHound(QStringLiteral("N5J"), false),
+          "Fox: two queued");
+    check(r.w<QTableWidget>("ft8FoxQueue")->rowCount() == 2 && r.w<QTableWidget>("ft8FoxQueue")->item(0, 0)->text() == QLatin1String("W9XYZ"),
+          "Fox: the queue is shown");
+    check(transmitControlMatch(r.w<QTableWidget>("ft8FoxQueue")) == TransmitControlMatch::Marker
+              && transmitControlMatch(r.w<QTableWidget>("ft8FoxInProgress")) == TransmitControlMatch::Marker,
+          "Fox: the queue and In Progress carry the TX-keying marker (what an armed Fox sends is chosen there)");
+
+    const QString early = r.panel.nextMessage();
+    check(early == QLatin1String("W9XYZ K5PTB -08|N5J K5PTB -08") && !r.panel.foxSequencer().frozen(),
+          "Fox: the plan ahead of the slot is a preview, and moves nothing");
+    nowMs = slot - 1000;                                          // inside the freeze lead
+    check(r.panel.nextMessage() == early && r.panel.foxSequencer().frozen(), "Fox: a moment before the slot the plan is frozen");
+    r.panel.foxSelectHound(QStringLiteral("K1ABC"), false);        // held while frozen
+    check(r.panel.nextMessage() == early && r.panel.foxSequencer().state().queue.size() == 2, "Fox: the plan does not change meanwhile");
+    nowMs = slot + 200;
+    check(r.panel.nextMessage() == early, "Fox: and it is the same at the key");
+
+    // The over starts: the queue moves, nothing is logged yet (no RR73 sent).
+    QSignalSpy logSpy(&r.panel, &Ft8QsoPanel::logQsoRequested);
+    r.overStarts();
+    check(!r.panel.foxSequencer().frozen() && r.panel.foxSequencer().state().inProgress.size() == 2
+              && r.panel.foxSequencer().state().queue.size() == 1,
+          "Fox: at the start of the over the Hounds are in progress and the held queue edit is made");
+    check(logSpy.isEmpty(), "Fox: nothing logged");
+    r.overEnds();
+
+    // Both answer; the next over sends the RR73s (K1ABC rides along in the dual message) and logs both QSOs.
+    nowMs = slot + 15000;
+    r.panel.onFoxDecode(QStringLiteral("K5PTB W9XYZ R-09"), -8, 1200, slot + 15000);
+    r.panel.onFoxDecode(QStringLiteral("K5PTB N5J R+02"), -8, 1200, slot + 15000);
+    nowMs = slot + 30000 - 1000;
+    const QString second = r.panel.nextMessage();
+    check(second == QLatin1String("N5J RR73; K1ABC <K5PTB> -08|W9XYZ K5PTB RR73"), "Fox: RR73 to both, the new Hound in the dual message");
+    nowMs = slot + 30200;
+    r.overStarts();
+    check(logSpy.count() == 2 && r.panel.foxLog().count() == 2, "Fox: both QSOs logged, by themselves, in the Fox log");
+    if (logSpy.count() == 2) check(logSpy.at(0).at(1).toBool(), "Fox: the log is automatic");
+    r.overEnds();
+
+    // Halt before the slot leaves the queues as they were.
+    Rig h(cfg);
+    qint64 hNow = slot - 20000;
+    h.panel.setFoxClock([&hNow] { return hNow; });
+    h.panel.setBand(QStringLiteral("20m"));
+    h.panel.onFoxDecode(QStringLiteral("K5PTB W9XYZ EM10"), -8, 1200, slot - 15000);
+    h.panel.foxEndPeriod(slot - 15000);
+    h.panel.foxSelectHound(QStringLiteral("W9XYZ"), false);
+    hNow = slot - 500;
+    h.panel.nextMessage();
+    check(h.panel.foxSequencer().frozen(), "Fox: (control) frozen");
+    h.w<QPushButton>("ft8HaltTx")->click();
+    check(!h.panel.foxSequencer().frozen() && h.panel.foxSequencer().state().queue.size() == 1
+              && h.panel.foxSequencer().state().inProgress.isEmpty(),
+          "Fox: Halt before the slot drops the plan and changes nothing");
+    // A band change drops the queues (12120).
+    h.panel.setBand(QStringLiteral("40m"));
+    check(h.panel.foxSequencer().state().queue.isEmpty(), "Fox: a band change empties the queues");
+    // Not in FT4.
+    Ft8PocConfig ft4 = cfg;
+    ft4.decoder.mode = QStringLiteral("FT4");
+    Rig f(ft4);
+    check(!f.panel.foxMode() && f.w<QStackedWidget>("ft8QsoMiddle")->currentIndex() == 0, "Fox: not in FT4");
+}
+
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -1363,6 +1518,8 @@ int main(int argc, char** argv)
     pwrFitsTheLayout();
     waitFeatures();
     contestActivity();
+    houndMode();
+    foxMode();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

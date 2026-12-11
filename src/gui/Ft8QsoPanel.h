@@ -10,6 +10,8 @@
 // panel never keys anything itself: Enable Tx, Tune, Halt and the "disable after 73" go to the port.
 
 #include "core/CallsignInfo.h"
+#include "models/Ft8FoxLog.h"
+#include "models/Ft8FoxSequencer.h"
 #include "models/Ft8Mode.h"
 #include "models/Ft8PowerMemory.h"
 #include "models/Ft8PocConfig.h"
@@ -36,12 +38,14 @@ class QPushButton;
 class QRadioButton;
 class QSlider;
 class QSpinBox;
+class QStackedWidget;
 class QTableWidget;
 class QTimer;
 
 namespace AetherSDR {
 
 class Ft8QrzCard;
+class Ft8FoxPage;
 
 // What the panel asks of the transmit engine.
 class Ft8QsoPort {
@@ -94,8 +98,9 @@ public:
     // Whether the transmit controls may be used at all (My Call set, an engine, a TX slice).
     void setTxAvailable(bool available, const QString& whyNot);
 
-    // The sequencer's next message: the engine asks for it when an over is planned and at the key.
-    QString nextMessage() const;
+    // The sequencer's next message: the engine asks for it when an over is planned and at the key. In Fox mode it is
+    // the plan of the next over, "m1|m2|...", which stays what it was once it is frozen (a moment before the slot).
+    QString nextMessage();
     int txOffset() const;
     bool txOffsetEditable() const;
     int rxOffset() const;
@@ -109,6 +114,10 @@ public:
     void setRfPower(int percent);
     // The window's own persisted state, written into `t` (the other fields of `t` are left alone).
     void collect(Ft8PocConfig::Transmit& t) const;
+    // The FT8 DXpedition options kept in the window (item 15): "Rx All Freqs" (a Hound's) / "Show Already Worked"
+    // (a Fox's).
+    void collect(Ft8PocConfig::Fox& f) const;
+    bool rxAll() const;
     // The special operating activity in force (item 14) and the serial number box, which WSJT-X shows only for
     // EU VHF and for FT Roundup with a "DX" or "#" exchange.
     Ft8SpecOp specOp() const { return m_specOp; }
@@ -117,6 +126,25 @@ public:
     bool serialVisible() const;
     Ft8QsoSequencer& sequencer() { return m_seq; }
     const Ft8QsoSequencer& sequencer() const { return m_seq; }
+
+    // Fox (item 15). The decodes go to the Fox's queues, not to the sequencer; the callers list and the queues are
+    // read from here. `clock` is the wall clock in ms (the engine's own; a test drives one of its own).
+    Ft8FoxSequencer& foxSequencer() { return m_foxSeq; }
+    const Ft8FoxLog& foxLog() const { return m_foxLog; }
+    Ft8FoxLog& foxLog() { return m_foxLog; }
+    Ft8FoxPage* foxPage() const { return m_foxPage; }
+    bool foxMode() const { return m_specOp == Ft8SpecOp::Fox; }
+    void setFoxClock(std::function<qint64()> clock) { m_foxClock = std::move(clock); }
+    void setFoxContinent(Ft8FoxSequencer::Continent continent) { m_foxSeq.setContinent(std::move(continent)); }
+    void onFoxDecode(const QString& message, int snr, int hz, qint64 slotStartMs);
+    void foxEndPeriod(qint64 slotStartMs);
+    QList<Ft8HoundCaller> foxCallers() const;
+    bool foxSelectHound(const QString& call, bool top);
+    void foxReset();
+    // The 250 ms tick of the Fox: the In Progress rows of Hounds logged 13 s ago go, a lapsed plan is dropped.
+    void foxTick();
+    static constexpr qint64 kFoxFreezeLeadMs = 1500;     // the plan is made this long before the slot, and kept
+    static constexpr qint64 kFoxPlanHoldMs = 13000;      // ... until this long after its start: a plan whose over never began lapses
 
     // Engine events: the window connects the controller's signals to these.
     void onEnabledChanged(bool on);
@@ -189,6 +217,10 @@ public:
 signals:
     // The persisted window state changed: Auto Seq, the respond box, Hold Tx Freq, Tx even/1st, RR73, offsets.
     void sequencingChanged();
+    // The Hound's "Rx All Freqs" (decode the whole waterfall span, not only below 1000 Hz) changed.
+    void rxAllChanged(bool on);
+    // The Fox's queues, callers or log changed: the callers table, the Fox log window follow.
+    void foxChanged();
     void txOffsetChanged(int hz);
     void rxOffsetChanged(int hz);
     // Settings the engine reads at its next over changed (the Tx offset, Tx even/1st).
@@ -244,6 +276,11 @@ private:
     void bumpOffsets(int rxDelta, int txDelta);
     bool txUsable() const;
     void applyUsable();
+    void applyFoxSettings();
+    void foxCommit();
+    void refreshFoxPage();
+    qint64 foxNowMs() const;
+    QString foxMessage();
     void setEnableChecked(bool on);
     QString stateText() const;
 
@@ -254,6 +291,15 @@ private:
     Ft8PocConfig::Logging m_log;       // the Logging page's options in force
     Ft8Mode m_mode = Ft8Mode::Ft8;
     Ft8PocConfig::Contest m_contest;   // the Special Operating Activity page's options in force
+    Ft8PocConfig::Fox m_fox;           // the DXpedition options in force
+    Ft8FoxSequencer m_foxSeq;
+    Ft8FoxLog m_foxLog;
+    Ft8FoxPage* m_foxPage{nullptr};
+    QStackedWidget* m_middleStack{nullptr};
+    std::function<qint64()> m_foxClock;
+    qint64 m_foxPlanSlotMs = 0;
+    QString m_band;
+    bool m_houndExpired = false;       // the Hound watchdog turned Enable Tx off (the label stays red until it is on again)
     Ft8SpecOp m_specOp = Ft8SpecOp::None;
     QString m_myCall;
     QString m_myGrid;
@@ -304,6 +350,7 @@ private:
     QPushButton* m_bestSp{nullptr};      // FT4 only
     QCheckBox* m_hold{nullptr};
     QCheckBox* m_txFirst{nullptr};
+    QCheckBox* m_rxAll{nullptr};         // Hound: "Rx All Freqs" (decode above 1000 Hz too); Fox: "Show Already Worked"
     QSpinBox* m_txOffset{nullptr};
     QSpinBox* m_rxOffset{nullptr};
     QLabel* m_state{nullptr};

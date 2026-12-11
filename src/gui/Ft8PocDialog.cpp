@@ -5,6 +5,8 @@
 #include "CanonTableStyle.h"
 #include "FramelessResizer.h"
 #include "Ft8CabrilloWindow.h"
+#include "Ft8FoxLogWindow.h"
+#include "Ft8FoxWidgets.h"
 #include "Ft8ConfigDialog.h"
 #include "Ft8KeyGuard.h"
 #include "Ft8LogQsoDialog.h"
@@ -73,6 +75,7 @@
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStandardItemModel>
 #include <QTableWidget>
 #include <QTimeZone>
@@ -481,7 +484,15 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         applyWaterfallConfig(cfg);
         rerenderFromKept();
     });
-    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_cqChip, m_clearChip});
+    // In Fox mode the list of Hounds calling takes the place of Band activity (WSJT-X's left window, 11023-11026).
+    m_foxCallers = new Ft8FoxCallersTable(bodyWidget());
+    m_activityStack = new QStackedWidget(bodyWidget());
+    m_activityStack->setObjectName(QStringLiteral("ft8ActivityStack"));
+    m_activityStack->addWidget(m_activity);
+    m_activityStack->addWidget(m_foxCallers);
+    m_foxCallers->setMinimumHeight(0);
+    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activityStack, {m_cqChip, m_clearChip});
+    m_activityTitle = activityCard->findChild<QLabel*>(QStringLiteral("ft8CardTitle"));
 
     m_qso = makeTable(bodyWidget());
     // The operator's column widths: a drag marks the table (the Message column stops following the pane) and
@@ -563,12 +574,27 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_qsoPanel->setSimulatedCheck([this](const QString& call) { return m_simCalls.contains(Ft8Message::baseCall(call)); });
     m_qsoPanel->useLookupService();
     connect(m_qsoPanel, &Ft8QsoPanel::sequencingChanged, this, &Ft8PocDialog::onPanelSequencingChanged);
+    connect(m_qsoPanel, &Ft8QsoPanel::rxAllChanged, this, &Ft8PocDialog::onPanelSequencingChanged);
     connect(m_qsoPanel, &Ft8QsoPanel::txOffsetChanged, this, &Ft8PocDialog::onPanelTxOffset);
     connect(m_qsoPanel, &Ft8QsoPanel::rxOffsetChanged, this, &Ft8PocDialog::onPanelRxOffset);
     connect(m_qsoPanel, &Ft8QsoPanel::engineSettingsChanged, this, &Ft8PocDialog::pushTxSettings);
     connect(m_qsoPanel, &Ft8QsoPanel::settingsRequested, this, &Ft8PocDialog::openSettings);
     connect(m_qsoPanel, &Ft8QsoPanel::status, this, &Ft8PocDialog::showWarning);
     connect(m_qsoPanel, &Ft8QsoPanel::logQsoRequested, this, &Ft8PocDialog::onLogQsoRequested);
+    // The Fox: the callers list (a double-click or Return queues a Hound; Alt puts it on top), its continent lookup,
+    // and the keying gate for the bridge (what an armed Fox sends changes with it).
+    connect(m_foxCallers, &Ft8FoxCallersTable::houndActivated, m_qsoPanel,
+            [this](const QString& call, bool top) { m_qsoPanel->foxSelectHound(call, top); });
+    connect(m_qsoPanel, &Ft8QsoPanel::foxChanged, this, &Ft8PocDialog::refreshFox);
+    m_qsoPanel->setFoxContinent([this](const QString& call) {
+        const DxccEntity* e = m_cty ? m_cty->entityForCallsign(call) : nullptr;
+        return e ? e->continent : QString();
+    });
+    Ft8QsoPanel::gateDecodeTable(
+        m_foxCallers, [] { return true; },
+        [this](QTableWidget* table, int row, const std::shared_ptr<TxController>&) {
+            if (const QTableWidgetItem* item = table->item(row, 0)) m_qsoPanel->foxSelectHound(item->text(), false);
+        });
     // A double-click on a decode arms Tx while QuickCall is on: the bridge gets it as a keying control.
     for (QTableWidget* t : {m_activity, m_qso}) {
         Ft8QsoPanel::gateDecodeTable(
@@ -756,6 +782,7 @@ void Ft8PocDialog::onPanelSequencingChanged()
 {
     Ft8PocConfig cfg = m_model->config();
     m_qsoPanel->collect(cfg.transmit);
+    m_qsoPanel->collect(cfg.fox);
     m_model->setConfig(cfg);
     m_pendingSave = m_model->config();
     m_saveTimer->start();
@@ -870,6 +897,7 @@ void Ft8PocDialog::buildHeaderControls(QWidget* header)
         menu->addAction(tr("Contest log..."), this, [this] { showCabrilloLog(); });
         menu->addAction(tr("Export Cabrillo log..."), this, [this] { exportCabrillo(); });
         menu->addAction(tr("Reset Cabrillo log..."), this, [this] { resetCabrillo(); });
+        menu->addAction(tr("Fox log..."), this, [this] { showFoxLog(); });   // on_fox_log_action_triggered (4853)
         menu->addSeparator();
         m_outputAction = menu->addAction(tr("Show output folder"), this, [this] {
             if (!m_model->outputDir().isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(m_model->outputDir()));
@@ -1035,6 +1063,16 @@ void Ft8PocDialog::tick()
         m_qsoPanel->setBand(BandSettings::bandForFrequency(s->frequency()));   // the power memory by band
     }
     m_qsoPanel->setRfPower(m_model->radioRfPower());
+    if (m_qsoPanel->foxMode()) {
+        // The slot of the last decode is over 16 s after it began: its callers are final (and age on).
+        if (m_foxPeriodMs != 0 && QDateTime::currentMSecsSinceEpoch() - m_foxPeriodMs > 16000) {
+            m_qsoPanel->foxEndPeriod(m_foxPeriodMs);
+            m_foxPeriodMs = 0;
+        }
+        m_qsoPanel->foxTick();
+        m_qsoPanel->setTxAvailable(s != nullptr && !Ft8FoxSequencer::onFtEightFrequency(s->frequency()),
+                                   s ? tr("A Fox must be 3 kHz away from the FT8 calling frequencies") : tr("No active slice"));
+    }
     m_qsoPanel->onClockTick();
     m_qsoPanel->refreshState();
     m_clock->setTransmitting(m_txCtl && (m_txCtl->isTransmitting() || m_txCtl->isTuning())
@@ -1150,6 +1188,7 @@ void Ft8PocDialog::applyMode()
     m_clock->setStages(m_model->stageSeconds());
     m_waterfall->setMode(mode);
     m_qsoPanel->setConfig(m_model->config(), m_model->myCall(), m_model->myGrid());   // FT4: RR73, 7.5 s slots
+    updateActivityIndicator();                                                        // Fox and Hound are FT8's
     pushTxSettings();                                                                 // a mode change halts transmit
     rebuildBandCombo();
     sendUdpStatus();
@@ -1700,6 +1739,7 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     const bool hide = filteredOut(d);
     // Auto sequencing and Call 1st see every decode, in jt9's order. A replayed one is history: it never
     // reaches the sequencer, so it cannot start a QSO.
+    if (!d.replayed) feedFox(d);   // a Fox's queues (the panel then keeps the decode from its sequencer)
     if (!d.replayed) m_qsoPanel->onDecode(sequencerDecode(d));
 
     // Band activity: under the decode's own slot (stage 50 finishes after the
@@ -1722,7 +1762,8 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     // While a pounce is on, or Best S+P is armed in FT4, the right-hand window takes nothing new (mainwindow.cpp:7365).
     const Ft8QsoSequencer& seq = m_qsoPanel->sequencer();
     const bool paneQuiet = seq.pounce() || (seq.bestSp() && Ft8ModeInfo::fromName(d.mode) == Ft8Mode::Ft4);
-    if (fromMe || (!paneQuiet && Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz))) {
+    if (fromMe || (!paneQuiet && Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz,
+                                                        activityNow()))) {
         addQsoHeader(d);
         const int qrow = addRow(m_qso, m_qso->rowCount(), cells, QColor(), false);
         applyHighlight(m_qso, qrow, hl);
@@ -2379,6 +2420,12 @@ void Ft8PocDialog::applyLoggingConfig()
         m_cabrillo->setPath(cabrilloPath);
         if (m_cabrilloWindow) m_cabrilloWindow->refresh();
     }
+    // The Fox log lives there too (it holds only what a Fox logged).
+    const QString foxLogPath = Ft8Saver::allTxtDir(cfg.saving) + QStringLiteral("/fox_log.tsv");
+    if (m_qsoPanel->foxLog().path() != foxLogPath) {
+        m_qsoPanel->foxLog().load(foxLogPath);
+        if (m_foxLogWindow) refreshFox();
+    }
     updateActivityIndicator();
     if (m_dxcc) m_dxcc->loadOwnLog(m_logger->logPath());   // a new folder's log counts too (a QSO in both counts once)
 }
@@ -2457,15 +2504,31 @@ void Ft8PocDialog::onQsoAccepted(const Ft8LogQso& q, const Ft8PocConfig::Logging
 
 // ---- special operating activity (item 14) ---------------------------------------------------------
 
-// The indicator (WSJT-X's labDXped, mainwindow.cpp:11111-11118): the activity's name, only while one is selected.
+// The activity in force: the Special Operating Activity page's, but Fox and Hound are FT8's only (3674-3678).
+Ft8SpecOp Ft8PocDialog::activityNow() const
+{
+    return Ft8Contest::forMode(Ft8Contest::activity(m_model->config().contest), m_model->mode() == Ft8Mode::Ft4);
+}
+
+// The indicator (WSJT-X's labDXped, mainwindow.cpp:11051-11118): the activity's name, only while one is selected.
 void Ft8PocDialog::updateActivityIndicator()
 {
-    const Ft8SpecOp op = Ft8Contest::activity(m_model->config().contest);
+    const Ft8SpecOp op = activityNow();
     m_specOpChip->setText(Ft8Contest::indicatorText(op));
     m_specOpChip->setToolTip(op == Ft8SpecOp::None ? QString()
                                                  : tr("Special operating activity: %1. Change it in Settings, Special "
                                                       "Operating Activity.").arg(Ft8Contest::pageName(op)));
     m_specOpChip->setVisible(op != Ft8SpecOp::None);
+    // Fox: "Stations calling DXpedition <call>" instead of Band activity (mainwindow.cpp:11020-11024).
+    if (m_activityStack) {
+        const bool fox = op == Ft8SpecOp::Fox;
+        m_activityStack->setCurrentIndex(fox ? 1 : 0);
+        m_cqChip->setVisible(!fox);
+        if (m_activityTitle) {
+            m_activityTitle->setText(fox ? tr("Stations calling DXpedition %1").arg(m_model->myCall()) : tr("Band activity"));
+        }
+        if (fox) refreshFox();
+    }
 }
 
 // on_contest_log_action_triggered (mainwindow.cpp:4870).
@@ -2475,6 +2538,72 @@ void Ft8PocDialog::showCabrilloLog()
     m_cabrilloWindow->refresh();
     m_cabrilloWindow->show();
     m_cabrilloWindow->raise();
+}
+
+// ---- Fox (sprint item 15) -------------------------------------------------------------------------------------
+
+// A Fox's decodes go to its queues (7560: no processMessage for a Fox); a new slot ends the last one's list
+// (houndCallers() runs when a decode is done, 5742).
+void Ft8PocDialog::feedFox(const Ft8PocDecode& d)
+{
+    if (!m_qsoPanel->foxMode()) return;
+    if (d.slotStartMs != m_foxPeriodMs) {
+        if (m_foxPeriodMs != 0) m_qsoPanel->foxEndPeriod(m_foxPeriodMs);
+        m_foxPeriodMs = d.slotStartMs;
+    }
+    m_qsoPanel->onFoxDecode(d.message, d.snr, d.hz, d.slotStartMs);
+}
+
+// The callers list, the Fox log window's counts and rate.
+void Ft8PocDialog::refreshFox()
+{
+    if (!m_foxCallers) return;
+    if (m_qsoPanel->foxMode()) {
+        const QList<Ft8HoundCaller> callers = m_qsoPanel->foxCallers();
+        m_foxCallers->setCallers(callers);
+        m_activitySub->setText(tr("%1 calling").arg(callers.size()));
+    }
+    if (m_foxLogWindow) {
+        m_foxLogWindow->setCounts(m_qsoPanel->foxSequencer().callersCount(),
+                                  int(m_qsoPanel->foxSequencer().state().inProgress.size()));
+        m_foxLogWindow->refresh(QDateTime::currentDateTimeUtc());
+    }
+}
+
+// on_fox_log_action_triggered (mainwindow.cpp:4853): the Fox log lives next to ALL.TXT.
+void Ft8PocDialog::showFoxLog()
+{
+    if (!m_foxLogWindow) {
+        m_foxLogWindow = new Ft8FoxLogWindow(&m_qsoPanel->foxLog(), this);
+        connect(m_foxLogWindow, &Ft8FoxLogWindow::exportRequested, this, [this] { exportFoxLog(); });
+        connect(m_foxLogWindow, &Ft8FoxLogWindow::resetRequested, this, [this] { resetFoxLog(); });
+    }
+    refreshFox();
+    m_foxLogWindow->show();
+    m_foxLogWindow->raise();
+}
+
+void Ft8PocDialog::exportFoxLog()
+{
+    const QString path = QFileDialog::getSaveFileName(this, tr("Export ADIF Log File"),
+                                                      Ft8Saver::allTxtDir(m_model->config().saving), tr("ADIF Log (*.adi)"));
+    if (path.isEmpty()) return;
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        showWarning(tr("Cannot open \"%1\" for writing: %2").arg(path, f.errorString()));
+        return;
+    }
+    f.write(m_qsoPanel->foxLog().exportAdif(m_model->myCall(), m_model->myGrid(), m_model->config().logging.opCall));
+    showWarning(tr("Fox log saved to %1").arg(path));
+}
+
+void Ft8PocDialog::resetFoxLog()
+{
+    if (QMessageBox::question(this, tr("Confirm Reset"),
+                              tr("Are you sure you want to erase the Fox log and start a new one?")) != QMessageBox::Yes)
+        return;
+    m_qsoPanel->foxLog().reset();
+    refreshFox();
 }
 
 // on_actionExport_Cabrillo_log_triggered (mainwindow.cpp:11991): the fields, then where to save. Nothing is written

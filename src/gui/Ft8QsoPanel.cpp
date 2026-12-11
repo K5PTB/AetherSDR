@@ -1,5 +1,6 @@
 #include "Ft8QsoPanel.h"
 
+#include "Ft8FoxWidgets.h"
 #include "Ft8QrzCard.h"
 #include "core/CallsignLookupService.h"
 #include "core/TxKeyingMarker.h"
@@ -9,6 +10,7 @@
 #include "models/Ft8Respond.h"
 #include "models/Ft8StdMessages.h"
 #include "models/Ft8TxLevel.h"
+#include "models/Ft8TxTiming.h"
 #include "models/Ft8TxController.h"
 
 #include <QButtonGroup>
@@ -29,6 +31,7 @@
 #include <QRegularExpressionValidator>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QTableWidget>
 #include <QStyle>
 #include <QTimer>
@@ -241,6 +244,11 @@ void Ft8QsoPanel::build()
     m_txFirst->setObjectName(QStringLiteral("ft8TxFirst"));
     m_txFirst->setToolTip(tr("Transmit in the first half of the minute (FT8: seconds 0 and 30; FT4: the even 7.5 s slots). "
                              "Ctrl+E on, Shift+E off."));
+    // A Hound's "Rx All Freqs" (cbRxAll, mainwindow.ui:1503), a Fox's "Show Already Worked": the same box.
+    m_rxAll = new QCheckBox(tr("Rx All Freqs"), this);
+    m_rxAll->setObjectName(QStringLiteral("ft8RxAll"));
+    m_rxAll->setToolTip(tr("Decode other Hounds calling above 1000 Hz audio offset"));
+    m_rxAll->setVisible(false);
     m_state = new QLabel(this);
     m_state->setObjectName(QStringLiteral("ft8TxState"));
     // The state can be a whole message ("Tx enabled · next: ..."): it never widens the panel, and the tooltip
@@ -282,6 +290,7 @@ void Ft8QsoPanel::build()
     lg->addWidget(m_hold, 5, 0, 1, 2);
     lg->addWidget(m_txFirst, 5, 2, 1, 2);
     lg->addWidget(m_bestSp, 6, 0, 1, 2);
+    lg->addWidget(m_rxAll, 6, 0, 1, 2);      // never visible together with Best S+P (FT4)
     lg->addWidget(m_serial, 6, 2, 1, 2);
     lg->addWidget(pwrLabel, 7, 0, Qt::AlignRight);
     lg->addWidget(m_pwr, 7, 1, 1, 2);
@@ -296,7 +305,7 @@ void Ft8QsoPanel::build()
     // message such as "<PJ4/VK2ABC> ZL1XYZ RR73" 24, and a contest exchange (up to 37) scrolls in the box, with
     // the whole text in its tooltip.
     auto* middle = new QWidget(this);
-    middle->setObjectName(QStringLiteral("ft8QsoMiddle"));
+    middle->setObjectName(QStringLiteral("ft8QsoTxColumn"));
     auto* grid = new QGridLayout(middle);
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(4);
@@ -350,7 +359,15 @@ void Ft8QsoPanel::build()
         m_now[i]->installEventFilter(this);
     }
     grid->setRowStretch(6, 1);
-    root->addWidget(middle, 0);
+    // In Fox mode the Fox page takes the place of Tx1..Tx6, as WSJT-X's Fox tab does.
+    m_middleStack = new QStackedWidget(this);
+    m_middleStack->setObjectName(QStringLiteral("ft8QsoMiddle"));
+    m_middleStack->addWidget(middle);
+    m_foxPage = new Ft8FoxPage(this);
+    // The page never makes the panel taller or wider than the Tx column does (the tables scroll).
+    m_foxPage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    m_middleStack->addWidget(m_foxPage);
+    root->addWidget(m_middleStack, 0);
     m_qrz = new Ft8QrzCard(this);
     root->addWidget(m_qrz, 0);
     m_next[5]->setChecked(true);
@@ -375,6 +392,9 @@ void Ft8QsoPanel::build()
         connect(c, &QCheckBox::toggled, this, [this] { onSequencingToggled(); });
     }
     connect(m_respond, &QComboBox::currentIndexChanged, this, [this] { onRespondChanged(); });
+    connect(m_rxAll, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_syncing == 0) emit rxAllChanged(on);
+    });
     connect(m_pounce, &QPushButton::clicked, this, &Ft8QsoPanel::onPounceClicked);
     connect(m_waitCall, &QPushButton::clicked, this, &Ft8QsoPanel::onWaitCallClicked);
     connect(m_bestSp, &QPushButton::clicked, this, &Ft8QsoPanel::onBestSpClicked);
@@ -391,6 +411,44 @@ void Ft8QsoPanel::build()
         emit rxOffsetChanged(hz);
     });
     connect(m_tx5, &QComboBox::textActivated, this, [this](const QString& t) { onTxEdited(5, t); });
+
+    // The Fox page: its options are the window's persisted state, its lists tell what the operator did to the queues.
+    connect(m_foxPage, &Ft8FoxPage::optionsChanged, this, [this] {
+        m_foxPage->collect(m_fox);
+        applyFoxSettings();
+        emit foxChanged();
+        emit sequencingChanged();
+    });
+    connect(m_foxPage, &Ft8FoxPage::resetRequested, this, [this] { foxReset(); });
+    connect(m_foxPage, &Ft8FoxPage::queueActivated, this, [this](const QString& call, bool top) {
+        if (top) m_foxSeq.moveToTop(call);
+        else m_foxSeq.removeFromQueue(call);
+        refreshFoxPage();
+        emit foxChanged();
+    });
+    connect(m_foxPage, &Ft8FoxPage::inProgressActivated, this, [this](const QString& call) {
+        m_foxSeq.timeOut(call);
+        refreshFoxPage();
+    });
+    m_foxSeq.setClock([this] { return QDateTime::fromMSecsSinceEpoch(foxNowMs(), QTimeZone::utc()); });
+    // What an armed Fox sends is chosen in these lists: for the automation bridge they are keying controls.
+    gateDecodeTable(
+        m_foxPage->queueTable(), [] { return true; },
+        [this](QTableWidget* table, int row, const std::shared_ptr<TxController>&) {
+            if (const QTableWidgetItem* item = table->item(row, 0)) {
+                m_foxSeq.removeFromQueue(item->text());
+                refreshFoxPage();
+                emit foxChanged();
+            }
+        });
+    gateDecodeTable(
+        m_foxPage->inProgressTable(), [] { return true; },
+        [this](QTableWidget* table, int row, const std::shared_ptr<TxController>&) {
+            if (const QTableWidgetItem* item = table->item(row, 0)) {
+                m_foxSeq.timeOut(item->text());
+                refreshFoxPage();
+            }
+        });
 }
 
 // ---- the automation bridge's TX gate -------------------------------------------------------------
@@ -546,18 +604,23 @@ void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, cons
     m_gen.setStation(m_myCall, myGrid);
     // The activity (item 14): the messages, the sequencer, the serial box and whether Tx1 is left out.
     m_contest = cfg.contest;
-    const Ft8SpecOp op = Ft8Contest::activity(m_contest);
+    m_fox = cfg.fox;
+    // Fox and Hound are FT8 only (mainwindow.cpp:3674-3678): in FT4 the activity is none.
+    const Ft8SpecOp op = Ft8Contest::forMode(Ft8Contest::activity(m_contest), m_mode == Ft8Mode::Ft4);
     const bool opChanged = op != m_specOp;
     m_specOp = op;
     m_gen.setContest(m_contest);
+    m_gen.setActivity(op);
     m_serial->setValue(cfg.transmit.serialNumber);
     m_gen.setSerial(m_serial->value());
     m_serial->setVisible(Ft8Contest::usesSerial(op, m_contest.rttyExchange.trimmed().toUpper()));
     m_bestSp->setVisible(m_mode == Ft8Mode::Ft4);      // the button is FT4's (mainwindow.cpp:1319)
 
-    m_txOffset->setRange(cfg.waterfall.startHz, cfg.waterfall.endHz);
+    // A Fox transmits at 900 Hz or below (7811-7819: above it, it moves to 500 Hz), and starts at 500 Hz (11041).
+    m_txOffset->setRange(cfg.waterfall.startHz,
+                         op == Ft8SpecOp::Fox ? std::min(cfg.waterfall.endHz, 900) : cfg.waterfall.endHz);
     m_rxOffset->setRange(cfg.waterfall.startHz, cfg.waterfall.endHz);
-    m_txOffset->setValue(m_tx.txOffsetHz);
+    m_txOffset->setValue(op == Ft8SpecOp::Fox && (opChanged || m_txOffset->value() > 900) ? 500 : m_tx.txOffsetHz);
     m_rxOffset->setValue(cfg.decoder.rxOffsetHz);
     m_seq.setTxFreq(m_txOffset->value());
     m_seq.setRxFreq(m_rxOffset->value());
@@ -571,6 +634,22 @@ void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, cons
     m_respond->setCurrentIndex(qBound(0, m_tx.respondCq, kFt8RespondCount - 1));
     m_hold->setChecked(m_tx.holdTxFreq);
     m_txFirst->setChecked(m_tx.txFirst);
+    // set_mode (mainwindow.cpp:11020-11047, 11064-11070): Fox transmits first and Hound never does, both hold the
+    // Tx frequency, and Auto Seq is not theirs to change (applyUsable()).
+    if (Ft8Contest::isFoxHound(op)) {
+        m_hold->setChecked(true);
+        m_txFirst->setChecked(op == Ft8SpecOp::Fox);
+    }
+    m_rxAll->setChecked(m_fox.rxAll);
+    m_rxAll->setText(op == Ft8SpecOp::Fox ? tr("Show Already Worked") : tr("Rx All Freqs"));
+    m_rxAll->setToolTip(op == Ft8SpecOp::Fox ? tr("Also list Hounds that were already worked on this band")
+                                             : tr("Decode other Hounds calling above 1000 Hz audio offset"));
+    // A Fox's "Show Already Worked" guards a line that can never be reached (14629); it is not offered.
+    m_rxAll->setVisible(op == Ft8SpecOp::Hound);
+    m_middleStack->setCurrentIndex(op == Ft8SpecOp::Fox ? 1 : 0);
+    m_foxPage->setFox(m_fox);
+    applyFoxSettings();
+    if (opChanged && op != Ft8SpecOp::Fox) m_foxSeq.abandon();
 
     // Tx5's list is the Tx Macros page; the text in the box stays.
     const QString tx5 = m_tx5->lineEdit()->text();
@@ -592,13 +671,35 @@ void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, cons
     applyUsable();
 }
 
+// The Fox's settings: the options of the Fox page, the station and the band.
+void Ft8QsoPanel::applyFoxSettings()
+{
+    Ft8FoxSettings s;
+    s.myCall = m_myCall;
+    s.myGrid = m_myGrid;
+    s.nSlots = m_foxPage->nSlots();
+    s.nList = m_fox.nList;
+    s.houndSort = m_fox.houndSort;
+    s.workDupes = m_fox.workDupes;
+    s.moreCQs = m_foxPage->moreCQs();
+    s.sendFreeText = m_foxPage->sendFreeText();
+    s.freeText = m_foxPage->freeText();
+    s.cq = m_foxPage->cq();
+    s.band = m_band;
+    m_foxSeq.setSettings(s);
+    m_foxSeq.setLog(&m_foxLog);
+    m_foxSeq.setSimulated([this](const QString& call) { return m_isSimulated && m_isSimulated(call); });
+    refreshFoxPage();
+}
+
 void Ft8QsoPanel::applySeqSettings()
 {
     Ft8SeqSettings s;
     s.myCall = m_myCall;
     s.ft4 = m_mode == Ft8Mode::Ft4;
     s.autoSeq = m_autoSeq->isChecked();
-    s.respond = ft8RespondFromIndex(m_respond->currentIndex());
+    // The respond box is hidden in Fox and Hound mode (the widget masks of set_mode); its pick is not used.
+    s.respond = Ft8Contest::isFoxHound(m_specOp) ? Ft8Respond::None : ft8RespondFromIndex(m_respond->currentIndex());
     s.waitFeatures = m_tx.waitFeatures;
     s.myGrid = m_myGrid;
     s.forceCall1st = m_tx.forceCall1st;
@@ -655,9 +756,15 @@ void Ft8QsoPanel::applyUsable()
     // While on the air only Halt and the offsets stay live; the rest wait for the over to end.
     m_enable->setEnabled(usable);
     m_tune->setEnabled(usable);
-    for (QPushButton* b : m_now) {
-        b->setEnabled(usable);
+    const bool hound = m_specOp == Ft8SpecOp::Hound;
+    for (int i = 0; i < 6; ++i) {
+        // A Hound sends Tx1 and Tx3 only (11073-11080: txb2/4/5/6 and their radio buttons are disabled)
+        const bool houndOff = hound && i != 0 && i != 2;
+        m_now[i]->setEnabled(usable && !houndOff);
+        m_next[i]->setEnabled(!houndOff);
     }
+    m_autoSeq->setEnabled(!Ft8Contest::isFoxHound(m_specOp));          // 11037, 11067
+    m_txFirst->setEnabled(!Ft8Contest::isFoxHound(m_specOp));          // 11036, 11066
     m_genStd->setEnabled(true);
     m_halt->setEnabled(m_port != nullptr);
     const QString enableTip = tr("Arm transmit: the next Tx message goes out in your Tx slot (Alt+N). Red while armed. "
@@ -675,8 +782,8 @@ void Ft8QsoPanel::applyUsable()
     m_txOffset->setEnabled(offsetFree);
     m_hold->setEnabled(offsetFree);
     // The respond box is WSJT-X's, shown with Auto Seq (on_cbAutoSeq_toggled, mainwindow.cpp:14092).
-    m_respond->setEnabled(m_autoSeq->isChecked());
-    const bool pounceable = usable && m_autoSeq->isChecked() && m_tx.waitFeatures
+    m_respond->setEnabled(m_autoSeq->isChecked() && !Ft8Contest::isFoxHound(m_specOp));
+    const bool pounceable = usable && m_autoSeq->isChecked() && m_tx.waitFeatures && !Ft8Contest::isFoxHound(m_specOp)
         && ft8RespondFromIndex(m_respond->currentIndex()) != Ft8Respond::None;
     // A pounce that is on can always be turned off.
     m_pounce->setEnabled(pounceable || m_pounce->isChecked());
@@ -725,9 +832,22 @@ void Ft8QsoPanel::refreshState()
     m_state->setProperty("transmitting", keyed);
     const bool wd = m_port && m_tx.watchdogMinutes > 0 && (m_port->isEnabled() || m_port->isTuning());
     const int left = wd ? m_port->watchdogMinutesLeft() : 0;
-    m_watchdog->setText(wd ? tr(" WD:%1m ").arg(left) : QString());
-    m_watchdog->setVisible(wd);
-    m_watchdog->setProperty("warn", wd && left <= 1);
+    // The Hound's own watchdog (8321-8336), in the same label: "HWD:2m" and "HWD:1m" while Tx1 is on the air,
+    // "HWD:0m" once it has turned Enable Tx off.
+    const int houndLeft = m_seq.houndWatchdogMinutes();
+    if (houndLeft > 0) {
+        m_watchdog->setText(tr(" HWD:%1m ").arg(houndLeft));
+        m_watchdog->setVisible(true);
+        m_watchdog->setProperty("warn", houndLeft <= 1);
+    } else if (m_houndExpired && !(m_port && m_port->isEnabled())) {
+        m_watchdog->setText(tr(" HWD:0m "));
+        m_watchdog->setVisible(true);
+        m_watchdog->setProperty("warn", true);
+    } else {
+        m_watchdog->setText(wd ? tr(" WD:%1m ").arg(left) : QString());
+        m_watchdog->setVisible(wd);
+        m_watchdog->setProperty("warn", wd && left <= 1);
+    }
     for (QWidget* w : {static_cast<QWidget*>(m_state), static_cast<QWidget*>(m_watchdog)}) {
         w->style()->unpolish(w);
         w->style()->polish(w);
@@ -751,6 +871,8 @@ void Ft8QsoPanel::onEngineStatus(const QString& text)
 
 void Ft8QsoPanel::onEnabledChanged(bool on)
 {
+    if (on) m_houndExpired = false;
+    if (!on && m_foxSeq.frozen() && !m_overActive) m_foxSeq.abandon();
     m_seq.setTxEnabled(on);
     setEnableChecked(on);
     refreshState();
@@ -758,6 +880,7 @@ void Ft8QsoPanel::onEnabledChanged(bool on)
 
 void Ft8QsoPanel::onTuningChanged(bool on)
 {
+    m_seq.setTuning(on);
     if (!on) {
         leaveTunePower();
     }
@@ -771,6 +894,11 @@ void Ft8QsoPanel::onOverStarted(const QString& message)
     m_overActive = true;
     m_overMessage = message;
     m_seq.setTransmitting(true);
+    if (foxMode()) {                    // a Fox's over is not a QSO's: its queues move, nothing else does
+        foxCommit();
+        refreshState();
+        return;
+    }
     applyUpdate(m_seq.onTxStarted());
 }
 
@@ -783,6 +911,7 @@ void Ft8QsoPanel::onOverFinished()
 // Transmit went off by itself or by Halt: the sequencer forgets the QSO's Enable Tx, as Halt Tx does.
 void Ft8QsoPanel::onStopped()
 {
+    if (m_foxSeq.frozen()) m_foxSeq.abandon();
     Ft8SeqUpdate u = m_seq.onHalt();
     u.haltTx = u.disableTx = false;
     applyUpdate(u);
@@ -874,6 +1003,10 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
         }
     }
     if (!u.activityHint.isEmpty()) emit status(u.activityHint);
+    if (u.houndWatchdog) {
+        m_houndExpired = true;
+        emit status(tr("Hound watchdog: Enable Tx was turned off after 5 minutes. Click Enable Tx to keep calling."));
+    }
     // A call the sequencer set (a pick, a clear) is looked up at once; one still being typed waits for its timer.
     updateLookup(m_seq.dxCall() != m_typedCall);
     refreshState();
@@ -903,6 +1036,10 @@ void Ft8QsoPanel::setNext(int n)
 // Next (a radio button) or Now (a Tx button): txrbN / txbN, mainwindow.cpp:8654-8812.
 void Ft8QsoPanel::selectNext(int n, bool now)
 {
+    if (m_specOp == Ft8SpecOp::Hound && n != 1 && n != 3) {      // a Hound sends Tx1 and Tx3 only
+        refreshState();
+        return;
+    }
     if (n == 1 && !m_gen.tx1Enabled()) {
         n = 2;
     }
@@ -966,6 +1103,7 @@ void Ft8QsoPanel::doHalt()
     if (m_port) {
         m_port->halt();
     }
+    if (m_foxSeq.frozen()) m_foxSeq.abandon();
     Ft8SeqUpdate u = m_seq.onHalt();
     u.haltTx = u.disableTx = false;
     applyUpdate(u);
@@ -1045,6 +1183,9 @@ void Ft8QsoPanel::setBand(const QString& band)
     if (band.isEmpty() || band == m_power.band()) {
         return;
     }
+    if (foxMode() && !m_band.isEmpty()) foxReset();     // band_changed (12120): "don't preserve the Fox queues"
+    m_band = band;
+    applyFoxSettings();
     const int before = m_power.value();
     m_power.bandChanged(band);
     showPower();
@@ -1394,6 +1535,7 @@ void Ft8QsoPanel::onClockTick()
 
 void Ft8QsoPanel::onDecode(const Ft8SeqDecode& decode)
 {
+    if (foxMode()) return;          // a Fox's decodes go to its queues (onFoxDecode), never to processMessage (7560)
     m_decodeDriven = true;
     applyUpdate(m_seq.onDecode(decode));
     m_decodeDriven = false;
@@ -1420,6 +1562,13 @@ void Ft8QsoPanel::onDecodeDoubleClicked(const Ft8SeqDecode& decode, Qt::Keyboard
 
 // ---- offsets -----------------------------------------------------------------------------------
 
+void Ft8QsoPanel::collect(Ft8PocConfig::Fox& f) const
+{
+    f.rxAll = m_rxAll->isChecked();
+}
+
+bool Ft8QsoPanel::rxAll() const { return m_rxAll->isChecked(); }
+
 void Ft8QsoPanel::collect(Ft8PocConfig::Transmit& t) const
 {
     t.autoSeq = m_autoSeq->isChecked();
@@ -1427,7 +1576,7 @@ void Ft8QsoPanel::collect(Ft8PocConfig::Transmit& t) const
     t.holdTxFreq = m_hold->isChecked();
     t.txFirst = m_txFirst->isChecked();
     t.sendRR73 = m_tx.sendRR73;
-    t.txOffsetHz = m_txOffset->value();
+    if (m_specOp != Ft8SpecOp::Fox) t.txOffsetHz = m_txOffset->value();   // 1520: a Fox's Tx offset is not saved
     t.outAttenuation = m_power.value();
     t.serialNumber = m_serial->value();
     t.pwrBandTxTable = m_power.txTable();
@@ -1440,7 +1589,105 @@ bool Ft8QsoPanel::serialVisible() const { return !m_serial->isHidden(); }
 int Ft8QsoPanel::txOffset() const { return m_txOffset->value(); }
 int Ft8QsoPanel::rxOffset() const { return m_rxOffset->value(); }
 bool Ft8QsoPanel::txFirst() const { return m_txFirst->isChecked(); }
-QString Ft8QsoPanel::nextMessage() const { return m_seq.txMessage(); }
+QString Ft8QsoPanel::nextMessage()
+{
+    return foxMode() ? foxMessage() : m_seq.txMessage();
+}
+
+qint64 Ft8QsoPanel::foxNowMs() const
+{
+    return m_foxClock ? m_foxClock() : QDateTime::currentMSecsSinceEpoch();
+}
+
+// The Fox's plan of the next over (foxTxSequencer's choice of messages, 14704): "m1|m2|..." for the engine. Until a
+// moment before the slot it is the plan as it would be made now; from then on it is frozen, and the engine's later
+// questions (the encoder ahead of the slot, the key) get the same plan. A plan whose over never begins lapses.
+QString Ft8QsoPanel::foxMessage()
+{
+    if (m_myCall.isEmpty()) return {};
+    const qint64 nowMs = foxNowMs();
+    if (m_foxSeq.frozen()) {
+        if (nowMs < m_foxPlanSlotMs + kFoxPlanHoldMs) return m_foxSeq.freeze().joined();
+        m_foxSeq.abandon();
+        refreshFoxPage();
+    }
+    const qint64 nextSlot = Ft8TxTiming::nextTxSlotStartMs(nowMs, Ft8Mode::Ft8, true);
+    if (nextSlot - nowMs <= kFoxFreezeLeadMs) {
+        m_foxPlanSlotMs = nextSlot;
+        return m_foxSeq.freeze().joined();
+    }
+    return m_foxSeq.preview().joined();
+}
+
+void Ft8QsoPanel::refreshFoxPage()
+{
+    m_foxPage->setState(m_foxSeq.state(), m_foxSeq.inProgressRows());
+}
+
+// The over began: the planned changes are made and the QSOs it finished are logged (foxTxSequencer 14852-14879,
+// logqso.cpp:352: a Fox logs by itself).
+void Ft8QsoPanel::foxCommit()
+{
+    if (!m_foxSeq.frozen()) m_foxSeq.freeze();      // an over that started without a plan frozen (a late arm)
+    const QList<Ft8FoxToLog> logged = m_foxSeq.commit();
+    const QDateTime now = QDateTime::fromMSecsSinceEpoch(foxNowMs(), QTimeZone::utc());
+    for (const Ft8FoxToLog& item : logged) {
+        if (item.dupe || !item.added) continue;
+        Ft8QsoComplete q;
+        q.dxCall = item.call;
+        q.dxGrid = item.grid == QLatin1String("....") ? QString() : item.grid;
+        q.rptSent = item.sent;
+        q.rptRcvd = item.rcvd;
+        q.on = now;
+        q.off = now;
+        q.txFreq = m_txOffset->value();
+        emit qsoComplete(q);
+        emit logQsoRequested(q, true);
+    }
+    refreshFoxPage();
+    emit foxChanged();
+}
+
+void Ft8QsoPanel::foxTick()
+{
+    if (m_foxSeq.frozen() && foxNowMs() >= m_foxPlanSlotMs + kFoxPlanHoldMs) m_foxSeq.abandon();
+    m_foxSeq.tick();
+    refreshFoxPage();
+}
+
+void Ft8QsoPanel::onFoxDecode(const QString& message, int snr, int hz, qint64 slotStartMs)
+{
+    if (!foxMode()) return;
+    m_foxSeq.onDecode(message, snr, hz, slotStartMs);
+}
+
+void Ft8QsoPanel::foxEndPeriod(qint64 slotStartMs)
+{
+    m_foxSeq.endOfDecodePeriod(slotStartMs);
+    refreshFoxPage();
+    emit foxChanged();
+}
+
+QList<Ft8HoundCaller> Ft8QsoPanel::foxCallers() const
+{
+    return m_foxSeq.callers(QDateTime::fromMSecsSinceEpoch(foxNowMs(), QTimeZone::utc()));
+}
+
+bool Ft8QsoPanel::foxSelectHound(const QString& call, bool top)
+{
+    const bool ok = m_foxSeq.selectHound(call, top);
+    refreshFoxPage();
+    emit foxChanged();
+    return ok;
+}
+
+// "Reset" and a band change (FoxReset, 14291; 12120).
+void Ft8QsoPanel::foxReset()
+{
+    m_foxSeq.reset();
+    refreshFoxPage();
+    emit foxChanged();
+}
 
 void Ft8QsoPanel::setTxOffset(int hz)
 {
@@ -1487,7 +1734,7 @@ void Ft8QsoPanel::finishQso()
     m_seq.clearQsoStart();
     m_seq.clearExchange();
     // acceptQSO (mainwindow.cpp:10670-10672): the serial number goes up after a QSO of an activity.
-    if (m_specOp != Ft8SpecOp::None) m_serial->setValue(m_serial->value() + 1);
+    if (Ft8Contest::isContest(m_specOp)) m_serial->setValue(m_serial->value() + 1);
     if (m_tx.clearDxCall) {
         applyUpdate(m_seq.onClearDx());
     } else if (m_tx.clearDxGrid) {

@@ -492,6 +492,10 @@ void simulatedQso()
 
     // The control: the same QSO, real, reaches every one of them, so the checks above can fail.
     check(logger.accept(cq) && cabrillo.count() == 1, "the same activity QSO logged for real is in the contest log");
+    // Its uploads land before the next QSO is logged: a new eQSL upload aborts one still running, as WSJT-X's
+    // EQSL::upload does (Network/eqsl.cpp:40-43), and real QSOs are a slot apart, not microseconds.
+    check(waitFor([&] { return cloud.requests.size() == 1 && eqsl.requests.size() == 1; }),
+          "...and its Cloudlog and eQSL uploads arrive");
     {
         Ft8LogQso bad = cq;
         bad.xRcvd.clear();

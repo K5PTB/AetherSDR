@@ -705,7 +705,12 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     // nexp_decode follows the special operating activity (mainwindow.cpp:5492-5495: 1 for a 4-character grid
     // exchange, 2 EU VHF, 3 Field Day, 4 FT Roundup); Single decode adds 32 (:5496), which only FST4 reads
     // (lib/decoder.f90:138, 1209).
-    pr.nexp_decode = Ft8Contest::nexpDecode(Ft8Contest::activity(d.config.contest), d.config.transmit.singleDecode);
+    // Fox and Hound are FT8's (nexp_decode 6 and 7): a Fox listens at nfqso 200 (:5439), a Hound only below 1000 Hz
+    // unless "Rx All Freqs" is on (:5437, 5568).
+    const Ft8SpecOp op = Ft8Contest::forMode(Ft8Contest::activity(d.config.contest), !ft8);
+    pr.nexp_decode = Ft8Contest::nexpDecode(op, d.config.transmit.singleDecode);
+    if (op == Ft8SpecOp::Fox) pr.nfqso = 200;
+    if (op == Ft8SpecOp::Hound && !d.config.fox.rxAll) pr.nfb = 1000;
     pr.b_even_seq = (d.nutc % 10) == 0;
     pr.b_superfox = false;
     pr.yymmdd = replay ? int(QDateTime::fromMSecsSinceEpoch(d.slotStartMs, QTimeZone::UTC).toString(QStringLiteral("yyMMdd")).toInt()) : -1;

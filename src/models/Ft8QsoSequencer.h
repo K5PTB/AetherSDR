@@ -9,6 +9,9 @@
 //                                     10228-10236), the 8 x / 6.2 x period time-outs (4555-4570)
 //   Best S+P              7243-7262   FT4 only (7893 disarms it at the start of an over, 8488 after 120 s)
 //   the Tx-start block    8070-8138   73 detection, logging, "disable Tx after 73"
+//   Hound (item 15)       decode branch 7385-7428 and hound_reply 14261; the Tx start 7811-7840, 7888-7892; the
+//                                     Hound watchdog 8321-8336; clearDX 9831; the doubleClickOnCall2 / processMessage
+//                                     guards 8848, 8965, 9017-9021, 9032; DX Call button 10097; elide Tx1 8671
 //   the special operating activities (item 14): processMessage 9060-9170, 9250-9272, auto_sequence 7519-7531
 //                                     (the exchange received), the Tx-start block 8055-8066 (the exchange sent),
 //                                     the Log QSO button 10556-10590 (what is logged), the FT4 "TU; " Tx3 9658-9666
@@ -26,7 +29,8 @@
 // calls genStdMsgs, and sends whatever it returned.
 //
 // Not ported, each with the WSJT-X line it lives at:
-//  - Fox / Hound (m_specOp FOX, HOUND; 7289-7310, 7396-7430), Q65 Pileup, SuperFox (item 15 or excluded)
+//  - Q65 Pileup and SuperFox (excluded: Paul, 2026-12-10), the FOX_OTP verification (it contacts a server)
+//  - the Hound lines of genStdMsgs (9785, 9799): they sit behind is77BitMode()'s return and FT8 never reaches them
 //  - NCCC Sprint (FT4 with NA VHF and the "NCCC Sprint" setting): the logging after Tx3 and after the
 //    exchange is received, the Wait & Reply to RR73 (6417-6450, 9117-9135, 8117, 9196, 9219, 10533)
 //  - the "TU; " message queued with a next call (m_bTUmsg, m_nextCall, 9176-9195, 8128-8135, 9442): WSJT-X
@@ -39,7 +43,8 @@
 //  - the MSK144 copies of the Wait and pick blocks (3015-3160), and the Hound / Fox / NCCC Sprint variants
 //    of Wait & Reply (6437-6447); "Ignore" is applied from what the caller says about the decode, never
 //    looked up here
-//  - the dual-Fox "RR73; call1 <call2>" reply (9296-9303) and the type-2
+//  - the dual-Fox "RR73; call1 <call2>" reply of processMessage (9296-9303), which a Hound answers in its own
+//    decode branch (7385-7428, ported) and no other mode needs here, and the type-2
 //    compound "DE call 73" branch (9339-9355, which is unreachable in WSJT-X:
 //    its condition is already part of the preceding branch at 9051-9056)
 //  - the Alt-modifier QSY and the MSK144 Tx-first freeze (8880-8890, 8903-8913)
@@ -157,6 +162,9 @@ struct Ft8SeqSettings {
     bool zz00 = false;              // Logging's "Fill missing grids with ZZ00": it fills the exchange grid too
 };
 
+// Hound (item 15): what the Hound picks up from the Fox's own words (7385-7428). The Fox frequency is the audio
+// offset the report came in on; the Tx3 over after the first is sent 300 Hz away from it (7831-7836).
+
 // What the operator would log. Times are UTC.
 struct Ft8QsoComplete {
     QString dxCall;
@@ -187,6 +195,7 @@ struct Ft8SeqUpdate {
     bool processed = false;         // a decode was acted on (state may have changed)
     bool enableTx = false;          // turn Enable Tx on (quick call)
     bool disableTx = false;         // turn Enable Tx off (after 73, Halt)
+    bool houndWatchdog = false;     // Hound: five minutes since Enable Tx was last turned on (8332): Tx is off
     bool haltTx = false;            // stop the over in progress now
     bool restartTx = false;         // an over is in progress: restart it with txMessage
     bool messagesChanged = false;   // the Tx1..Tx6 texts were regenerated
@@ -257,6 +266,15 @@ public:
     Ft8SeqUpdate state() const { return snapshot(Ft8SeqUpdate{}); }
     // A DX Call set by the network (UDP Configure) or a test is not the operator's act: Wait & Reply stays held.
     void holdReply() { m_replyHeld = true; }
+    // Tune is on (m_tune): hound_reply does nothing then (14262).
+    void setTuning(bool on) { m_tuning = on; }
+    // The random Tx offset a Hound picks (QRandomGenerator::bounded(1000, 2999), 7823-7826): [lo, hi). A test
+    // supplies its own.
+    void setRandom(std::function<int(int, int)> random) { m_random = std::move(random); }
+    // The Hound watchdog (8321-8336): Tx must be re-enabled at least every five minutes while it calls the Fox
+    // (Tx1). Minutes left when it is down to two or one (the label's "HWD:2m" and "HWD:1m"); -1 otherwise.
+    int houndWatchdogMinutes() const;
+    int foxFreq() const { return m_nFoxFreq; }
     // The Log QSO dialog is opened (10596-10616): the points reset, the Wait time-outs stop.
     Ft8SeqUpdate onLogQsoOpened();
     Ft8SeqUpdate onGenerateStdMsgs();              // "Generate Std Msgs"
@@ -319,6 +337,11 @@ private:
     bool pounceActive() const;
     void stopWaitTimers();
     void waitFeaturesFor(const Ft8SeqDecode& d, const Parsed& p, Ft8SeqUpdate& u);
+    void houndDecode(const Ft8SeqDecode& d, const Parsed& p, Ft8SeqUpdate& u);
+    void houndReply(const Ft8SeqDecode& d, int report, Ft8SeqUpdate& u);
+    void houndTxFreq(Ft8SeqUpdate& u);
+    bool houndWrongSlot(const Ft8SeqDecode& d) const;
+    int effectiveNtx() const;
     void pickRespond(const Ft8SeqDecode& d, const Parsed& p, Ft8SeqUpdate& u);
     void applyPick(const Ft8SeqDecode& d, const Parsed& p, bool viaPounce, bool first, Ft8SeqUpdate& u);
     void bestSpFor(const Ft8SeqDecode& d, const Parsed& p, Ft8SeqUpdate& u);
@@ -372,6 +395,12 @@ private:
     // operator enables Tx, double-clicks or types a DX Call. WSJT-X re-arms on the very next message from the DX
     // station, which would walk round Halt and the watchdog. (A deliberate difference.)
     bool m_replyHeld = true;
+    // Hound
+    bool m_tuning = false;
+    int m_nFoxFreq = 0;             // the audio offset the Fox's report came in on (m_nFoxFreq)
+    int m_nSentFoxRrpt = 0;         // 1: the next Tx3 is the first (on the Fox's frequency); 2: later ones move off it
+    QDateTime m_autoOn;             // m_tAutoOn: the last time Enable Tx was clicked, on or off
+    std::function<int(int, int)> m_random;
     QDateTime m_replyEnds;          // stopWRTimer
     QDateTime m_callEnds;           // stopWCTimer
     int m_maxDist = 0;              // maxDPoints

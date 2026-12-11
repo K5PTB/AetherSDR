@@ -59,7 +59,7 @@ Ft8StdMsgs ft8GenStdMsgs(const Ft8StdMsgInput& in)
         out.tx[5] = out.tx[5].toUpper();
         // 9505-9526: an activity puts its word after CQ ("CQ TEST", "CQ FD", "CQ RU", "CQ WW", or the contest
         // name). A modifier such as DX is dropped, as there: the message is rebuilt from the call and the grid.
-        if (in.specOp != Ft8SpecOp::None && ft8IsStdCall(myCall)) {
+        if (Ft8Contest::isContest(in.specOp) && ft8IsStdCall(myCall)) {
             const QStringList tlist = out.tx[5].split(QLatin1Char(' '));
             const QString cqStr = in.individualContestName ? in.contestName.toUpper()
                                                            : Ft8Contest::cqWord(in.specOp);
@@ -126,6 +126,8 @@ Ft8StdMsgs ft8GenStdMsgs(const Ft8StdMsgInput& in)
         sent = rs + QStringLiteral("%1 ").arg(in.serial, 4, 10, QLatin1Char('0')) + myGridFull;
         break;
     }
+    case Ft8SpecOp::Fox:
+    case Ft8SpecOp::Hound:
     case Ft8SpecOp::None: break;
     }
     out.tx[1] = (t + sent).toUpper();                                 // 9655

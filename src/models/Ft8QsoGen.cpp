@@ -26,7 +26,7 @@ void Ft8QsoGen::setCqTypeFromTx6(const QString& tx6Text)
 
 bool Ft8QsoGen::elideTx1Allowed() const
 {
-    return !m_myCall.isEmpty() && ft8IsStdCall(m_myCall);
+    return !m_myCall.isEmpty() && ft8IsStdCall(m_myCall) && m_specOp != Ft8SpecOp::Hound;
 }
 
 Ft8QsoTxSet Ft8QsoGen::generate(const Ft8QsoGenInput& in)

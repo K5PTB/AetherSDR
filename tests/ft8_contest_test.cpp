@@ -89,8 +89,10 @@ void testRules()
     Ft8PocConfig::Contest off = contestOf(Ft8SpecOp::NaVhf);
     off.enabled = false;
     check(Ft8Contest::activity(off) == Ft8SpecOp::None, "activity: the group box off is None (Configuration.cpp:1638)");
-    for (int id : {6, 7, 9, 0, 10, -1})
+    for (int id : {9, 0, 10, -1})
         check(Ft8Contest::fromId(id) == Ft8SpecOp::None, QString("activity: id %1 is not an activity here").arg(id));
+    check(Ft8Contest::fromId(6) == Ft8SpecOp::Fox && Ft8Contest::fromId(7) == Ft8SpecOp::Hound,
+          "activity: Fox is 6 and Hound is 7 (item 15)");
     check(Ft8Contest::fromId(8) == Ft8SpecOp::ArrlDigi && Ft8Contest::id(Ft8SpecOp::ArrlDigi) == 8,
           "ARRL Digi keeps WSJT-X's id 8");
     checkText(Ft8Contest::indicatorText(Ft8SpecOp::Rtty), "FT RU", "indicator: FT Roundup is \"FT RU\"");

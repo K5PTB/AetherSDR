@@ -309,7 +309,7 @@ struct Ft8PocConfig {
     // The Special Operating Activity page (item 14), FT8 / FT4 activities only: NA VHF, EU VHF, ARRL Field Day,
     // FT Roundup messages, WW Digi, ARRL Digi. Stored defaults are WSJT-X v3.0.2's (Configuration.cpp:2351-2353,
     // 2644-2645, 2657): no activity, the first one ("NA VHF") selected, the exchanges empty. Q65 Pileup, Fox and
-    // Hound (ids 9, 6, 7) are kept as stored but are not activities here: activity() says None for them.
+    // Hound (ids 9, 6, 7): Fox and Hound are activities here (item 15), Q65 Pileup is kept as stored and activity() says None for it.
     struct Contest {
         bool enabled = false;               // "SpecialOpActivity": the group box
         int selected = 1;                   // "SelectedActivity": WSJT-X's SpecialOperatingActivity id
@@ -326,6 +326,22 @@ struct Ft8PocConfig {
         } cabrillo;
         bool operator==(const Contest&) const = default;
     } contest;
+
+    // The FT8 DXpedition mode (item 15: Fox and Hound, not SuperFox): the options WSJT-X keeps in its own
+    // settings (mainwindow.cpp:1483-1487, 1535, 1724-1732, 1886). Defaults are readSettings'.
+    struct Fox {
+        static constexpr int kMaxSlots = 5;        // sbNslots 1..5
+        static constexpr int kMinList = 5;         // sbNlist 5..100
+        static constexpr int kMaxList = 100;
+        static constexpr int kSortCount = 8;       // Random, Call, Grid, S/N (dB), Distance, Age, Continent, Score
+        int nSlots = 3;                            // "FoxNslots": Tx slots at once
+        int nList = 12;                            // "FoxNlist": Hounds shown in the callers list
+        int houndSort = 3;                         // "HoundSort"
+        bool workDupes = false;                    // "WorkDupes" (Allow Dupes)
+        bool rxAll = false;                        // "RxAll": a Hound's "Rx All Freqs", a Fox's "Show Already Worked"
+        QString freeText;                          // "FoxTextMsg": the Fox's free text message, 13 characters
+        bool operator==(const Fox&) const = default;
+    } fox;
 
     // The Network Services page's PSK Reporter group (WSJT-X's Settings > Reporting). Stored defaults
     // are WSJT-X v3.0.2's (Configuration.cpp:2498-2499, PSKReporter.cpp:34-35): off, UDP, and
