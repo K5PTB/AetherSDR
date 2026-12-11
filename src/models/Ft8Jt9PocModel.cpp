@@ -384,6 +384,8 @@ bool Ft8Jt9PocModel::isTransmitting() const { return m->radio.transmitModel().is
 // if it is still on when that slot starts, exactly as for a radio-reported transmission.
 void Ft8Jt9PocModel::setTxActive(bool on) { m->txActive = on; if (on) m->markSkip(QStringLiteral("transmitting")); }
 
+bool Ft8Jt9PocModel::isTxActive() const { return m->txActive; }
+
 QString Ft8Jt9PocModel::myCall() const { return m->config.station.myCall; }
 
 void Ft8Jt9PocModel::setSessionGrid(const QString& grid) { m->sessionGrid = grid.trimmed(); }

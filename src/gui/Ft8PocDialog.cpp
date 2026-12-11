@@ -675,6 +675,12 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_alertPlayer = new Ft8AlertPlayer(this);
     connect(m_model, &Ft8Jt9PocModel::stageFinished, this, [this] { playAlert(m_alertGate.finish()); });
     connect(m_model, &Ft8Jt9PocModel::spectrumLine, this, [this](qint64 utcMs, const QVector<float>& db) {
+        // Paused while transmitting (Paul, 2026-12-11): what comes back then is our own signal. WSJT-X's waterfall
+        // stops because no audio reaches it; here the line is dropped and the waterfall leaves the time out.
+        if (txBusy() || m_model->isTxActive()) {
+            m_waterfall->pauseForTransmit();
+            return;
+        }
         m_waterfall->addLine(utcMs, db, Ft8Jt9PocModel::kSpecBinHz);
     });
 

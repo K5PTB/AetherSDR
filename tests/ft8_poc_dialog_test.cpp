@@ -698,6 +698,20 @@ int main(int argc, char** argv)
         }
     }
 
+    // Paul (2026-12-11): while we transmit the waterfall pauses (the line that comes back is our own signal).
+    {
+        auto* wf = dialog.findChild<Ft8WaterfallWidget*>();
+        const QVector<float> line(Ft8Jt9PocModel::kSpecBins, -120.0f);
+        const qint64 t0 = live.slotStartMs + 600000;
+        emit model.spectrumLine(t0, line);
+        model.setTxActive(true);
+        for (qint64 t = t0 + 160; t < t0 + 10000; t += 160) emit model.spectrumLine(t, line);
+        model.setTxActive(false);
+        emit model.spectrumLine(t0 + 10000, line);
+        settle(50);
+        check(wf && wf->shownMs(t0) == 160, "transmitting: the waterfall left those lines out, and the time with them");
+    }
+
     // Paul (2026-12-11): the map's Live interval (only the last slot decoded to the end, replaced when the next one
     // ends), the grid cache (a station is placed by the grid it sent earlier, even after it aged off the map), and a
     // double-click on a station marker (the shared option, default off; a real mouse double-click only).
