@@ -13954,3 +13954,11 @@ target_include_directories(capped_download_retry_policy_test PRIVATE src)
 target_link_libraries(capped_download_retry_policy_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 set_target_properties(capped_download_retry_policy_test PROPERTIES AUTOMOC ON)
 add_test(NAME capped_download_retry_policy_test COMMAND capped_download_retry_policy_test)
+
+# FT8 decode parity tool (E2E-TEST-PLAN 1.1): replays a folder of slot .wav files through the window's receive path
+# and writes the decodes as TSV, for comparison with jt9 run directly (tools/ft8-parity/compare.py). Not a ctest: it
+# needs recordings that are not in the repository.
+add_executable(ft8_parity_tool tools/ft8-parity/ft8_parity_tool.cpp)
+target_include_directories(ft8_parity_tool PRIVATE src)
+target_link_libraries(ft8_parity_tool PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+set_target_properties(ft8_parity_tool PROPERTIES AUTOMOC ON)
