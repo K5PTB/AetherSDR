@@ -70,6 +70,8 @@ Ft8SpecOp fromId(int id)
     case 3: return Ft8SpecOp::FieldDay;
     case 4: return Ft8SpecOp::Rtty;
     case 5: return Ft8SpecOp::WwDigi;
+    case 6: return Ft8SpecOp::Fox;
+    case 7: return Ft8SpecOp::Hound;
     case 8: return Ft8SpecOp::ArrlDigi;
     default: return Ft8SpecOp::None;
     }
@@ -87,9 +89,21 @@ const QList<Ft8SpecOp>& all()
     return l;
 }
 
+bool isContest(Ft8SpecOp op)
+{
+    return op != Ft8SpecOp::None && op != Ft8SpecOp::Fox && op != Ft8SpecOp::Hound;
+}
+
+Ft8SpecOp forMode(Ft8SpecOp op, bool ft4)
+{
+    return ft4 && isFoxHound(op) ? Ft8SpecOp::None : op;
+}
+
 QString indicatorText(Ft8SpecOp op)
 {
     switch (op) {
+    case Ft8SpecOp::Fox: return QStringLiteral("Fox");           // 11051-11056
+    case Ft8SpecOp::Hound: return QStringLiteral("Hound");       // 11086
     case Ft8SpecOp::NaVhf: return QStringLiteral("NA VHF");
     case Ft8SpecOp::EuVhf: return QStringLiteral("EU VHF");
     case Ft8SpecOp::FieldDay: return QStringLiteral("Field Day");
@@ -104,6 +118,8 @@ QString indicatorText(Ft8SpecOp op)
 QString pageName(Ft8SpecOp op)
 {
     switch (op) {
+    case Ft8SpecOp::Fox: return QStringLiteral("Fox");
+    case Ft8SpecOp::Hound: return QStringLiteral("Hound");
     case Ft8SpecOp::NaVhf: return QStringLiteral("NA VHF");
     case Ft8SpecOp::EuVhf: return QStringLiteral("EU VHF Contest");
     case Ft8SpecOp::FieldDay: return QStringLiteral("ARRL Field Day");
@@ -118,6 +134,8 @@ QString pageName(Ft8SpecOp op)
 QString commentName(Ft8SpecOp op)
 {
     switch (op) {
+    case Ft8SpecOp::Hound: return QStringLiteral("F/H mode");      // logqso.cpp:340-346 (SuperFox's "SF/H mode" is out)
+    case Ft8SpecOp::Fox: break;
     case Ft8SpecOp::NaVhf: return QStringLiteral("NA VHF Contest");
     case Ft8SpecOp::EuVhf: return QStringLiteral("EU VHF Contest");
     case Ft8SpecOp::FieldDay: return QStringLiteral("ARRL Field Day");
@@ -132,6 +150,8 @@ QString commentName(Ft8SpecOp op)
 QString cqWord(Ft8SpecOp op)
 {
     switch (op) {
+    case Ft8SpecOp::Fox:
+    case Ft8SpecOp::Hound: break;
     case Ft8SpecOp::NaVhf:
     case Ft8SpecOp::EuVhf:
     case Ft8SpecOp::ArrlDigi: return QStringLiteral("TEST");
@@ -153,6 +173,8 @@ int nexpDecode(Ft8SpecOp op, bool singleDecode)
     case Ft8SpecOp::EuVhf: n = 2; break;
     case Ft8SpecOp::FieldDay: n = 3; break;
     case Ft8SpecOp::Rtty: n = 4; break;
+    case Ft8SpecOp::Fox: n = 6; break;
+    case Ft8SpecOp::Hound: n = 7; break;
     case Ft8SpecOp::None: break;
     }
     return singleDecode ? n + 32 : n;
@@ -160,7 +182,7 @@ int nexpDecode(Ft8SpecOp op, bool singleDecode)
 
 bool startsWithTx2(Ft8SpecOp op)
 {
-    return op != Ft8SpecOp::None && op != Ft8SpecOp::EuVhf;
+    return isContest(op) && op != Ft8SpecOp::EuVhf;
 }
 
 bool usesSerial(Ft8SpecOp op, const QString& rttyExchange)
@@ -193,7 +215,7 @@ LogFields logFields(Ft8SpecOp op, const QString& myGrid, const QString& hisGridI
     f.hisGrid = hisGridIn == QLatin1String("....") ? QString() : hisGridIn;
     // :10556: an empty grid becomes ZZ00 for the exchange only; the dialog's grid is judged again by the dialog.
     QString his = hisGridIn;
-    if (zz00 && his.isEmpty() && op != Ft8SpecOp::None) his = QStringLiteral("ZZ00");
+    if (zz00 && his.isEmpty() && isContest(op)) his = QStringLiteral("ZZ00");
     switch (op) {
     case Ft8SpecOp::NaVhf:
     case Ft8SpecOp::WwDigi:
@@ -213,6 +235,8 @@ LogFields logFields(Ft8SpecOp op, const QString& myGrid, const QString& hisGridI
         f.rptSent = first(xSentIn);
         f.rptRcvd = first(xRcvdIn);
         break;
+    case Ft8SpecOp::Fox:
+    case Ft8SpecOp::Hound:
     case Ft8SpecOp::None: break;
     }
     return f;
@@ -220,7 +244,7 @@ LogFields logFields(Ft8SpecOp op, const QString& myGrid, const QString& hisGridI
 
 bool finalizeQso(Ft8SpecOp op, Ft8LogQso& q, QString* error)
 {
-    if (op == Ft8SpecOp::None) return true;
+    if (!isContest(op)) return true;        // logqso.cpp:407: only the contests are validated
     if (op == Ft8SpecOp::NaVhf || op == Ft8SpecOp::WwDigi) {
         if (!q.xRcvd.isEmpty() && q.grid != q.xRcvd) q.grid = q.xRcvd;
     }
@@ -242,6 +266,8 @@ QString commentsFor(Ft8SpecOp op, const Ft8PocConfig::Contest& c, const Ft8PocCo
 {
     if (!l.specOpInComments || l.reportInComments || l.remember.saveComments) return current;
     if (op == Ft8SpecOp::None) return QString();     // :346-349
+    if (op == Ft8SpecOp::Fox) return current;        // :297: no contest comment (and none of Fox's own)
+    if (op == Ft8SpecOp::Hound) return commentName(op);   // :340-346
     if (c.individualContestName && !c.contestName.isEmpty()) return c.contestName + QStringLiteral(" Contest");   // :296-303
     if (!c.individualContestName) return commentName(op);                                                         // :304-338
     return current;

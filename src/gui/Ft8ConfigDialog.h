@@ -127,6 +127,7 @@ private:
     QLineEdit* m_contestName{nullptr};
     QLabel* m_contestError{nullptr};
     QLabel* m_contestNote{nullptr};
+    QCheckBox* m_superFox{nullptr};      // disabled: SuperFox is out of this tool
     QCheckBox* m_logSpecOp{nullptr};
 
     QLineEdit* m_myCall{nullptr};

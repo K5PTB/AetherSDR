@@ -4,6 +4,8 @@
 #include "TestSettingsProfile.h"
 #include "core/DxccColorProvider.h"
 #include "core/TxKeyingMarker.h"
+#include "gui/Ft8FoxLogWindow.h"
+#include "gui/Ft8FoxWidgets.h"
 #include "gui/Ft8PocDialog.h"
 #include "gui/Ft8QrzCard.h"
 #include "gui/Ft8QsoPanel.h"
@@ -29,6 +31,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -483,6 +486,88 @@ int main(int argc, char** argv)
         contestWin.hide();
         withActivity.contest.enabled = false;
         model.setConfig(withActivity);
+    }
+
+    // Item 15: the real window in Hound mode and in Fox mode.
+    {
+        Ft8PocConfig hc = model.config();
+        hc.station.myCall = QStringLiteral("K5PTB");
+        hc.station.myGrid = QStringLiteral("EM10");
+        hc.contest.enabled = true;
+        hc.contest.selected = 7;     // Hound
+        model.setConfig(hc);
+        {
+            Ft8PocDialog houndWin(&model, &dxcc);
+            houndWin.show();
+            settle();
+            auto* chip = houndWin.findChild<QLabel*>(QStringLiteral("ft8Activity"));
+            check(chip && chip->isVisible() && chip->text() == QLatin1String("Hound"), "Hound: the header shows \"Hound\"");
+            auto* panel = houndWin.findChild<Ft8QsoPanel*>();
+            check(panel && panel->specOp() == Ft8SpecOp::Hound, "Hound: the real QSO panel is in Hound mode");
+            auto* next4 = houndWin.findChild<QRadioButton*>(QStringLiteral("ft8TxNext4"));
+            auto* next3 = houndWin.findChild<QRadioButton*>(QStringLiteral("ft8TxNext3"));
+            auto* autoSeq = houndWin.findChild<QCheckBox*>(QStringLiteral("ft8AutoSeq"));
+            auto* rxAll = houndWin.findChild<QCheckBox*>(QStringLiteral("ft8RxAll"));
+            check(next4 && !next4->isEnabled() && next3 && next3->isEnabled() && autoSeq && !autoSeq->isEnabled()
+                      && rxAll && rxAll->isVisible(),
+                  "Hound: Tx2/4/5/6 and Auto Seq are locked, Tx3 is not, Rx All Freqs is shown");
+            auto* stack = houndWin.findChild<QStackedWidget*>(QStringLiteral("ft8ActivityStack"));
+            check(stack && stack->currentIndex() == 0, "Hound: Band activity stays");
+            houndWin.hide();
+        }
+        hc.contest.selected = 6;     // Fox
+        model.setConfig(hc);
+        {
+            Ft8PocDialog foxWin(&model, &dxcc);
+            foxWin.show();
+            settle();
+            auto* chip = foxWin.findChild<QLabel*>(QStringLiteral("ft8Activity"));
+            check(chip && chip->isVisible() && chip->text() == QLatin1String("Fox"), "Fox: the header shows \"Fox\"");
+            auto* panel = foxWin.findChild<Ft8QsoPanel*>();
+            check(panel && panel->foxMode(), "Fox: the real QSO panel is in Fox mode");
+            auto* middle = foxWin.findChild<QStackedWidget*>(QStringLiteral("ft8QsoMiddle"));
+            auto* stack = foxWin.findChild<QStackedWidget*>(QStringLiteral("ft8ActivityStack"));
+            check(middle && middle->currentIndex() == 1 && stack && stack->currentIndex() == 1,
+                  "Fox: the Fox page replaces Tx1-Tx6 and the callers list replaces Band activity");
+            auto* callers = foxWin.findChild<Ft8FoxCallersTable*>();
+            check(callers && callers->isVisible() && transmitControlMatch(callers) == TransmitControlMatch::Marker,
+                  "Fox: the callers list is shown and carries the TX-keying marker");
+            bool titled = false;
+            for (auto* l : foxWin.findChildren<QLabel*>(QStringLiteral("ft8CardTitle")))
+                titled |= l->text() == QLatin1String("Stations calling DXpedition K5PTB");
+            check(titled, "Fox: the card is titled \"Stations calling DXpedition K5PTB\"");
+            // A simulated Hound's call is listed (and stays out of every real log, as every simulated decode does)
+            Ft8Jt9PocModel::Injection sim;
+            sim.message = QStringLiteral("K5PTB W9XYZ EM10");
+            sim.snr = -9;
+            sim.hz = 1250;
+            QString why;
+            check(model.injectDecode(sim, &why), "Fox: inject a simulated Hound's call");
+            settle();
+            panel->foxEndPeriod(QDateTime::currentMSecsSinceEpoch());
+            settle(100);
+            check(callers && callers->rowCount() == 1 && callers->item(0, 0)->text() == QLatin1String("W9XYZ"),
+                  "Fox: the simulated call is in the callers list");
+            check(panel->foxSelectHound(QStringLiteral("W9XYZ"), false)
+                      && foxWin.findChild<QTableWidget*>(QStringLiteral("ft8FoxQueue"))->rowCount() == 1,
+                  "Fox: a double-click queues it");
+            // The File menu has the Fox log; it opens its window.
+            QAction* foxLogAction = nullptr;
+            for (auto* menu : foxWin.findChildren<QMenu*>())
+                for (QAction* a : menu->actions())
+                    if (a->text() == QLatin1String("Fox log...")) foxLogAction = a;
+            check(foxLogAction != nullptr, "Fox: the File menu has \"Fox log...\"");
+            if (foxLogAction) {
+                foxLogAction->trigger();
+                settle();
+                auto* logWin = foxWin.findChild<Ft8FoxLogWindow*>();
+                check(logWin && logWin->isVisible() && logWin->rows() == 0, "Fox: the Fox log window opens, empty");
+                if (logWin) logWin->close();
+            }
+            foxWin.hide();
+        }
+        hc.contest.enabled = false;
+        model.setConfig(hc);
     }
 
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");

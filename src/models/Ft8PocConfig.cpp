@@ -505,6 +505,14 @@ void Ft8PocConfig::normalize()
             *f = f->trimmed();
     }
 
+    {
+        Fox& f = fox;
+        f.nSlots = std::clamp(f.nSlots, 1, Fox::kMaxSlots);
+        f.nList = std::clamp(f.nList, Fox::kMinList, Fox::kMaxList);
+        f.houndSort = std::clamp(f.houndSort, 0, Fox::kSortCount - 1);
+        f.freeText = f.freeText.trimmed().toUpper().left(13);   // on_pbFreeText_clicked (14322: 13 characters, 26 is SuperFox's)
+    }
+
     pskReporter.host = pskReporter.host.trimmed();
     if (pskReporter.host.isEmpty()) pskReporter.host = QLatin1String(PskReporter::kDefaultHost);
     if (pskReporter.port < 1 || pskReporter.port > 65535) pskReporter.port = PskReporter::kDefaultPort;
@@ -775,6 +783,17 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
         b.name = stringOr(cb, "name", b.name);
         b.address1 = stringOr(cb, "address1", b.address1);
         b.address2 = stringOr(cb, "address2", b.address2);
+    }
+
+    const QJsonObject fx = set.value(QStringLiteral("fox")).toObject();
+    {
+        Fox& f = c.fox;
+        f.nSlots = intOr(fx, "nSlots", f.nSlots);
+        f.nList = intOr(fx, "nList", f.nList);
+        f.houndSort = intOr(fx, "houndSort", f.houndSort);
+        f.workDupes = boolOr(fx, "workDupes", f.workDupes);
+        f.rxAll = boolOr(fx, "rxAll", f.rxAll);
+        f.freeText = stringOr(fx, "freeText", f.freeText);
     }
 
     const QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();
@@ -1077,6 +1096,18 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
         cb.insert(QStringLiteral("address2"), b.address2);
         ct.insert(QStringLiteral("cabrillo"), cb);
         set.insert(QStringLiteral("contest"), ct);
+    }
+
+    {
+        const Fox& f = c.fox;
+        QJsonObject fx = set.value(QStringLiteral("fox")).toObject();
+        fx.insert(QStringLiteral("nSlots"), f.nSlots);
+        fx.insert(QStringLiteral("nList"), f.nList);
+        fx.insert(QStringLiteral("houndSort"), f.houndSort);
+        fx.insert(QStringLiteral("workDupes"), f.workDupes);
+        fx.insert(QStringLiteral("rxAll"), f.rxAll);
+        fx.insert(QStringLiteral("freeText"), f.freeText);
+        set.insert(QStringLiteral("fox"), fx);
     }
 
     QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();

@@ -5,7 +5,9 @@
 // "<my call> <his call>" clause waits for a DX call; there is none yet.)
 
 #include "Ft8Message.h"
+#include "models/Ft8Contest.h"
 
+#include <QRegularExpression>
 #include <QString>
 #include <QStringList>
 
@@ -31,9 +33,19 @@ struct Ft8RxPaneRule {
         return words[0].contains(base) && words[0] == (base == myCall ? base : myCall);
     }
 
-    // True when the decode belongs in the Rx Frequency pane.
-    static bool shows(const QString& message, const QString& myCall, int audioHz, int rxHz)
+    // True when the decode belongs in the Rx Frequency pane. A Hound's takes only what is for it (7309:
+    // "bDisplayRight=false" otherwise), a Fox's only the Hounds' reports.
+    static bool shows(const QString& message, const QString& myCall, int audioHz, int rxHz,
+                      Ft8SpecOp op = Ft8SpecOp::None)
     {
+        if (op == Ft8SpecOp::Hound) return forUs(message, myCall);
+        if (op == Ft8SpecOp::Fox) {
+            // 7306-7308: a Fox's pane takes a Hound's "R+report" / "R-report" to it (a compound-call Hound sends
+            // "DE call"), and nothing else.
+            static const QRegularExpression report(QStringLiteral(R"( R\W\d)"));
+            const QString padded = QLatin1Char(' ') + message + QLatin1Char(' ');   // WSJT-X's line has columns before the message
+            return (forUs(message, myCall) || padded.contains(QStringLiteral(" DE "))) && report.match(padded).hasMatch();
+        }
         return forUs(message, myCall) || std::abs(audioHz - rxHz) <= kTolHz;
     }
 };

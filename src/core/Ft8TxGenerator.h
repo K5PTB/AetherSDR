@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace AetherSDR {
@@ -44,6 +45,14 @@ public:
                int preRollFrames, int messageSkipFrames = 0);
     // A constant tone at f0Hz after preRollFrames of silence; never completes.
     void startTune(double f0Hz, float levelDb, int preRollFrames);
+    // A Fox over (item 15): a waveform made ahead of the over (Ft8FoxWaveform::wave24k, peak 1, so it plays at the
+    // peak level one ordinary signal has at `levelDb`). `count` samples at 24 kHz, at most kMaxWaveSamples (an FT8
+    // over); the audio thread plays them as they are. The samples are copied into one of three buffers taken in
+    // turn, so a buffer is never written while the audio thread plays it (an over lasts 12.64 s, a start happens
+    // at most every 15 s). `messageSkipFrames` starts that far into it, as start() does. False (nothing starts)
+    // for another rate, a count that is not 1 .. kMaxWaveSamples, or a sample that is not finite.
+    bool startWave(const float* samples, int count, float levelDb, int preRollFrames, int messageSkipFrames = 0);
+    static constexpr int kMaxWaveSamples = 79 * 3840;     // 12.64 s at 24 kHz
 
     void stop() noexcept override;
     uint64_t generation() const noexcept override { return m_version.load(std::memory_order_acquire); }
@@ -100,6 +109,11 @@ private:
     std::atomic<float> m_pendingLevelDb{-20.0f};
     std::atomic<int> m_pendingPreRollFrames{0};
     std::atomic<int> m_pendingSkipFrames{0};
+    std::atomic<bool> m_pendingWave{false};
+    std::atomic<int> m_pendingWaveIndex{0};
+    std::atomic<int> m_pendingWaveCount{0};
+    std::array<std::unique_ptr<float[]>, 3> m_waveBuffers;   // allocated by the control thread, before any start
+    unsigned m_waveTurn{0};
     std::atomic<uint64_t> m_version{0};
     std::atomic<bool> m_active{false};
     std::atomic<bool> m_complete{false};
@@ -108,6 +122,8 @@ private:
     std::atomic<int> m_catchUpFrames{kSampleRate / 100};
 
     // Audio thread only.
+    const float* m_wave{nullptr};   // a Fox over's samples, when m_waveCount > 0
+    int m_waveCount{0};
     uint64_t m_cachedVersion{0};
     Ft8TxMode m_mode{Ft8TxMode::Ft8};
     bool m_tune{false};

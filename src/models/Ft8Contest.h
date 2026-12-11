@@ -1,7 +1,8 @@
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9), item 14: the Special Operating Activities that use FT8 / FT4 messages and
 // the rules around them, from WSJT-X 3.0.2: NA VHF, EU VHF, ARRL Field Day, FT Roundup messages (WSJT-X's "RTTY"),
-// WW Digi and ARRL Digi. Fox and Hound (item 15), SuperFox and Q65 Pileup are not activities here. Pure: no
+// WW Digi and ARRL Digi. Item 15 adds Fox and Hound (the FT8 DXpedition mode, regular, not SuperFox): they are
+// activities here but not contests (isContest()). SuperFox and Q65 Pileup are not activities here. Pure: no
 // widgets, no settings, no files.
 //
 //   the activity ids        Configuration.hpp:318 (the ids are WSJT-X's, so a stored value is portable)
@@ -23,19 +24,28 @@ struct Ft8LogQso;
 
 // WSJT-X's SpecialOperatingActivity ids (NONE, NA_VHF, EU_VHF, FIELD_DAY, RTTY, WW_DIGI, FOX, HOUND,
 // ARRL_DIGI, Q65_PILEUP), the ones this tool has.
-enum class Ft8SpecOp { None = 0, NaVhf = 1, EuVhf = 2, FieldDay = 3, Rtty = 4, WwDigi = 5, ArrlDigi = 8 };
+enum class Ft8SpecOp { None = 0, NaVhf = 1, EuVhf = 2, FieldDay = 3, Rtty = 4, WwDigi = 5, Fox = 6, Hound = 7, ArrlDigi = 8 };
 
 namespace Ft8Contest {
 
 // Configuration::special_op_id (Configuration.cpp:1636): the activity, None while the group box is off. An id
-// that is not an activity here (Fox, Hound, Q65 Pileup, anything unknown) is None.
+// that is not an activity here (Q65 Pileup, anything unknown) is None.
 Ft8SpecOp activity(const Ft8PocConfig::Contest& c);
 Ft8SpecOp fromId(int id);
 inline int id(Ft8SpecOp op) { return int(op); }
-// The ids of the activities, in the settings page's order (NA VHF, EU VHF, Field Day, FT Roundup, WW Digi, ARRL Digi).
+// The ids of the contests, in the settings page's order (NA VHF, EU VHF, Field Day, FT Roundup, WW Digi, ARRL Digi).
 const QList<Ft8SpecOp>& all();
 
-// The indicator's text: "NA VHF", "EU VHF", "Field Day", "FT RU", "WW Digi", "ARRL Digi"; empty for None.
+// "m_specOp != NONE && != FOX && != HOUND" (mainwindow.cpp:10556, 10670; logqso.cpp:297, 407): one of the contests,
+// which have an exchange, a serial box, a contest log and a "CQ <word>".
+bool isContest(Ft8SpecOp op);
+inline bool isFoxHound(Ft8SpecOp op) { return op == Ft8SpecOp::Fox || op == Ft8SpecOp::Hound; }
+// Fox and Hound are FT8 only (mainwindow.cpp:3674-3678, 10282-10286: "available only in FT8 mode"): in FT4 the
+// activity is None. Every other activity is as it was.
+Ft8SpecOp forMode(Ft8SpecOp op, bool ft4);
+
+// The indicator's text: "NA VHF", "EU VHF", "Field Day", "FT RU", "WW Digi", "ARRL Digi", "Fox", "Hound"
+// (mainwindow.cpp:11051-11088); empty for None.
 QString indicatorText(Ft8SpecOp op);
 // The settings page's own wording ("FT Roundup messages", "ARRL Field Day", ...).
 QString pageName(Ft8SpecOp op);
@@ -46,10 +56,10 @@ QString commentName(Ft8SpecOp op);
 QString cqWord(Ft8SpecOp op);
 
 // jt9's nexp_decode (mainwindow.cpp:5492-5496): NA VHF, WW Digi and ARRL Digi all 1 (a 4-character grid
-// exchange), EU VHF 2, Field Day 3, FT Roundup 4; plus 32 for "Single decode".
+// exchange), EU VHF 2, Field Day 3, FT Roundup 4, Fox 6, Hound 7; plus 32 for "Single decode".
 int nexpDecode(Ft8SpecOp op, bool singleDecode);
 
-// set_mode (mainwindow.cpp:8238-8253): every activity but EU VHF starts a QSO with Tx2.
+// set_mode (mainwindow.cpp:8238-8253): every contest but EU VHF starts a QSO with Tx2.
 bool startsWithTx2(Ft8SpecOp op);
 // The serial number box is shown for EU VHF, and for FT Roundup when its exchange is "DX" or "#" (:10793-10799).
 bool usesSerial(Ft8SpecOp op, const QString& rttyExchange);

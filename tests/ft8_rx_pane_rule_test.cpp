@@ -46,5 +46,14 @@ int main()
     CHECK(Ft8RxPaneRule::forUs(QStringLiteral("W1/K5PTB W1AW -10"), compound), "compound call, whole");
     CHECK(!Ft8RxPaneRule::forUs(QStringLiteral("K5PTB W1AW -10"), compound), "compound call, base only");
     CHECK(!Ft8RxPaneRule::forUs(QStringLiteral("W2/K5PTB W1AW -10"), compound), "another prefix");
+
+    // Item 15: a Hound's pane takes only what is for it; a Fox's only the Hounds' reports (7306-7309).
+    CHECK(!Ft8RxPaneRule::shows(QStringLiteral("CQ KH7Z AJ10"), me, 1500, 1500, AetherSDR::Ft8SpecOp::Hound), "Hound: a CQ on the Rx offset is out");
+    CHECK(Ft8RxPaneRule::shows(QStringLiteral("K5PTB KH7Z -12"), me, 400, 1500, AetherSDR::Ft8SpecOp::Hound), "Hound: the Fox's report is in");
+    CHECK(Ft8RxPaneRule::shows(QStringLiteral("CQ KH7Z AJ10"), me, 1500, 1500, AetherSDR::Ft8SpecOp::None), "(control) no activity: a CQ on the offset is in");
+    CHECK(Ft8RxPaneRule::shows(QStringLiteral("K5PTB W9XYZ R-09"), me, 1200, 500, AetherSDR::Ft8SpecOp::Fox), "Fox: a Hound's R-report is in");
+    CHECK(Ft8RxPaneRule::shows(QStringLiteral("DE W6XX/P R+02"), me, 1200, 500, AetherSDR::Ft8SpecOp::Fox), "Fox: a compound Hound's R+report is in");
+    CHECK(!Ft8RxPaneRule::shows(QStringLiteral("K5PTB W9XYZ EM10"), me, 500, 500, AetherSDR::Ft8SpecOp::Fox), "Fox: a call is for the callers list, not the pane");
+    CHECK(!Ft8RxPaneRule::shows(QStringLiteral("CQ W1AW FN31"), me, 500, 500, AetherSDR::Ft8SpecOp::Fox), "Fox: nothing near the Rx offset");
     return 0;
 }

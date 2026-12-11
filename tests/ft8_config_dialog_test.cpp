@@ -447,16 +447,25 @@ void notYetControlsAreDisabled()
     check(sawDisabledCheck, "a sample check box (Tx messages to Rx frequency window) is disabled with the not-yet tooltip");
     check(find<QCheckBox>(d, "ft8CfgEnableAp")->isEnabled() && find<QLineEdit>(d, "ft8CfgMyCall")->isEnabled(),
           "the wired controls are enabled");
-    // Item 14 built the last unbuilt page: it is listed without "(not yet)", and its Fox, Hound, Q65 Pileup and OTP
-    // controls stay disabled with the not-yet tooltip.
+    // Item 14 built the last unbuilt page: it is listed without "(not yet)", and its Q65 Pileup and OTP controls stay
+    // disabled with the not-yet tooltip. Item 15 made Fox and Hound live; SuperFox is disabled with its own tooltip.
     check(d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Special Operating Activity (not yet)"),
                                                               Qt::MatchRecursive).isEmpty()
               && !d.findChildren<QTreeWidget*>().value(0)->findItems(QStringLiteral("Special Operating Activity"),
                                                                      Qt::MatchRecursive).isEmpty(),
           "the Special Operating Activity page is built: listed without \"(not yet)\"");
-    for (const char* n : {"ft8CfgActFox", "ft8CfgActHound", "ft8CfgActQ65"}) {
+    for (const char* n : {"ft8CfgActQ65"}) {
         auto* r = find<QRadioButton>(d, n);
         check(r && !r->isEnabled() && r->toolTip().contains(QLatin1String("Not yet")), n);
+    }
+    for (const char* n : {"ft8CfgActFox", "ft8CfgActHound"}) {
+        auto* r = find<QRadioButton>(d, n);
+        check(r && r->isEnabled(), n);
+    }
+    {
+        auto* sf = find<QCheckBox>(d, "ft8CfgSuperFox");
+        check(sf && !sf->isEnabled() && sf->toolTip() == QLatin1String("SuperFox is not supported; use WSJT-X for SuperFox"),
+              "SuperFox is disabled with its tooltip");
     }
     bool otpDisabled = false, nccDisabled = false;
     for (auto* c : d.findChildren<QCheckBox*>()) {
@@ -921,7 +930,7 @@ void contestPageRoundTrip()
               "NA VHF keeps its place and does not check Field Day's exchange");
     }
     {
-        // An activity stored by another program (Fox) is kept as it was.
+        // Fox is an activity of the tool now: shown and kept.
         Ft8PocConfig in = configured();
         in.contest.enabled = true;
         in.contest.selected = 6;
@@ -929,6 +938,14 @@ void contestPageRoundTrip()
         check(find<QRadioButton>(d, "ft8CfgActFox")->isChecked(), "a stored Fox selection is shown");
         find<QPushButton>(d, "ft8CfgOk")->click();
         check(d.config().contest.enabled && d.config().contest.selected == 6, "...and kept through OK");
+    }
+    {
+        // Hound is chosen like any other activity.
+        Ft8PocConfig in = configured();
+        Ft8ConfigDialog d(in, QString(), QString());
+        find<QRadioButton>(d, "ft8CfgActHound")->click();
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().contest.enabled && d.config().contest.selected == 7, "Hound is chosen and saved as id 7");
     }
 }
 

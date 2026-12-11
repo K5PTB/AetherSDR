@@ -38,6 +38,11 @@ struct Ft8TxEncoding {
     int n3 = -1;              // subtype, -1 when the tool prints none (i3 1 and 2)
     QString typeName;         // "Standard msg", "Free text", ...
     QString error;            // set when !ok, shown to the operator
+    // A Fox over (item 15, the message was "m1|m2|..."): the tones of each signal, and foxgen's waveform at 24 kHz
+    // for the Tx offset it was made for. Empty for every other message.
+    std::vector<std::vector<int>> foxTones;
+    std::vector<float> foxWave;
+    int foxFreq = 0;
 };
 
 class Ft8TxEncoder {

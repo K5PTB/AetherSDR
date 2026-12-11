@@ -12,6 +12,7 @@
 #include "core/backends/TransmitDelta.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/RadioConnection.h"
+#include "models/Ft8FoxWaveform.h"
 #include "models/Ft8TxController.h"
 #include "models/Ft8TxTiming.h"
 #include "models/RadioModel.h"
@@ -25,6 +26,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <vector>
@@ -239,6 +241,110 @@ struct Fixture {
     }
     void radioEchoKeyed(bool on) { model.transmitModel().setTransmitting(on); }
 };
+
+// A Fox over (item 15): the messages of the plan are packed one by one, foxgen's sum is what the generator plays, at a peak
+// no higher than one ordinary signal has at the same level, the key and the unkey are the ordinary ones, and a message
+// that does not pack stops the arm.
+void foxOver()
+{
+    Fixture f;
+    Ft8TxController::Settings st = f.ctl->settings();
+    st.fox = true;
+    f.ctl->setSettings(st);
+    f.message = QStringLiteral("W9XYZ KH7Z -08|N5J KH7Z +04");
+    const auto tonesFor = [](const QString& text) {
+        std::vector<int> t(79);
+        const uint h = qHash(text);
+        for (int i = 0; i < 79; ++i) t[size_t(i)] = int((h / 7 + uint(i) * (h % 5 + 1)) % 8);
+        return t;
+    };
+    f.ctl->setEncoder([&](const QString&, const QString& text) {
+        ++f.encodes;
+        Ft8TxEncoding e;
+        e.ok = !text.contains(QLatin1String("BAD"));
+        if (!e.ok) { e.error = QStringLiteral("cannot pack"); return e; }
+        e.tones = tonesFor(text);
+        e.message = text;
+        return e;
+    });
+    const qint64 t0 = utcMs(15, 0, 0);
+    f.clock = t0 + 16000;
+    check(f.enableAndGrant(), "Fox: Enable Tx arms with a plan of two messages");
+    check(f.encodes == 2, "Fox: each message of the plan is packed once");
+    f.at(t0 + 16100);
+    f.at(t0 + 29900);
+    check(f.encodes == 2, "Fox: the waveform is cached; nothing is packed again ahead of the slot");
+    f.at(t0 + 30000);
+    check(f.xmits() == QStringList{QStringLiteral("xmit 1")} && f.started == 1, "Fox: the key goes up at the slot, once");
+    f.radioEchoKeyed(true);
+    std::vector<float> audio;
+    {
+        std::vector<float> buf(4096);
+        int64_t left = 12000 + 303360;
+        while (left > 0) {
+            const int n = int(std::min<int64_t>(left, int64_t(buf.size())));
+            f.gen()->process(buf.data(), n, 1);
+            audio.insert(audio.end(), buf.begin(), buf.begin() + n);
+            left -= n;
+        }
+    }
+    check(f.gen()->isComplete(), "Fox: the over is complete after 12.64 s");
+    const std::vector<float> wave = Ft8FoxWaveform::wave24k({tonesFor(QStringLiteral("W9XYZ KH7Z -08")),
+                                                              tonesFor(QStringLiteral("N5J KH7Z +04"))}, 1500);
+    const double amp = std::pow(10.0, double(f.ctl->levelDb()) / 20.0);
+    double worst = 0, peak = 0, preroll = 0;
+    for (int i = 0; i < 12000; ++i) preroll = std::max(preroll, double(std::fabs(audio[size_t(i)])));
+    for (size_t i = 0; i < wave.size(); ++i) {
+        worst = std::max(worst, std::fabs(double(audio[12000 + i]) - double(wave[i]) * amp));
+        peak = std::max(peak, double(std::fabs(audio[12000 + i])));
+    }
+    check(wave.size() == 303360 && preroll == 0.0, "Fox: 12.64 s of waveform after the silent pre-roll");
+    check(worst < 1e-6, "Fox: the generator plays foxgen's waveform at the level of a single signal");
+    std::printf("Fox over: peak %.6f of a single signal's %.6f (ratio %.6f)\n", peak, amp, peak / amp);
+    check(peak <= amp * (1.0 + 1e-6) && peak > amp * 0.9, "Fox: the peak is that of one ordinary signal, never above it");
+    f.at(t0 + 30000 + 13140);
+    f.at(t0 + 30000 + 13140 + 200);
+    check(f.xmits() == QStringList({QStringLiteral("xmit 1"), QStringLiteral("xmit 0")}) && f.finishedOk == 1,
+          "Fox: the unkey and the end of the over are the ordinary ones");
+    f.radioEchoKeyed(false);
+
+    // A new offset makes the waveform again, before the key (the cache is keyed on it).
+    const int encodesBefore = f.encodes;
+    st.txFreqHz = 500;
+    f.ctl->setSettings(st);
+    f.at(t0 + 45000 + 100);
+    f.at(t0 + 59000);
+    check(f.encodes > encodesBefore, "Fox: a new Tx offset is encoded again");
+    f.at(t0 + 60000);
+    check(f.started == 2, "Fox: and the next over keys");
+    f.ctl->halt();
+    f.radioEchoKeyed(false);
+
+    // One message that does not pack refuses the arm: nothing of a plan is sent.
+    Fixture g;
+    Ft8TxController::Settings gs = g.ctl->settings();
+    gs.fox = true;
+    g.ctl->setSettings(gs);
+    g.message = QStringLiteral("W9XYZ KH7Z -08|BAD KH7Z RR73");
+    g.ctl->setEncoder([&](const QString&, const QString& text) {
+        Ft8TxEncoding e;
+        e.ok = !text.contains(QLatin1String("BAD"));
+        if (!e.ok) { e.error = QStringLiteral("cannot pack"); return e; }
+        e.tones = someTones(Ft8Mode::Ft8);
+        e.message = text;
+        return e;
+    });
+    g.clock = t0 + 16000;
+    check(!g.ctl->enableTx() && !g.ctl->isEnabled(), "Fox: a plan with a message that does not pack is refused");
+    // Fox is FT8 only
+    Fixture h(Ft8Mode::Ft4);
+    Ft8TxController::Settings hs = h.ctl->settings();
+    hs.fox = true;
+    h.ctl->setSettings(hs);
+    h.message = QStringLiteral("W9XYZ KH7Z -08");
+    h.clock = t0 + 16000;
+    check(!h.ctl->enableTx() && h.ctl->statusText().contains(QLatin1String("FT8 only")), "Fox: not in FT4");
+}
 
 // ---------------------------------------------------------------------------------------------
 
@@ -1012,6 +1118,7 @@ int main(int argc, char** argv)
     tuneAndClosing();
     wsprBeaconIsNotDisturbed();
     levelFollowsPwr();
+    foxOver();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

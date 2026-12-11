@@ -41,6 +41,7 @@ class QPushButton;
 class QShowEvent;
 class QSpinBox;
 class QSplitter;
+class QStackedWidget;
 class QTableWidget;
 class QTimer;
 class QToolButton;
@@ -56,6 +57,8 @@ class Ft8SlotClock;
 class Ft8UdpServer;
 class Ft8CabrilloLog;
 class Ft8CabrilloLogWindow;
+class Ft8FoxCallersTable;
+class Ft8FoxLogWindow;
 class Ft8QsoLogger;
 class Ft8LogSecrets;
 class Ft8LogQsoDialog;
@@ -187,6 +190,12 @@ private:
     void showCabrilloLog();
     void exportCabrillo();
     void resetCabrillo();
+    // Fox (item 15)
+    void showFoxLog();
+    void exportFoxLog();
+    void resetFoxLog();
+    void refreshFox();
+    void feedFox(const Ft8PocDecode& d);
 
     // Decode Lists settings: the tables' columns, font, rows and separators.
     void applyDisplayConfig();
@@ -302,6 +311,12 @@ private:
     QPointer<Ft8LogQsoDialog> m_logDialog;
     Ft8CabrilloLog* m_cabrillo{nullptr};                 // the contest log, in the FT8 data folder
     QPointer<Ft8CabrilloLogWindow> m_cabrilloWindow;
+    QPointer<Ft8FoxLogWindow> m_foxLogWindow;
+    Ft8FoxCallersTable* m_foxCallers{nullptr};   // the callers list: Band activity's table in Fox mode
+    QStackedWidget* m_activityStack{nullptr};
+    QLabel* m_activityTitle{nullptr};
+    qint64 m_foxPeriodMs = 0;                    // the slot the Fox's decodes are in
+    Ft8SpecOp activityNow() const;
     QLabel* m_specOpChip{nullptr};     // the header's activity indicator, shown while one is selected
     QList<Ft8ExternalHighlight> m_external;   // HighlightCallsign requests, the top-priority rule
     QVector<Ft8PocDecode> m_kept;     // every shown-or-hidden decode of the last ~30 min, in arrival order
