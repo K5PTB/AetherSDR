@@ -535,7 +535,7 @@ void Ft8PocConfig::normalize()
     if (!kLabelKinds.contains(w.labelKinds)) w.labelKinds = QStringLiteral("all");
     w.labelFontPx = std::clamp(w.labelFontPx, 8, 16);
 
-    map.ageMinutes = std::clamp(map.ageMinutes, 1, 30);
+    map.ageMinutes = std::clamp(map.ageMinutes, 0, 30);   // 0: Live
     if (!kMapShows.contains(map.show)) map.show = QStringLiteral("all");
 }
 

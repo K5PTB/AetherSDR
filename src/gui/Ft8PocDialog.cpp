@@ -653,6 +653,17 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     connect(m_model, &Ft8Jt9PocModel::slotStarted, this, &Ft8PocDialog::onSlotStarted);
     connect(m_model, &Ft8Jt9PocModel::decoded, this, &Ft8PocDialog::onDecoded);
     connect(m_model, &Ft8Jt9PocModel::stageFinished, this, &Ft8PocDialog::onStageFinished);
+    // Live map: the slot just decoded to the end replaces the one shown.
+    connect(m_model, &Ft8Jt9PocModel::slotDecodesFinal, this, [this](qint64 slotStartMs) {
+        m_liveSlotMs = slotStartMs;
+        refreshMap();
+    });
+    // A map double-click: the shared map reports a press on a marker (markerClicked); the double-click that follows
+    // is caught in eventFilter, before the map would zoom on it.
+    connect(m_map, &MapDisplayWidget::markerClicked, this, [this](const MapDisplayWidget::Marker& m) {
+        m_mapPressCall = m.tooltip.section(QLatin1Char(' '), 0, 0).trimmed();   // refreshMap's "CALL  -10 dB\n..."
+        m_mapPressMs = QDateTime::currentMSecsSinceEpoch();
+    });
     connect(m_model, &Ft8Jt9PocModel::replayChanged, this, &Ft8PocDialog::onReplayChanged);
     connect(m_model, &Ft8Jt9PocModel::replayFinished, this, [this](int files, int decodes, const QString& note) {
         m_lastReplayNote = note;
@@ -858,6 +869,18 @@ void Ft8PocDialog::onLabelDoubleClicked(qint64 slotStartMs, const QString& call,
     }
 }
 
+// A station double-clicked on the map: its latest decode that reached the map (never a simulated one), worked as
+// its Band activity line would be.
+void Ft8PocDialog::onMapStationDoubleClicked(const QString& call)
+{
+    for (auto it = m_kept.crbegin(); it != m_kept.crend(); ++it) {
+        if (!it->toMap()) continue;
+        if (Ft8Message::parse(it->message).from != call) continue;
+        m_qsoPanel->onDecodeDoubleClicked(seqDecode(*it, true), QGuiApplication::keyboardModifiers());
+        return;
+    }
+}
+
 // WSJT-X's keyPressEvent (mainwindow.cpp:3833), for this window only: it sees a key only while it is
 // the active window, and only when no child took it.
 void Ft8PocDialog::keyPressEvent(QKeyEvent* event)
@@ -874,6 +897,21 @@ bool Ft8PocDialog::eventFilter(QObject* watched, QEvent* event)
     if (event->type() == QEvent::Resize && m_activity && m_qso) {
         for (QTableWidget* t : {m_activity, m_qso})
             if (watched == t->viewport()) fitMessageColumn(t);
+    }
+    // A double-click on a station marker on the map (Settings, the same option as the waterfall's; default off): the
+    // station's latest decode, worked as its Band activity line. The map itself would zoom on a double-click; on a
+    // marker it does not. A real mouse double-click only (the bridge's are not spontaneous).
+    if (event->type() == QEvent::MouseButtonDblClick && event->spontaneous() && m_map
+        && m_model->config().decoder.labelDoubleClick && !m_model->config().decoder.disableWaterfallClicks) {
+        auto* w = qobject_cast<QWidget*>(watched);
+        const auto* me = static_cast<QMouseEvent*>(event);
+        if (w && (w == m_map || m_map->isAncestorOf(w)) && me->button() == Qt::LeftButton && !m_mapPressCall.isEmpty()
+            && QDateTime::currentMSecsSinceEpoch() - m_mapPressMs <= QApplication::doubleClickInterval() + 100) {
+            const QString call = m_mapPressCall;
+            m_mapPressCall.clear();
+            onMapStationDoubleClicked(call);
+            return true;   // not a zoom
+        }
     }
     if ((event->type() == QEvent::KeyPress || event->type() == QEvent::MouseButtonPress) && m_txPort) {
         const auto* w = qobject_cast<QWidget*>(watched);
@@ -1576,9 +1614,11 @@ QFrame* Ft8PocDialog::buildMapPanel()
     form->setHorizontalSpacing(10);
     form->setVerticalSpacing(5);
 
-    m_mapAge = panelSpin(1, 30, 1, tr(" min"));
+    m_mapAge = panelSpin(0, 30, 1, tr(" min"));
     m_mapAge->setObjectName(QStringLiteral("ft8MapAge"));
-    m_mapAge->setToolTip(tr("A station leaves the map this long after it was last decoded"));
+    m_mapAge->setSpecialValueText(tr("Live"));   // 0: only the last slot's stations (Paul, 2026-12-11)
+    m_mapAge->setToolTip(tr("A station leaves the map this long after it was last decoded. Live: only the stations of "
+                            "the last slot, replaced when the next slot's decoding ends."));
     m_mapShow = new QComboBox(panel);
     m_mapShow->setObjectName(QStringLiteral("ft8MapShow"));
     m_mapShow->addItem(tr("All stations"), QStringLiteral("all"));
@@ -1650,12 +1690,16 @@ void Ft8PocDialog::refreshMap()
     bool anyOther = false;
     const QColor plain = token("color.canon.category.blue");
     const QColor mapBackground = token("color.map.darkBackground");   // the map's (dark basemap) surface
+    // Live (0): only the last slot decoded to the end; stations are kept 30 min, as the longest setting would.
+    const bool live = mapCfg.ageMinutes == 0;
+    m_mapShown.clear();
     for (auto it = m_stations.begin(); it != m_stations.end();) {
-        if (Ft8MapSelection::expired(it->heardMs, now, mapCfg.ageMinutes)) {
+        if (Ft8MapSelection::expired(it->heardMs, now, live ? 30 : mapCfg.ageMinutes)) {
             it = m_stations.erase(it);
             continue;
         }
-        if (!Ft8MapSelection::shown(mapCfg.show, it->priority != Station::kNoRule, it->cq)) {
+        if ((live && it->heardMs != m_liveSlotMs)
+            || !Ft8MapSelection::shown(mapCfg.show, it->priority != Station::kNoRule, it->cq)) {
             ++it;
             continue;
         }
@@ -1675,6 +1719,7 @@ void Ft8PocDialog::refreshMap()
         }
         mk.pathEnabled = false;
         markers.append(mk);
+        m_mapShown.append(it.key());
         ++it;
     }
     m_map->setMarkers(markers);
@@ -1684,10 +1729,13 @@ void Ft8PocDialog::refreshMap()
         m_map->setLegend(legend);
     }
     const QString grid = m_model->myGrid();
-    m_mapSub->setText(tr("%1%2 station(s) with a grid, last %3 min")
-                          .arg(grid.isEmpty() ? QString() : grid + QStringLiteral(" · "))
-                          .arg(markers.size())
-                          .arg(mapCfg.ageMinutes));
+    m_mapSub->setText(live ? tr("%1%2 station(s) with a grid, last slot")
+                                 .arg(grid.isEmpty() ? QString() : grid + QStringLiteral(" · "))
+                                 .arg(markers.size())
+                           : tr("%1%2 station(s) with a grid, last %3 min")
+                                 .arg(grid.isEmpty() ? QString() : grid + QStringLiteral(" · "))
+                                 .arg(markers.size())
+                                 .arg(mapCfg.ageMinutes));
 }
 
 void Ft8PocDialog::onRunningChanged(bool running)
@@ -1889,13 +1937,19 @@ void Ft8PocDialog::noteDecode(const Ft8PocDecode& d, const Ft8Message& msg, cons
     m_waterfall->addLabel(d.slotStartMs, d.hz, d.snr, msg.from, kind,
                           hl.color.isEmpty() ? QColor() : QColor(hl.color));
 
-    // The map: a station is placed by the grid it sent, now or earlier.
+    // The map: a station is placed by the grid it sent, now or earlier (the cache keeps it after the station ages off).
     double lat = 0, lon = 0;
     const bool hasGrid = !msg.grid.isEmpty() && MaidenheadLocator::toLatLon(msg.grid, lat, lon);
+    if (hasGrid) m_gridCache.insert(msg.from, {lat, lon});
     auto st = m_stations.find(msg.from);
     if (st == m_stations.end()) {
-        if (!hasGrid) return;
+        const auto cached = m_gridCache.constFind(msg.from);
+        if (!hasGrid && cached == m_gridCache.cend()) return;
         st = m_stations.insert(msg.from, Station{});
+        if (!hasGrid) {
+            st->lat = cached->first;
+            st->lon = cached->second;
+        }
     } else if (st->heardMs != d.slotStartMs) {
         st->priority = Station::kNoRule;   // a new slot: what it is doing now
         st->rule.clear();
@@ -2814,6 +2868,7 @@ QJsonObject Ft8PocDialog::automationSnapshot(const QString& selectorIn, int limi
             {QStringLiteral("myCall"), m_model->myCall()},
             {QStringLiteral("myGrid"), m_model->myGrid()},
             {QStringLiteral("mapStations"), m_stations.size()},
+            {QStringLiteral("mapShown"), QJsonArray::fromStringList(m_mapShown)},
             {QStringLiteral("bandActivityRows"), m_activity->rowCount()},
         };
     }

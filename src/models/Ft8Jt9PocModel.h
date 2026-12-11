@@ -184,6 +184,8 @@ signals:
     void slotStarted(int slotUtc, const QString& band, double dialMhz, bool decoding);
     void decoded(const AetherSDR::Ft8PocDecode& decode);
     void stageFinished(int slotUtc, int stage, int decodes, double startS, double doneS);
+    // A slot's last decode pass is done: its decodes are final (the map's Live view switches to them).
+    void slotDecodesFinal(qint64 slotStartMs);
     // One line in dB, kSpecBins long; utcMs is when its newest sample was heard.
     void spectrumLine(qint64 utcMs, const QVector<float>& db);
     // The input level meter's reading, every 0.288 s while audio is ingested (live or replayed): the block's

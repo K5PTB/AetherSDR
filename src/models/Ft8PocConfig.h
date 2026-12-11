@@ -72,7 +72,7 @@ struct Ft8PocConfig {
 
     // The map's live look controls (its Display panel).
     struct Map {
-        int ageMinutes = 2;                 // a station leaves this long after its last decode, 1-30
+        int ageMinutes = 2;                 // a station leaves this long after its last decode, 1-30; 0 = Live: the last slot only
         QString show = QStringLiteral("all");   // "all", "highlighted" (a colour rule matched), "cq" (last message a CQ)
         bool labels = true;                 // callsign labels on the markers
         bool operator==(const Map&) const = default;

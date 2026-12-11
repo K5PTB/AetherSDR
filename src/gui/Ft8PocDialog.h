@@ -364,6 +364,15 @@ private:
         int snr = 0;
     };
     QHash<QString, Station> m_stations;   // by sender call
+    // The last grid each station sent (a CQ or a reply that carries one), kept while the window is open: a station
+    // heard later without a grid is placed by it (Paul, 2026-12-11). Live decodes only, never simulated ones.
+    QHash<QString, QPair<double, double>> m_gridCache;
+    qint64 m_liveSlotMs = -1;
+    QStringList m_mapShown;     // the calls the map shows now (the snapshot's mapShown)   // Live: the slot whose decodes the map shows (the last one decoded to the end)
+    // A map double-click (Paul, 2026-12-11): the station whose marker the first press landed on, and when.
+    QString m_mapPressCall;
+    qint64 m_mapPressMs = 0;
+    void onMapStationDoubleClicked(const QString& call);
 };
 
 } // namespace AetherSDR
