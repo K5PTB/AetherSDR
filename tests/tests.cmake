@@ -13962,3 +13962,10 @@ add_executable(ft8_parity_tool tools/ft8-parity/ft8_parity_tool.cpp)
 target_include_directories(ft8_parity_tool PRIVATE src)
 target_link_libraries(ft8_parity_tool PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
 set_target_properties(ft8_parity_tool PROPERTIES AUTOMOC ON)
+
+# FT8 UDP interoperability driver (E2E-TEST-PLAN 6): our UDP server sends one of each message on loopback and prints
+# what it sent and the requests it received, for comparison with WSJT-X's own MessageServer. Not a ctest.
+add_executable(ft8_udp_driver tools/ft8-udp/ft8_udp_driver.cpp)
+target_include_directories(ft8_udp_driver PRIVATE src)
+target_link_libraries(ft8_udp_driver PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+set_target_properties(ft8_udp_driver PROPERTIES AUTOMOC ON)
