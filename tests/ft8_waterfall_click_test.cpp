@@ -1,8 +1,10 @@
 #include "gui/Ft8WaterfallWidget.h"
 
 #include "core/ThemeManager.h"
+#include "models/Ft8Mode.h"
 
 #include <QApplication>
+#include <QImage>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -172,6 +174,26 @@ private slots:
         QCOMPARE(m_spy->count(), 1);
         m_w->setClicksEnabled(true);
         QCOMPARE(m_w->cursor().shape(), Qt::PointingHandCursor);
+    }
+
+    // Paul (2026-12-11): a green line between slots, as WSJT-X's period boundary row (plotter.cpp:198), and each
+    // slot's band just above its time.
+    void slotBoundaryIsGreenWithItsBand()
+    {
+        const QColor green = AetherSDR::ThemeManager::instance().color(QStringLiteral("color.accent.success"));
+        m_w->setMode(AetherSDR::Ft8Mode::Ft8);
+        const QVector<float> line(400, -120.0f);
+        const qint64 boundary = 1765400000000LL - 1765400000000LL % 15000 + 15000;   // a slot start
+        m_w->setBand(QStringLiteral("20m"));
+        for (qint64 t = boundary - 15000 + 100; t < boundary; t += 160) m_w->addLine(t, line, 6.25);
+        m_w->setBand(QStringLiteral("40m"));   // the next slot starts on 40m
+        for (qint64 t = boundary; t < boundary + 3000; t += 160) m_w->addLine(t, line, 6.25);
+        QCOMPARE(m_w->slotBand(boundary - 15000), QStringLiteral("20m"));
+        QCOMPARE(m_w->slotBand(boundary), QStringLiteral("40m"));
+        const QImage img = m_w->grab().toImage();
+        bool found = false;
+        for (int y = 30; y < img.height() && !found; ++y) found = img.pixelColor(10, y) == green;
+        QVERIFY2(found, "a slot boundary row is drawn in the green token");
     }
 
 private:

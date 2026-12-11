@@ -233,7 +233,7 @@ void Ft8QsoPanel::build()
     m_rxOffset->setPrefix(tr("RX "));
     m_rxOffset->setSuffix(tr(" Hz"));
     m_rxOffset->setKeyboardTracking(false);
-    m_rxOffset->setToolTip(tr("Rx audio offset: the Rx Frequency pane's centre. A plain click on the waterfall sets it."));
+    m_rxOffset->setToolTip(tr("Rx audio offset: the RX Frequency pane's centre. A plain click on the waterfall sets it."));
     // The DX Grid box has no place on screen (Paul, 2026-12-11: the QRZ card shows the grid). It is kept, hidden: a
     // decode fills it, and the card, the log and the sequencer read it.
     m_dxGrid->hide();

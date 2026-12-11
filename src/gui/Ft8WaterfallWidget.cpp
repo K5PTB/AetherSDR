@@ -180,6 +180,7 @@ void Ft8WaterfallWidget::setMode(Ft8Mode mode)
     if (mode == m_mode) return;
     m_mode = mode;
     m_labels.clear();   // their slots and signal extent were the other mode's
+    m_slotBands.clear();
     update();
 }
 
@@ -187,9 +188,15 @@ void Ft8WaterfallWidget::clear()
 {
     m_image.fill(0);
     m_labels.clear();
+    m_slotBands.clear();
     m_newestMs = 0;
     m_haveFloor = false;
     update();
+}
+
+void Ft8WaterfallWidget::setBand(const QString& band)
+{
+    m_band = band;
 }
 
 void Ft8WaterfallWidget::addLine(qint64 utcMs, const QVector<float>& db, double binHz)
@@ -208,6 +215,14 @@ void Ft8WaterfallWidget::addLine(qint64 utcMs, const QVector<float>& db, double 
     }
     pushRow(&db, binHz);
     m_newestMs = utcMs;
+    // The band a slot started on (WSJT-X writes it beside the period's time: m_rxBand, plotter.cpp:264-279).
+    const qint64 slotMs = Ft8ModeInfo::slotMs(m_mode);
+    const qint64 slotStart = utcMs - utcMs % slotMs;
+    if (!m_slotBands.contains(slotStart)) {
+        m_slotBands.insert(slotStart, m_band);
+        const qint64 oldest = m_newestMs - qint64(m_rows) * kRowMs - slotMs;
+        while (!m_slotBands.isEmpty() && m_slotBands.firstKey() < oldest) m_slotBands.erase(m_slotBands.begin());
+    }
     update();
 }
 
@@ -298,7 +313,6 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     const QRect plot = plotRect();
     const QColor ink = token("color.canon.inkSoft");
     const QColor muted = token("color.canon.muted");
-    const QColor line = token("color.canon.lineHi");
 
     // Frequency axis.
     p.fillRect(QRect(0, 0, width(), kAxisH), token("color.canon.raised"));
@@ -346,17 +360,21 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
         return;
     }
 
-    // Slot boundaries: a dashed line, the slot's start time just above it.
+    // Slot boundaries: a green line, as WSJT-X's period boundary row (plotter.cpp:198), with the slot's start time
+    // just above it and the band it started on above that.
     p.setClipRect(plot);
-    QPen dash(line, 1, Qt::DashLine);
+    const QPen boundary(token("color.accent.success"), 1);
     const qint64 slotMs = Ft8ModeInfo::slotMs(m_mode);
     for (qint64 t = (m_newestMs / slotMs) * slotMs; t > m_newestMs - qint64(m_rows) * kRowMs; t -= slotMs) {
         const int y = int(std::lround(yForMs(t)));
-        p.setPen(dash);
+        p.setPen(boundary);
         p.drawLine(plot.left(), y, plot.right(), y);
         const QString hhmmss = QDateTime::fromMSecsSinceEpoch(t, QTimeZone::UTC).toString(QStringLiteral("hh:mm:ss"));
         p.setPen(ink);
         p.drawText(QRect(plot.right() - 70, y - 15, 64, 14), Qt::AlignRight | Qt::AlignVCenter, hhmmss);
+        const QString band = m_slotBands.value(t);
+        if (!band.isEmpty())
+            p.drawText(QRect(plot.right() - 70, y - 29, 64, 14), Qt::AlignRight | Qt::AlignVCenter, band);
     }
 
     // Callsigns on their signals. Each slot's labels stack in rows down its
