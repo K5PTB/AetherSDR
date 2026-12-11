@@ -650,6 +650,47 @@ int main(int argc, char** argv)
     check(readAll(QDir(cfg.saving.allTxtDir).filePath(QStringLiteral("ALL.TXT"))).contains(QLatin1String("CQ W1AW FN31")),
           "(control) ...and is written to ALL.TXT");
 
+    // Paul (2026-12-11): a double-clicked waterfall label works the decode it names (slot, sender, offset), as its
+    // Band activity row would: two calls in one slot, each found; an offset with no decode does nothing.
+    {
+        auto* wf = dialog.findChild<Ft8WaterfallWidget*>();
+        auto* panel = dialog.findChild<Ft8QsoPanel*>();
+        auto* dx = dialog.findChild<QLineEdit*>(QStringLiteral("ft8DxCall"));
+        auto* rx = dialog.findChild<QSpinBox*>(QStringLiteral("ft8RxOffset"));
+        check(wf && panel && dx && rx, "(the waterfall, panel, DX Call and RX boxes)");
+        if (wf && panel && dx && rx) {
+            Ft8PocDecode a = live;
+            a.hz = 1510;
+            a.message = QStringLiteral("CQ K1ABC FN42");
+            a.raw = QStringLiteral("120000  -6  0.0 1510 ~  CQ K1ABC FN42");
+            Ft8PocDecode b = live;
+            b.hz = 1530;
+            b.message = QStringLiteral("CQ N0XYZ EN34");
+            b.raw = QStringLiteral("120000  -6  0.0 1530 ~  CQ N0XYZ EN34");
+            emit model.decoded(a);
+            emit model.decoded(b);
+            settle(200);
+            auto* tx = dialog.findChild<QSpinBox*>(QStringLiteral("ft8TxOffset"));
+            auto* hold = dialog.findChild<QCheckBox*>(QStringLiteral("ft8HoldTx"));
+            hold->setChecked(false);
+            emit wf->labelDoubleClicked(live.slotStartMs, QStringLiteral("N0XYZ"), 1530);
+            settle(100);
+            check(dx->text() == QLatin1String("N0XYZ") && rx->value() == 1530 && tx->value() == 1530,
+                  "a double-clicked label works its decode: DX Call N0XYZ, RX and TX on its offset (Hold TX Freq off)");
+            hold->setChecked(true);
+            emit wf->labelDoubleClicked(live.slotStartMs, QStringLiteral("K1ABC"), 1510);
+            settle(100);
+            check(dx->text() == QLatin1String("K1ABC") && rx->value() == 1510 && tx->value() == 1530,
+                  "...and the other label in the slot, K1ABC: RX moves, TX stays with Hold TX Freq on");
+            hold->setChecked(false);
+            emit wf->labelDoubleClicked(live.slotStartMs, QStringLiteral("N0XYZ"), 1999);
+            settle(100);
+            check(dx->text() == QLatin1String("K1ABC"), "a label with no decode at its offset does nothing");
+            QKeyEvent f4(QEvent::KeyPress, Qt::Key_F4, Qt::NoModifier);   // clear DX Call for what follows
+            panel->handleKey(&f4);
+        }
+    }
+
     // Item 12h, through the real window: a pounce picks a live CQ and never a simulated one, and "Use filters for Wait
     // and Pounce only" leaves a filtered decode on screen while keeping it out of the picks. Nothing arms: the window
     // has no slice here, so the panel refuses Enable Tx; the pick is read off the sequencer's DX Call.

@@ -2,6 +2,7 @@
 
 #include "core/ThemeManager.h"
 #include "models/Ft8Mode.h"
+#include "models/Ft8PocConfig.h"
 
 #include <QApplication>
 #include <QImage>
@@ -194,6 +195,74 @@ private slots:
         bool found = false;
         for (int y = 30; y < img.height() && !found; ++y) found = img.pixelColor(10, y) == green;
         QVERIFY2(found, "a slot boundary row is drawn in the green token");
+    }
+
+    // Paul (2026-12-11): a double-click on a callsign works that decode; the very label under the pointer, so three
+    // stacked on one signal are told apart. A Settings option, default off; a mouse double-click only.
+    void labelDoubleClickPicksTheLabelUnderThePointer()
+    {
+        QSignalSpy labels(m_w.get(), &Ft8WaterfallWidget::labelDoubleClicked);
+        m_w->resize(1000, 900);   // a slot tall enough for three rows of labels
+        m_w->setMode(AetherSDR::Ft8Mode::Ft8);
+        AetherSDR::Ft8PocConfig::Waterfall cfg;
+        cfg.showLabels = true;
+        m_w->setConfig(cfg);
+        const QVector<float> line(400, -120.0f);
+        const qint64 slot = 1765400000000LL - 1765400000000LL % 15000;
+        for (qint64 t = slot + 100; t < slot + 14000; t += 160) m_w->addLine(t, line, 6.25);
+        // Three calls on one signal: they stack in rows down the slot.
+        const QStringList calls{QStringLiteral("K1ABC"), QStringLiteral("N0XYZ"), QStringLiteral("W9WWW")};
+        for (int i = 0; i < 3; ++i)
+            m_w->addLabel(slot, 1500 + i * 4, -5 - i, calls[i], Ft8WaterfallWidget::LabelKind::Cq, QColor());
+        m_w->grab();   // a paint: the label boxes
+        QList<QRect> boxes;
+        for (const QString& c : calls) boxes << m_w->labelRect(slot, c);
+        qDebug() << "label boxes" << boxes;
+        for (const QRect& b : boxes) QVERIFY2(!b.isEmpty(), "every call has a label box");
+        QVERIFY2(!boxes[0].intersects(boxes[1]) && !boxes[1].intersects(boxes[2]) && !boxes[0].intersects(boxes[2]),
+                 "the three labels do not overlap");
+
+        // Default off: a double-click on a label is two Rx clicks, as before.
+        QTest::mouseDClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, boxes[1].center());
+        QCOMPARE(labels.count(), 0);
+
+        m_w->setLabelDoubleClickEnabled(true);
+        m_spy->clear();
+        // A real double-click: a click (its release moves Rx), then the double-click and its release.
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, boxes[1].center());
+        QTest::mouseDClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, boxes[1].center());
+        {   // QTest's double-click sends no release after it; the window system does
+            const QPointF at = boxes[1].center();
+            QMouseEvent release(QEvent::MouseButtonRelease, at, m_w->mapToGlobal(at), Qt::LeftButton, Qt::NoButton,
+                                Qt::NoModifier);
+            QApplication::sendEvent(m_w.get(), &release);
+        }
+        QCOMPARE(labels.count(), 1);
+        QCOMPARE(labels.at(0).at(0).toLongLong(), slot);
+        QCOMPARE(labels.at(0).at(1).toString(), QStringLiteral("N0XYZ"));
+        QCOMPARE(labels.at(0).at(2).toInt(), 1504);
+        QCOMPARE(m_spy->count(), 1);   // the first click's Rx move only: the release ending the double-click is not one
+        QTest::mouseDClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, boxes[2].center());
+        QCOMPARE(labels.count(), 2);
+        QCOMPARE(labels.at(1).at(1).toString(), QStringLiteral("W9WWW"));
+        QTest::mouseDClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, boxes[0].center());
+        QCOMPARE(labels.at(2).at(1).toString(), QStringLiteral("K1ABC"));
+
+        // Off any label: still two clicks, no label.
+        QTest::mouseDClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, QPoint(50, 880));
+        QCOMPARE(labels.count(), 3);
+
+        // The automation bridge's double-click is synthetic (not spontaneous): never a label double-click.
+        const QPointF at = boxes[1].center();
+        QMouseEvent dbl(QEvent::MouseButtonDblClick, at, m_w->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton,
+                        Qt::NoModifier);
+        QApplication::sendEvent(m_w.get(), &dbl);
+        QCOMPARE(labels.count(), 3);
+
+        // With waterfall clicks disabled, nothing.
+        m_w->setClicksEnabled(false);
+        QTest::mouseDClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, boxes[1].center());
+        QCOMPARE(labels.count(), 3);
     }
 
 private:

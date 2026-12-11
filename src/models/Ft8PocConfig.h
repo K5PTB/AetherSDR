@@ -42,6 +42,9 @@ struct Ft8PocConfig {
         int rxOffsetHz = 1500;
         // WSJT-X's "DisableClicksOnWaterfall" (default off): a click then does not set the Rx offset.
         bool disableWaterfallClicks = false;
+        // Ours (Paul, 2026-12-11), default off: a double-click on a waterfall callsign works that decode as a
+        // double-click on its Band activity row does (Enable TX as "Double-click on call sets Tx enable" says).
+        bool labelDoubleClick = false;
         // The Decode menu's multithreaded FT8 decoder and its parameters (WSJT-X's
         // defaults; needs jt9 3.0.2 or later). Ft8StageSchedule.h turns them into stages.
         Ft8MultithreadSettings multithread;

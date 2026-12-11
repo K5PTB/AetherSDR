@@ -830,6 +830,7 @@ void Ft8ConfigDialog::forgetPageControls()
     m_enableAp = nullptr;
     m_rxOffset = nullptr;
     m_disableClicks = nullptr;
+    m_labelDoubleClick = nullptr;
     m_jt9Path = nullptr;
     m_jt9Version = nullptr;
     m_startHz = nullptr;
@@ -1151,6 +1152,13 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
                                    "(Alt+click still does)."));
     m_disableClicks->setChecked(m_result.decoder.disableWaterfallClicks);
     v->addWidget(m_disableClicks);
+    m_labelDoubleClick = new QCheckBox(tr("Double-click a callsign on the waterfall to call it"));
+    m_labelDoubleClick->setObjectName(QStringLiteral("ft8CfgLabelDoubleClick"));
+    m_labelDoubleClick->setToolTip(tr("As a double-click on its Band activity line: DX Call, the messages and the offsets; "
+                                      "Enable TX only if \"Double-click on call sets Tx enable\" is on. "
+                                      "Not while clicks on the waterfall are disabled."));
+    m_labelDoubleClick->setChecked(m_result.decoder.labelDoubleClick);
+    v->addWidget(m_labelDoubleClick);
     v->addWidget(hint(tr("WSJT-X: Decode menu")));
 
     QVBoxLayout* pv = nullptr;
@@ -3074,6 +3082,7 @@ bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
     c.waterfall.endHz = m_endHz->value();
     c.decoder.rxOffsetHz = m_rxOffset->value();
     c.decoder.disableWaterfallClicks = m_disableClicks->isChecked();
+    c.decoder.labelDoubleClick = m_labelDoubleClick->isChecked();
     c.decoder.hideAp = m_hideAp->isChecked();
     c.decoder.multithread.enabled = m_mtEnabled->isChecked();
     c.decoder.multithread.threads = m_mtThreads->currentIndex();

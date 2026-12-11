@@ -158,6 +158,7 @@ private:
     QCheckBox* m_enableAp{nullptr};
     QSpinBox* m_rxOffset{nullptr};
     QCheckBox* m_disableClicks{nullptr};
+    QCheckBox* m_labelDoubleClick{nullptr};
     QLineEdit* m_jt9Path{nullptr};
     QLabel* m_jt9Version{nullptr};     // the WSJT-X release behind that jt9, read-only
     QSpinBox* m_startHz{nullptr};

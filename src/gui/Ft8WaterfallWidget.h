@@ -22,6 +22,7 @@
 
 #include <array>
 #include <deque>
+#include <vector>
 
 namespace AetherSDR {
 
@@ -68,12 +69,20 @@ public:
 
     QSize sizeHint() const override { return {620, 320}; }
 
+    // A double-click on a callsign label works its decode (Settings, default off).
+    void setLabelDoubleClickEnabled(bool on) { m_labelDoubleClick = on; }
+    // Where the last paint drew a label (empty if it did not): for tests and the automation snapshot.
+    QRect labelRect(qint64 slotStartMs, const QString& call) const;
+
 signals:
     // A click on the plot: the audio offset under the pointer, rounded to a whole Hz and kept inside the
     // range. Plain left: Rx. Shift-left or right: Tx only. Ctrl-left (Command on macOS): Rx and Tx.
     void rxOffsetClicked(int hz);
     void txOffsetClicked(int hz);
     void rxTxOffsetClicked(int hz);
+    // A callsign label was double-clicked with the mouse (Paul, 2026-12-11): the decode it names, by its slot, its
+    // sender and its offset - the very label under the pointer, so stacked labels are told apart.
+    void labelDoubleClicked(qint64 slotStartMs, const QString& call, int hz);   // only while enabled (below)
 
 protected:
     bool event(QEvent* event) override;
@@ -81,6 +90,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
 
 private:
     QRect plotRect() const;
@@ -122,6 +132,16 @@ private:
         QColor color;
     };
     std::deque<Label> m_labels;
+    // The label boxes the last paint drew, for a double-click to find the one under the pointer.
+    struct LabelHit {
+        QRect box;
+        qint64 slotStartMs;
+        int hz;
+        QString call;
+    };
+    std::vector<LabelHit> m_hits;
+    bool m_swallowRelease = false;
+    bool m_labelDoubleClick = false;   // Settings, default off   // the release that ends a label double-click is not an Rx click
 };
 
 } // namespace AetherSDR
