@@ -265,6 +265,33 @@ private slots:
         QCOMPARE(labels.count(), 3);
     }
 
+    // Paul (2026-12-11): the waterfall pauses while we transmit (what comes back is our own signal), as WSJT-X's does
+    // when no audio reaches it. The transmitted time is left out of the time scale: a transmit slot's lines come
+    // close together (only its received seconds), receive slots keep their 15 s, and the rows are not blank-filled.
+    void pausesWhileTransmitting()
+    {
+        m_w->setMode(AetherSDR::Ft8Mode::Ft8);
+        const QVector<float> line(400, -120.0f);
+        const qint64 a = 1765400000000LL - 1765400000000LL % 15000;   // slot A: received
+        const qint64 b = a + 15000, c = b + 15000, d = c + 15000;     // B: we transmit 0.5-13.1 s; C, D: received
+        for (qint64 t = a; t < b + 500; t += 160) m_w->addLine(t, line, 6.25);
+        qint64 t = b + 500;
+        for (; t < b + 13100; t += 160) m_w->pauseForTransmit();      // the window leaves these lines out
+        for (; t < d + 1000; t += 160) m_w->addLine(t, line, 6.25);
+        const qint64 aToB = m_w->shownMs(a) - m_w->shownMs(b);
+        const qint64 bToC = m_w->shownMs(b) - m_w->shownMs(c);
+        const qint64 cToD = m_w->shownMs(c) - m_w->shownMs(d);
+        qDebug() << "slot spacing (ms of time scale): A-B" << aToB << "B-C" << bToC << "C-D" << cToD;
+        QVERIFY2(std::abs(aToB - 15000) <= 160 && std::abs(cToD - 15000) <= 160, "receive slots keep their 15 s");
+        QVERIFY2(bToC >= 2000 && bToC <= 3000, "the transmit slot shows only its received seconds (about 2.4 s)");
+        // A time inside the pause is drawn at its edge, and the time scale reads back to the same times.
+        QVERIFY(std::abs(m_w->shownMs(b + 6000) - m_w->shownMs(b + 13000)) <= 160);
+        QCOMPARE(m_w->shownMs(a + 3000) - m_w->shownMs(a + 6000), qint64(3000));
+        // ...and back: every received time reads back to itself (the hover and the label pruning use it).
+        for (qint64 at : {a + 1000, b + 200, b + 13500, c + 7000, d + 500})
+            QCOMPARE(m_w->msForShown(m_w->shownMs(at)), at);
+    }
+
 private:
     std::unique_ptr<Ft8WaterfallWidget> m_w;
     std::unique_ptr<QSignalSpy> m_spy;

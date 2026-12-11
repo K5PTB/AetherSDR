@@ -71,6 +71,13 @@ public:
 
     // A double-click on a callsign label works its decode (Settings, default off).
     void setLabelDoubleClickEnabled(bool on) { m_labelDoubleClick = on; }
+    // A line was left out because we were transmitting (Paul, 2026-12-11: the waterfall pauses, as WSJT-X's does
+    // when no audio comes back). The time until the next line is cut out of the time scale, not drawn as blank rows,
+    // so the waterfall carries on where it stopped and slot lines, times and labels stay true.
+    void pauseForTransmit() { m_pausePending = true; }
+    // How far back from the newest row a time is drawn, in ms of the time scale (paused time left out).
+    qint64 shownMs(qint64 utcMs) const;
+    qint64 msForShown(qint64 shown) const;   // the inverse: the time drawn `shown` ms of time scale back
     // Where the last paint drew a label (empty if it did not): for tests and the automation snapshot.
     QRect labelRect(qint64 slotStartMs, const QString& call) const;
 
@@ -141,7 +148,9 @@ private:
     };
     std::vector<LabelHit> m_hits;
     bool m_swallowRelease = false;
-    bool m_labelDoubleClick = false;   // Settings, default off   // the release that ends a label double-click is not an Rx click
+    bool m_labelDoubleClick = false;   // Settings, default off
+    bool m_pausePending = false;       // a line was left out for a transmission
+    std::vector<std::pair<qint64, qint64>> m_pauses;   // paused (start, end] spans, oldest first   // the release that ends a label double-click is not an Rx click
 };
 
 } // namespace AetherSDR

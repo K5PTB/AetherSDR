@@ -134,6 +134,7 @@ public:
     // The transmit engine (Ft8TxController::transmittingChanged) has keyed or is about to: from now the
     // slot in progress is not decoded, without waiting for the radio's own transmit report.
     void setTxActive(bool on);
+    bool isTxActive() const;   // the transmit engine has asked the radio to key
 
     // A decode that is shown (the window calls it for every decode that passes "Reduce false
     // decodes", as WSJT-X writes ALL.TXT; a simulated decode is never written, whoever calls): appends its ALL.TXT line and counts it for the slot's

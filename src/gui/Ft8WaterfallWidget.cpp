@@ -224,6 +224,8 @@ void Ft8WaterfallWidget::clear()
     m_image.fill(0);
     m_labels.clear();
     m_slotBands.clear();
+    m_pauses.clear();
+    m_pausePending = false;
     m_newestMs = 0;
     m_haveFloor = false;
     update();
@@ -236,6 +238,18 @@ void Ft8WaterfallWidget::setBand(const QString& band)
 
 void Ft8WaterfallWidget::addLine(qint64 utcMs, const QVector<float>& db, double binHz)
 {
+    if (m_newestMs != 0 && m_pausePending && utcMs > m_newestMs) {
+        // Back from a transmission: the time since the last row is left out (pauseForTransmit), not blank rows.
+        m_pauses.emplace_back(m_newestMs, utcMs - kRowMs);
+        m_pausePending = false;
+        pushRow(&db, binHz);
+        m_newestMs = utcMs;
+        const qint64 oldest = msForShown(qint64(m_rows) * kRowMs);
+        while (!m_pauses.empty() && m_pauses.front().second < oldest) m_pauses.erase(m_pauses.begin());
+        update();
+        return;
+    }
+    m_pausePending = false;
     if (m_newestMs != 0) {
         if (utcMs < m_newestMs - kMaxSlotMs) {
             clear();   // the clock went backwards: start over
@@ -255,7 +269,7 @@ void Ft8WaterfallWidget::addLine(qint64 utcMs, const QVector<float>& db, double 
     const qint64 slotStart = utcMs - utcMs % slotMs;
     if (!m_slotBands.contains(slotStart)) {
         m_slotBands.insert(slotStart, m_band);
-        const qint64 oldest = m_newestMs - qint64(m_rows) * kRowMs - slotMs;
+        const qint64 oldest = msForShown(qint64(m_rows) * kRowMs) - slotMs;
         while (!m_slotBands.isEmpty() && m_slotBands.firstKey() < oldest) m_slotBands.erase(m_slotBands.begin());
     }
     update();
@@ -314,7 +328,7 @@ void Ft8WaterfallWidget::addLabel(qint64 slotStartMs, int hz, int snr, const QSt
         }
     }
     m_labels.push_back({slotStartMs, hz, snr, call, kind, color});
-    const qint64 oldest = m_newestMs - qint64(m_rows) * kRowMs - kMaxSlotMs;
+    const qint64 oldest = msForShown(qint64(m_rows) * kRowMs) - kMaxSlotMs;
     while (!m_labels.empty() && m_labels.front().slotStartMs < oldest) m_labels.pop_front();
     update();
 }
@@ -333,7 +347,36 @@ double Ft8WaterfallWidget::xForHz(double hz) const
 double Ft8WaterfallWidget::yForMs(qint64 utcMs) const
 {
     const QRect p = plotRect();
-    return p.top() + double(m_newestMs - utcMs) / double(kRowMs) * (double(p.height()) / m_rows);
+    return p.top() + double(shownMs(utcMs)) / double(kRowMs) * (double(p.height()) / m_rows);
+}
+
+// Real time back from the newest row, less the paused spans in between (a time inside a span is drawn at its edge).
+qint64 Ft8WaterfallWidget::shownMs(qint64 utcMs) const
+{
+    qint64 shown = m_newestMs - utcMs;
+    for (const auto& [start, end] : m_pauses) {
+        const qint64 lo = std::max(start, utcMs), hi = std::min(end, m_newestMs);
+        if (hi > lo) shown -= hi - lo;
+    }
+    return shown;
+}
+
+// The inverse: walk back from the newest row through the unpaused stretches, skipping each paused span whole.
+qint64 Ft8WaterfallWidget::msForShown(qint64 shown) const
+{
+    qint64 remaining = shown;
+    qint64 cur = m_newestMs;
+    for (auto it = m_pauses.rbegin(); it != m_pauses.rend(); ++it) {
+        if (it->second >= cur) {   // a span reaching the current point: skip what is left of it
+            cur = std::min(cur, it->first);
+            continue;
+        }
+        const qint64 stretch = cur - it->second;   // received time between this span and the current point
+        if (remaining <= stretch) return cur - remaining;
+        remaining -= stretch;
+        cur = it->first;
+    }
+    return cur - remaining;
 }
 
 void Ft8WaterfallWidget::resizeEvent(QResizeEvent* event)
@@ -401,7 +444,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     p.setClipRect(plot);
     const QPen boundary(token("color.accent.success"), 1);
     const qint64 slotMs = Ft8ModeInfo::slotMs(m_mode);
-    for (qint64 t = (m_newestMs / slotMs) * slotMs; t > m_newestMs - qint64(m_rows) * kRowMs; t -= slotMs) {
+    for (qint64 t = (m_newestMs / slotMs) * slotMs; shownMs(t) < qint64(m_rows) * kRowMs; t -= slotMs) {
         const int y = int(std::lround(yForMs(t)));
         p.setPen(boundary);
         p.drawLine(plot.left(), y, plot.right(), y);
@@ -486,7 +529,7 @@ bool Ft8WaterfallWidget::event(QEvent* event)
         return true;
     }
     const double hz = m_lowHz + double(help->pos().x() - plot.left()) / plot.width() * (m_highHz - m_lowHz);
-    const qint64 t = m_newestMs - qint64((help->pos().y() - plot.top()) * (double(m_rows) / plot.height()) * kRowMs);
+    const qint64 t = msForShown(qint64((help->pos().y() - plot.top()) * (double(m_rows) / plot.height()) * kRowMs));
     const qint64 slotMs = Ft8ModeInfo::slotMs(m_mode);
     const qint64 slotStart = t - ((t % slotMs) + slotMs) % slotMs;
     const int signalHz = Ft8ModeInfo::signalHz(m_mode);
