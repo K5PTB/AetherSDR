@@ -88,9 +88,44 @@ void lines()
 
 } // namespace
 
+// The slot decision goes by when the audio was HEARD. A block heard on time but processed 2 s (or
+// 3.4 s, the GUI stalls seen) later still fills its own slot and is not late; one heard late is.
+void slotDecision()
+{
+    const qint64 slot = utcMs(15, 0, 15);
+    struct Block { qint64 heardMs; qint64 processedMs; };
+    // The model feeds judgeFirstAudio the capture time only: replay every block through it, with a
+    // processing time that disagrees with the capture time, and compare with the capture-time truth.
+    const Block onTimeDelivered2sLate{slot + 40, slot + 2040};
+    const Block onTimeDelivered34sLate{slot + 40, slot + 3440};
+    const Block heardLateDeliveredOnTime{slot + 1200, slot + 1200};
+    const Block heardJustInTime{slot + 1000, slot + 5000};
+    const Block heardLateDeliveredVeryLate{slot + 1001, slot + 9000};
+    for (const Block& b : {onTimeDelivered2sLate, onTimeDelivered34sLate}) {
+        const FirstAudio f = judgeFirstAudio(b.heardMs, Ft8Mode::Ft8);
+        check(f.slotStartMs == slot && f.intoSlotMs == 40 && !f.late,
+              "FT8: audio heard on time but processed seconds later fills its slot and is not late");
+        // What the old judgement (the processing time) would have said: the slot after, or late.
+        const FirstAudio old = judgeFirstAudio(b.processedMs, Ft8Mode::Ft8);
+        check(old.late || old.slotStartMs != slot, "FT8: judged by processing time it would have been wrong");
+    }
+    check(judgeFirstAudio(heardLateDeliveredOnTime.heardMs, Ft8Mode::Ft8).late, "FT8: heard 1.2 s into the slot is late");
+    check(!judgeFirstAudio(heardJustInTime.heardMs, Ft8Mode::Ft8).late, "FT8: heard exactly 1000 ms in is not late, whenever processed");
+    check(judgeFirstAudio(heardLateDeliveredVeryLate.heardMs, Ft8Mode::Ft8).late, "FT8: heard 1001 ms in is late");
+    // The first sample of the next slot, delivered during the previous slot's tail, is the next slot's.
+    check(judgeFirstAudio(slot + 15000, Ft8Mode::Ft8).index == judgeFirstAudio(slot, Ft8Mode::Ft8).index + 1,
+          "FT8: the boundary belongs to the next slot");
+    // FT4 scales: 500 ms, slots at :07.5.
+    const qint64 ft4 = utcMs(15, 0, 7, 500);
+    const FirstAudio f4 = judgeFirstAudio(ft4 + 500, Ft8Mode::Ft4);
+    check(f4.slotStartMs == ft4 && !f4.late && judgeFirstAudio(ft4 + 501, Ft8Mode::Ft4).late,
+          "FT4: late is more than 500 ms into the :07.5 slot");
+}
+
 int main()
 {
     slotMaths();
+    slotDecision();
     constants();
     lines();
     std::printf(failures ? "ft8_mode_test: %d FAILED\n" : "ft8_mode_test: ok\n", failures);

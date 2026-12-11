@@ -74,6 +74,13 @@ struct Ft8SlotRecord {
     QVector<Stage> stages;
     int decodes = 0;
     bool replayed = false;
+    // The slot's first audio: when it was heard (the producer's clock, what the slot and "late" are
+    // judged by) and when the model processed it, ms since the epoch; a replay has its file's stamp
+    // and the virtual clock. The lag is the difference: a stalled GUI thread shows up here, not as a
+    // late slot.
+    qint64 captureMs = 0;
+    qint64 processedMs = 0;
+    qint64 lagMs() const { return processedMs - captureMs; }
 };
 
 class Ft8Jt9PocModel final : public QObject {
@@ -181,7 +188,7 @@ signals:
 
 private:
     void onPcm(const DecoderPcmBlock& block);
-    void ingest(const float* samples, int n, qint64 now, bool replayed);
+    void ingest(const float* samples, int n, qint64 captureMs, qint64 processedMs, bool replayed);
     void advanceReplay();
     void finishReplay(const QString& why);
     void deliverInjection(const Injection& injection, qint64 slotStartMs, Ft8Mode mode, qint64 nowMs);

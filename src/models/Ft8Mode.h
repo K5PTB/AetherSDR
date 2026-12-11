@@ -64,6 +64,25 @@ constexpr char lineMark(Ft8Mode mode) { return mode == Ft8Mode::Ft4 ? '+' : '~';
 constexpr qint64 slotIndex(qint64 ms, Ft8Mode mode) { return ms / slotMs(mode); }
 constexpr qint64 slotStart(qint64 ms, Ft8Mode mode) { return slotIndex(ms, mode) * slotMs(mode); }
 
+// Which slot a first sample belongs to and whether it came too late into it. `captureMs` is when the
+// sample was HEARD (DecoderPcmBlock::captureMs), never when it was processed: a GUI stall that
+// delays a block by seconds must not move it into another slot or make the slot late.
+struct FirstAudio {
+    qint64 index = 0;
+    qint64 slotStartMs = 0;
+    qint64 intoSlotMs = 0;   // how far into its slot the sample was heard
+    bool late = false;       // heard more than lateStartMs into the slot
+};
+constexpr FirstAudio judgeFirstAudio(qint64 captureMs, Ft8Mode mode)
+{
+    FirstAudio f;
+    f.index = slotIndex(captureMs, mode);
+    f.slotStartMs = f.index * slotMs(mode);
+    f.intoSlotMs = captureMs - f.slotStartMs;
+    f.late = f.intoSlotMs > lateStartMs(mode);
+    return f;
+}
+
 // WSJT-X's nutc: hhmmss of the slot start, the seconds truncated (150007 for 15:00:07.5).
 inline int nutc(qint64 slotStartMs)
 {

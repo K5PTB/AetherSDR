@@ -542,22 +542,27 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
     const int n = d.resampler->process(block.samples.constData(), int(block.samples.size()), d.resampled);
     const float* out = reinterpret_cast<const float*>(d.resampled.constData());
 
-    const qint64 now = nowMs();
+    // Slot, lateness and the waterfall's time stamps go by when the audio was heard
+    // (block.captureMs); processing time is only for the stage triggers and the slot record.
+    const qint64 processed = nowMs();
+    const qint64 captureEnd = block.captureMs + qint64(n) * 1000 / kRate;
     // The waterfall sees every sample, decoded slot or not.
     d.spectrogram.feed(out, n, [&](int buffered, const QVector<float>& db) {
-        emit spectrumLine(now - qint64(buffered) * 1000 / kRate, db);
+        emit spectrumLine(captureEnd - qint64(buffered) * 1000 / kRate, db);
     });
-    ingest(out, n, now, false);
+    ingest(out, n, block.captureMs, processed, false);
 }
 
 // The receive path after the resampler: slot assembly, the stage schedule and jt9. Live audio and a
-// replayed file come through here alike; `now` is the clock the slot is judged by (a replay passes the
-// file's time stamp, which is never "late").
-void Ft8Jt9PocModel::ingest(const float* out, int n, qint64 now, bool replayed)
+// replayed file come through here alike. `captureMs` is when the first sample was heard, the time the
+// slot is judged by (a replay passes the file's time stamp, which is never "late"); `processedMs` is
+// when it reached us, kept for the slot record (a replay passes its virtual clock).
+void Ft8Jt9PocModel::ingest(const float* out, int n, qint64 captureMs, qint64 processedMs, bool replayed)
 {
     Impl& d = *m;
     const qint64 slotMs = Ft8ModeInfo::slotMs(d.mode);
-    const qint64 index = Ft8ModeInfo::slotIndex(now, d.mode);
+    const Ft8ModeInfo::FirstAudio heard = Ft8ModeInfo::judgeFirstAudio(captureMs, d.mode);
+    const qint64 index = heard.index;
     if (index != d.slotIndex) {
         // The slot that just ended: its audio goes to the writer (a slot with a gap, a late start
         // or a transmission was never entered, or was dropped).
@@ -587,7 +592,7 @@ void Ft8Jt9PocModel::ingest(const float* out, int n, qint64 now, bool replayed)
         }
         // New slot (WSJT-X's Detector resets kin here too).
         d.slotIndex = index;
-        d.slotStartMs = replayed ? d.replay.nameMs : index * slotMs;   // a replay keeps the file's stamp (FT4 :08)
+        d.slotStartMs = replayed ? d.replay.nameMs : heard.slotStartMs;   // a replay keeps the file's stamp (FT4 :08)
         d.nutc = Ft8ModeInfo::nutc(d.slotStartMs);
         d.kin = 0;
         d.nextStage = 0;
@@ -601,7 +606,7 @@ void Ft8Jt9PocModel::ingest(const float* out, int n, qint64 now, bool replayed)
         d.stages = ft8StageSchedule(d.mode, effectiveMultithread());
         if (!d.lastBand.isEmpty() && d.band != d.lastBand) d.bandChanged = true;
         d.lastBand = d.band;
-        const bool late = !replayed && now - d.slotStartMs > Ft8ModeInfo::lateStartMs(d.mode);
+        const bool late = !replayed && heard.late;
         const bool tx = d.txActive || d.radio.transmitModel().isTransmitting();
         d.skipSlot = late || tx;
         // A replayed slot's audio is not the receive stream's: it is never saved as a .wav.
@@ -620,12 +625,14 @@ void Ft8Jt9PocModel::ingest(const float* out, int n, qint64 now, bool replayed)
         rec.decoded = !d.skipSlot;
         rec.skipReason = tx ? QStringLiteral("transmitting") : late ? QStringLiteral("late") : QString();
         rec.replayed = replayed;
+        rec.captureMs = captureMs;
+        rec.processedMs = processedMs;
         d.records.append(rec);
         while (d.records.size() > kMaxSlotRecords) d.records.removeFirst();
         if (d.skipSlot) {
             qCInfo(lcFt8Poc).noquote() << slotText(d.nutc) << "not decoded:"
                 << (tx ? QStringLiteral("transmitting")
-                       : QStringLiteral("first audio %1 ms into the slot").arg(now - d.slotStartMs));
+                       : QStringLiteral("first audio %1 ms into the slot").arg(captureMs - d.slotStartMs));
         }
         emit slotStarted(d.nutc, d.band, d.dialMhz, !d.skipSlot);
     }
@@ -955,7 +962,7 @@ void Ft8Jt9PocModel::advanceReplay()
         std::vector<float> samples(file.samples.size());
         for (size_t i = 0; i < samples.size(); ++i) samples[i] = float(file.samples[i]) / 32767.0f;
         // The slot's grid: a file stamped :08 (FT4) belongs to the slot that began at :07.5.
-        ingest(samples.data(), int(samples.size()), file.nameMs, true);
+        ingest(samples.data(), int(samples.size()), file.nameMs, d.clockMs(), true);
         if (d.skipSlot || !d.busy) {
             // Nothing was started (the radio is transmitting): this file is done, undecoded.
             qCWarning(lcFt8Poc).noquote() << "replay:" << file.name << "was not decoded";
