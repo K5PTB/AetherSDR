@@ -370,6 +370,34 @@ void testHighlightKeys(const Fixture& fx)
     check(keys("TNX 73").isEmpty(), "keys: no sender, none");
 }
 
+// Item 12h: what resets a pounce's scores is the hide list or the show-only list, and only those.
+void testHiddenByLists(const Fixture& fx)
+{
+    F f;
+    const auto byLists = [&](const char* m) { return Ft8DecodeFilter::hiddenByLists(QString::fromLatin1(m), f, fx.ctx()); };
+    check(!byLists("CQ DL1ABC JO62"), "lists: nothing on, nothing");
+    f.hideListOn = true;
+    f.hideList = {QStringLiteral("DL1")};
+    check(byLists("CQ DL1ABC JO62") && !byLists("CQ K1ABC FN42"), "lists: the hide list");
+    f.alwaysPassOn = true;
+    f.alwaysPass = {QStringLiteral("JO62")};
+    check(!byLists("CQ DL1ABC JO62"), "lists: Always Pass lets it through");
+    f.alwaysPassOn = false;
+    f.hideListOn = false;
+    f.showOnlyOn = true;
+    f.showOnly = {QStringLiteral("DL")};
+    check(!byLists("CQ DL1ABC JO62") && byLists("CQ K1ABC FN42"), "lists: show only hides what has no entry");
+    f.showOnlyOn = false;
+    f.hideTerritory = {true, false, false, false};
+    f.territory = {QStringLiteral("Germany"), QString(), QString(), QString()};
+    check(Ft8DecodeFilter::hidden(QStringLiteral("CQ DL1ABC JO62"), f, fx.ctx()) && !byLists("CQ DL1ABC JO62"),
+          "lists: a territory hides the decode but is not a list");
+    f.hideTerritory = {};
+    f.cqOnly = true;
+    check(Ft8DecodeFilter::hidden(QStringLiteral("K1ABC W1AW FN31"), f, fx.ctx()) && !byLists("K1ABC W1AW FN31"),
+          "lists: CQ only is not a list");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -388,5 +416,6 @@ int main(int argc, char** argv)
     testCountryGuide(fx);
     testCqOnly(fx);
     testHighlightKeys(fx);
+    testHiddenByLists(fx);
     return failures == 0 ? 0 : 1;
 }

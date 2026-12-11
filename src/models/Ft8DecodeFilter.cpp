@@ -150,6 +150,17 @@ bool Ft8DecodeFilter::hidden(const QString& message, const Ft8PocConfig::Filters
     return false;
 }
 
+bool Ft8DecodeFilter::hiddenByLists(const QString& message, const Ft8PocConfig::Filters& f,
+                                    const Ft8FilterContext&)
+{
+    const QString text = filterText(message);
+    const bool wordOnly = f.callingOnly;
+    const QString subject = wordOnly ? callingWord(message) : text;
+    if (f.alwaysPassOn && anyEntry(f.alwaysPass, subject, wordOnly)) return false;
+    return (f.hideListOn && anyEntry(f.hideList, subject, wordOnly))
+        || (f.showOnlyOn && !anyEntry(f.showOnly, subject, wordOnly));
+}
+
 QSet<QString> Ft8DecodeFilter::highlightKeys(const QString& message, const Ft8PocConfig::Filters& f,
                                              const Ft8FilterContext& ctx)
 {

@@ -1,5 +1,7 @@
 #include "Ft8QsoSequencer.h"
 
+#include "core/MaidenheadLocator.h"
+
 #include <QRegularExpression>
 
 #include <cmath>
@@ -189,11 +191,17 @@ Ft8QsoSequencer::Parsed Ft8QsoSequencer::parse(const Ft8SeqDecode& d) const
 void Ft8QsoSequencer::setSettings(const Ft8SeqSettings& settings)
 {
     m_s = settings;
+    // "Call 1st" and the respond combo are one setting.
+    if (m_s.respond == Ft8Respond::None && m_s.call1st) m_s.respond = Ft8Respond::First;
+    m_s.call1st = m_s.respond == Ft8Respond::First;
+    if (!m_s.ft4) m_bestSpArmed = false;                // the button is FT4's (1319, 10790)
 }
 
 void Ft8QsoSequencer::setDxCall(const QString& call)
 {
-    m_dxCall = call.trimmed().toUpper();
+    const QString c = call.trimmed().toUpper();
+    if (c != m_dxCall) m_replyHeld = false;                // a new DX Call is the operator's own act
+    m_dxCall = c;
 }
 
 void Ft8QsoSequencer::setTxText(int n, const QString& text)
@@ -222,7 +230,38 @@ Ft8SeqUpdate Ft8QsoSequencer::snapshot(Ft8SeqUpdate u) const
     u.report = m_report;
     u.rptRcvd = m_rptRcvd;
     u.txEnabled = m_txEnabled;
+    u.pounce = pounceActive();
+    u.waitCall = m_waitCall;
+    u.bestSp = m_bestSpArmed;
     return u;
+}
+
+// `pounce` goes false 3 s after a pick armed Enable Tx (3789) and 2 s after the Log QSO dialog opened (10608).
+bool Ft8QsoSequencer::pounceActive() const
+{
+    return m_pounce && !(m_pounceEnds.isValid() && now() >= m_pounceEnds);
+}
+
+// The "reset points" blocks (3794-3804 and eleven more).
+void Ft8QsoSequencer::resetPoints()
+{
+    m_maxDist = 0;
+    m_maxDb = -28;
+    m_minDb = 99;
+}
+
+// stopWRTimer.stop(); stopWCTimer.stop().
+void Ft8QsoSequencer::stopWaitTimers()
+{
+    m_replyEnds = QDateTime();
+    m_callEnds = QDateTime();
+}
+
+// m_dateTimeQSOOn after a pick (7026, 7060, ...).
+void Ft8QsoSequencer::markQsoStart()
+{
+    const QDateTime t = now();
+    m_qsoOn = t.addSecs(-(m_ntx - 1) * int(trPeriod()) - int(std::fmod(double(t.time().second()), trPeriod())));
 }
 
 Ft8SeqUpdate Ft8QsoSequencer::regenerate(bool unconditional)
@@ -283,17 +322,27 @@ void Ft8QsoSequencer::setDateTimeQso(int n)
 // auto_tx_mode(state) / on_autoButton_clicked, 3827-3830 and 3775-3812.
 void Ft8QsoSequencer::setTxEnabledInternal(bool on, Ft8SeqUpdate& u)
 {
+    m_replyEnds = QDateTime();                          // stopWRTimer.stop() (3779)
     if (on) {
         if (!m_txEnabled) u.enableTx = true;
         m_txEnabled = true;
-        if (m_s.call1st && m_progress == P::Calling) {
+        if (m_pounce) m_pounceEnds = now().addMSecs(3000);   // "ensure to select only CQ messages" (3789)
+        if (m_s.respond != Ft8Respond::None && m_progress == P::Calling) {
             m_autoReply = false;        // ready for next
             m_callingCq = true;         // allows tail-enders to be picked up
         }
     } else {
+        if (m_waitCall) {               // 3780-3784: Wait & Call goes off with Enable Tx
+            m_callEnds = QDateTime();
+            m_waitCall = false;
+            m_noWaitAndCall = false;
+        }
         if (m_txEnabled) u.disableTx = true;
         m_txEnabled = false;
         m_callingCq = false;
+        m_pounce = false;
+        m_pounceEnds = QDateTime();
+        resetPoints();
     }
 }
 
@@ -305,6 +354,14 @@ void Ft8QsoSequencer::halt(Ft8SeqUpdate& u)
     m_txEnabled = false;
     m_callingCq = false;
     m_autoReply = false;
+    m_replyHeld = true;
+    // 12295-12315: Wait & Call off, the time-outs stopped, the points and the pounce reset.
+    stopWaitTimers();
+    m_waitCall = false;
+    m_noWaitAndCall = false;
+    m_pounce = false;
+    m_pounceEnds = QDateTime();
+    resetPoints();
 }
 
 // clearDX, 9807-9830.
@@ -316,6 +373,7 @@ void Ft8QsoSequencer::clearDx()
     m_rptSent.clear();
     m_rptRcvd.clear();
     m_qsoLogged = false;
+    resetPoints();                      // 9816
     regenerate();
 }
 
@@ -604,6 +662,7 @@ void Ft8QsoSequencer::captureReport(const Parsed& p)
 Ft8SeqUpdate Ft8QsoSequencer::onDoubleClick(const Ft8SeqDecode& decode, Ft8SeqModifiers mod)
 {
     Ft8SeqUpdate u;
+    m_replyHeld = false;
     // 8898-8909
     processMessage(decode, mod, true, u);
     if (mod.alt) {                          // Alt: only the call goes in DX Call, Tx stops
@@ -623,26 +682,252 @@ Ft8SeqUpdate Ft8QsoSequencer::onUdpReply(const Ft8SeqDecode& decode, Ft8SeqModif
     return snapshot(u);
 }
 
+// ---------------------------------------------------------------- Wait & Reply / Wait & Call
+
+// readFromStdout 6426-6462, ahead of the filters (so a filtered decode still counts): Wait & Call stops when
+// the station calls us, Wait & Reply answers a station that calls us while Enable Tx is off, Wait & Call calls
+// the DX Call when it sends CQ or signs off.
+void Ft8QsoSequencer::waitFeaturesFor(const Ft8SeqDecode& d, const Parsed& p, Ft8SeqUpdate& u)
+{
+    const QString text = QLatin1Char(' ') + p.msg + QLatin1Char(' ');
+    const QString his = m_dxCall;
+    if (his.isEmpty()) return;
+    const bool toHim = text.contains(QLatin1Char(' ') + m_s.myCall + QLatin1Char(' ') + his);
+    if (m_waitCall && toHim) {                                     // 6427-6431
+        m_callEnds = QDateTime();
+        m_waitCall = false;
+        m_noWaitAndCall = false;
+    }
+    // A decode the automation bridge injected can never arm Enable Tx from nothing.
+    if (d.simulated || !m_s.waitFeatures) return;
+
+    // Wait & Reply (6438-6447). Not after a stop: see m_replyHeld.
+    if (toHim && !(p.msg + QLatin1Char(' ')).contains(QStringLiteral("73 ")) && !m_txEnabled && !m_replyHeld) {
+        if (processMessage(d, {}, true, u)) {
+            setTxEnabledInternal(true, u);
+            m_replyEnds = now().addMSecs(qint64(8000.0 * trPeriod()));   // Wait & Reply Tx max 8 * TRperiod
+        }
+    }
+
+    // Wait & Call (6451-6463)
+    if (m_waitCall && m_s.autoSeq && !m_noWaitAndCall
+        && (text.contains(QStringLiteral("CQ ") + his) || text.contains(QStringLiteral("CQ DX ") + his)
+            || text.contains(his + QStringLiteral(" RR73")) || text.contains(his + QStringLiteral(" RRR"))
+            || text.contains(his + QStringLiteral(" 73")))) {
+        if (processMessage(d, {}, true, u)) {
+            setTxEnabledInternal(true, u);
+            m_noWaitAndCall = true;
+            m_callEnds = now().addMSecs(qint64(6200.0 * trPeriod()));    // Wait & Call Tx max 6 * TRperiod
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the respond picks
+
+// 7018-7125. `pounce` is the right-click on Enable Tx; with Enable Tx on, only a caller (a message with our call
+// while we call CQ) is picked.
+void Ft8QsoSequencer::pickRespond(const Ft8SeqDecode& d, const Parsed& p, Ft8SeqUpdate& u)
+{
+    if (m_s.respond == Ft8Respond::None || !m_s.autoSeq) return;   // the combo is only shown with Auto Seq (14094)
+    const bool pounce = pounceActive();
+    const bool filtered = !d.eligible;
+    // IgnoreB4 only counts while Enable Tx or pounce is on (2995, 6819)
+    const bool ignored = d.ignored || (d.ignoredWorkedBand && (pounce || m_txEnabled));
+    const QString text = QLatin1Char(' ') + p.msg + QLatin1Char(' ');
+    const bool cqText = text.contains(QStringLiteral(" CQ "));
+    const bool toMe = text.contains(QLatin1Char(' ') + m_s.myCall + QLatin1Char(' '));
+    // (pounce && " CQ " && Wait features): never from a simulated decode
+    const bool pounceCq = pounce && cqText && m_s.waitFeatures && !d.simulated;
+    const bool callerToMe = m_callingCq && toMe && !(p.msg + QLatin1Char(' ')).contains(QStringLiteral("73 "));
+
+    switch (m_s.respond) {
+    case Ft8Respond::First:                                        // 7020-7032
+        if ((pounceCq || (m_txEnabled && m_callingCq && toMe)) && !ignored && !filtered
+            && m_selectedSlot != d.slotSeconds) {
+            m_selectedSlot = d.slotSeconds;
+            applyPick(d, p, pounce, true, u);
+        }
+        break;
+    case Ft8Respond::MaxDist: {                                    // 7035-7069
+        if (!(pounce || m_txEnabled)) break;
+        const bool hasGrid = isGrid(p.grid);
+        if (filtered || ignored || !(hasGrid || m_callingCq) || !((pounceCq && !d.loggedBefore) || callerToMe)) break;
+        int points = 1;                                            // no grid, or none of ours: one point
+        double km = 0, bearing = 0;
+        if (hasGrid && MaidenheadLocator::gridDistance(m_s.myGrid, p.grid, km, bearing)) points = int(std::lround(km));
+        if (points > m_maxDist) {
+            m_maxDist = points;
+            applyPick(d, p, pounce, false, u);
+        }
+        break;
+    }
+    case Ft8Respond::MaxDb:                                        // 7072-7101
+        if (!(pounce || m_txEnabled)) break;
+        if (!filtered && !ignored && ((pounceCq && !d.loggedBefore) || callerToMe) && d.snr > m_maxDb) {
+            m_maxDb = d.snr;
+            applyPick(d, p, pounce, false, u);
+        }
+        break;
+    case Ft8Respond::MinDb:                                        // 7104-7125
+        if (!(pounce || m_txEnabled)) break;
+        if (!filtered && !ignored && ((pounceCq && !d.loggedBefore) || callerToMe) && d.snr < m_minDb) {
+            m_minDb = d.snr;
+            applyPick(d, p, pounce, false, u);
+        }
+        break;
+    case Ft8Respond::None:
+        break;
+    }
+}
+
+// What every pick does once it has won: Enable Tx on and the message processed as a double-click would (with
+// no arming at all if the message was not acted on), the 6.2 period timer of a pounce, then for the Max / Min
+// picks the DX Call, the report, the Rx offset and the QSO start set again (7060-7068).
+void Ft8QsoSequencer::applyPick(const Ft8SeqDecode& d, const Parsed& p, bool viaPounce, bool first, Ft8SeqUpdate& u)
+{
+    const bool wasArmed = m_txEnabled;
+    setTxEnabledInternal(true, u);                                 // auto_tx_mode(true)
+    const bool processed = processMessage(d, {}, true, u);         // m_bDoubleClicked = true
+    if (!processed && !wasArmed) {
+        // Nothing was acted on, so nothing is armed (WSJT-X arms regardless).
+        m_txEnabled = false;
+        u.enableTx = false;
+        m_callingCq = false;
+    }
+    if (first) {
+        if (processed) markQsoStart();                             // 7026
+    } else {
+        if (!p.deCall.isEmpty() && m_dxCall != p.deCall) {         // dxCallEntry->setText(deCall)
+            m_dxCall = p.deCall;
+            m_dxGrid.clear();
+        }
+        m_report = qBound(-50, d.snr, 49);                         // genStdMsgs(snr)
+        u.messagesChanged = regenerate().messagesChanged || u.messagesChanged;
+        setRxFreqOut(d.hz, u);
+        markQsoStart();
+    }
+    if (viaPounce) m_callEnds = now().addMSecs(qint64(6200.0 * trPeriod()));   // Tx max 6 * TRperiod
+}
+
+// Best S+P (7243-7262), FT4 only: the first CQ that is a new call on the band, then a new DXCC, is answered.
+void Ft8QsoSequencer::bestSpFor(const Ft8SeqDecode& d, const Parsed& p, Ft8SeqUpdate& u)
+{
+    (void)p;
+    if (!m_bestSpArmed || !m_s.ft4 || m_progress != P::Calling || d.simulated) return;
+    const bool ignored = d.ignored || (d.ignoredWorkedBand && (pounceActive() || m_txEnabled));
+    if (ignored || !d.eligible || d.highlightKey.isEmpty()) return;
+    // Both tests read the same priority, so at most one runs. Both ask only what the last pick was, as WSJT-X
+    // does: a new call on the band can replace a new DXCC picked earlier in the period.
+    if (d.highlightKey == QLatin1String("callBand") && m_bestPriority != QLatin1String("callBand")
+        && m_bestPriority != QLatin1String("multiplier")) {
+        m_bestPriority = QStringLiteral("callBand");
+        processMessage(d, {}, true, u);
+    } else if (d.highlightKey == QLatin1String("dxcc") && m_bestPriority != QLatin1String("dxcc")
+               && m_bestPriority != QLatin1String("multiplier")) {
+        m_bestPriority = QStringLiteral("dxcc");
+        processMessage(d, {}, true, u);
+    }
+}
+
 Ft8SeqUpdate Ft8QsoSequencer::onDecode(const Ft8SeqDecode& decode)
 {
     Ft8SeqUpdate u;
     if (m_s.myCall.isEmpty()) return snapshot(u);
     const Parsed p = parse(decode);
-
-    // "CQ: First": reply to the first caller (7018-7031)
-    const QString text = QLatin1Char(' ') + p.msg + QLatin1Char(' ');
-    if (m_txEnabled && m_callingCq && text.contains(QLatin1Char(' ') + m_s.myCall + QLatin1Char(' '))
-        && m_s.call1st && decode.eligible && m_selectedSlot != decode.slotSeconds) {
-        m_selectedSlot = decode.slotSeconds;
-        if (processMessage(decode, {}, true, u)) {
-            const QDateTime t = now();
-            m_qsoOn = t.addSecs(-(m_ntx - 1) * int(trPeriod())
-                                - int(std::fmod(double(t.time().second()), trPeriod())));   // 7026
-        }
+    if (decode.slotSeconds != m_bestSlot) {                        // m_BestCQpriority is cleared as a decode starts (5475)
+        m_bestSlot = decode.slotSeconds;
+        m_bestPriority.clear();
     }
+
+    waitFeaturesFor(decode, p, u);                                 // 6426-6463, before the filters
+
+    // A decode the lists filter resets a pounce's best scores (2706-2716 and three more)
+    if (decode.listFiltered && pounceActive()
+        && (m_s.respond == Ft8Respond::MaxDist || m_s.respond == Ft8Respond::MaxDb || m_s.respond == Ft8Respond::MinDb))
+        resetPoints();
+
+    pickRespond(decode, p, u);                                     // 7018-7125
+    bestSpFor(decode, p, u);                                       // 7243
 
     autoSequence(decode, 25, 50, u);                               // 7434
     captureReport(p);                                              // 7436
+    return snapshot(u);
+}
+
+// ---------------------------------------------------------------- Wait buttons and the clock
+
+Ft8SeqUpdate Ft8QsoSequencer::onDxCallButton(bool checked)
+{
+    Ft8SeqUpdate u;
+    // 10096-10104: FT8 and FT4 only (the other modes are not here), with Auto Seq and a DX Call.
+    m_waitCall = checked && m_s.autoSeq && !m_dxCall.isEmpty();
+    return snapshot(u);
+}
+
+Ft8SeqUpdate Ft8QsoSequencer::onDxCallButtonRightClick()
+{
+    Ft8SeqUpdate u = onClearDx();                                  // clearDX (10161)
+    m_dxGrid.clear();
+    resetPoints();
+    u.messagesChanged = regenerate(true).messagesChanged || u.messagesChanged;
+    return snapshot(u);
+}
+
+Ft8SeqUpdate Ft8QsoSequencer::onPounceToggle()
+{
+    Ft8SeqUpdate u;
+    if (m_s.respond == Ft8Respond::None) return snapshot(u);       // 10228
+    if (!pounceActive() && !m_txEnabled && m_s.waitFeatures) {
+        m_pounce = true;
+        m_pounceEnds = QDateTime();
+        stopWaitTimers();
+    } else {
+        m_pounce = false;
+        m_pounceEnds = QDateTime();
+    }
+    return snapshot(u);
+}
+
+Ft8SeqUpdate Ft8QsoSequencer::onBestSp()
+{
+    Ft8SeqUpdate u;
+    if (!m_s.ft4) return snapshot(u);                              // the button and Alt+B are FT4's (1319, 3880)
+    m_bestSpArmed = !m_bestSpArmed;
+    if (m_bestSpArmed) m_bestSpStart = now();
+    return snapshot(u);
+}
+
+Ft8SeqUpdate Ft8QsoSequencer::onTick()
+{
+    Ft8SeqUpdate u;
+    const QDateTime t = now();
+    if (m_pounce && m_pounceEnds.isValid() && t >= m_pounceEnds) {
+        m_pounce = false;
+        m_pounceEnds = QDateTime();
+    }
+    if (m_replyEnds.isValid() && t >= m_replyEnds) {               // stopWRTimeout (4569)
+        m_replyEnds = QDateTime();
+        m_replyHeld = true;
+        setTxEnabledInternal(false, u);
+    }
+    if (m_callEnds.isValid() && t >= m_callEnds) {                 // stopWCTimeout (4574)
+        m_callEnds = QDateTime();
+        if (m_waitCall) {
+            m_waitCall = false;
+            setTxEnabledInternal(false, u);
+        }
+        m_noWaitAndCall = false;
+    }
+    if (m_bestSpArmed && m_bestSpStart.secsTo(t) >= 120) m_bestSpArmed = false;   // 8488
+    return snapshot(u);
+}
+
+Ft8SeqUpdate Ft8QsoSequencer::onLogQsoOpened()
+{
+    Ft8SeqUpdate u;
+    if (m_s.respond != Ft8Respond::None) resetPoints();            // 10598
+    if (m_pounce) m_pounceEnds = now().addMSecs(2000);             // 10608
+    stopWaitTimers();                                              // 10615
     return snapshot(u);
 }
 
@@ -674,6 +959,7 @@ Ft8SeqUpdate Ft8QsoSequencer::onSelectTx(int n, bool now_)
 Ft8SeqUpdate Ft8QsoSequencer::onEnableTx(bool on)
 {
     Ft8SeqUpdate u;
+    if (on) m_replyHeld = false;
     setTxEnabledInternal(on, u);
     return snapshot(u);
 }
@@ -682,10 +968,16 @@ Ft8SeqUpdate Ft8QsoSequencer::onTxStarted()
 {
     Ft8SeqUpdate u;
     // "Calling CQ forces Call 1st" (8542-8546)
-    if ((m_ntx == 6 || m_ntx == 7) && m_s.forceCall1st && !m_s.call1st) {
+    // Only when the respond combo says "CQ: None": another pick is left alone.
+    if ((m_ntx == 6 || m_ntx == 7) && m_s.forceCall1st && m_s.respond == Ft8Respond::None) {
         m_s.autoSeq = true;
+        m_s.respond = Ft8Respond::First;
         m_s.call1st = true;
         u.autoSeqForcedOn = true;
+    }
+    if (m_s.ft4 && m_bestSpArmed) {                                // 7893: Best S+P is spent when an over starts
+        m_bestPriority.clear();
+        m_bestSpArmed = false;
     }
     m_transmitting = true;
     const QString cur = txMessage();

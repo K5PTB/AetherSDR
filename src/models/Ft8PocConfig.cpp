@@ -432,6 +432,7 @@ void Ft8PocConfig::normalize()
         t.tuneWatchdogS = std::clamp(t.tuneWatchdogS, 1, 300);      // WSJT-X allows 0, which stops Tune at once
         t.txDelayS = std::clamp(std::round(t.txDelayS * 10.0) / 10.0, 0.0, 0.5);   // sbTxDelay: one decimal
         t.txOffsetHz = std::clamp(t.txOffsetHz, waterfall.startHz, waterfall.endHz);
+        if (t.respondCq < 0 || t.respondCq > 4) t.respondCq = 0;
         QStringList macros;
         for (const QString& m : t.macros) {
             const QString v = m.trimmed().toUpper();
@@ -597,6 +598,10 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     f.hideContinents = stringListOr(fl, "hideContinents");
     f.ignoreList = stringListOr(fl, "ignoreList");
     f.cqOnly = boolOr(fl, "cqOnly", f.cqOnly);
+    f.forWaitAndPounceOnly = boolOr(fl, "forWaitAndPounceOnly", f.forWaitAndPounceOnly);
+    f.ignoreWorkedBand = boolOr(fl, "ignoreWorkedBand", f.ignoreWorkedBand);
+    f.ignoreWorkedToday = boolOr(fl, "ignoreWorkedToday", f.ignoreWorkedToday);
+    f.ignoreIgnored = boolOr(fl, "ignoreIgnored", f.ignoreIgnored);
 
     const QJsonObject fq = set.value(QStringLiteral("frequencies")).toObject();
     if (fq.value(QStringLiteral("list")).isArray()) {   // absent: WSJT-X's list
@@ -644,7 +649,10 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
         t.alternateBindings = boolOr(tx, "alternateBindings", t.alternateBindings);
         t.txDelayS = doubleOr(tx, "txDelayS", t.txDelayS);
         t.autoSeq = boolOr(tx, "autoSeq", t.autoSeq);
-        t.call1st = boolOr(tx, "call1st", t.call1st);
+        // "respond" (RespondCQ); an earlier version stored the first pick alone, as "call1st".
+        t.respondCq = intOr(tx, "respond", boolOr(tx, "call1st", false) ? 1 : 0);
+        if (t.respondCq < 0 || t.respondCq > 4) t.respondCq = 0;     // not in the list: CQ: None
+        t.waitFeatures = boolOr(tx, "waitFeatures", t.waitFeatures);
         t.holdTxFreq = boolOr(tx, "holdTxFreq", t.holdTxFreq);
         t.txFirst = boolOr(tx, "txFirst", t.txFirst);
         t.sendRR73 = boolOr(tx, "sendRR73", t.sendRR73);
@@ -858,6 +866,10 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     fl.insert(QStringLiteral("hideContinents"), toJson(f.hideContinents));
     fl.insert(QStringLiteral("ignoreList"), toJson(f.ignoreList));
     fl.insert(QStringLiteral("cqOnly"), f.cqOnly);
+    fl.insert(QStringLiteral("forWaitAndPounceOnly"), f.forWaitAndPounceOnly);
+    fl.insert(QStringLiteral("ignoreWorkedBand"), f.ignoreWorkedBand);
+    fl.insert(QStringLiteral("ignoreWorkedToday"), f.ignoreWorkedToday);
+    fl.insert(QStringLiteral("ignoreIgnored"), f.ignoreIgnored);
     set.insert(QStringLiteral("filters"), fl);
 
     QJsonObject fq = set.value(QStringLiteral("frequencies")).toObject();
@@ -907,7 +919,9 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
         tx.insert(QStringLiteral("alternateBindings"), t.alternateBindings);
         tx.insert(QStringLiteral("txDelayS"), t.txDelayS);
         tx.insert(QStringLiteral("autoSeq"), t.autoSeq);
-        tx.insert(QStringLiteral("call1st"), t.call1st);
+        tx.insert(QStringLiteral("respond"), t.respondCq);
+        tx.remove(QStringLiteral("call1st"));
+        tx.insert(QStringLiteral("waitFeatures"), t.waitFeatures);
         tx.insert(QStringLiteral("holdTxFreq"), t.holdTxFreq);
         tx.insert(QStringLiteral("txFirst"), t.txFirst);
         tx.insert(QStringLiteral("sendRR73"), t.sendRR73);

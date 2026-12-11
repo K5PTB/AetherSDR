@@ -1,7 +1,7 @@
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9), transmit: the QSO controls of the FT8 window. WSJT-X's main
 // window boxes (DX Call, DX Grid, Report, Tx1..Tx6 with Next / Now, Enable Tx, Halt Tx, Tune, Auto
-// Seq, Call 1st, Hold Tx Freq, Tx even/1st, the Tx and Rx offsets), laid out for our window.
+// Seq, the respond box, Pounce, Wait & Call, Best S+P, Hold Tx Freq, Tx even/1st, the Tx and Rx offsets), laid out for our window.
 //
 // This is the join: widgets in, Ft8SeqUpdate out. Every input goes to the pure Ft8QsoSequencer, and
 // every field of what it returns is applied to the widgets and to the transmit engine. The engine is
@@ -152,6 +152,9 @@ public:
     bool handleKey(QKeyEvent* event);
     // The 250 ms tick: the transmit state and the watchdog label.
     void refreshState();
+    // The clock of the Wait features (the Wait & Reply and Wait & Call time-outs, the pounce window, Best S+P's
+    // 120 s): run before refreshState() at each tick.
+    void onClockTick();
     // What the logger calls once a QSO is logged (acceptQSO, mainwindow.cpp:10666-10699): the "after
     // QSO" settings (clear DX Call / DX Grid, Rx to Tx offset).
     void finishQso();
@@ -174,7 +177,7 @@ public:
                                 DoubleClickHandler doubleClick = {});
 
 signals:
-    // The persisted window state changed: Auto Seq, Call 1st, Hold Tx Freq, Tx even/1st, RR73, offsets.
+    // The persisted window state changed: Auto Seq, the respond box, Hold Tx Freq, Tx even/1st, RR73, offsets.
     void sequencingChanged();
     void txOffsetChanged(int hz);
     void rxOffsetChanged(int hz);
@@ -218,6 +221,15 @@ private:
     void onRr73DoubleClick();
     void onTx1DoubleClick();
     void onSequencingToggled();
+    void onRespondChanged();
+    void onPounceClicked(bool on);
+    void onWaitCallClicked(bool on);
+    void onBestSpClicked(bool on);
+    void setPounce(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge);
+    void setWaitCall(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge);
+    void setBestSp(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge);
+    void setProgramController(const std::shared_ptr<TxController>& controller, bool receiveOnly);
+    void syncWaitButtons(const Ft8SeqUpdate& u);
     void onToggleTx1(bool enabled);
     void bumpOffsets(int rxDelta, int txDelta);
     bool txUsable() const;
@@ -232,10 +244,16 @@ private:
     Ft8PocConfig::Logging m_log;       // the Logging page's options in force
     Ft8Mode m_mode = Ft8Mode::Ft8;
     QString m_myCall;
+    QString m_myGrid;
     bool m_replaying = false;
+    bool m_decodeDriven = false;       // applyUpdate() is acting on a decode: an arming then follows the program's source
     // A bridge double-click in progress: the controller Enable Tx arms through, and whether arming is barred.
     std::shared_ptr<TxController> m_scopedController;
     bool m_scopedNoArm = false;
+    // The automation bridge set pounce / Wait & Call / Best S+P (the receive controls that start an automatic
+    // response): a picked CQ arms through the controller it captured, and with none it cannot arm at all.
+    std::shared_ptr<TxController> m_programController;
+    bool m_programReceiveOnly = false;
     bool m_txAvailable = true;
     QString m_whyNot;
     bool m_hasStation = false;
@@ -267,7 +285,10 @@ private:
     QPushButton* m_halt{nullptr};
     QPushButton* m_tune{nullptr};
     QCheckBox* m_autoSeq{nullptr};
-    QCheckBox* m_call1st{nullptr};
+    QComboBox* m_respond{nullptr};       // the respond box: CQ: None, First, Max Dist, Max dB, Min dB
+    QPushButton* m_pounce{nullptr};      // WSJT-X's right-click on Enable Tx, as a button (and the right-click too)
+    QPushButton* m_waitCall{nullptr};    // WSJT-X's DX Call button: Wait & Call
+    QPushButton* m_bestSp{nullptr};      // FT4 only
     QCheckBox* m_hold{nullptr};
     QCheckBox* m_txFirst{nullptr};
     QSpinBox* m_txOffset{nullptr};

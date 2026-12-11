@@ -14,6 +14,8 @@
 #include "gui/Ft8WaterfallWidget.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -93,8 +95,11 @@ int main(int argc, char** argv)
           "tx: Off and not enabled with no engine");
     const QJsonObject qso = all.value(QStringLiteral("qso")).toObject();
     check(qso.value(QStringLiteral("tx")).toArray().size() == 6 && qso.contains(QStringLiteral("progress")) && qso.contains(QStringLiteral("dxCall"))
-              && qso.contains(QStringLiteral("callingCq")) && qso.contains(QStringLiteral("txFirst")) && qso.contains(QStringLiteral("ntx")),
-          "qso: progress, ntx, Tx1-Tx6, DX call and grid, callingCq, txFirst");
+              && qso.contains(QStringLiteral("callingCq")) && qso.contains(QStringLiteral("txFirst")) && qso.contains(QStringLiteral("ntx"))
+              && qso.value(QStringLiteral("respond")).toString() == QLatin1String("CQ: None")
+              && !qso.value(QStringLiteral("pounce")).toBool() && !qso.value(QStringLiteral("waitCall")).toBool()
+              && !qso.value(QStringLiteral("bestSp")).toBool(),
+          "qso: progress, ntx, Tx1-Tx6, DX call and grid, callingCq, txFirst, the respond pick and the Wait features");
     const QString dump = QString::fromUtf8(QJsonDocument(all.value(QStringLiteral("config")).toObject()).toJson());
     check(!dump.contains(QLatin1String("hunter2")) && !dump.contains(QLatin1String("TOPSECRET")), "config: no secret in the snapshot");
     check(dialog.automationSnapshot(QStringLiteral("tx"), 5).keys() == QStringList{QStringLiteral("tx")}
@@ -192,6 +197,80 @@ int main(int argc, char** argv)
           "(control) the same decode, live, puts W1AW on the map");
     check(readAll(QDir(cfg.saving.allTxtDir).filePath(QStringLiteral("ALL.TXT"))).contains(QLatin1String("CQ W1AW FN31")),
           "(control) ...and is written to ALL.TXT");
+
+    // Item 12h, through the real window: a pounce picks a live CQ and never a simulated one, and "Use filters for Wait
+    // and Pounce only" leaves a filtered decode on screen while keeping it out of the picks. Nothing arms: the window
+    // has no slice here, so the panel refuses Enable Tx; the pick is read off the sequencer's DX Call.
+    {
+        auto* panel = dialog.findChild<Ft8QsoPanel*>();
+        check(panel != nullptr, "(the QSO panel for the 12h checks)");
+        if (panel) {
+            panel->findChild<QCheckBox*>(QStringLiteral("ft8AutoSeq"))->setChecked(true);
+            panel->findChild<QComboBox*>(QStringLiteral("ft8Respond"))->setCurrentIndex(1);
+            auto pounceOn = [&] {
+                panel->sequencer().onClearDx();
+                if (!panel->sequencer().pounce()) panel->sequencer().onPounceToggle();
+            };
+            const auto rowsWith = [&](const QString& text) {
+                int n = 0;
+                for (int r = 0; activity && r < activity->rowCount(); ++r)
+                    if (activity->item(r, 4) && activity->item(r, 4)->text().contains(text)) ++n;
+                return n;
+            };
+            auto live2 = [&](const char* msg, qint64 slotOffset) {
+                Ft8PocDecode d;
+                d.mode = QStringLiteral("FT8");
+                d.slotUtc = 120000 + int(slotOffset) * 15;
+                d.slotStartMs = QDateTime::currentMSecsSinceEpoch() / 15000 * 15000 + slotOffset * 15000;
+                d.dialMhz = 14.074;
+                d.snr = -8;
+                d.hz = 1700;
+                d.message = QString::fromLatin1(msg);
+                d.raw = QStringLiteral("120000  -8  0.0 1700 ~  ") + d.message;
+                return d;
+            };
+            pounceOn();
+            Ft8Jt9PocModel::Injection sim;
+            sim.message = QStringLiteral("CQ K6XX CM87");
+            sim.snr = -8;
+            check(model.injectDecode(sim, &why), "inject a simulated CQ for the pounce");
+            settle();
+            check(panel->sequencer().dxCall().isEmpty() && panel->sequencer().pounce(), "a pounce does not pick a simulated CQ");
+            emit model.decoded(live2("CQ K6XX CM87", 1));
+            settle(300);
+            check(panel->sequencer().dxCall() == QLatin1String("K6XX"), "...and picks the same CQ when it is live");
+
+            // filters: the hide list names DL1ABC
+            Ft8PocConfig c2 = model.config();
+            c2.filters.hideListOn = true;
+            c2.filters.hideList = {QStringLiteral("DL1ABC")};
+            c2.filters.forWaitAndPounceOnly = false;
+            model.setConfig(c2);
+            pounceOn();
+            emit model.decoded(live2("CQ DL1ABC JO62", 2));
+            settle(300);
+            check(rowsWith(QStringLiteral("CQ DL1ABC JO62")) == 0 && panel->sequencer().dxCall().isEmpty(),
+                  "a filtered CQ is not on screen and is not picked");
+            c2.filters.forWaitAndPounceOnly = true;
+            model.setConfig(c2);
+            pounceOn();
+            emit model.decoded(live2("CQ DL1ABC JO62", 3));
+            settle(300);
+            check(rowsWith(QStringLiteral("CQ DL1ABC JO62")) == 1,
+                  "Use filters for Wait and Pounce only: the filtered CQ stays on screen");
+            check(panel->sequencer().dxCall().isEmpty(), "...and is still not picked");
+            c2.filters.hideListOn = false;
+            c2.filters.forWaitAndPounceOnly = false;
+            model.setConfig(c2);
+            pounceOn();
+            emit model.decoded(live2("CQ DL1ABC JO62", 4));
+            settle(300);
+            check(panel->sequencer().dxCall() == QLatin1String("DL1ABC"), "(control) with the filter off it is picked");
+            panel->sequencer().onHalt();
+            QKeyEvent f4(QEvent::KeyPress, Qt::Key_F4, Qt::NoModifier);
+            panel->handleKey(&f4);   // F4: DX Call and the QRZ card cleared again, as before
+        }
+    }
 
     // The two main splitters come back as they were left, scaled to the window's size. Dragging is
     // what saves them (debounced) and so is closing; here the positions are set and the window

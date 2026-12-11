@@ -168,6 +168,9 @@ void keyMap()
               && cmd(Qt::Key_G, Qt::AltModifier).key == Ft8Key::GenStdMsgs && cmd(Qt::Key_C, Qt::AltModifier).key == Ft8Key::ToggleCall1st
               && cmd(Qt::Key_Q, Qt::AltModifier).key == Ft8Key::LogQso,
           "Alt+N, Alt+T, Alt+G, Alt+C, Alt+Q");
+    check(cmd(Qt::Key_B, Qt::AltModifier).key == Ft8Key::BestSp && cmd(Qt::Key_B).key == Ft8Key::None
+              && cmd(Qt::Key_B, Qt::ControlModifier).key == Ft8Key::None,
+          "Alt+B is Best S+P");
     // AetherSDR's View menu owns Ctrl+F: not taken.
     check(cmd(Qt::Key_F, Qt::ControlModifier).key == Ft8Key::None, "Ctrl+F is left to AetherSDR (a clash)");
 }

@@ -120,6 +120,7 @@ Ft8SeqDecode seqDecode(const Ft8PocDecode& d, bool eligible)
     sd.hz = d.hz;
     sd.slotSeconds = (d.slotStartMs / 1000) % 86400;
     sd.eligible = eligible;
+    sd.simulated = d.simulated;
     return sd;
 }
 
@@ -908,6 +909,7 @@ void Ft8PocDialog::tick()
         m_qsoPanel->setBand(BandSettings::bandForFrequency(s->frequency()));   // the power memory by band
     }
     m_qsoPanel->setRfPower(m_model->radioRfPower());
+    m_qsoPanel->onClockTick();
     m_qsoPanel->refreshState();
     m_clock->setTransmitting(m_txCtl && (m_txCtl->isTransmitting() || m_txCtl->isTuning())
                              && m_model->config().transmit.progressRed);
@@ -1572,7 +1574,7 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     const bool hide = filteredOut(d);
     // Auto sequencing and Call 1st see every decode, in jt9's order. A replayed one is history: it never
     // reaches the sequencer, so it cannot start a QSO.
-    if (!d.replayed) m_qsoPanel->onDecode(seqDecode(d, !hide));
+    if (!d.replayed) m_qsoPanel->onDecode(sequencerDecode(d));
 
     // Band activity: under the decode's own slot (stage 50 finishes after the
     // next slot has begun).
@@ -1591,7 +1593,10 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
 
     // The Rx Frequency pane: WSJT-X's rule (for us, or within 10 Hz of the Rx
     // offset), and also what I sent, as before.
-    if (fromMe || Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz)) {
+    // While a pounce is on, or Best S+P is armed in FT4, the right-hand window takes nothing new (mainwindow.cpp:7365).
+    const Ft8QsoSequencer& seq = m_qsoPanel->sequencer();
+    const bool paneQuiet = seq.pounce() || (seq.bestSp() && Ft8ModeInfo::fromName(d.mode) == Ft8Mode::Ft4);
+    if (fromMe || (!paneQuiet && Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz))) {
         addQsoHeader(d);
         const int qrow = addRow(m_qso, m_qso->rowCount(), cells, QColor(), false);
         applyHighlight(m_qso, qrow, hl);
@@ -1819,8 +1824,8 @@ void Ft8PocDialog::playAlert(const QString& category)
     if (!m_alertPlayer->play(category, &error)) m_status->setText(error);
 }
 
-// The Filters page's verdict on one decode.
-bool Ft8PocDialog::filteredOut(const Ft8PocDecode& d) const
+// What the Filters page needs to judge one decode.
+Ft8FilterContext Ft8PocDialog::filterContext(const Ft8PocDecode& d) const
 {
     const Ft8PocConfig& cfg = m_model->config();
     Ft8FilterContext ctx;
@@ -1830,7 +1835,51 @@ bool Ft8PocDialog::filteredOut(const Ft8PocDecode& d) const
     ctx.cty = m_cty;
     ctx.also73 = cfg.highlight.also73;
     ctx.today = QDateTime::currentDateTimeUtc().date();
-    return Ft8DecodeFilter::hidden(d.message, cfg.filters, ctx);
+    return ctx;
+}
+
+// The Filters page's verdict on one decode: kept out of Band activity, the map and the waterfall labels. "CQ only"
+// is the chip's display filter; "Use filters for Wait and Pounce only" leaves every other filter to the picks, and
+// the decode on screen (mainwindow.cpp:2706, 6523: filtered is set, but the decode is not dropped).
+bool Ft8PocDialog::filteredOut(const Ft8PocDecode& d) const
+{
+    const Ft8PocConfig& cfg = m_model->config();
+    if (cfg.filters.cqOnly && !Ft8DecodeFilter::isCqMessage(d.message, cfg.highlight.also73)) return true;
+    if (cfg.filters.forWaitAndPounceOnly) return false;
+    return filteredForPicks(d);
+}
+
+// `filtered` as the CQ: First, Max Dist, Max dB, Min dB, pounce and Best S+P picks read it: every filter but the CQ
+// only chip, which only decides what is displayed.
+bool Ft8PocDialog::filteredForPicks(const Ft8PocDecode& d) const
+{
+    Ft8PocConfig::Filters f = m_model->config().filters;
+    f.cqOnly = false;
+    return Ft8DecodeFilter::hidden(d.message, f, filterContext(d));
+}
+
+// A decode as the QSO sequencer takes it: what the Filters page, the Ignore items, the log and the highlight
+// rules say about it (item 12h). Never for a double-click, which names its own station.
+Ft8SeqDecode Ft8PocDialog::sequencerDecode(const Ft8PocDecode& d) const
+{
+    const Ft8PocConfig& cfg = m_model->config();
+    Ft8SeqDecode sd = seqDecode(d, !filteredForPicks(d));
+    Ft8PocConfig::Filters f = cfg.filters;
+    f.cqOnly = false;
+    const Ft8FilterContext ctx = filterContext(d);
+    sd.listFiltered = Ft8DecodeFilter::hiddenByLists(d.message, f, ctx);
+    const QSet<QString> keys = Ft8DecodeFilter::highlightKeys(d.message, f, ctx);
+    sd.ignored = (f.ignoreIgnored && keys.contains(QStringLiteral("ignored")))
+        || (f.ignoreWorkedToday && keys.contains(QStringLiteral("workedToday")));
+    sd.ignoredWorkedBand = f.ignoreWorkedBand && keys.contains(QStringLiteral("workedBand"));
+    const Ft8Message msg = Ft8Message::parse(d.message);
+    // `txLog.contains(deCall)`: the call is in our log on any band (the pick modes skip it).
+    sd.loggedBefore = m_dxcc && msg.hasSender() && m_dxcc->workedStatus().callWorked(msg.from, QString(), QString());
+    // DisplayText's CQPriority: set for a CQ (and for 73 / RR73 when those are highlighted).
+    if (msg.cq || (cfg.highlight.also73 && Ft8QsoSequencer::is73Message(d.message))) {
+        sd.highlightKey = highlightFor(d).key;
+    }
+    return sd;
 }
 
 // Band activity, the waterfall labels and the map again from the kept decodes,
@@ -2316,6 +2365,10 @@ QJsonObject Ft8PocDialog::automationSnapshot(const QString& selectorIn, int limi
             {QStringLiteral("callingCq"), q.callingCq()},
             {QStringLiteral("txFirst"), q.txFirst()},
             {QStringLiteral("txEnabled"), q.txEnabled()},
+            {QStringLiteral("respond"), ft8RespondText(q.settings().respond)},
+            {QStringLiteral("pounce"), q.pounce()},
+            {QStringLiteral("waitCall"), q.waitCall()},
+            {QStringLiteral("bestSp"), q.bestSp()},
             {QStringLiteral("qrz"), m_qsoPanel->qrzSnapshot()},
         };
     }

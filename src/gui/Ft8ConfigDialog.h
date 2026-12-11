@@ -178,6 +178,10 @@ private:
     QCheckBox* m_callingOnly{nullptr};
     QCheckBox* m_twoDays{nullptr};
     QCheckBox* m_cqOnly{nullptr};
+    QCheckBox* m_forWaitAndPounce{nullptr};
+    QCheckBox* m_ignoreWorkedBand{nullptr};
+    QCheckBox* m_ignoreWorkedToday{nullptr};
+    QCheckBox* m_ignoreIgnored{nullptr};
     QCheckBox* m_hideWorkedBand{nullptr};
     QCheckBox* m_hideWorkedToday{nullptr};
     QCheckBox* m_hideIgnored{nullptr};
@@ -219,7 +223,8 @@ private:
     QCheckBox* m_progressRed{nullptr};
     QCheckBox* m_altBindings{nullptr};
     QCheckBox* m_seqAuto{nullptr};
-    QCheckBox* m_seqCall1st{nullptr};
+    QComboBox* m_seqRespond{nullptr};
+    QCheckBox* m_waitFeatures{nullptr};
     QCheckBox* m_seqHold{nullptr};
     QCheckBox* m_seqTxFirst{nullptr};
     QDoubleSpinBox* m_txDelay{nullptr};
