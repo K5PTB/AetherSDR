@@ -82,6 +82,20 @@ void settle(int ms = 200)
         QThread::msleep(2);
     }
 }
+} // namespace (helpers)
+
+namespace AetherSDR {
+// PskReporterClient's test friend (as psk_reporter_map_behavior_test has its own): feed one MQTT message, and keep the
+// client's on-disk cache in a temporary folder so a test can never touch the operator's saved reports.
+class PskReporterClientTestAccess {
+public:
+    static void mqtt(PskReporterClient& c, const QByteArray& payload) { c.handleMqttMessage(QString(), payload); }
+    static void cacheDir(PskReporterClient& c, const QString& dir) { c.m_cacheDirectoryOverride = dir; }
+};
+} // namespace AetherSDR
+
+namespace {
+
 void QTest_mouseClick(QWidget* w)
 {
     if (!w) return;
@@ -1368,6 +1382,40 @@ int main(int argc, char** argv)
         c.map.ageMinutes = 30;
         model.setConfig(c);
         dialog.onHeardBySpots(spots);
+
+        // Through the real client (E2E-TEST-PLAN 3, Hear me): PSK Reporter MQTT messages in their published JSON
+        // ("sq","f","md","rp","t","sc","sl","rc","rl","b") parsed by PskReporterClient, which is never started (nothing
+        // is contacted), then handed to the window as its spotsUpdated connection hands them.
+        {
+            QTemporaryDir cache;
+            PskReporterClient client;
+            PskReporterClientTestAccess::cacheDir(client, cache.path());
+            client.setCallsign(QStringLiteral("K5PTB"));
+            const auto mqtt = [&](const QString& sc, const QString& rc, const QString& rl, const QString& md, qint64 f,
+                                  const QString& rp, qint64 t) {
+                QString json = QStringLiteral("{\"sq\":30142870791,\"f\":%1,\"md\":\"%2\",%3\"t\":%4,\"t_tx\":%5,"
+                                              "\"sc\":\"%6\",\"sl\":\"EM10\",\"rc\":\"%7\",\"rl\":\"%8\",\"sa\":291,\"ra\":223,\"b\":\"20m\"}")
+                                   .arg(f).arg(md).arg(rp.isEmpty() ? QString() : QStringLiteral("\"rp\":%1,").arg(rp))
+                                   .arg(t).arg(t - 15).arg(sc, rc, rl);
+                PskReporterClientTestAccess::mqtt(client, json.toUtf8());
+            };
+            mqtt(QStringLiteral("K5PTB"), QStringLiteral("G4AAA"), QStringLiteral("IO91wm"), QStringLiteral("FT8"), 14075623, QStringLiteral("-14"), now - 50);
+            mqtt(QStringLiteral("K5PTB"), QStringLiteral("VK2BBB"), QStringLiteral("QF56"), QStringLiteral("FT8"), 14075623, QStringLiteral("-21"), now - 40);
+            mqtt(QStringLiteral("K5PTB"), QStringLiteral("ZL1CCC"), QStringLiteral("RF73"), QStringLiteral("FT8"), 14075623, QString(), now - 40);
+            mqtt(QStringLiteral("W9XYZ"), QStringLiteral("K5PTB"), QStringLiteral("EM10"), QStringLiteral("FT8"), 14074500, QStringLiteral("-3"), now - 30);   // I heard them
+            mqtt(QStringLiteral("K5PTB"), QStringLiteral("JA1DDD"), QStringLiteral("PM95"), QStringLiteral("FT8"), 7075623, QStringLiteral("-9"), now - 30);
+            mqtt(QStringLiteral("K5PTB"), QStringLiteral("EA1EEE"), QStringLiteral("IN73"), QStringLiteral("FT4"), 14081623, QStringLiteral("-9"), now - 30);
+            mqtt(QStringLiteral("K5PTB"), QStringLiteral("OK1FFF"), QString(), QStringLiteral("FT8"), 14075623, QStringLiteral("-9"), now - 30);
+            check(client.spots().size() == 7, "Hear me via the client: seven MQTT messages parsed into spots");
+            dialog.onHeardBySpots(client.spots());
+            check(shown() == (QStringList{QStringLiteral("G4AAA"), QStringLiteral("VK2BBB"), QStringLiteral("ZL1CCC")}),
+                  "Hear me via the client: reports of my signal on 20 m FT8 with a locator; not where I was the receiver, "
+                  "not 40 m, FT4 or without a locator");
+            const QJsonArray rows = dialog.automationSnapshot(QString(), 50).value(QStringLiteral("window")).toObject()
+                                        .value(QStringLiteral("mapShown")).toArray();
+            check(rows.size() == 3, "(snapshot)");
+            dialog.onHeardBySpots(spots);   // back to the earlier set
+        }
 
         // The SNR token of a report drives its colour (the function is tested in ft8_map_selection_test); the double
         // click does nothing here, and the I hear view comes back with its stations.
