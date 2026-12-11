@@ -924,13 +924,29 @@ void qrzCard()
               && !QString::fromUtf8(QJsonDocument(snap).toJson()).contains(QLatin1String("hiram@")),
           "the bridge's qrz object has call, name, location, grid and no e-mail");
 
-    QTemporaryDir dir;
-    QImage img(40, 20, QImage::Format_RGB32);
-    img.fill(Qt::gray);
-    const QString png = dir.filePath(QStringLiteral("w1aw.png"));
-    check(img.save(png), "(a photo file written)");
-    r.panel.onLookupPhoto(QStringLiteral("W1AW"), png);
-    check(card->hasPhoto(), "the photo the service delivers is shown");
+    check(card->findChild<QLabel*>(QStringLiteral("ft8QrzPhoto")) == nullptr,
+          "the card has no photo (Paul: too small to read, and it resized the card)");
+    {   // Nothing the card shows moves Tx1-Tx6 (the photo did: it is gone). A long name and address leave the card's
+        // width and the Tx column where they were.
+        r.panel.resize(1000, 260);
+        r.panel.show();   // laid out only when shown
+        r.panel.layout()->activate();
+        QCoreApplication::processEvents();
+        QWidget* tx = r.w<QWidget>("ft8QsoTxColumn");
+        const int before = tx->mapTo(&r.panel, QPoint(0, 0)).x();
+        const int cardBefore = card->width();
+        CallsignInfo longOne = stationInfo(QStringLiteral("W1AW"));
+        longOne.nameFmt = QStringLiteral("Hiram Percy Maxim Memorial Station of the American Radio Relay League");
+        longOne.city = QStringLiteral("Newington, a long way down the road past the reservoir");
+        longOne.country = QStringLiteral("United States of America");
+        r.panel.onLookupInfo(longOne, false);
+        r.panel.layout()->activate();
+        QCoreApplication::processEvents();
+        std::printf("      Tx column x %d -> %d, card %d -> %d\n", before, tx->mapTo(&r.panel, QPoint(0, 0)).x(), cardBefore, card->width());
+        check(tx->mapTo(&r.panel, QPoint(0, 0)).x() == before && card->width() == cardBefore,
+              "a long name and address change neither the card's width nor where Tx1-Tx6 are");
+        r.panel.hide();
+    }
 
     r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
     check(log.calls.size() == 1, "the same DX Call again makes no second lookup");
@@ -942,7 +958,7 @@ void qrzCard()
         r.panel.handleKey(&ev);
     }
     check(r.w<QLineEdit>("ft8DxCall")->text().isEmpty() && card->state() == Ft8QrzCard::State::Empty && card->call().isEmpty()
-              && !card->hasPhoto(),
+,
           "clearing DX Call clears the card");
     r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
     check(log.calls == (QStringList{QStringLiteral("W1AW"), QStringLiteral("W1AW")}),

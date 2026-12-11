@@ -1,6 +1,6 @@
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9): the QRZ lookup card of the FT8 window, bottom right. It shows what
-// AetherSDR's CallsignLookupService knows of the QSO partner: call, name, location, grid, licence class, the photo
+// AetherSDR's CallsignLookupService knows of the QSO partner: call, name, location, grid, licence class
 // and a link to the station's QRZ page. What the window itself knows fills the rest, with no QRZ record: the
 // country and continent from cty.dat, the DX Grid box's grid, and at the bottom the azimuth and distance from My
 // Grid to it (the panel works them out: setLocal). It is a view: the panel decides
@@ -41,7 +41,6 @@ public:
     void setLocal(const QString& country, const QString& grid, const QString& azimuthDistance);
     // The grid of the QRZ record (empty: none, or no record).
     QString qrzGrid() const { return m_state == State::Info ? m_grid : QString(); }
-    void setPhoto(const QString& call, const QString& imagePath);
 
     // The bridge's `qrz` object: call, name, location, grid (never the e-mail).
     QJsonObject toJson() const;
@@ -54,7 +53,6 @@ public:
     QString classText() const;
     QString noteText() const;
     QString linkText() const;
-    bool hasPhoto() const;
 
 private:
     void setNote(const QString& text);
@@ -77,7 +75,6 @@ private:
     QLabel* m_azLabel{nullptr};
     QLabel* m_noteLabel{nullptr};
     QLabel* m_linkLabel{nullptr};
-    QLabel* m_photoLabel{nullptr};
 };
 
 } // namespace AetherSDR
