@@ -35,6 +35,9 @@
 #include <QJsonDocument>
 #include <QNetworkDatagram>
 #include <QSignalSpy>
+#include <QMap>
+#include <QRegularExpression>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QUdpSocket>
@@ -406,6 +409,7 @@ void replayThroughTheModel(const QString& jt9)
     QSignalSpy changed(&rig.model, &Ft8Jt9PocModel::replayChanged);
     QSignalSpy finished(&rig.model, &Ft8Jt9PocModel::replayFinished);
     QSignalSpy levels(&rig.model, &Ft8Jt9PocModel::inputLevel);   // the input meter reads replayed audio too
+    QSignalSpy passes(&rig.model, &Ft8Jt9PocModel::stageFinished);
     const QString dirPath = QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/ft8_replay");
     const QStringList files = Ft8Replay::filesFor(dirPath, true, &why);
     check(files.size() == 2, "the two committed fixtures are found");
@@ -427,6 +431,8 @@ void replayThroughTheModel(const QString& jt9)
               "the model emits inputLevel once per 3456 samples of replayed audio");
     }
     check(!rig.model.isReplaying() && changed.count() >= 2 && !changed.last().first().toBool(), "replayChanged(false) at the end");
+    std::printf("      %d decode passes for 2 replayed slots\n", int(passes.count()));
+    check(passes.count() == 2, "a replayed slot is one disk-data decode request at its end, as WSJT-X's File > Open (jt9 runs the passes)");
     check(rig.model.mode() == Ft8Mode::Ft8, "the model's mode is back to the configured one");
     const auto wanted = [&](const char* msg, int hz, int slotUtc) {
         for (const Ft8PocDecode& d : rig.decodes)
@@ -655,6 +661,68 @@ void multithreadGate()
 
 } // namespace
 
+// Decode parity on real signals (E2E-TEST-PLAN 1.1): two busy off-air 20 m slots (Paul, 2026-05-30), replayed through the
+// model, must give exactly what WSJT-X's jt9 gives run on the same files: every message, SNR, DT and frequency. A
+// replayed file is one disk-data decode (WSJT-X File > Open; jt9 runs the FT8 passes itself). Sent pass by pass without
+// that flag, jt9's wall-clock bail-out dropped about 6% of the decodes and moved SNRs.
+void offAirParity(const QString& jt9)
+{
+    const QString dirPath = QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/ft8_offair");
+    QString why;
+    const QStringList files = Ft8Replay::filesFor(dirPath, true, &why);
+    check(files.size() == 2, "parity: the two off-air slots are found");
+    if (files.size() != 2) return;
+
+    // jt9 directly, both files in one process (it keeps its hash table across them, as the window's jt9 does).
+    QTemporaryDir work;
+    QProcess p;
+    p.setWorkingDirectory(work.path());
+    QStringList args{QStringLiteral("-8"), QStringLiteral("-d"), QStringLiteral("3"), QStringLiteral("-L"), QStringLiteral("100"),
+                     QStringLiteral("-H"), QStringLiteral("3100"), QStringLiteral("-f"), QStringLiteral("1500"), QStringLiteral("-F"),
+                     QStringLiteral("20"), QStringLiteral("-c"), QStringLiteral("K5PTB"), QStringLiteral("-G"), QStringLiteral("EM10")};
+    args << files;
+    p.start(jt9, args);
+    check(p.waitForFinished(120000), "parity: jt9 ran on the files");
+    QMap<QString, QString> direct;   // "utc message" -> "snr dt hz"
+    static const QRegularExpression line(QStringLiteral("^(\\d{6})\\s+(-?\\d+)\\s+(-?\\d+\\.\\d)\\s+(\\d+)\\s+~\\s+(.*?)\\s*(?:a\\d)?\\s*$"));
+    for (const QString& l : QString::fromLocal8Bit(p.readAllStandardOutput()).split(QLatin1Char('\n'))) {
+        const QRegularExpressionMatch m = line.match(l.trimmed());
+        if (!m.hasMatch()) continue;
+        const QString msg = m.captured(5).simplified();
+        const double dt = m.captured(3).toDouble() + 0.0;   // "-0.0" and "0.0" are one DT
+        direct.insert(m.captured(1) + QLatin1Char(' ') + msg,
+                      QStringLiteral("%1 %2 %3").arg(m.captured(2).toInt()).arg(QString::number(dt == 0.0 ? 0.0 : dt, 'f', 1))
+                          .arg(m.captured(4).toInt()));
+    }
+
+    // The window's path.
+    Rig rig(jt9);
+    rig.cfg.decoder.depth = 3;
+    rig.cfg.decoder.enableAp = true;   // jt9's file mode always has AP on
+    rig.model.setConfig(rig.cfg);
+    if (!rig.model.start()) {
+        std::printf("SKIP: the model did not start for the parity check\n");
+        return;
+    }
+    QSignalSpy finished(&rig.model, &Ft8Jt9PocModel::replayFinished);
+    check(rig.model.startReplay(files, &why), "parity: the replay starts");
+    check(waitFor([&] { return finished.count() == 1; }, 180000), "parity: the replay finishes");
+    rig.model.stop();
+    QMap<QString, QString> ours;
+    for (const Ft8PocDecode& d : rig.decodes)
+        ours.insert(QStringLiteral("%1 %2").arg(d.slotUtc, 6, 10, QLatin1Char('0')).arg(d.message.simplified()),
+                    QStringLiteral("%1 %2 %3").arg(d.snr).arg(QString::number(std::abs(d.dt) < 0.05 ? 0.0 : d.dt, 'f', 1)).arg(d.hz));
+    QStringList diff;
+    for (auto it = direct.cbegin(); it != direct.cend(); ++it)
+        if (ours.value(it.key()) != it.value()) diff << QStringLiteral("jt9 %1 [%2] ours [%3]").arg(it.key(), it.value(), ours.value(it.key()));
+    for (auto it = ours.cbegin(); it != ours.cend(); ++it)
+        if (!direct.contains(it.key())) diff << QStringLiteral("only ours %1 [%2]").arg(it.key(), it.value());
+    std::printf("      parity: jt9 %d decodes, ours %d, %d difference(s)\n", int(direct.size()), int(ours.size()), int(diff.size()));
+    for (int i = 0; i < std::min<int>(diff.size(), 10); ++i) std::printf("        %s\n", qPrintable(diff[i]));
+    check(direct.size() >= 90 && diff.isEmpty(),
+          "parity: the window's decodes of two off-air slots equal jt9's, message, SNR, DT and frequency");
+}
+
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -678,6 +746,7 @@ int main(int argc, char** argv)
     multithreadGate();
     if (QFileInfo(toolDir + QStringLiteral("/jt9")).isExecutable()) {
         replayThroughTheModel(toolDir + QStringLiteral("/jt9"));
+        offAirParity(toolDir + QStringLiteral("/jt9"));
     } else {
         std::printf("SKIP: no jt9 in %s: the replay half did not run\n", qPrintable(toolDir));
     }

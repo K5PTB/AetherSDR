@@ -678,6 +678,11 @@ void Ft8Jt9PocModel::ingest(const float* out, int n, qint64 captureMs, qint64 pr
     while (d.nextStage < int(d.stages.size()) && d.kin >= d.stages[size_t(d.nextStage)].hsym * kHsym) {
         const int stage = d.stages[size_t(d.nextStage++)].hsym;
         if (d.skipSlot) continue;
+        // A replayed file is one decode request, at the end of its slot, flagged as disk data: WSJT-X's early
+        // decodes are live only (mainwindow.cpp:2376-2380, `!m_diskData`), and for disk data jt9 itself runs the
+        // FT8 passes 41, 47 and 50 (jt9a.f90:58-71), without the wall-clock bail-out a live pass has
+        // (ft8_decode.f90:141). Sent pass by pass without the flag, a fast replay's subtraction stopped at random.
+        if (replayed && d.nextStage < int(d.stages.size())) continue;
         const double trigger = (d.clockMs() - d.slotStartMs) / 1000.0;
         if (!d.busy) {
             startStage(stage, trigger);
@@ -703,7 +708,7 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     std::memset(&pr, 0, sizeof pr);
     // jt9 file-mode defaults (jt9.f90:337-362) except where WSJT-X live differs.
     pr.nutc = d.nutc;
-    pr.ndiskdat = false;
+    pr.ndiskdat = replay;   // a replayed file is disk data (WSJT-X File > Open): jt9 runs the FT8 passes itself
     pr.ntrperiod = Ft8ModeInfo::trPeriod(mode);
     pr.nQSOProgress = 0;
     pr.nfqso = d.config.decoder.rxOffsetHz;   // the Rx offset: jt9 favours decodes near it
