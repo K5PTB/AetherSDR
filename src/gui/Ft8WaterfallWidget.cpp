@@ -140,6 +140,11 @@ void Ft8WaterfallWidget::mousePressEvent(QMouseEvent* event)
 // On macOS Qt's ControlModifier is the Command key, as in WSJT-X's own Mac build.
 void Ft8WaterfallWidget::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (m_swallowRelease) {   // the end of a label double-click: the decode set the offsets
+        m_swallowRelease = false;
+        event->accept();
+        return;
+    }
     const bool right = event->button() == Qt::RightButton;
     const bool left = event->button() == Qt::LeftButton;
     const QRect plot = plotRect();
@@ -159,6 +164,36 @@ void Ft8WaterfallWidget::mouseReleaseEvent(QMouseEvent* event)
     } else {
         emit rxOffsetClicked(clicked);
     }
+}
+
+// A double-click on a callsign label works the decode it names, as a double-click on its Band activity row does. The
+// first click of it has already moved the Rx marker (to the pointer, which may be off the signal: a label is wider than
+// its signal); the double-click then puts the offsets on the station. Only a real mouse double-click counts: the
+// automation bridge's are synthetic (not spontaneous), so it never arms Tx through the waterfall. With the Settings
+// option off (the default), waterfall clicks turned off, or off any label, a double-click is the two clicks it always
+// was.
+void Ft8WaterfallWidget::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    if (m_labelDoubleClick && event->button() == Qt::LeftButton && event->spontaneous() && m_clicksEnabled
+        && !(event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier))) {
+        const QPoint at = event->position().toPoint();
+        for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it) {
+            if (it->box.contains(at)) {
+                m_swallowRelease = true;
+                event->accept();
+                emit labelDoubleClicked(it->slotStartMs, it->call, it->hz);
+                return;
+            }
+        }
+    }
+    QWidget::mouseDoubleClickEvent(event);   // a press: the second click of two
+}
+
+QRect Ft8WaterfallWidget::labelRect(qint64 slotStartMs, const QString& call) const
+{
+    for (const LabelHit& h : m_hits)
+        if (h.slotStartMs == slotStartMs && h.call == call) return h.box;
+    return {};
 }
 
 bool Ft8WaterfallWidget::labelShown(LabelKind kind) const
@@ -309,6 +344,7 @@ void Ft8WaterfallWidget::resizeEvent(QResizeEvent* event)
 
 void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
 {
+    m_hits.clear();   // what this paint draws is what a double-click can hit
     QPainter p(this);
     const QRect plot = plotRect();
     const QColor ink = token("color.canon.inkSoft");
@@ -434,6 +470,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
             p.fillRect(box, back);
             p.setPen(colorFor(*l));
             p.drawText(box, Qt::AlignCenter, l->call);
+            m_hits.push_back({box.intersected(plot), l->slotStartMs, l->hz, l->call});
         }
     }
 }

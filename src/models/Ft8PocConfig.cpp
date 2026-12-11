@@ -561,6 +561,7 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     c.decoder.rxOffsetHz = intOr(dc, "rxOffsetHz", c.decoder.rxOffsetHz);
     c.decoder.disableWaterfallClicks =
         boolOr(dc, "disableWaterfallClicks", c.decoder.disableWaterfallClicks);
+    c.decoder.labelDoubleClick = boolOr(dc, "labelDoubleClick", c.decoder.labelDoubleClick);
     {
         const QJsonObject m = dc.value(QStringLiteral("multithread")).toObject();
         Ft8MultithreadSettings& mt = c.decoder.multithread;
@@ -866,6 +867,7 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     dc.insert(QStringLiteral("reduceFalseDecodes"), c.decoder.reduceFalseDecodes);
     dc.insert(QStringLiteral("rxOffsetHz"), c.decoder.rxOffsetHz);
     dc.insert(QStringLiteral("disableWaterfallClicks"), c.decoder.disableWaterfallClicks);
+    dc.insert(QStringLiteral("labelDoubleClick"), c.decoder.labelDoubleClick);
     {
         const Ft8MultithreadSettings& mt = c.decoder.multithread;
         QJsonObject m = dc.value(QStringLiteral("multithread")).toObject();   // keeps unknown keys

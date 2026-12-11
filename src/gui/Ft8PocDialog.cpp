@@ -522,6 +522,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     updateRxSubtitle();
     m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
     m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
+    m_waterfall->setLabelDoubleClickEnabled(m_model->config().decoder.labelDoubleClick);
     connect(m_waterfall, &Ft8WaterfallWidget::rxOffsetClicked, this, &Ft8PocDialog::onRxOffsetClicked);
     // Shift-click / right-click: Tx only; Ctrl-click: both (CPlotter::mouseReleaseEvent). Not applied while
     // the Tx offset box is disabled (setFreq4).
@@ -530,6 +531,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
             m_qsoPanel->setTxOffset(hz);
         }
     });
+    // A double-clicked callsign label: its decode, double-clicked as in Band activity (Paul, 2026-12-11).
+    connect(m_waterfall, &Ft8WaterfallWidget::labelDoubleClicked, this, &Ft8PocDialog::onLabelDoubleClicked);
     connect(m_waterfall, &Ft8WaterfallWidget::rxTxOffsetClicked, this, [this](int hz) {
         onRxOffsetClicked(hz);
         if (m_qsoPanel->txOffsetEditable()) {
@@ -839,6 +842,20 @@ void Ft8PocDialog::onDecodeDoubleClicked(QTableWidget* table, int row, const std
         return;   // a slot separator
     }
     m_qsoPanel->onDecodeDoubleClicked(seqDecode(v.value<Ft8PocDecode>(), true), Qt::NoModifier, controller);
+}
+
+// The decode a waterfall label names (its slot, its sender, its offset; the newest if it was heard twice), double-
+// clicked as its Band activity row would be: DX Call, the messages, the offsets, and Enable TX only as the Settings
+// option for a double-click on a call says. A simulated decode never arms (the panel's own rule).
+void Ft8PocDialog::onLabelDoubleClicked(qint64 slotStartMs, const QString& call, int hz)
+{
+    for (auto it = m_kept.crbegin(); it != m_kept.crend(); ++it) {
+        if (it->slotStartMs != slotStartMs || it->hz != hz) continue;
+        const Ft8Message msg = Ft8Message::parse(it->message);
+        if (msg.from != call) continue;
+        m_qsoPanel->onDecodeDoubleClicked(seqDecode(*it, true), QGuiApplication::keyboardModifiers());
+        return;
+    }
 }
 
 // WSJT-X's keyPressEvent (mainwindow.cpp:3833), for this window only: it sees a key only while it is
@@ -1520,6 +1537,7 @@ void Ft8PocDialog::applyWaterfallConfig(const Ft8PocConfig& cfg)
     m_waterfall->setConfig(m_model->config().waterfall);
     m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
     m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
+    m_waterfall->setLabelDoubleClickEnabled(m_model->config().decoder.labelDoubleClick);
     if (m_qsoPanel) {
         m_qsoPanel->setRxOffset(m_model->config().decoder.rxOffsetHz);
     }

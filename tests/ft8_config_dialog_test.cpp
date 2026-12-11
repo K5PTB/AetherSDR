@@ -101,10 +101,12 @@ void rxOffsetAndClicksRoundTrip()
         Ft8ConfigDialog d(configured(), QString(), QString());
         find<QSpinBox>(d, "ft8CfgRxOffset")->setValue(2210);
         find<QCheckBox>(d, "ft8CfgDisableClicks")->setChecked(true);
+        check(!find<QCheckBox>(d, "ft8CfgLabelDoubleClick")->isChecked(), "the waterfall label double-click is off by default");
+        find<QCheckBox>(d, "ft8CfgLabelDoubleClick")->setChecked(true);
         find<QPushButton>(d, "ft8CfgOk")->click();
         check(d.result() == QDialog::Accepted && d.config().decoder.rxOffsetHz == 2210
-                  && d.config().decoder.disableWaterfallClicks,
-              "the Rx offset and Disable clicks come back");
+                  && d.config().decoder.disableWaterfallClicks && d.config().decoder.labelDoubleClick,
+              "the Rx offset, Disable clicks and the label double-click come back");
     }
     {   // The mode is the FT8/FT4 window's, not a control here: it passes through OK untouched.
         Ft8PocConfig in = configured();

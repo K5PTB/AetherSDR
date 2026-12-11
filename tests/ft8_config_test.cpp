@@ -45,6 +45,7 @@ int testDefaults()
     if (c.decoder.hideAp || c.decoder.reduceFalseDecodes) return fail("decoder display defaults");
     // WSJT-X: RxFreq 1500 (mainwindow.cpp:1872), DisableClicksOnWaterfall false (:1999).
     if (c.decoder.rxOffsetHz != 1500 || c.decoder.disableWaterfallClicks) return fail("Rx offset defaults");
+    if (c.decoder.labelDoubleClick) return fail("the waterfall label double-click is off by default (Paul)");
     if (c.decoder.mode != QLatin1String("FT8")) return fail("the mode defaults to FT8");
     // WSJT-X v3.0.2's stored defaults (Configuration.cpp ~2468-2636).
     const auto& d = c.display;
@@ -188,6 +189,7 @@ int testRoundTrip()
     c.decoder.rxOffsetHz = 1234;
     c.decoder.mode = QStringLiteral("FT4");
     c.decoder.disableWaterfallClicks = true;
+    c.decoder.labelDoubleClick = true;
     c.display = {true, false, false, false, true, true, true, true, true, true, false,
                  QStringLiteral("Courier"), 12};
 

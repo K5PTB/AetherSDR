@@ -147,6 +147,7 @@ private:
     void onPanelTxOffset(int hz);
     void onPanelRxOffset(int hz);
     void onDecodeDoubleClicked(QTableWidget* table, int row);
+    void onLabelDoubleClicked(qint64 slotStartMs, const QString& call, int hz);
     // The bridge's doubleClickRow: the same with the controller the bridge captured (null: no TX permission).
     void onDecodeDoubleClicked(QTableWidget* table, int row, const std::shared_ptr<TxController>& controller);
     void onReplayChanged(bool on, const QString& text);
