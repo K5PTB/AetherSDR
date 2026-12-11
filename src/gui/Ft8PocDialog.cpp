@@ -696,6 +696,7 @@ void Ft8PocDialog::pushTxSettings()
     st.myCall = m_model->myCall();
     st.txFreqHz = m_qsoPanel->txOffset();
     st.txFirst = m_qsoPanel->txFirst();
+    st.outAttenuation = m_qsoPanel->outAttenuation();
     st.txDelayS = cfg.transmit.txDelayS;
     st.watchdogMinutes = cfg.transmit.watchdogMinutes;
     st.tuneWatchdog = cfg.transmit.tuneWatchdog;
@@ -903,6 +904,10 @@ void Ft8PocDialog::tick()
         m_txCtl->setSlice(s);
     }
     m_qsoPanel->setTxAvailable(s != nullptr, tr("No active slice"));
+    if (s) {
+        m_qsoPanel->setBand(BandSettings::bandForFrequency(s->frequency()));   // the power memory by band
+    }
+    m_qsoPanel->setRfPower(m_model->radioRfPower());
     m_qsoPanel->refreshState();
     m_clock->setTransmitting(m_txCtl && (m_txCtl->isTransmitting() || m_txCtl->isTuning())
                              && m_model->config().transmit.progressRed);

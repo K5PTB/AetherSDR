@@ -73,7 +73,7 @@ public:
         int watchdogMinutes = Ft8TxTiming::Watchdog::kDefaultMinutes;   // Configuration.cpp:2625; 0 = off
         bool tuneWatchdog = true;       // Configuration.cpp:2626
         int tuneWatchdogS = 90;         // Configuration.cpp:2627
-        float levelDb = -20.0f;         // dBFS ahead of the TX chain; item 12g replaces it with Pwr
+        int outAttenuation = 0;         // the Pwr slider, tenths of a dB below the beacon policy's level (Ft8TxLevel.h)
         QString toolDir;                // the folder with ft8code (the jt9 in use)
     };
 
@@ -87,6 +87,9 @@ public:
 
     void setSettings(const Settings& settings);
     const Settings& settings() const { return m_settings; }
+    // The generator level for the next over or Tune: Pwr below the policy's level for the modulation path in
+    // use (TransmitModel::hostModulation(), as the WSPR beacon reads it), so it never exceeds that level.
+    float levelDb() const;
     // The FT8 tool's slice. Transmit refuses unless it is the radio's TX slice, and stops if the
     // dial moves under an armed session (reassertChannel, mirroring reassertBeaconChannel).
     void setSlice(SliceModel* slice);

@@ -209,6 +209,8 @@ private:
     QCheckBox* m_quickCall{nullptr};
     QCheckBox* m_forceCall1st{nullptr};
     QCheckBox* m_allowTxQsy{nullptr};
+    QCheckBox* m_pwrTxMemory{nullptr};
+    QCheckBox* m_pwrTuneMemory{nullptr};
     QCheckBox* m_monitorOff{nullptr};
     QCheckBox* m_rxToTx{nullptr};
     QCheckBox* m_clearDxCall{nullptr};

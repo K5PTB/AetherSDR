@@ -16,6 +16,8 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
@@ -24,8 +26,10 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QSlider>
 
 #include <cstdio>
+#include <functional>
 
 using namespace AetherSDR;
 
@@ -48,8 +52,10 @@ struct FakePort : Ft8QsoPort {
     bool enableTx() override { ++enableCalls; if (refuse) return false; enabled = true; return true; }
     void disableTx() override { ++disableCalls; enabled = false; }
     void halt() override { ++haltCalls; enabled = false; tuning = false; transmitting = false; }
+    std::function<void()> onTuneCall;   // runs when the panel asks for Tune on, as the engine reads its settings
     bool tune(bool on) override
     {
+        if (on && onTuneCall) onTuneCall();
         if (on) { ++tuneOn; if (refuse) return false; tuning = true; enabled = false; return true; }
         ++tuneOff;
         tuning = false;
@@ -988,6 +994,97 @@ void qrzSimulatedAndNoFunction()
     }
 }
 
+// Item 12g: the Pwr slider, its memory by band, and what the engine is told.
+void pwrSlider()
+{
+    {
+        Rig r;
+        auto* s = r.w<QSlider>("ft8Pwr");
+        check(s && s->minimum() == 0 && s->maximum() == 450 && s->value() == 0 && r.panel.outAttenuation() == 0,
+              "Pwr is 0..450 tenths of a dB and starts at 0 (mainwindow.ui:1275-1290)");
+        check(s->toolTip().startsWith(QLatin1String("Transmit digital gain 0dB")), "its tooltip is WSJT-X's");
+        QSignalSpy engine(&r.panel, &Ft8QsoPanel::engineSettingsChanged);
+        QSignalSpy saved(&r.panel, &Ft8QsoPanel::sequencingChanged);
+        s->setValue(123);
+        check(r.panel.outAttenuation() == 123 && engine.count() == 1 && saved.count() == 1,
+              "a move reaches the engine's settings and is saved");
+        check(s->toolTip().startsWith(QLatin1String("Transmit digital gain -12.3dB")), "and the tooltip follows");
+        Ft8PocConfig::Transmit t;
+        r.panel.collect(t);
+        check(t.outAttenuation == 123, "collect() writes it to the config");
+        check(r.w<QLabel>("ft8PwrValue")->text() == QLatin1String("-12.3"), "the read-out shows it");
+        r.panel.setRfPower(40);
+        check(r.w<QLabel>("ft8RfPower")->text() == QLatin1String("RF 40") && !r.w<QLabel>("ft8RfPower")->isHidden(),
+              "the radio's RF power is shown read-only");
+        r.panel.setRfPower(-1);
+        check(r.w<QLabel>("ft8RfPower")->isHidden(), "and hidden while unknown");
+    }
+    {   // the config's value is the start value
+        Ft8PocConfig c = config();
+        c.transmit.outAttenuation = 77;
+        Rig r(c);
+        check(r.panel.outAttenuation() == 77 && r.w<QSlider>("ft8Pwr")->value() == 77, "the stored Pwr is restored");
+    }
+    {   // the memory by band, and Tune
+        Ft8PocConfig c = config();
+        c.transmit.pwrBandTxMemory = c.transmit.pwrBandTuneMemory = true;
+        c.transmit.pwrBandTuneTable = {{"20m", 300}};
+        Rig r(c);
+        int seenAtTune = -1;
+        r.port.onTuneCall = [&] { seenAtTune = r.panel.outAttenuation(); };
+        r.panel.setBand(QStringLiteral("20m"));
+        r.w<QSlider>("ft8Pwr")->setValue(60);
+        r.panel.setBand(QStringLiteral("40m"));
+        r.w<QSlider>("ft8Pwr")->setValue(150);
+        r.panel.setBand(QStringLiteral("20m"));
+        check(r.panel.outAttenuation() == 60, "a band change restores that band's Tx value");
+        QSignalSpy engine(&r.panel, &Ft8QsoPanel::engineSettingsChanged);
+        r.w<QPushButton>("ft8Tune")->click();
+        check(seenAtTune == 300 && r.w<QSlider>("ft8Pwr")->value() == 300,
+              "Tune loads the band's Tune value BEFORE the engine is asked to key");
+        check(engine.count() >= 1, "and the engine's settings were pushed for it");
+        check(r.w<QSlider>("ft8Pwr")->toolTip().startsWith(QLatin1String("Tune digital gain")), "the tooltip says Tune");
+        r.port.tuning = false;
+        r.panel.onTuningChanged(false);
+        check(r.panel.outAttenuation() == 60, "when Tune ends the Tx value is back");
+        Ft8PocConfig::Transmit t;
+        r.panel.collect(t);
+        check(t.pwrBandTxTable.value("20m") == 60 && t.pwrBandTxTable.value("40m") == 150
+                  && t.pwrBandTuneTable.value("20m") == 300,
+              "the tables are written to the config");
+        // Halt ends Tune too
+        r.w<QPushButton>("ft8Tune")->click();
+        check(r.panel.outAttenuation() == 300, "Tune again: 300");
+        r.w<QPushButton>("ft8HaltTx")->click();
+        check(r.panel.outAttenuation() == 60, "Halt gives the Tx value back");
+        // a refused Tune does not leave Tune's value behind
+        r.port.refuse = true;
+        r.w<QPushButton>("ft8Tune")->click();
+        check(r.panel.outAttenuation() == 60 && !r.panel.powerMemory().tuning(), "a refused Tune leaves the Tx value");
+    }
+    {   // without the options the slider is just the slider
+        Rig r;
+        r.panel.setBand(QStringLiteral("20m"));
+        r.w<QSlider>("ft8Pwr")->setValue(60);
+        r.panel.setBand(QStringLiteral("40m"));
+        check(r.panel.outAttenuation() == 60, "no memory options: a band change keeps the value");
+    }
+}
+
+// The row the slider sits in must not widen the window's minimum (900 x 780).
+void pwrFitsTheLayout()
+{
+    Rig r;
+    r.panel.setRfPower(100);   // the widest case: the RF read-out is showing
+    const int with = r.panel.minimumSizeHint().width();
+    // The same panel with the Pwr widgets out of the layout (hidden widgets take no room).
+    for (const char* n : {"ft8Pwr", "ft8PwrValue", "ft8RfPower"}) r.w<QWidget>(n)->hide();
+    r.panel.layout()->activate();
+    const int without = r.panel.minimumSizeHint().width();
+    std::printf("[INFO] panel minimum width with Pwr %d, without %d\n", with, without);
+    check(with <= without, "the Pwr slider does not widen the panel's minimum");
+}
+
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -1013,6 +1110,8 @@ int main(int argc, char** argv)
     udpRequests();
     qrzCard();
     qrzSimulatedAndNoFunction();
+    pwrSlider();
+    pwrFitsTheLayout();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

@@ -8,6 +8,7 @@
 
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -207,6 +208,14 @@ struct Ft8PocConfig {
         bool sendRR73 = false;          // "RR73"
         int txOffsetHz = 1500;          // "TxFreq"
         QStringList macros = {QStringLiteral("TNX 73 GL")};   // "Macros" (:2509)
+        // The Pwr slider (item 12g): "OutAttenuation" (mainwindow.cpp:1975), tenths of a dB, 0..450; and
+        // "Remember power settings by band" (Configuration.cpp:2678-2679) with its per-band tables
+        // ("pwrBandTxMemory", "pwrBandTuneMemory", mainwindow.cpp:1994-1995), keyed by band name.
+        int outAttenuation = 0;
+        bool pwrBandTxMemory = false;
+        bool pwrBandTuneMemory = false;
+        QMap<QString, int> pwrBandTxTable;
+        QMap<QString, int> pwrBandTuneTable;
         bool operator==(const Transmit&) const = default;
     } transmit;
 

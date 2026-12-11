@@ -2,6 +2,7 @@
 
 #include "EqualizerModel.h"
 #include "Ft8QsoSequencer.h"
+#include "Ft8TxLevel.h"
 #include "RadioModel.h"
 #include "SliceModel.h"
 #include "TxController.h"
@@ -122,6 +123,13 @@ bool Ft8TxController::windowRetuned(double oldMhz, double newMhz, int waterfallS
         return !wasEnabled;
     }
     return setChannel(newMhz);
+}
+
+float Ft8TxController::levelDb() const
+{
+    // No radio: the lower (radio-modulated) level, never the higher.
+    const bool hostModulates = m_radio && m_radio->transmitModel().hostModulation();
+    return Ft8TxLevel::levelDbFs(m_settings.outAttenuation, hostModulates);
 }
 
 void Ft8TxController::setStatus(const QString& text, Level level)
@@ -702,7 +710,7 @@ void Ft8TxController::keyOver(const Ft8TxTiming::KeyPlan& planned, qint64)
 
     // Arm the independent generator before keying. The generated-silence lead-in also gives the
     // radio's MOX edge, and the mode/filter re-assert, time to settle before the first symbol.
-    if (!generator->start(txMode(mode), encoding.tones, m_settings.txFreqHz, m_settings.levelDb,
+    if (!generator->start(txMode(mode), encoding.tones, m_settings.txFreqHz, levelDb(),
                           preRollFrames, skipFrames)) {
         stopSession(tr("FT8 audio unavailable"), StopKind::Fault);
         return;
@@ -790,7 +798,7 @@ void Ft8TxController::keyTune(qint64 nowMs)
     }
     // PTT first, the carrier after the Tx delay (mainwindow.cpp:12443-12447), as an over's.
     const qint64 delayMs = Ft8TxTiming::txDelayMs(m_settings.mode, m_settings.txDelayS);
-    generator->startTune(m_settings.txFreqHz, m_settings.levelDb,
+    generator->startTune(m_settings.txFreqHz, levelDb(),
                          int(delayMs * generator->sampleRate() / 1000));
     m_generation = generator->generation();
     // With the Tune watchdog off the carrier is bounded only by the radio and host time-outs.

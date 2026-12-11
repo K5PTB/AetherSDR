@@ -287,15 +287,6 @@ const std::vector<NyGroup>& decoderNotYet()
     return g;
 }
 
-// What the Transmit page still has "not yet": the power memory (item 12g). The other unbuilt controls
-// of the page (Enable Wait features) sit among the built ones, see buildTransmitPage().
-const std::vector<NyGroup>& transmitNotYet()
-{
-    static const std::vector<NyGroup> g = {
-            {"Remember power settings by band", {{'c', "Transmit"}, {'c', "Tune"}}}};
-    return g;
-}
-
 struct NyPage {
     const char* category;
     const char* name;
@@ -1747,8 +1738,8 @@ bool Ft8ConfigDialog::readStations(QList<Ft8StationItem>* out, QString* error) c
 }
 
 // WSJT-X's Transmit page (Configuration.ui, "Behavior", "Sequencing" and "Tx delay"), with WSJT-X's
-// stored defaults (Configuration.cpp:2486-2683). Left "not yet", each with its reason: Enable Wait features
-// (item 12h), the power memory (item 12g). CW ID after 73 and its interval stay disabled for good: WSJT-X
+// stored defaults (Configuration.cpp:2486-2683). Left "not yet", with its reason: Enable Wait features
+// (item 12h). CW ID after 73 and its interval stay disabled for good: WSJT-X
 // sends no CW ID in FT8 or FT4 (mainwindow.cpp:7673).
 QWidget* Ft8ConfigDialog::buildTransmitPage()
 {
@@ -1865,15 +1856,15 @@ QWidget* Ft8ConfigDialog::buildTransmitPage()
     v->addWidget(formRow(tr("Tx delay:"), m_txDelay));
     parts.append(box);
 
-    for (const NyGroup& g : transmitNotYet()) {
-        QGroupBox* ny = notYetGroup(g);
-        for (QWidget* w : ny->findChildren<QWidget*>()) {
-            if (w->isEnabled() == false && !w->toolTip().isEmpty()) {
-                w->setToolTip(QObject::tr("Not yet in AetherSDR's FT8 tool: the power level (item 12g)"));
-            }
-        }
-        parts.append(ny);
-    }
+    // The Pwr slider's memory (item 12g): Configuration.cpp:2678-2679. The slider is in the FT8 window.
+    box = makeGroup(tr("Remember power settings by band"), &v);
+    m_pwrTxMemory = check(tr("Transmit"), "ft8CfgPwrTxMemory", t.pwrBandTxMemory,
+                          tr("Each band keeps its own Pwr slider value for transmitting; a band change restores it"));
+    m_pwrTuneMemory = check(tr("Tune"), "ft8CfgPwrTuneMemory", t.pwrBandTuneMemory,
+                            tr("Each band keeps its own Pwr slider value for Tune; Tune loads it and gives the "
+                               "transmit value back when it ends"));
+    for (QCheckBox* c : {m_pwrTxMemory, m_pwrTuneMemory}) v->addWidget(c);
+    parts.append(box);
     return scrollPage(parts);
 }
 
@@ -2495,6 +2486,8 @@ void Ft8ConfigDialog::onOk()
     tx.progressRed = m_progressRed->isChecked();
     tx.alternateBindings = m_altBindings->isChecked();
     tx.txDelayS = m_txDelay->value();
+    tx.pwrBandTxMemory = m_pwrTxMemory->isChecked();
+    tx.pwrBandTuneMemory = m_pwrTuneMemory->isChecked();
     tx.autoSeq = m_seqAuto->isChecked();
     tx.call1st = m_seqCall1st->isChecked();
     tx.holdTxFreq = m_seqHold->isChecked();

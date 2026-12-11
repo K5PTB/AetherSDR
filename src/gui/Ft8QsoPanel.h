@@ -10,6 +10,7 @@
 
 #include "core/CallsignInfo.h"
 #include "models/Ft8Mode.h"
+#include "models/Ft8PowerMemory.h"
 #include "models/Ft8PocConfig.h"
 #include "models/Ft8QsoGen.h"
 #include "models/Ft8QsoSequencer.h"
@@ -31,6 +32,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QRadioButton;
+class QSlider;
 class QSpinBox;
 class QTableWidget;
 class QTimer;
@@ -96,6 +98,13 @@ public:
     bool txOffsetEditable() const;
     int rxOffset() const;
     bool txFirst() const;
+    // The Pwr slider (item 12g), tenths of a dB below the beacon policy's level. The engine reads it with
+    // the other settings at its next over or Tune. setBand() is the dial moving into a band (the power memory
+    // by band, when it is on); setRfPower() is the radio's RF power in percent, shown read-only (< 0: unknown).
+    int outAttenuation() const { return m_power.value(); }
+    const Ft8PowerMemory& powerMemory() const { return m_power; }
+    void setBand(const QString& band);
+    void setRfPower(int percent);
     // The window's own persisted state, written into `t` (the other fields of `t` are left alone).
     void collect(Ft8PocConfig::Transmit& t) const;
     Ft8QsoSequencer& sequencer() { return m_seq; }
@@ -195,6 +204,10 @@ private:
     void doHalt();
     void onTuneClicked(bool on);
     void setTuning(bool on, const std::shared_ptr<TxController>& controller);
+    void enterTunePower();
+    void leaveTunePower();
+    void onPwrMoved(int value);
+    void showPower();
     void markKeyingControls();
     void onTxEdited(int n, const QString& text);
     void onDxCallEdited(const QString& text);
@@ -233,6 +246,7 @@ private:
 
     LookupFunction m_lookup;
     SimulatedCheck m_isSimulated;
+    Ft8PowerMemory m_power;
     QTimer* m_lookupTimer{nullptr};
     QString m_lookupCall;              // the DX Call the card was last settled for
     QString m_lookupKey;               // the call a lookup is out for (empty: none)
@@ -259,6 +273,9 @@ private:
     QSpinBox* m_txOffset{nullptr};
     QSpinBox* m_rxOffset{nullptr};
     QLabel* m_state{nullptr};
+    QSlider* m_pwr{nullptr};
+    QLabel* m_pwrValue{nullptr};
+    QLabel* m_rfPower{nullptr};
     QLabel* m_watchdog{nullptr};
 };
 

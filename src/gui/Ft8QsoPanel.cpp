@@ -7,6 +7,7 @@
 #include "models/Ft8Log.h"
 #include "models/Ft8Message.h"
 #include "models/Ft8StdMessages.h"
+#include "models/Ft8TxLevel.h"
 #include "models/Ft8TxController.h"
 
 #include <QButtonGroup>
@@ -24,6 +25,7 @@
 #include <QRadioButton>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
+#include <QSlider>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QStyle>
@@ -160,6 +162,28 @@ void Ft8QsoPanel::build()
         dx->addWidget(w);
     }
     dx->addStretch(1);
+    // The Pwr slider (WSJT-X's outAttenuation, a vertical slider there; horizontal here to fit the row). Right
+    // is full level, so the inverted appearance puts 0 (no attenuation) at the right.
+    auto* pwrLabel = new QLabel(tr("Pwr"), this);
+    m_pwr = new QSlider(Qt::Horizontal, this);
+    m_pwr->setObjectName(QStringLiteral("ft8Pwr"));
+    m_pwr->setRange(Ft8TxLevel::kMinAttenuation, Ft8TxLevel::kMaxAttenuation);
+    m_pwr->setInvertedAppearance(true);
+    m_pwr->setFixedWidth(56);
+    m_pwrValue = new QLabel(this);
+    m_pwrValue->setObjectName(QStringLiteral("ft8PwrValue"));
+    m_pwrValue->setMinimumWidth(m_pwrValue->fontMetrics().horizontalAdvance(QStringLiteral("-45.0")));
+    m_rfPower = new QLabel(this);
+    m_rfPower->setObjectName(QStringLiteral("ft8RfPower"));
+    m_rfPower->setToolTip(tr("The radio's RF power setting. It is not changed here: use the radio's own power control."));
+    m_rfPower->hide();
+    auto* pwrBox = new QHBoxLayout;      // one tight group: the row has little to spare
+    pwrBox->setSpacing(3);
+    pwrBox->addWidget(pwrLabel);
+    pwrBox->addWidget(m_pwr);
+    pwrBox->addWidget(m_pwrValue);
+    pwrBox->addWidget(m_rfPower);
+    dx->addLayout(pwrBox);
     dx->addWidget(m_txOffset);
     dx->addWidget(m_rxOffset);
     root->addLayout(dx);
@@ -280,6 +304,8 @@ void Ft8QsoPanel::build()
     for (QCheckBox* c : {m_autoSeq, m_call1st, m_hold, m_txFirst}) {
         connect(c, &QCheckBox::toggled, this, [this] { onSequencingToggled(); });
     }
+    connect(m_pwr, &QSlider::valueChanged, this, &Ft8QsoPanel::onPwrMoved);
+    showPower();
     connect(m_txOffset, &QSpinBox::valueChanged, this, [this](int hz) {
         m_seq.setTxFreq(hz);
         emit txOffsetChanged(hz);
@@ -419,6 +445,12 @@ void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, cons
     m_rxOffset->setValue(cfg.decoder.rxOffsetHz);
     m_seq.setTxFreq(m_txOffset->value());
     m_seq.setRxFreq(m_rxOffset->value());
+    m_power.setFlags(m_tx.pwrBandTxMemory, m_tx.pwrBandTuneMemory);
+    m_power.setTables(m_tx.pwrBandTxTable, m_tx.pwrBandTuneTable);
+    if (!m_power.tuning()) {
+        m_power.load(m_tx.outAttenuation, m_power.band());
+    }
+    showPower();
     m_autoSeq->setChecked(m_tx.autoSeq);
     m_call1st->setChecked(m_tx.call1st);
     m_hold->setChecked(m_tx.holdTxFreq);
@@ -585,6 +617,9 @@ void Ft8QsoPanel::onEnabledChanged(bool on)
 
 void Ft8QsoPanel::onTuningChanged(bool on)
 {
+    if (!on) {
+        leaveTunePower();
+    }
     SyncGuard guard(m_syncing);
     m_tune->setChecked(on);
     refreshState();
@@ -611,6 +646,7 @@ void Ft8QsoPanel::onStopped()
     u.haltTx = u.disableTx = false;
     applyUpdate(u);
     setEnableChecked(false);
+    leaveTunePower();
     SyncGuard guard(m_syncing);
     m_tune->setChecked(false);
 }
@@ -785,6 +821,7 @@ void Ft8QsoPanel::doHalt()
     u.haltTx = u.disableTx = false;
     applyUpdate(u);
     setEnableChecked(false);
+    leaveTunePower();
     SyncGuard guard(m_syncing);
     m_tune->setChecked(false);
 }
@@ -810,13 +847,91 @@ void Ft8QsoPanel::setTuning(bool on, const std::shared_ptr<TxController>& contro
         m_tune->setChecked(false);
         return;
     }
+    // The Tune power is loaded before the engine reads its settings to key (on_tuneButton_clicked,
+    // mainwindow.cpp:12237-12243), and given back if Tune was refused or when it ends.
+    if (on) {
+        enterTunePower();
+    }
     const bool ok = on && controller ? m_port->tune(true, controller) : m_port->tune(on);
+    if (!(on && ok)) {
+        leaveTunePower();
+    }
     SyncGuard guard(m_syncing);
     m_tune->setChecked(on && ok);
     if (on) {
         m_enable->setChecked(m_port->isEnabled());
     }
     refreshState();
+}
+
+// ---- the Pwr slider and its memory by band (item 12g) -------------------------------------------------
+
+void Ft8QsoPanel::showPower()
+{
+    {
+        SyncGuard guard(m_syncing);
+        const QSignalBlocker blocker(m_pwr);
+        m_pwr->setValue(m_power.value());
+    }
+    const int a = m_power.value();
+    const bool tuneGain = m_power.tuning() && m_power.tuneMemory();
+    m_pwrValue->setText(a != 0 ? QString::number(-a / 10.0, 'f', 1) : QStringLiteral("0"));
+    const QString tip = Ft8TxLevel::tooltip(a, tuneGain)
+        + tr("\nTakes effect at the next over or Tune. 0 dB is the WSPR beacon's level for this radio; "
+             "this never goes above it.");
+    m_pwr->setToolTip(tip);
+    m_pwrValue->setToolTip(tip);
+}
+
+void Ft8QsoPanel::onPwrMoved(int value)
+{
+    m_power.setValue(value);
+    showPower();
+    emit sequencingChanged();      // saved with the debounce
+    emit engineSettingsChanged();
+}
+
+void Ft8QsoPanel::setBand(const QString& band)
+{
+    if (band.isEmpty() || band == m_power.band()) {
+        return;
+    }
+    const int before = m_power.value();
+    m_power.bandChanged(band);
+    showPower();
+    if (m_power.value() != before) {
+        emit engineSettingsChanged();
+    }
+    emit sequencingChanged();      // the tables may have grown
+}
+
+void Ft8QsoPanel::enterTunePower()
+{
+    if (m_power.tuning()) {
+        return;
+    }
+    m_power.tuneEntered();
+    showPower();
+    emit engineSettingsChanged();  // the engine reads the level when it keys Tune
+}
+
+void Ft8QsoPanel::leaveTunePower()
+{
+    if (!m_power.tuning()) {
+        return;
+    }
+    m_power.tuneLeft();
+    showPower();
+    emit engineSettingsChanged();
+    emit sequencingChanged();
+}
+
+void Ft8QsoPanel::setRfPower(int percent)
+{
+    m_rfPower->setVisible(percent >= 0);
+    if (percent >= 0) {
+        m_rfPower->setText(tr("RF %1").arg(percent));
+    }
 }
 
 // ---- the boxes ----------------------------------------------------------------------------------
@@ -1065,6 +1180,9 @@ void Ft8QsoPanel::collect(Ft8PocConfig::Transmit& t) const
     t.txFirst = m_txFirst->isChecked();
     t.sendRR73 = m_tx.sendRR73;
     t.txOffsetHz = m_txOffset->value();
+    t.outAttenuation = m_power.value();
+    t.pwrBandTxTable = m_power.txTable();
+    t.pwrBandTuneTable = m_power.tuneTable();
 }
 
 int Ft8QsoPanel::txOffset() const { return m_txOffset->value(); }
