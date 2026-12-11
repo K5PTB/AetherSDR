@@ -35,6 +35,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstring>
@@ -152,6 +153,9 @@ struct Ft8Jt9PocModel::Impl {
     qint64 slotStartMs = 0;
     int nutc = 0;
     int kin = 0;
+    // The input level's block (WSJT-X's symspec): the last samples written to the slot buffer, up to kHsym.
+    std::array<qint16, kHsym> levelBlock{};
+    int levelFill = 0;
     int nextStage = 0;
     bool skipSlot = false;
     // The transmit engine has asked the radio to key (setTxActive): the slot is ours.
@@ -267,6 +271,7 @@ struct Ft8Jt9PocModel::Impl {
         spectrogram.history.clear();
         slotIndex = -1;
         kin = 0;
+        levelFill = 0;
         nextStage = 0;
         pending.clear();
         busy = false;
@@ -305,7 +310,7 @@ Ft8Jt9PocModel::Ft8Jt9PocModel(RadioModel& radio, QObject* parent)
         if (!m->running) return;   // stop() asked for it
         qCWarning(lcFt8Poc) << "jt9 exited" << code << status;
         stop();
-        emit statusChanged(tr("jt9 exited unexpectedly (code %1). Stopped.").arg(code));
+        emit statusChanged(tr("jt9 exited unexpectedly (code %1). Decoding stopped: close and reopen the window to restart it.").arg(code));
     });
 }
 
@@ -357,10 +362,18 @@ QString Ft8Jt9PocModel::radioCallsign() const { return m->radio.callsign(); }
 
 QString Ft8Jt9PocModel::radioGpsGrid() const { return m->radio.gpsGrid(); }
 
-int Ft8Jt9PocModel::radioRfPower() const
+// WSJT-X's symspec (lib/symspec.f90:63-75) over one block of the slot buffer's int16 values.
+void Ft8Jt9PocModel::blockLevel(const qint16* x, int n, float* pxDb, float* pxMaxDb)
 {
-    const TransmitModel& tx = m->radio.transmitModel();
-    return tx.haveTransmitStatus() ? tx.rfPower() : -1;
+    double sq = 0.0;
+    int peak = 0;
+    for (int i = 0; i < n; ++i) {
+        const int v = std::abs(int(x[i]));
+        sq += double(v) * v;
+        peak = std::max(peak, v);
+    }
+    *pxDb = sq > 0.0 && n > 0 ? float(10.0 * std::log10(sq / n)) : 0.0f;
+    *pxMaxDb = peak > 0 ? float(20.0 * std::log10(double(peak))) : 0.0f;
 }
 
 bool Ft8Jt9PocModel::isTransmitting() const { return m->radio.transmitModel().isTransmitting(); }
@@ -412,7 +425,7 @@ bool Ft8Jt9PocModel::start()
 
     const QString jt9 = jt9Path();
     if (!QFileInfo(jt9).isExecutable()) {
-        emit statusChanged(tr("jt9 not found at %1. Install WSJT-X 3.0, or set its path in FT8 Settings.").arg(jt9));
+        emit statusChanged(tr("jt9 not found at %1. Install WSJT-X 3.0, or set its path in FT8 Settings, then close and reopen the window.").arg(jt9));
         return false;
     }
     // Read the jt9's release now (cached), not in the middle of a slot.
@@ -448,7 +461,7 @@ bool Ft8Jt9PocModel::start()
         const QString why = d.shm.errorString();
         qCWarning(lcFt8Poc).noquote() << "shared memory not created:" << why;
         emit statusChanged(tr("Shared memory (%1 MB) not available: %2. On macOS jt9 needs "
-                              "kern.sysv.shmmax raised, as WSJT-X's installer does.")
+                              "kern.sysv.shmmax raised, as WSJT-X's installer does. Close and reopen the window to try again.")
                            .arg(sizeof(dec_data_t) / 1000000).arg(why));
         d.decFile.close();
         d.stageFile.close();
@@ -474,7 +487,7 @@ bool Ft8Jt9PocModel::start()
                        // (mainwindow.cpp:1133). jt9 3.0.0 accepts -r as well.
                        QStringLiteral("-r"), QFileInfo(jt9).absolutePath()});
     if (!d.proc.waitForStarted(5000)) {
-        emit statusChanged(tr("jt9 did not start: %1").arg(d.proc.errorString()));
+        emit statusChanged(tr("jt9 did not start: %1. Close and reopen the window to try again.").arg(d.proc.errorString()));
         d.shm.detach();
         d.decFile.close();
         d.stageFile.close();
@@ -522,6 +535,7 @@ void Ft8Jt9PocModel::stop()
     d.decFile.close();
     d.stageFile.close();
     qCInfo(lcFt8Poc) << "stopped";
+    emit inputLevel(0.0f, 0.0f);   // WSJT-X's setValue(0, 0) when it stops
     emit runningChanged(false);
 }
 
@@ -597,6 +611,7 @@ void Ft8Jt9PocModel::ingest(const float* out, int n, qint64 captureMs, qint64 pr
         d.slotStartMs = replayed ? d.replay.nameMs : heard.slotStartMs;   // a replay keeps the file's stamp (FT4 :08)
         d.nutc = Ft8ModeInfo::nutc(d.slotStartMs);
         d.kin = 0;
+        d.levelFill = 0;
         d.nextStage = 0;
         if (!d.pending.empty()) {
             qCInfo(lcFt8Poc).noquote() << slotText(d.nutc) << d.pending.size()
@@ -644,6 +659,16 @@ void Ft8Jt9PocModel::ingest(const float* out, int n, qint64 captureMs, qint64 pr
     for (int i = 0; i < take; ++i) {
         const float v = std::clamp(out[i] * 32767.0f, -32768.0f, 32767.0f);
         d.slotAudio[size_t(d.kin + i)] = qint16(std::lrint(v));
+    }
+    // The input level meter: one reading per kHsym samples, as symspec makes it.
+    for (int i = 0; i < take; ++i) {
+        d.levelBlock[size_t(d.levelFill++)] = d.slotAudio[size_t(d.kin + i)];
+        if (d.levelFill == kHsym) {
+            float px = 0.0f, pxMax = 0.0f;
+            blockLevel(d.levelBlock.data(), kHsym, &px, &pxMax);
+            d.levelFill = 0;
+            emit inputLevel(px, pxMax);
+        }
     }
     d.kin += take;
 
@@ -902,7 +927,7 @@ bool Ft8Jt9PocModel::startReplay(const QStringList& files, QString* error)
         if (error) *error = why;
         return false;
     };
-    if (!d.running) return refuse(tr("FT8 is not running: press Start first"));
+    if (!d.running) return refuse(tr("FT8 is not running: close and reopen the window to start decoding"));
     if (d.replay.active()) return refuse(tr("a replay is already running"));
     if (files.isEmpty()) return refuse(tr("no files to replay"));
     if (d.txActive || d.radio.transmitModel().isTransmitting()) return refuse(tr("transmitting"));

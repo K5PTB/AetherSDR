@@ -909,7 +909,6 @@ void Ft8ConfigDialog::forgetPageControls()
     m_allowTxQsy = nullptr;
     m_pwrTxMemory = nullptr;
     m_pwrTuneMemory = nullptr;
-    m_monitorOff = nullptr;
     m_rxToTx = nullptr;
     m_clearDxCall = nullptr;
     m_clearDxGrid = nullptr;
@@ -1172,7 +1171,7 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     pathRow->addWidget(browse);
     pv->addLayout(pathRow);
     pv->addWidget(m_jt9Version);
-    pv->addWidget(hint(tr("Takes effect at the next Start")));
+    pv->addWidget(hint(tr("Takes effect the next time the window opens")));
 
     QVBoxLayout* fv = nullptr;
     QGroupBox* freq = makeGroup(tr("Frequency"), &fv);
@@ -2259,14 +2258,12 @@ QWidget* Ft8ConfigDialog::buildTransmitPage()
     idRow->setToolTip(noCwId);
     v->addWidget(idRow);
 
-    m_monitorOff = check(tr("Monitor off at startup"), "ft8CfgMonitorOff", t.monitorOff,
-                         tr("The FT8 window opens with decoding off: press Start"));
     m_monitorLast = check(tr("Monitor returns to last used frequency"), "ft8CfgMonitorLast", t.monitorLastUsed,
-                          tr("Start tunes the slice back to the dial frequency the FT8 tool last used (and sets DIGU)"));
+                          tr("Opening the window tunes the slice back to the dial frequency the FT8 tool last used (and sets DIGU)"));
     m_rxToTx = check(tr("Set Rx frequency to Tx frequency after QSO"), "ft8CfgRxToTx", t.rxToTxAfterQso);
     m_clearDxCall = check(tr("Clear DX Call after QSO"), "ft8CfgClearDxCall", t.clearDxCall);
     m_clearDxGrid = check(tr("Clear DX Grid after QSO"), "ft8CfgClearDxGrid", t.clearDxGrid);
-    for (QCheckBox* c : {m_monitorOff, m_monitorLast}) v->addWidget(c);
+    v->addWidget(m_monitorLast);
     v->addWidget(hint(tr("These three act when a QSO is logged (Log QSO); the logging dialog is item 12f.")));
     for (QCheckBox* c : {m_rxToTx, m_clearDxCall, m_clearDxGrid}) v->addWidget(c);
     m_waitFeatures = check(tr("Enable Wait features"), "ft8CfgWaitFeatures", t.waitFeatures,
@@ -2484,7 +2481,7 @@ QWidget* Ft8ConfigDialog::buildSavingPage()
                          "yymmdd_hhmmss.wav (UTC). Save decoded keeps only slots that had decodes.")));
     m_removeOld = new QCheckBox(tr("Remove saved files after 30 days"));
     m_removeOld->setObjectName(QStringLiteral("ft8CfgRemoveOld"));
-    m_removeOld->setToolTip(tr("Checked at Start and once a day. Only .wav files named like the ones "
+    m_removeOld->setToolTip(tr("Checked when the window opens and once a day. Only .wav files named like the ones "
                                "above, in the save directory, are ever removed."));
     m_removeOld->setChecked(sv.removeOld);
     v->addWidget(m_removeOld);
@@ -3017,7 +3014,6 @@ bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
     c.frequencies.stations = stations;
     Ft8PocConfig::Transmit& tx = c.transmit;
     tx.monitorLastUsed = m_monitorLast->isChecked();
-    tx.monitorOff = m_monitorOff->isChecked();
     tx.singleDecode = m_singleDecode->isChecked();
     tx.watchdogMinutes = m_txWatchdog->value();
     tx.tuneWatchdog = m_tuneWatchdog->isChecked();

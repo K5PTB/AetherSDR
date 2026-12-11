@@ -31,6 +31,7 @@
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
+class QGridLayout;
 class QKeyEvent;
 class QLabel;
 class QLineEdit;
@@ -107,11 +108,16 @@ public:
     bool txFirst() const;
     // The Pwr slider (item 12g), tenths of a dB below the beacon policy's level. The engine reads it with
     // the other settings at its next over or Tune. setBand() is the dial moving into a band (the power memory
-    // by band, when it is on); setRfPower() is the radio's RF power in percent, shown read-only (< 0: unknown).
+    // by band, when it is on).
     int outAttenuation() const { return m_power.value(); }
     const Ft8PowerMemory& powerMemory() const { return m_power; }
     void setBand(const QString& band);
-    void setRfPower(int percent);
+    // The window's band, mode, File and Settings controls: row 0 of the left grid (the window creates them).
+    void setStationControls(QWidget* band, QWidget* mode, QWidget* file, QWidget* settings);
+    // The Pwr label, slider and value, and the Tx watchdog label: owned here, but the window puts them in its
+    // bottom strip (reparenting them). Hidden in a standalone panel, which has no room for them.
+    QWidget* powerControl() const;
+    QLabel* watchdogLabel() const;
     // The window's own persisted state, written into `t` (the other fields of `t` are left alone).
     void collect(Ft8PocConfig::Transmit& t) const;
     // The FT8 DXpedition options kept in the window (item 15): "Rx All Freqs" (a Hound's) / "Show Already Worked"
@@ -215,6 +221,9 @@ public:
                                 DoubleClickHandler doubleClick = {});
 
 signals:
+    // What refreshState() found: the state text ("Receiving", "Tx enabled · next: ...", the engine's status) and
+    // whether the radio is keyed. The window shows it as the slot clock's tooltip.
+    void stateChanged(const QString& text, bool keyed);
     // The persisted window state changed: Auto Seq, the respond box, Hold Tx Freq, Tx even/1st, RR73, offsets.
     void sequencingChanged();
     // The Hound's "Rx All Freqs" (decode the whole waterfall span, not only below 1000 Hz) changed.
@@ -283,6 +292,7 @@ private:
     QString foxMessage();
     void setEnableChecked(bool on);
     QString stateText() const;
+    int compactHeightCap() const;
 
     Ft8QsoSequencer m_seq;
     Ft8QsoGen m_gen;
@@ -353,10 +363,10 @@ private:
     QCheckBox* m_rxAll{nullptr};         // Hound: "Rx All Freqs" (decode above 1000 Hz too); Fox: "Show Already Worked"
     QSpinBox* m_txOffset{nullptr};
     QSpinBox* m_rxOffset{nullptr};
-    QLabel* m_state{nullptr};
+    QGridLayout* m_leftGrid{nullptr};
+    QWidget* m_pwrBox{nullptr};          // Pwr label + slider + value
     QSlider* m_pwr{nullptr};
     QLabel* m_pwrValue{nullptr};
-    QLabel* m_rfPower{nullptr};
     QLabel* m_watchdog{nullptr};
 };
 

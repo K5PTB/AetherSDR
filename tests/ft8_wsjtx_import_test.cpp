@@ -343,6 +343,21 @@ void sourceUntouched()
     check(!empty.ok || empty.items.isEmpty(), "a file that is no WSJT-X.ini lists nothing");
 }
 
+// "Monitor off at startup" is gone from the tool: the key is named as declined, never offered as a row.
+void monitorOffIsDeclined()
+{
+    QTemporaryDir dir;
+    const QString path = Ft8WsjtxFixture::writeIni(dir, QStringLiteral(FT8_WSJTX_FIXTURE));
+    QFile f(path);
+    check(f.open(QIODevice::Append), "(the fixture copy is writable)");
+    f.write("\n[Configuration]\nMonitorOFF=true\n");
+    f.close();
+    const auto scan = Ft8WsjtxImport::scan(path, QString(), Ft8PocConfig(), true);
+    check(scan.ok && find(scan, "Configuration/MonitorOFF") == nullptr, "MonitorOFF is not offered as a row");
+    check(notImported(scan, "Configuration/MonitorOFF", "starts decoding"), "...it is listed as not imported, with the reason");
+    check(!Ft8WsjtxImport::mappedKeys().contains(QStringLiteral("Configuration/MonitorOFF")), "...and it is not a mapped key");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -354,5 +369,6 @@ int main(int argc, char** argv)
     secrets();
     applyingRows();
     sourceUntouched();
+    monitorOffIsDeclined();
     return g_failures ? 1 : 0;
 }

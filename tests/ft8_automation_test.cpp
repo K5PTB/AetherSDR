@@ -405,6 +405,7 @@ void replayThroughTheModel(const QString& jt9)
     }
     QSignalSpy changed(&rig.model, &Ft8Jt9PocModel::replayChanged);
     QSignalSpy finished(&rig.model, &Ft8Jt9PocModel::replayFinished);
+    QSignalSpy levels(&rig.model, &Ft8Jt9PocModel::inputLevel);   // the input meter reads replayed audio too
     const QString dirPath = QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/ft8_replay");
     const QStringList files = Ft8Replay::filesFor(dirPath, true, &why);
     check(files.size() == 2, "the two committed fixtures are found");
@@ -416,6 +417,15 @@ void replayThroughTheModel(const QString& jt9)
     check(!rig.model.injectDecode(inj, &why) && why.contains(QLatin1String("replaying")), "...and an injection is too");
     check(waitFor([&] { return finished.count() == 1; }, 180000), "the replay finishes");
 
+    {
+        // One reading per 3456 samples ingested: the FT8 file is 15 s (52 full blocks), the FT4 one 7.5 s (26 of 3456 samples).
+        bool sane = true;
+        for (const QList<QVariant>& l : levels)
+            sane = sane && l.at(0).toFloat() >= 0.0f && l.at(1).toFloat() >= l.at(0).toFloat() - 0.01f;
+        std::printf("      %d input level readings from the replay\n", int(levels.count()));
+        check(levels.count() == 52 + 26 && sane,
+              "the model emits inputLevel once per 3456 samples of replayed audio");
+    }
     check(!rig.model.isReplaying() && changed.count() >= 2 && !changed.last().first().toBool(), "replayChanged(false) at the end");
     check(rig.model.mode() == Ft8Mode::Ft8, "the model's mode is back to the configured one");
     const auto wanted = [&](const char* msg, int hz, int slotUtc) {
