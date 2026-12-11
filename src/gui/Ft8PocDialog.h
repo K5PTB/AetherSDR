@@ -3,8 +3,9 @@
 // the style guide's CanonWindow. Four panes in resizable splitters (the audio
 // waterfall with decoded callsigns on their signals, a map of the stations
 // heard, band activity grouped by slot, and the QSO pane: messages to or from
-// the operator) above a strip with Start/Stop, the mode and the slot clock.
-// Below the panes, the QSO controls (Ft8QsoPanel) drive the transmit engine (Ft8TxController).
+// the operator). The header carries Start/Stop, the mode, the slot clock, File, Settings and a warning chip
+// beside the title. Below the panes, the QSO controls (Ft8QsoPanel: controls, Tx1-Tx6, the QRZ card) drive the
+// transmit engine (Ft8TxController).
 
 #include "CanonWindow.h"
 #include "models/Ft8Alerts.h"
@@ -22,10 +23,12 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QSet>
+#include <QVector>
 
 #include <limits>
 #include <memory>
 
+class QAction;
 class QCheckBox;
 class QComboBox;
 class QEvent;
@@ -57,6 +60,7 @@ class Ft8LogQsoDialog;
 class Ft8QsoPanel;
 class Ft8TxControllerPort;
 class Ft8WaterfallWidget;
+class WarningChip;
 class MapDisplayWidget;
 struct Ft8Highlight;
 struct Ft8Message;
@@ -69,6 +73,8 @@ public:
     ~Ft8PocDialog() override;
 
     void refreshSlice();
+    // The header chip's whole text (empty: nothing to warn of).
+    QString warningText() const;
     // The transmit engine (not owned; it must outlive this window's use of it). Null: receive only.
     void setTxController(Ft8TxController* controller);
     // WSJT-X's Monitor at startup: decoding starts when the window opens, unless "Monitor off at
@@ -99,6 +105,9 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    void buildHeaderControls(QWidget* header);
+    // A problem for the header's chip (and the log); an empty text clears it.
+    void showWarning(const QString& text);
     QWidget* makeCard(const QString& title, QLabel** subtitle, QWidget* content,
                       const QList<QWidget*>& headerRight = {});
     // The two main splitters' positions, kept as the first pane's share of the whole (so a window of
@@ -174,6 +183,14 @@ private:
 
     // Decode Lists settings: the tables' columns, font, rows and separators.
     void applyDisplayConfig();
+    // The decode tables' column widths: measured from the font (never from the contents), the operator's own
+    // when he has dragged one, and the Message column filling what the others leave.
+    int tableIndex(const QTableWidget* t) const;
+    QVector<int> defaultColumnWidths(const QTableWidget* t) const;
+    QString columnSignature() const;
+    void applyColumnWidths(QTableWidget* t);
+    void fitMessageColumn(QTableWidget* t);
+    void saveColumnWidths();
     void refreshDecodeRows(QTableWidget* table);
     void presentHeader(int slotUtc);
     void onEraseClicked(bool rightClick);
@@ -232,6 +249,9 @@ private:
     QTimer* m_saveTimer{nullptr};     // debounces saving the look controls
     QSplitter* m_topSplit{nullptr};   // waterfall | map
     QSplitter* m_paneSplit{nullptr};  // that row over everything below it
+    QTimer* m_colTimer{nullptr};      // debounces saving the column widths
+    QVector<int> m_colDefault[2];     // each table's computed default widths (Band activity, Rx Frequency)
+    int m_columnsBusy = 0;            // the window is setting column widths itself, not the operator
     QTimer* m_splitTimer{nullptr};    // debounces saving the splitter positions
     bool m_splitRestored = false;     // positions applied once, after the first layout; nothing saved before
     // What the pending save writes: a copy, so a save at destruction never
@@ -287,8 +307,9 @@ private:
     QComboBox* m_mode{nullptr};
     QLabel* m_title{nullptr};          // the header's big title: the mode
     Ft8SlotClock* m_clock{nullptr};
-    QLabel* m_status{nullptr};
-    QLabel* m_output{nullptr};
+    WarningChip* m_warning{nullptr};   // the header's warning chip
+    QPushButton* m_settingsBtn{nullptr};
+    QAction* m_outputAction{nullptr};  // File > Show output folder
     QTimer* m_timer{nullptr};
 
     QString m_myCall;                 // base call, for "to me" / "from me"

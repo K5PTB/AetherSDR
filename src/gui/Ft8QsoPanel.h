@@ -1,7 +1,8 @@
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9), transmit: the QSO controls of the FT8 window. WSJT-X's main
 // window boxes (DX Call, DX Grid, Report, Tx1..Tx6 with Next / Now, Enable Tx, Halt Tx, Tune, Auto
-// Seq, the respond box, Pounce, Wait & Call, Best S+P, Hold Tx Freq, Tx even/1st, the Tx and Rx offsets), laid out for our window.
+// Seq, the respond box, Pounce, Wait & Call, Best S+P, Hold Tx Freq, Tx even/1st, the Tx and Rx offsets), laid out for our window in three panels: the controls, the Tx1..Tx6
+// column, the QRZ card.
 //
 // This is the join: widgets in, Ft8SeqUpdate out. Every input goes to the pure Ft8QsoSequencer, and
 // every field of what it returns is applied to the widgets and to the transmit engine. The engine is
@@ -16,6 +17,7 @@
 #include "models/Ft8QsoSequencer.h"
 #include "models/Ft8TxController.h"
 
+#include <QFontMetrics>
 #include <QFrame>
 #include <QJsonObject>
 #include <QPointer>
@@ -142,6 +144,8 @@ public:
     // The card's content for `get ft8 qso` (call, name, location, grid; no e-mail).
     QJsonObject qrzSnapshot() const;
     static constexpr int kLookupDebounceMs = 800;
+    // The visible width of a Tx text box, in characters (layout v2): longer messages scroll.
+    static constexpr int kTxBoxChars = 26;
     // Saved files are being decoded: Enable Tx and Tune are refused ("Replaying files"); Halt works.
     void setReplaying(bool on);
     bool isReplaying() const { return m_replaying; }

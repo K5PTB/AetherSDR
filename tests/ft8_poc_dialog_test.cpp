@@ -13,19 +13,26 @@
 #include "core/AppSettings.h"
 #include "gui/Ft8WaterfallWidget.h"
 
+#include <QAction>
 #include <QApplication>
+#include <QMenu>
+#include <QMouseEvent>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QHeaderView>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QToolButton>
 #include <QThread>
 #include <QElapsedTimer>
 
@@ -50,6 +57,12 @@ void settle(int ms = 200)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
         QThread::msleep(2);
     }
+}
+void QTest_mouseClick(QWidget* w)
+{
+    if (!w) return;
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(5, 5), w->mapToGlobal(QPointF(5, 5)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &press);
 }
 QString readAll(const QString& path)
 {
@@ -152,12 +165,13 @@ int main(int argc, char** argv)
                    && now && transmitControlMatch(now) == TransmitControlMatch::Marker;
         }
         check(rows, "the six Tx rows are present, each Now button with its TX-keying marker");
-        // The declared minimum is unchanged; the six rows are compact (the panel's own hint stays low, which the
-        // window's compact rule is for: 6 rows of ~21 px plus the two control rows, not 6 rows of ~39 px).
+        // Layout v2: the three panels fit the declared minimum (1040 wide: the controls, the Tx column and the QRZ
+        // card side by side); the footer strip moved into the header, so the minimum height lost it (780 -> 720).
         std::printf("      window hint %dx%d, panel hint %dx%d\n", dialog.minimumSizeHint().width(), dialog.minimumSizeHint().height(),
                     panel ? panel->minimumSizeHint().width() : 0, panel ? panel->minimumSizeHint().height() : 0);
-        check(dialog.minimumSize() == QSize(900, 780) && panel && panel->minimumSizeHint().height() <= 270,
-              "the window's minimum size stayed 900x780 and the six compact Tx rows keep the panel under 270 px");
+        check(dialog.minimumSize() == QSize(1040, 720) && panel && panel->minimumSizeHint().width() <= 1040 - 28
+                  && panel->minimumSizeHint().height() <= 300,
+              "the window's minimum size is 1040x720 and the three panels fit it, under 300 px high");
         if (panel) {
             QStringList asked;
             panel->setLookupFunction([&asked](const QString& c) { asked << c; });
@@ -179,6 +193,137 @@ int main(int argc, char** argv)
             QKeyEvent f4(QEvent::KeyPress, Qt::Key_F4, Qt::NoModifier);
             panel->handleKey(&f4);   // F4: DX Call cleared again
         }
+    }
+
+    // Layout v2 (2026-12-10): three panels across the bottom, Tx fields sized to the content, decode columns
+    // wide enough for their widest item, the footer strip in the header, problems in the header's chip.
+    {
+        auto* panel = dialog.findChild<Ft8QsoPanel*>();
+        QWidget* left = panel ? panel->findChild<QWidget*>(QStringLiteral("ft8QsoLeft")) : nullptr;
+        QWidget* middle = panel ? panel->findChild<QWidget*>(QStringLiteral("ft8QsoMiddle")) : nullptr;
+        QWidget* right = panel ? panel->qrzCard() : nullptr;
+        check(left && middle && right, "the three bottom panels are present");
+        if (left && middle && right) {
+            const int lx = left->mapTo(&dialog, QPoint(0, 0)).x();
+            const int mx = middle->mapTo(&dialog, QPoint(0, 0)).x();
+            const int rx = right->mapTo(&dialog, QPoint(0, 0)).x();
+            check(lx < mx && mx < rx && left->geometry().right() <= middle->geometry().left()
+                      && middle->geometry().right() <= right->geometry().left(),
+                  "...in left, middle, right order and side by side");
+            check(left->findChild<QPushButton*>(QStringLiteral("ft8EnableTx")) && left->findChild<QLineEdit*>(QStringLiteral("ft8DxCall"))
+                      && left->findChild<QSpinBox*>(QStringLiteral("ft8TxOffset")) && left->findChild<QLabel*>(QStringLiteral("ft8TxState"))
+                      && middle->findChild<QLineEdit*>(QStringLiteral("ft8Tx1Text")) && !middle->findChild<QPushButton*>(QStringLiteral("ft8EnableTx")),
+                  "...the controls on the left, Tx1-Tx6 in the middle");
+        }
+        // Tx fields: about 26 characters, the same for the five boxes and the Tx5 combo, and not stretched.
+        const QFontMetrics fm(panel ? panel->font() : dialog.font());
+        const int chars26 = fm.horizontalAdvance(QString(26, QLatin1Char('0')));
+        const auto txBox = [&](int n) -> QWidget* {
+            if (!panel) return nullptr;
+            return n == 5 ? static_cast<QWidget*>(panel->findChild<QComboBox*>(QStringLiteral("ft8Tx5")))
+                          : static_cast<QWidget*>(panel->findChild<QLineEdit*>(QStringLiteral("ft8Tx%1Text").arg(n)));
+        };
+        const auto txWidths = [&] { QList<int> w; for (int n = 1; n <= 6; ++n) w << (txBox(n) ? txBox(n)->width() : 0); return w; };
+        const QList<int> narrow = txWidths();
+        bool sized = true, same = true;
+        for (int w : narrow) {
+            sized = sized && w >= chars26 && w <= chars26 + 60;
+            same = same && w == narrow.first();
+        }
+        std::printf("      Tx box widths %d %d %d %d %d %d (26 chars = %d px)\n", narrow[0], narrow[1], narrow[2], narrow[3], narrow[4], narrow[5], chars26);
+        check(sized && same, "the six Tx fields are about 26 characters wide, the Tx5 combo the same");
+        const QSize before = dialog.size();
+        dialog.resize(before.width() + 400, before.height());
+        settle();
+        check(txWidths() == narrow, "...and do not stretch when the window widens");
+        dialog.resize(before);
+        settle();
+        if (QWidget* box = txBox(1)) {
+            const QString contest = QStringLiteral("<PA9XYZ> <G4ABC/P> R 570007 JO22DB");
+            static_cast<QLineEdit*>(box)->setText(contest);
+            check(static_cast<QLineEdit*>(box)->text() == contest && box->toolTip() == contest && contest.size() > 26 && contest.size() <= 37,
+                  "a 35-character contest exchange is held whole, with its text in the tooltip");
+            static_cast<QLineEdit*>(box)->clear();
+        }
+
+        // Decode columns: each at least as wide as its widest item, in both tables.
+        QTableWidget* rx = nullptr;
+        for (QTableWidget* t : dialog.findChildren<QTableWidget*>())
+            if (t->accessibleName() == QLatin1String("FT8 Rx Frequency")) rx = t;
+        check(activity && rx, "(both decode tables found)");
+        for (QTableWidget* t : {activity, rx}) {
+            if (!t) continue;
+            const QFontMetrics tf(t->font());
+            std::printf("      column widths:");
+            for (int c = 0; c < t->columnCount(); ++c) std::printf(" %d", t->columnWidth(c));
+            std::printf("\n");
+            const auto wide = [&](int col, const QString& sample) { return t->columnWidth(col) >= tf.horizontalAdvance(sample) + 8; };
+            check(wide(0, QStringLiteral("00:00:00")) && wide(1, QStringLiteral("-30")) && wide(2, QStringLiteral("-0.9"))
+                      && wide(3, QStringLiteral("3200")),
+                  "the UTC, dB, DT and Hz columns fit their widest item");
+            check(wide(4, QString(37, QLatin1Char('0'))) && wide(5, QStringLiteral("Central African Republic")),
+                  "...and the message column fits 37 characters, the Country column the longest entity name");
+        }
+        // The operator's widths are kept: a column dragged in Band activity is saved when the window hides, and
+        // another window gets it back (the signature is the font; here the stylesheet's).
+        if (activity) {
+            activity->horizontalHeader()->resizeSection(0, 140);
+            settle(50);
+            dialog.hide();   // saves
+            const QString saved = AppSettings::instance().value(QStringLiteral("Ft8PocDialogColsActivity")).toString();
+            check(saved.contains(QLatin1String(";140,")), "a dragged column width is saved");
+            dialog.show();
+            settle();
+            check(activity->columnWidth(0) == 140, "...and is still in force when the window comes back");
+            Ft8PocDialog again(&model, &dxcc);
+            again.show();
+            settle(100);
+            QTableWidget* a2 = nullptr;
+            for (QTableWidget* t : again.findChildren<QTableWidget*>())
+                if (t->accessibleName() == QLatin1String("FT8 Band activity")) a2 = t;
+            check(a2 && a2->columnWidth(0) == 140, "another window restores the saved width");
+            again.hide();
+            AppSettings::instance().remove(QStringLiteral("Ft8PocDialogColsActivity"));   // the later checks use the defaults
+            activity->setProperty("ft8UserCols", false);
+        }
+
+        // The footer is in the header: Start, Mode, the slot clock, File and Settings sit under the canon header.
+        const auto inHeader = [&](const char* name) {
+            QWidget* w = dialog.findChild<QWidget*>(QString::fromLatin1(name));
+            for (QWidget* p = w ? w->parentWidget() : nullptr; p; p = p->parentWidget())
+                if (p->objectName() == QLatin1String("canonHeader")) return true;
+            return false;
+        };
+        check(inHeader("ft8StartBtn") && inHeader("ft8Mode") && inHeader("ft8SlotClock") && inHeader("ft8FileBtn")
+                  && inHeader("ft8SettingsBtn"),
+              "Start, Mode, the slot clock, File and Settings live in the header");
+        QWidget* start = dialog.findChild<QWidget*>(QStringLiteral("ft8StartBtn"));
+        check(start && panel && start->mapTo(&dialog, QPoint(0, 0)).y() < left->mapTo(&dialog, QPoint(0, 0)).y() - 200,
+              "...above the panes, nothing of them at the foot of the window");
+        auto* fileBtn = dialog.findChild<QToolButton*>(QStringLiteral("ft8FileBtn"));
+        bool outputAction = false;
+        for (QAction* a : fileBtn ? fileBtn->menu()->actions() : QList<QAction*>{})
+            outputAction = outputAction || a->text() == QLatin1String("Show output folder");
+        check(outputAction, "the File menu has Show output folder");
+        check(!dialog.findChild<QLabel*>(QStringLiteral("ft8Muted")) || dialog.findChild<QLabel*>(QStringLiteral("ft8Muted"))->text().isEmpty()
+                  || !dialog.findChild<QLabel*>(QStringLiteral("ft8Muted"))->text().startsWith(QLatin1String("Logging to")),
+              "no \"Logging to <folder>\" line");
+
+        // A problem shows in the header's chip, the whole text in its tooltip; a clear empties it.
+        auto* chip = dialog.findChild<QLabel*>(QStringLiteral("ft8Warning"));
+        check(chip && !chip->isVisible() && dialog.warningText().isEmpty(), "the warning chip is hidden while there is nothing to say");
+        const QString problem = QStringLiteral("jt9 not found at /nowhere/jt9. Install WSJT-X 3.0, or set its path in FT8 Settings. ")
+                                + QString(300, QLatin1Char('x'));
+        emit model.statusChanged(problem);
+        settle(50);
+        check(chip && chip->isVisible() && chip->toolTip().contains(problem) && dialog.warningText() == problem,
+              "a model error shows in the warning chip with its whole text in the tooltip");
+        check(chip && chip->text().size() < problem.size() && chip->text().startsWith(QLatin1String("jt9 not found")),
+              "...elided to one line in the chip");
+        emit model.statusChanged(QStringLiteral("Saving failed: disk full"));
+        check(dialog.warningText() == QLatin1String("Saving failed: disk full"), "a later problem replaces it");
+        QTest_mouseClick(chip);
+        check(chip && !chip->isVisible() && dialog.warningText().isEmpty(), "a click on the chip dismisses it");
     }
 
     // The control: the same decode, live, does place a station on the map and is written.
