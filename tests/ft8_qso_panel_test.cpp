@@ -1015,13 +1015,32 @@ void pwrSlider()
         auto* s = r.w<QSlider>("ft8Pwr");
         check(s && s->minimum() == 0 && s->maximum() == 450 && s->value() == 0 && r.panel.outAttenuation() == 0,
               "Pwr is 0..450 tenths of a dB and starts at 0 (mainwindow.ui:1275-1290)");
-        check(s->toolTip().startsWith(QLatin1String("Transmit digital gain 0dB")), "its tooltip is WSJT-X's");
+        check(s->toolTip() == QLatin1String("Adjust Tx audio level"), "its tooltip is WSJT-X's (mainwindow.ui:1277)");
+        check(r.panel.pwrGainText() == QLatin1String("Transmit digital gain 0dB")
+                  && r.w<QLabel>("ft8PwrValue")->toolTip() == r.panel.pwrGainText(),
+              "the gain text is WSJT-X's, and it is the read-out's tooltip");
+        check(!s->toolTip().contains(QLatin1String("WSPR")) && !r.w<QLabel>("ft8PwrValue")->toolTip().contains(QLatin1String("WSPR")),
+              "nothing about WSPR");
+        check(s->invertedAppearance() && s->invertedControls() && s->tickPosition() == QSlider::TicksBelow && s->tickInterval() == 50,
+              "inverted appearance and controls, ticks below every 5 dB (mainwindow.ui:1288-1299)");
+        {   // inverted controls: the keys move the handle the way they point (0 dB is at the right)
+            s->setValue(200);
+            QKeyEvent right(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+            QApplication::sendEvent(s, &right);
+            const int afterRight = s->value();
+            QKeyEvent left(QEvent::KeyPress, Qt::Key_Left, Qt::NoModifier);
+            QApplication::sendEvent(s, &left);
+            QApplication::sendEvent(s, &left);
+            check(afterRight < 200 && s->value() > afterRight, "Right lowers the attenuation (more level), Left raises it");
+            s->setValue(0);
+        }
         QSignalSpy engine(&r.panel, &Ft8QsoPanel::engineSettingsChanged);
         QSignalSpy saved(&r.panel, &Ft8QsoPanel::sequencingChanged);
         s->setValue(123);
         check(r.panel.outAttenuation() == 123 && engine.count() == 1 && saved.count() == 1,
               "a move reaches the engine's settings and is saved");
-        check(s->toolTip().startsWith(QLatin1String("Transmit digital gain -12.3dB")), "and the tooltip follows");
+        check(r.panel.pwrGainText() == QLatin1String("Transmit digital gain -12.3dB")
+                  && r.w<QLabel>("ft8PwrValue")->toolTip() == r.panel.pwrGainText(), "and the gain text follows");
         Ft8PocConfig::Transmit t;
         r.panel.collect(t);
         check(t.outAttenuation == 123, "collect() writes it to the config");
@@ -1052,7 +1071,7 @@ void pwrSlider()
         check(seenAtTune == 300 && r.w<QSlider>("ft8Pwr")->value() == 300,
               "Tune loads the band's Tune value BEFORE the engine is asked to key");
         check(engine.count() >= 1, "and the engine's settings were pushed for it");
-        check(r.w<QSlider>("ft8Pwr")->toolTip().startsWith(QLatin1String("Tune digital gain")), "the tooltip says Tune");
+        check(r.panel.pwrGainText().startsWith(QLatin1String("Tune digital gain")), "the gain text says Tune");
         r.port.tuning = false;
         r.panel.onTuningChanged(false);
         check(r.panel.outAttenuation() == 60, "when Tune ends the Tx value is back");

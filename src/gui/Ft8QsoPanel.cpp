@@ -30,6 +30,8 @@
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <QSlider>
+#include <QToolTip>
+#include <QCursor>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTableWidget>
@@ -279,7 +281,13 @@ void Ft8QsoPanel::build()
     m_pwr->setFixedWidth(120);
     m_pwr->setObjectName(QStringLiteral("ft8Pwr"));
     m_pwr->setRange(Ft8TxLevel::kMinAttenuation, Ft8TxLevel::kMaxAttenuation);
+    // As WSJT-X's outAttenuation (mainwindow.ui:1275-1299): inverted appearance AND inverted controls, so a key or
+    // the wheel moves the handle the way it points (Right/Up: less attenuation, more level); ticks every 5 dB.
     m_pwr->setInvertedAppearance(true);
+    m_pwr->setInvertedControls(true);
+    m_pwr->setTickPosition(QSlider::TicksBelow);
+    m_pwr->setTickInterval(50);
+    m_pwr->setToolTip(tr("Adjust Tx audio level"));
     m_pwrValue = new QLabel(m_pwrBox);
     m_pwrValue->setObjectName(QStringLiteral("ft8PwrValue"));
     m_pwrValue->setMinimumWidth(m_pwrValue->fontMetrics().horizontalAdvance(QStringLiteral("-45.0")));
@@ -1163,17 +1171,24 @@ void Ft8QsoPanel::showPower()
     const int a = m_power.value();
     const bool tuneGain = m_power.tuning() && m_power.tuneMemory();
     m_pwrValue->setText(a != 0 ? QString::number(-a / 10.0, 'f', 1) : QStringLiteral("0"));
-    const QString tip = Ft8TxLevel::tooltip(a, tuneGain)
-        + tr("\nTakes effect at the next over or Tune. 0 dB is the WSPR beacon's level for this radio; "
-             "this never goes above it.");
-    m_pwr->setToolTip(tip);
-    m_pwrValue->setToolTip(tip);
+    // The slider's own tooltip is WSJT-X's fixed "Adjust Tx audio level"; the read-out's is the gain.
+    m_pwrValue->setToolTip(Ft8TxLevel::tooltip(a, tuneGain));
+}
+
+QString Ft8QsoPanel::pwrGainText() const
+{
+    return Ft8TxLevel::tooltip(m_power.value(), m_power.tuning() && m_power.tuneMemory());
 }
 
 void Ft8QsoPanel::onPwrMoved(int value)
 {
     m_power.setValue(value);
     showPower();
+    // WSJT-X (on_outAttenuation_valueChanged, 12888-12891): while the slider has focus, the gain pops up at the
+    // pointer as it moves ("Transmit digital gain -12.3dB", or "Tune digital gain" with the Tune memory).
+    if (m_pwr->hasFocus()) {
+        QToolTip::showText(QCursor::pos(), pwrGainText(), m_pwr);
+    }
     emit sequencingChanged();      // saved with the debounce
     emit engineSettingsChanged();
 }

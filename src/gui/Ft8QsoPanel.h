@@ -110,6 +110,9 @@ public:
     // the other settings at its next over or Tune. setBand() is the dial moving into a band (the power memory
     // by band, when it is on).
     int outAttenuation() const { return m_power.value(); }
+    // WSJT-X's gain text for the Pwr value: "Transmit digital gain -12.3dB" ("Tune digital gain" while tuning
+    // with the Tune memory on). The read-out's tooltip, and what pops up while the slider is dragged.
+    QString pwrGainText() const;
     const Ft8PowerMemory& powerMemory() const { return m_power; }
     void setBand(const QString& band);
     // The window's band, mode, File and Settings controls: row 0 of the left grid (the window creates them).
