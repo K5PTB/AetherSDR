@@ -373,6 +373,7 @@ private:
     QString m_mapPressCall;
     qint64 m_mapPressMs = 0;
     void onMapStationDoubleClicked(const QString& call);
+    QString mapStationAt(QWidget* where, const QPoint& pos) const;
 };
 
 } // namespace AetherSDR
