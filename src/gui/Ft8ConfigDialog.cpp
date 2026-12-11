@@ -21,6 +21,7 @@
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8MacroCheck.h"
 #include "models/Ft8Message.h"
+#include "models/Ft8Respond.h"
 #include "models/Ft8Saver.h"
 #include "models/Ft8TxEncoder.h"
 #include "models/Ft8UdpServer.h"
@@ -1274,7 +1275,11 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
     m_twoDays = check("ft8CfgTwoDays",
                       tr("Quick filters: \"worked today and yesterday\" instead of \"worked today\" (UTC)"), f.twoDays);
     lv->addWidget(m_twoDays);
-    lv->addWidget(notYetControl({'c', "Use filters for Wait and Pounce, CQ: First, etc. only"}));
+    m_forWaitAndPounce = check("ft8CfgFiltersForWait", tr("Use filters for Wait and Pounce, CQ: First, etc. only"),
+                               f.forWaitAndPounceOnly,
+                               tr("A filtered decode stays in the Band activity list, the map and the waterfall; "
+                                  "the filters only keep it out of CQ: First, Max Dist, Max dB, Min dB and pounce."));
+    lv->addWidget(m_forWaitAndPounce);
 
     QVBoxLayout* tv = nullptr;
     QGroupBox* territories = makeGroup(tr("Territories 1-4"), &tv);
@@ -1365,12 +1370,17 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
     iv->addWidget(m_ignoreList->parentWidget());
 
     QVBoxLayout* nv = nullptr;
-    QGroupBox* ignoreNy = makeGroup(tr("Ignore stations \u2014 not yet"), &nv);
-    nv->addWidget(hint(tr("Ignoring affects auto-sequencing and Wait and Pounce, which need transmit.")));
-    for (const char* t : {"worked before on band", "worked today or yesterday", "from the Ignore List"})
-        nv->addWidget(notYetControl({'c', t}));
+    QGroupBox* ignoreStations = makeGroup(tr("Ignore stations"), &nv);
+    nv->addWidget(hint(tr("A station that matches is never picked by CQ: First, Max Dist, Max dB, Min dB, pounce or "
+                          "Best S+P. It stays on screen (Hide stations above is the other way to lose it).")));
+    m_ignoreWorkedBand = check("ft8CfgIgnoreWorkedBand", tr("worked before on band"), f.ignoreWorkedBand,
+                               tr("Only while Enable Tx or pounce is on, as in WSJT-X. From the ADIF log."));
+    m_ignoreWorkedToday = check("ft8CfgIgnoreWorkedToday", tr("worked today or yesterday"), f.ignoreWorkedToday,
+                                tr("Today; with the quick filter above also yesterday. UTC dates of the ADIF log."));
+    m_ignoreIgnored = check("ft8CfgIgnoreIgnored", tr("from the Ignore List"), f.ignoreIgnored);
+    for (QCheckBox* c : {m_ignoreWorkedBand, m_ignoreWorkedToday, m_ignoreIgnored}) nv->addWidget(c);
 
-    return scrollPage({lists, territories, show, hide, highlight, ignore, ignoreNy});
+    return scrollPage({lists, territories, show, hide, highlight, ignore, ignoreStations});
 }
 
 // RECEIVE > Alerts. The categories are WSJT-X's (Configuration.ui), and the checks and the Wanted
@@ -1738,8 +1748,7 @@ bool Ft8ConfigDialog::readStations(QList<Ft8StationItem>* out, QString* error) c
 }
 
 // WSJT-X's Transmit page (Configuration.ui, "Behavior", "Sequencing" and "Tx delay"), with WSJT-X's
-// stored defaults (Configuration.cpp:2486-2683). Left "not yet", with its reason: Enable Wait features
-// (item 12h). CW ID after 73 and its interval stay disabled for good: WSJT-X
+// stored defaults (Configuration.cpp:2486-2683). CW ID after 73 and its interval stay disabled for good: WSJT-X
 // sends no CW ID in FT8 or FT4 (mainwindow.cpp:7673).
 QWidget* Ft8ConfigDialog::buildTransmitPage()
 {
@@ -1751,11 +1760,6 @@ QWidget* Ft8ConfigDialog::buildTransmitPage()
         c->setChecked(on);
         if (!tip.isEmpty()) c->setToolTip(tip);
         return c;
-    };
-    auto notYet = [](QWidget* w, const QString& reason) {
-        markNotYet(w);
-        w->setToolTip(QObject::tr("Not yet in AetherSDR's FT8 tool: %1").arg(reason));
-        return w;
     };
 
     QList<QWidget*> parts;
@@ -1825,23 +1829,34 @@ QWidget* Ft8ConfigDialog::buildTransmitPage()
     for (QCheckBox* c : {m_monitorOff, m_monitorLast}) v->addWidget(c);
     v->addWidget(hint(tr("These three act when a QSO is logged (Log QSO); the logging dialog is item 12f.")));
     for (QCheckBox* c : {m_rxToTx, m_clearDxCall, m_clearDxGrid}) v->addWidget(c);
-    v->addWidget(notYet(new QCheckBox(tr("Enable Wait features")), tr("Wait and Reply, Wait and Call: item 12h")));
+    m_waitFeatures = check(tr("Enable Wait features"), "ft8CfgWaitFeatures", t.waitFeatures,
+                           tr("Wait and Reply, Wait and Call and pounce. Wait and Reply answers the DX station "
+                              "when it calls you while Enable Tx is off, and turns it on for up to 8 periods; "
+                              "after Halt Tx, a time-out or the Tx watchdog it waits until you act again."));
+    v->addWidget(m_waitFeatures);
     m_singleDecode = check(tr("Single decode"), "ft8CfgSingleDecode", t.singleDecode,
                            tr("Sent to jt9 as WSJT-X does. In FT8 and FT4 it changes nothing: only the FST4 decoder reads it."));
     m_progressRed = check(tr("Turn progress bar red while transmitting"), "ft8CfgProgressRed", t.progressRed);
     m_altBindings = check(tr("Alternate F1-F6 bindings"), "ft8CfgAltBindings", t.alternateBindings,
-                          tr("F1 to F5 press Enable Tx and send Tx6, Tx2 to Tx5; F6 toggles Call 1st"));
+                          tr("F1 to F5 press Enable Tx and send Tx6, Tx2 to Tx5; F6 steps the respond box"));
     for (QCheckBox* c : {m_singleDecode, m_progressRed, m_altBindings}) v->addWidget(c);
     parts.append(box);
 
     // The four boxes of the FT8 window: the same setting, saved live from there.
     box = makeGroup(tr("Sequencing"), &v);
     m_seqAuto = check(tr("Auto Seq"), "ft8CfgSeqAuto", t.autoSeq);
-    m_seqCall1st = check(tr("Call 1st"), "ft8CfgSeqCall1st", t.call1st);
+    m_seqRespond = new QComboBox;
+    m_seqRespond->setObjectName(QStringLiteral("ft8CfgSeqRespond"));
+    for (int i = 0; i < kFt8RespondCount; ++i) m_seqRespond->addItem(ft8RespondText(ft8RespondFromIndex(i)));
+    m_seqRespond->setCurrentIndex(qBound(0, t.respondCq, kFt8RespondCount - 1));
+    m_seqRespond->setToolTip(tr("What to do with CQs and with callers while you call CQ (WSJT-X's respond box). "
+                                "First answers the first caller; Max Dist, Max dB and Min Dist pick among all of them."));
     m_seqHold = check(tr("Hold Tx Freq"), "ft8CfgSeqHold", t.holdTxFreq);
     m_seqTxFirst = check(tr("Tx even/1st"), "ft8CfgSeqTxFirst", t.txFirst);
-    for (QCheckBox* c : {m_seqAuto, m_seqCall1st, m_seqHold, m_seqTxFirst}) v->addWidget(c);
-    v->addWidget(hint(tr("The same boxes as in the FT8 window.")));
+    v->addWidget(m_seqAuto);
+    v->addWidget(formRow(tr("Respond:"), m_seqRespond));
+    for (QCheckBox* c : {m_seqHold, m_seqTxFirst}) v->addWidget(c);
+    v->addWidget(hint(tr("The same boxes as in the FT8 window. The respond box needs Auto Seq there.")));
     parts.append(box);
 
     box = makeGroup(tr("Tx delay"), &v);
@@ -2489,7 +2504,8 @@ void Ft8ConfigDialog::onOk()
     tx.pwrBandTxMemory = m_pwrTxMemory->isChecked();
     tx.pwrBandTuneMemory = m_pwrTuneMemory->isChecked();
     tx.autoSeq = m_seqAuto->isChecked();
-    tx.call1st = m_seqCall1st->isChecked();
+    tx.respondCq = m_seqRespond->currentIndex();
+    tx.waitFeatures = m_waitFeatures->isChecked();
     tx.holdTxFreq = m_seqHold->isChecked();
     tx.txFirst = m_seqTxFirst->isChecked();
     tx.macros = macroTexts();
@@ -2554,6 +2570,10 @@ void Ft8ConfigDialog::onOk()
         fl.hideTerritory[i] = m_hideTerritory[i]->isChecked();
     }
     fl.cqOnly = m_cqOnly->isChecked();
+    fl.forWaitAndPounceOnly = m_forWaitAndPounce->isChecked();
+    fl.ignoreWorkedBand = m_ignoreWorkedBand->isChecked();
+    fl.ignoreWorkedToday = m_ignoreWorkedToday->isChecked();
+    fl.ignoreIgnored = m_ignoreIgnored->isChecked();
     fl.hideWorkedBand = m_hideWorkedBand->isChecked();
     fl.hideWorkedToday = m_hideWorkedToday->isChecked();
     fl.hideIgnored = m_hideIgnored->isChecked();

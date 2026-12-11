@@ -6,6 +6,7 @@
 #include "gui/Ft8QrzCard.h"
 #include "gui/Ft8QsoPanel.h"
 #include "models/RadioModel.h"
+#include "models/Ft8Respond.h"
 #include "models/TxController.h"
 
 #include <QAbstractSpinBox>
@@ -27,6 +28,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QSlider>
+#include <QMouseEvent>
 
 #include <cstdio>
 #include <functional>
@@ -122,10 +124,11 @@ void startState()
     check(r.panel.nextMessage() == QLatin1String("CQ K5PTB EM10"), "the engine is given the sequencer's Tx6");
     check(r.enable()->isEnabled() && r.w<QPushButton>("ft8Tune")->isEnabled(), "Enable Tx and Tune are live with a call");
     check(r.w<QSpinBox>("ft8TxOffset")->value() == 1500 && r.w<QSpinBox>("ft8RxOffset")->value() == 1500, "offsets 1500 Hz");
-    check(r.w<QCheckBox>("ft8AutoSeq")->isChecked() && r.w<QCheckBox>("ft8Call1st")->isEnabled(),
-          "Call 1st is live while Auto Seq is on");
+    check(r.w<QCheckBox>("ft8AutoSeq")->isChecked() && r.w<QComboBox>("ft8Respond")->isEnabled()
+              && r.w<QComboBox>("ft8Respond")->currentText() == QLatin1String("CQ: None"),
+          "the respond box is live while Auto Seq is on, at CQ: None");
     r.w<QCheckBox>("ft8AutoSeq")->setChecked(false);
-    check(!r.w<QCheckBox>("ft8Call1st")->isEnabled(), "...and waits for it otherwise, as WSJT-X's respond box does");
+    check(!r.w<QComboBox>("ft8Respond")->isEnabled(), "...and waits for it otherwise, as WSJT-X's respond box does");
     check(r.port.enableCalls == 0 && r.port.tuneOn == 0, "building the panel asked the engine for nothing");
 }
 
@@ -333,15 +336,21 @@ void sequencingBoxes()
     QSignalSpy engine(&r.panel, &Ft8QsoPanel::engineSettingsChanged);
     r.w<QCheckBox>("ft8TxFirst")->setChecked(true);
     check(changed.size() == 1 && engine.size() == 1 && r.panel.txFirst(), "Tx even/1st tells the owner, who saves it, and the engine");
-    r.w<QCheckBox>("ft8Call1st")->setChecked(true);
+    r.w<QComboBox>("ft8Respond")->setCurrentIndex(1);
     r.w<QCheckBox>("ft8HoldTx")->setChecked(true);
-    check(r.panel.sequencer().settings().call1st && r.panel.sequencer().settings().holdTxFreq && r.panel.sequencer().settings().autoSeq,
-          "Call 1st and Hold Tx Freq reach the sequencer");
+    check(r.panel.sequencer().settings().call1st && r.panel.sequencer().settings().respond == Ft8Respond::First
+              && r.panel.sequencer().settings().holdTxFreq && r.panel.sequencer().settings().autoSeq,
+          "CQ: First (Call 1st) and Hold Tx Freq reach the sequencer");
     Ft8PocConfig::Transmit t;
     r.panel.collect(t);
-    check(t.autoSeq && t.call1st && t.holdTxFreq && t.txFirst && t.txOffsetHz == 1500, "collect() writes the persisted boxes");
+    check(t.autoSeq && t.respondCq == 1 && t.holdTxFreq && t.txFirst && t.txOffsetHz == 1500, "collect() writes the persisted boxes");
+    r.w<QComboBox>("ft8Respond")->setCurrentIndex(3);
+    check(r.panel.sequencer().settings().respond == Ft8Respond::MaxDb && !r.panel.sequencer().settings().call1st,
+          "CQ: Max dB reaches the sequencer, and is not Call 1st");
+    r.panel.collect(t);
+    check(t.respondCq == 3, "...and is what is saved");
     r.w<QCheckBox>("ft8AutoSeq")->setChecked(false);
-    check(!r.w<QCheckBox>("ft8Call1st")->isEnabled(), "turning Auto Seq off dims Call 1st");
+    check(!r.w<QComboBox>("ft8Respond")->isEnabled(), "turning Auto Seq off dims the respond box");
 
     // "Calling CQ forces Call 1st" ticks both boxes when a CQ goes out (8542).
     Ft8PocConfig forced = config();
@@ -349,10 +358,11 @@ void sequencingBoxes()
     Rig f(forced);
     f.enable()->click();
     f.overStarts();
-    check(f.w<QCheckBox>("ft8AutoSeq")->isChecked() && f.w<QCheckBox>("ft8Call1st")->isChecked(), "a forced Call 1st ticks Auto Seq and Call 1st");
+    check(f.w<QCheckBox>("ft8AutoSeq")->isChecked() && f.w<QComboBox>("ft8Respond")->currentIndex() == 1,
+          "a forced Call 1st ticks Auto Seq and sets the respond box to CQ: First");
     Ft8PocConfig::Transmit t2;
     f.panel.collect(t2);
-    check(t2.call1st, "...and is what is saved");
+    check(t2.respondCq == 1, "...and is what is saved");
 }
 
 void offsetsAndKeys()
@@ -465,7 +475,7 @@ void bridgeMarkers()
     check(now, "the six Tx Now buttons carry the marker and an action");
     bool plain = true;
     for (const char* name : {"ft8GenStd", "ft8LogQso", "ft8HaltTx", "ft8DxCall", "ft8DxGrid", "ft8Report", "ft8TxOffset",
-                             "ft8RxOffset", "ft8AutoSeq", "ft8Call1st", "ft8HoldTx", "ft8TxFirst", "ft8TxNext1", "ft8TxNext6",
+                             "ft8RxOffset", "ft8AutoSeq", "ft8Respond", "ft8HoldTx", "ft8TxFirst", "ft8TxNext1", "ft8TxNext6",
                              "ft8Tx1Text", "ft8Tx5", "ft8Tx6Text"}) {
         QWidget* w = r.panel.findChild<QWidget*>(QLatin1String(name));
         if (!w || w->property(kTxKeyingProperty).toBool()
@@ -1085,6 +1095,156 @@ void pwrFitsTheLayout()
     check(with <= without, "the Pwr slider does not widen the panel's minimum");
 }
 
+// Item 12h: the respond box, Pounce, Wait & Call, Best S+P and what the bridge may do with them.
+void waitFeatures()
+{
+    auto key = [](Rig& r, int k, Qt::KeyboardModifiers m = Qt::NoModifier) {
+        QKeyEvent e(QEvent::KeyPress, k, m);
+        return r.panel.handleKey(&e);
+    };
+    {   // Alt+C steps the respond box None, First, Max Dist, None: WSJT-X's loop never reaches Max dB or Min dB
+        Rig r;
+        auto* box = r.w<QComboBox>("ft8Respond");
+        check(box->count() == 5 && box->itemText(2) == QLatin1String("CQ: Max Dist")
+                  && box->itemText(4) == QLatin1String("CQ: Min dB"), "the respond box has WSJT-X's five items");
+        key(r, Qt::Key_C, Qt::AltModifier);
+        check(box->currentIndex() == 1, "Alt+C: CQ: First");
+        key(r, Qt::Key_C, Qt::AltModifier);
+        key(r, Qt::Key_C, Qt::AltModifier);
+        check(box->currentIndex() == 0, "Alt+C: Max Dist, then back to None");
+        box->setCurrentIndex(3);
+        key(r, Qt::Key_C, Qt::AltModifier);
+        check(box->currentIndex() == 0, "from Max dB the key goes to None, as WSJT-X's does");
+    }
+    {   // Pounce: needs a pick other than None; a CQ picked arms Enable Tx; nothing before that does
+        Rig r;
+        auto* pounce = r.w<QPushButton>("ft8Pounce");
+        check(pounce && !pounce->isEnabled(), "Pounce waits for a respond pick");
+        r.w<QComboBox>("ft8Respond")->setCurrentIndex(1);
+        check(pounce->isEnabled() && !pounce->isChecked(), "Pounce is live with CQ: First");
+        pounce->click();
+        check(pounce->isChecked() && r.port.enableCalls == 0 && !r.enable()->isChecked(), "Pounce on arms nothing");
+        r.panel.onDecode(dec(QStringLiteral("K9AB W1AW FN31"), -9, 1100));
+        check(r.port.enableCalls == 0, "a message that is not a CQ arms nothing");
+        r.panel.onDecode(dec(QStringLiteral("CQ W1AW FN31"), -9, 1200));
+        check(r.port.enableCalls == 1 && r.port.enableWithController == 0 && r.enable()->isChecked(),
+              "the CQ picked turns Enable Tx on, once, as an operator's click would");
+        check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && r.next() == 1
+                  && r.panel.nextMessage() == QLatin1String("W1AW K5PTB EM10"),
+              "DX Call and Tx1 are set");
+        check(pounce->isChecked(), "Pounce stays up for the 3 s window");
+    }
+    {   // a right-click on Enable Tx is the same Pounce toggle (mainwindow.cpp:10228)
+        Rig r;
+        r.w<QComboBox>("ft8Respond")->setCurrentIndex(2);
+        QTest::mouseClick(r.enable(), Qt::RightButton);
+        check(r.w<QPushButton>("ft8Pounce")->isChecked() && !r.enable()->isChecked() && r.port.enableCalls == 0,
+              "right-click on Enable Tx: Pounce on, Enable Tx untouched");
+        QTest::mouseClick(r.enable(), Qt::RightButton);
+        check(!r.w<QPushButton>("ft8Pounce")->isChecked(), "and off again");
+    }
+    {   // Pounce is refused with Wait features off
+        Ft8PocConfig c = config();
+        c.transmit.waitFeatures = false;
+        c.transmit.respondCq = 1;
+        Rig r(c);
+        check(!r.w<QPushButton>("ft8Pounce")->isEnabled(), "Enable Wait features off: Pounce is dim");
+        r.panel.onDecode(dec(QStringLiteral("CQ W1AW FN31"), -9, 1200));
+        check(r.port.enableCalls == 0, "...and a CQ arms nothing");
+    }
+    {   // Wait & Call: the DX Call button needs Auto Seq and a DX Call; the DX station's CQ then arms Enable Tx
+        Rig r;
+        auto* btn = r.w<QPushButton>("ft8WaitCall");
+        btn->click();
+        check(!btn->isChecked(), "no DX Call: the button springs back");
+        r.panel.onUdpConfigure(QStringLiteral("W1AW"), QString(), false);
+        btn->click();
+        check(btn->isChecked(), "with a DX Call it stays on");
+        r.panel.onDecode(dec(QStringLiteral("CQ K6XX CM87"), -9, 1100));
+        check(r.port.enableCalls == 0, "another station's CQ arms nothing");
+        r.panel.onDecode(dec(QStringLiteral("CQ W1AW FN31"), -9, 1300));
+        check(r.port.enableCalls == 1 && r.enable()->isChecked() && btn->isChecked()
+                  && r.panel.nextMessage() == QLatin1String("W1AW K5PTB EM10"),
+              "the DX station's CQ is answered and Enable Tx comes on");
+        QTest::mouseClick(btn, Qt::RightButton);
+        check(r.w<QLineEdit>("ft8DxCall")->text().isEmpty(), "a right-click on the DX Call button clears the DX Call box");
+    }
+    {   // Best S+P is FT4's: hidden in FT8, a button and Alt+B in FT4
+        Rig r;
+        check(!r.w<QPushButton>("ft8BestSp")->isVisible(), "FT8: no Best S+P button");
+        key(r, Qt::Key_B, Qt::AltModifier);
+        check(!r.panel.sequencer().bestSp(), "FT8: Alt+B does nothing");
+        Rig f(config(QStringLiteral("FT4")));
+        auto* bp = f.w<QPushButton>("ft8BestSp");
+        check(bp->isVisible() && bp->isEnabled() && !bp->isChecked(), "FT4: the button is there");
+        key(f, Qt::Key_B, Qt::AltModifier);
+        check(bp->isChecked() && f.panel.sequencer().bestSp(), "Alt+B arms it");
+        bp->click();
+        check(!bp->isChecked() && !f.panel.sequencer().bestSp(), "the button disarms it");
+    }
+    {   // The bridge: these are receive controls with a scoped action. Without a TX controller they can be set but
+        // nothing they pick can arm; with one a pick arms through it.
+        Rig r;
+        r.w<QComboBox>("ft8Respond")->setCurrentIndex(1);
+        QWidget* pounce = r.w<QPushButton>("ft8Pounce");
+        QWidget* wait = r.w<QPushButton>("ft8WaitCall");
+        QWidget* best = r.w<QPushButton>("ft8BestSp");
+        for (QWidget* w : {pounce, wait, best})
+            check(w && w->property(kTxKeyingProperty).toBool() && w->property(kTxKeyingActionProperty).isValid()
+                      && transmitControlMatch(w) == TransmitControlMatch::Marker,
+                  "Pounce, DX Call (Wait & Call) and Best S+P carry the marker and a scoped action");
+        check(!txActionRequiresPermission(pounce, QStringLiteral("click"), {}),
+              "setting Pounce needs no permission (it only waits)");
+        TxKeyingAction::Prepared prep = prepareTxKeyingAction(pounce, nullptr, QStringLiteral("click"), {});
+        check(static_cast<bool>(prep), "without a controller the action still prepares");
+        if (prep) prep();
+        check(r.w<QPushButton>("ft8Pounce")->isChecked(), "Pounce is on");
+        r.panel.onDecode(dec(QStringLiteral("CQ W1AW FN31"), -9, 1200));
+        check(r.port.enableCalls == 0 && r.port.enableWithController == 0 && !r.enable()->isChecked()
+                  && !r.panel.sequencer().txEnabled(),
+              "...but a pick without TX permission can never arm Enable Tx");
+        check(!prepareTxKeyingAction(pounce, nullptr, QStringLiteral("doubleClick"), {}), "an action it does not know prepares nothing");
+    }
+    {   // with a controller the pick arms through it
+        Rig r;
+        r.w<QComboBox>("ft8Respond")->setCurrentIndex(1);
+        RadioModel radio;
+        const auto controller = std::make_shared<TxController>(&radio);
+        QWidget* pounce = r.w<QPushButton>("ft8Pounce");
+        TxKeyingAction::Prepared prep = prepareTxKeyingAction(pounce, controller, QStringLiteral("click"), {});
+        if (prep) prep();
+        r.panel.onDecode(dec(QStringLiteral("CQ W1AW FN31"), -9, 1200));
+        check(r.port.enableWithController == 1 && r.enable()->isChecked(), "with TX permission the pick arms through the controller");
+    }
+    {   // an operator's click takes the program back from the bridge
+        Rig r;
+        r.w<QComboBox>("ft8Respond")->setCurrentIndex(1);
+        QWidget* pounce = r.w<QPushButton>("ft8Pounce");
+        TxKeyingAction::Prepared prep = prepareTxKeyingAction(pounce, nullptr, QStringLiteral("click"), {});
+        if (prep) prep();
+        r.w<QPushButton>("ft8Pounce")->click();      // off
+        r.w<QPushButton>("ft8Pounce")->click();      // on, by a person
+        r.panel.onDecode(dec(QStringLiteral("CQ W1AW FN31"), -9, 1200));
+        check(r.port.enableCalls == 1, "a person's own Pounce arms as normal");
+    }
+    {   // an injected decode never arms from nothing
+        Rig r;
+        r.w<QComboBox>("ft8Respond")->setCurrentIndex(1);
+        r.w<QPushButton>("ft8Pounce")->click();
+        Ft8SeqDecode d = dec(QStringLiteral("CQ W1AW FN31"), -9, 1200);
+        d.simulated = true;
+        r.panel.onDecode(d);
+        check(r.port.enableCalls == 0 && !r.enable()->isChecked(), "a simulated CQ is not pounced on");
+    }
+    {   // Halt ends all three
+        Rig r;
+        r.w<QComboBox>("ft8Respond")->setCurrentIndex(1);
+        r.w<QPushButton>("ft8Pounce")->click();
+        r.w<QPushButton>("ft8HaltTx")->click();
+        check(!r.w<QPushButton>("ft8Pounce")->isChecked(), "Halt Tx turns Pounce off");
+    }
+}
+
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -1112,6 +1272,7 @@ int main(int argc, char** argv)
     qrzSimulatedAndNoFunction();
     pwrSlider();
     pwrFitsTheLayout();
+    waitFeatures();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

@@ -412,6 +412,7 @@ int testFilters()
     const Ft8PocConfig d;
     const F& f = d.filters;
     if (f.hideListOn || f.showOnlyOn || f.alwaysPassOn || f.callingOnly || f.twoDays || f.cqOnly
+        || f.forWaitAndPounceOnly || f.ignoreWorkedBand || f.ignoreWorkedToday || f.ignoreIgnored   // WSJT-X: all off
         || f.hideWorkedBand || f.hideWorkedToday || f.hideIgnored || !f.hideContinents.isEmpty()
         || !f.hideList.isEmpty() || !f.showOnly.isEmpty() || !f.alwaysPass.isEmpty() || !f.ignoreList.isEmpty())
         return fail("filter defaults");
@@ -434,6 +435,7 @@ int testFilters()
     g.hideContinents = {QStringLiteral("EU"), QStringLiteral("AN")};
     g.ignoreList = {QStringLiteral("W1AW")};
     g.cqOnly = true;
+    g.forWaitAndPounceOnly = g.ignoreWorkedBand = g.ignoreWorkedToday = g.ignoreIgnored = true;
     if (!(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c)) == c)) return fail("filters round trip");
 
     // Lists: trimmed, upper case, no empty or repeated entries, at most kMaxEntries; continents known
@@ -775,7 +777,7 @@ int testTransmit()
     if (t.monitorOff || t.singleDecode || t.watchdogMinutes != 6 || !t.tuneWatchdog || t.tuneWatchdogS != 90
         || !t.disableTxAfter73 || !t.quickCall || t.forceCall1st || t.allowTxQsy || t.rxToTxAfterQso
         || t.clearDxCall || t.clearDxGrid || !t.progressRed || t.alternateBindings || t.txDelayS != 0.2
-        || t.cwIdAfter73 || t.cwIdIntervalMin != 0 || t.autoSeq || t.call1st || t.holdTxFreq || t.txFirst || t.sendRR73 || t.txOffsetHz != 1500
+        || t.cwIdAfter73 || t.cwIdIntervalMin != 0 || t.autoSeq || t.respondCq != 0 || !t.waitFeatures || t.holdTxFreq || t.txFirst || t.sendRR73 || t.txOffsetHz != 1500
         || t.macros != QStringList{"TNX 73 GL"}
         || t.outAttenuation != 0 || t.pwrBandTxMemory || t.pwrBandTuneMemory
         || !t.pwrBandTxTable.isEmpty() || !t.pwrBandTuneTable.isEmpty())
@@ -791,7 +793,9 @@ int testTransmit()
     x.cwIdIntervalMin = 30;
     x.tuneWatchdogS = 45;
     x.txDelayS = 0.4;
-    x.autoSeq = x.call1st = x.holdTxFreq = x.txFirst = x.sendRR73 = true;
+    x.autoSeq = x.holdTxFreq = x.txFirst = x.sendRR73 = true;
+    x.respondCq = 3;                           // "CQ: Max dB" (item 12h)
+    x.waitFeatures = false;
     x.txOffsetHz = 2100;
     x.macros = {"73 GL", "QRZ?"};
     x.outAttenuation = 123;                    // the Pwr slider and its memory by band (item 12g)
@@ -802,6 +806,32 @@ int testTransmit()
     const QJsonObject doc = Ft8PocConfig::toDocument({}, c);
     const Ft8PocConfig back = Ft8PocConfig::fromDocument(doc);
     if (!(back == c)) return fail("every Transmit field round-trips");
+
+    // The respond combo: every item round-trips; a stored Call 1st of an earlier version reads as "CQ: First"
+    // and is not written again; an index outside the list reads as None.
+    for (int i = 0; i < 5; ++i) {
+        Ft8PocConfig r;
+        r.transmit.respondCq = i;
+        if (Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, r)).transmit.respondCq != i)
+            return fail("RespondCQ index round-trips");
+    }
+    {
+        const Ft8PocConfig legacy = Ft8PocConfig::fromDocument(QJsonDocument::fromJson(
+            R"({"schema":1,"active":"Default","sets":{"Default":{"transmit":{"call1st":true}}}})").object());
+        if (legacy.transmit.respondCq != 1) return fail("an earlier Call 1st reads as CQ: First");
+        const QJsonObject rewritten = Ft8PocConfig::toDocument(
+            QJsonDocument::fromJson(R"({"schema":1,"active":"Default","sets":{"Default":{"transmit":{"call1st":true}}}})")
+                .object(),
+            legacy);
+        const QJsonObject txo = rewritten["sets"].toObject()["Default"].toObject()["transmit"].toObject();
+        if (txo.contains("call1st") || txo["respond"].toInt() != 1) return fail("the old key is replaced by respond");
+        const Ft8PocConfig outside = Ft8PocConfig::fromDocument(QJsonDocument::fromJson(
+            R"({"schema":1,"active":"Default","sets":{"Default":{"transmit":{"respond":9,"call1st":true}}}})").object());
+        if (outside.transmit.respondCq != 0) return fail("an index outside the list reads as CQ: None");
+        const Ft8PocConfig neg = Ft8PocConfig::fromDocument(QJsonDocument::fromJson(
+            R"({"schema":1,"active":"Default","sets":{"Default":{"transmit":{"respond":0,"call1st":true}}}})").object());
+        if (neg.transmit.respondCq != 0) return fail("respond wins over the old key");
+    }
 
     // Macros: absent is the one default; present and empty stays empty; text is upper case and trimmed.
     QJsonObject nomacro = doc;

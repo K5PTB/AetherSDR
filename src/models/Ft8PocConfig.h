@@ -160,6 +160,15 @@ struct Ft8PocConfig {
         std::array<bool, 4> hideTerritory{};         // "HideTerritory1-4"
         QStringList ignoreList;                      // WSJT-X's ignore.list file
         bool cqOnly = false;                         // "CQonly" (the Band Activity chip)
+        // "FiltersForWaitAndPounceOnly" (Configuration.cpp:2649): a filtered decode stays on screen, and the
+        // filters only keep it out of the Wait and pounce picks (CQ: First and the others).
+        bool forWaitAndPounceOnly = false;
+        // The "Ignore" items of WSJT-X's Filters menu (mainwindow.cpp:1640-1642, 2975-3012): a station that
+        // is worked before on the band ("IgnoreB4", only while Enable Tx or pounce is on), worked today
+        // ("IgnoreToday") or on the Ignore List ("IgnoreIgnored") is never picked or answered by the picks.
+        bool ignoreWorkedBand = false;
+        bool ignoreWorkedToday = false;
+        bool ignoreIgnored = false;
         bool operator==(const Filters&) const = default;
 
         // The seven continents WSJT-X can hide, in its menu's order.
@@ -202,7 +211,10 @@ struct Ft8PocConfig {
         double txDelayS = 0.2;          // "TxDelay" (:2486), 0 to 0.5 s
         // The main window's own boxes (mainwindow.cpp:1714, 1885, 1548, 1723, 1901, 1963).
         bool autoSeq = false;           // "AutoSeq"
-        bool call1st = false;           // "RespondCQ" index 1 ("CQ: First"); the other picks are 12h
+        // "RespondCQ" (mainwindow.cpp:1481, 1723): the respond combo, 0 "CQ: None", 1 "CQ: First", 2 "CQ: Max Dist",
+        // 3 "CQ: Max dB", 4 "CQ: Min dB" (Ft8Respond). A stored "call1st" of an earlier version reads as 1.
+        int respondCq = 0;
+        bool waitFeatures = true;       // "WaitFeaturesEnabled" (Configuration.cpp:2633)
         bool holdTxFreq = false;        // "HoldTxFreq"
         bool txFirst = false;           // "TxFirst": Tx even/1st
         bool sendRR73 = false;          // "RR73"

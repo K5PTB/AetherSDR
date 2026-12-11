@@ -4,6 +4,10 @@
 //   processMessage        8918-9462   what a double-click (or an auto reply) does
 //   auto_sequence         7496-7566   what each decode does while Tx is enabled
 //   the CQ: First pick    7018-7031   "Call 1st" (the respond combo's "CQ: First")
+//   the other picks       7035-7125   "CQ: Max Dist", "CQ: Max dB", "CQ: Min dB" (7127-7132 is a copy)
+//   Wait & Reply / Call   6420-6462   the DX Call button, the right-click pounce on Enable Tx (10096-10102,
+//                                     10228-10236), the 8 x / 6.2 x period time-outs (4555-4570)
+//   Best S+P              7243-7262   FT4 only (7893 disarms it at the start of an over, 8488 after 120 s)
 //   the Tx-start block    8070-8138   73 detection, logging, "disable Tx after 73"
 //   set_ntx / txrb / txb  8648-8812   Next / Now selection
 //   clearDX, abortQSO, stopTx, auto_tx_mode   9807, 9533, 12290, 3827
@@ -26,10 +30,11 @@
 //    (9065-9074); the "TU; " message (m_bTUmsg, 9187-9190, 9443)
 //  - JT4, JT9, JT65, Q65, FST4, MSK144 and the fast-mode branches (8925-8932,
 //    9195-9226 MSK144/Q65 repeat Tx, 8946-8957 "CQ nnn" QSY, 12860-12876 m_nTx73)
-//  - Wait & Reply / Wait & Call / pounce (3015-3040, 6452-6462, 10096-10102)
-//    and the "CQ: Max Dist / Max dB / Min dB" picks (3043-3160, 7035-7135);
-//    "Best S+P" (7226-7253); the averaged-message auto reply (7289-7310), so
-//    autoReply never becomes true here (the branches that test it are kept)
+//  - the averaged-message auto reply (7289-7310), so autoReply never becomes true here (the branches that
+//    test it are kept); Full Duplex mode (the "!(Full_Duplex && txing)" guards, 3047, 7021, ...)
+//  - the MSK144 copies of the Wait and pick blocks (3015-3160), and the Hound / Fox / NCCC Sprint variants
+//    of Wait & Reply (6437-6447); "Ignore" is applied from what the caller says about the decode, never
+//    looked up here
 //  - the dual-Fox "RR73; call1 <call2>" reply (9296-9303) and the type-2
 //    compound "DE call 73" branch (9339-9355, which is unreachable in WSJT-X:
 //    its condition is already part of the preceding branch at 9051-9056)
@@ -46,8 +51,21 @@
 //    for the rest of the slot the pick was made in, so a later decode stage of
 //    the same slot cannot move the QSO to a second caller.
 //  - with an empty DX call, "<dxcall>/R" and "/P" are not appended (8983-8990).
+//  - Wait & Reply, pounce, Wait & Call and Best S+P never act on a decode the automation bridge injected
+//    (Ft8SeqDecode::simulated): an injected message can never arm Enable Tx from nothing.
+//  - Wait & Reply is held at the start and after Halt Tx, the Tx watchdog and its own time-out, until the operator
+//    enables Tx, double-clicks or types a DX Call (m_replyHeld); WSJT-X re-arms on the very next message.
+//  - A pick, Wait & Reply or Wait & Call arms Enable Tx only when processMessage acted on the message; WSJT-X's
+//    auto_tx_mode(true) follows processMessage whatever it did.
+//  - "CQ: Max Dist" scores the haversine distance between the grid centres (MaidenheadLocator), in km; WSJT-X's
+//    azdist_ does the same on 6-character grids padded with blanks. A caller in our own square scores 0 and is never
+//    picked (as there); with no grid of ours every caller with a grid scores 1.
+//  - `txLog.contains(deCall)` (7041, 7078, 7110) is "the call is in the ADIF log, on any band" (the caller sets
+//    Ft8SeqDecode::loggedBefore); WSJT-X reads wsjtx.log, as a substring.
 //  - a Tx6 free text is never a "73 message" (8105 type 6 test); only a message
 //    with a word that is exactly 73 or RR73 is.
+
+#include "models/Ft8Respond.h"
 
 #include <QDateTime>
 #include <QString>
@@ -73,7 +91,22 @@ struct Ft8SeqDecode {
     // Ft8QsoSequencer::guessStandard(); the caller should pass ft8code's answer.
     std::optional<bool> standard;
     bool isTx = false;          // this is our own transmission's line (isTX)
-    bool eligible = true;       // false: filtered / ignored, never picked by Call 1st
+    bool eligible = true;       // false: filtered (WSJT-X's `filtered`), never picked by Call 1st and the others
+    // "Ignore" (`ignored`, 2975-3012): IgnoreToday and IgnoreIgnored always, IgnoreB4 only while Enable Tx or
+    // pounce is on. Never picked, and never answered by Best S+P; the caller decides them (the log, the list).
+    bool ignored = false;
+    bool ignoredWorkedBand = false;
+    // Filtered by the hide / show-only lists (not by the other filters): 2700-2735, 2855-2890 reset the
+    // Max / Min points of a pounce.
+    bool listFiltered = false;
+    // `txLog.contains(deCall)`: the call is already in the log (the pick modes skip it, 7041).
+    bool loggedBefore = false;
+    // DisplayText's CQPriority for a CQ (or 73) message: the highlight rule that won, as
+    // Ft8PocConfig::Highlight::ruleKeys() names it ("callBand", "dxcc"); empty for any other message.
+    QString highlightKey;
+    // Injected by the automation bridge: it can never arm Enable Tx from nothing (pounce, Wait & Reply,
+    // Wait & Call, Best S+P), only be chosen by a QSO that is already armed.
+    bool simulated = false;
 };
 
 struct Ft8SeqModifiers {
@@ -102,7 +135,12 @@ struct Ft8SeqSettings {
     QString myCall;                 // the operator's own call; empty: nothing is sequenced
     bool ft4 = false;               // FT4: 7.5 s slots, RR73 always
     bool autoSeq = false;           // "Auto Seq" (cbAutoSeq)
-    bool call1st = false;           // respond combo "CQ: First" ("Call 1st")
+    // The respond combo. `call1st` is the same setting seen as WSJT-X's "Call 1st": setSettings() keeps the two
+    // in step (call1st alone means First; otherwise call1st follows respond).
+    Ft8Respond respond = Ft8Respond::None;
+    bool call1st = false;
+    bool waitFeatures = true;       // "Enable Wait features" (WaitFeaturesEnabled)
+    QString myGrid;                 // for "CQ: Max Dist"; empty or invalid: every distance counts 1
     bool forceCall1st = false;      // "Calling CQ forces Call 1st" (8542)
     bool holdTxFreq = false;        // "Hold Tx Freq"
     bool disableTxOn73 = true;      // "Disable Tx after sending 73" (73TxDisable)
@@ -141,6 +179,10 @@ struct Ft8SeqUpdate {
     bool restartTx = false;         // an over is in progress: restart it with txMessage
     bool messagesChanged = false;   // the Tx1..Tx6 texts were regenerated
     bool autoSeqForcedOn = false;   // "Calling CQ forces Call 1st" turned Auto Seq and Call 1st on
+    // The Wait and pick state after the input, for the buttons.
+    bool pounce = false;            // pounce is on (right-click on Enable Tx)
+    bool waitCall = false;          // Wait & Call is on (the DX Call button)
+    bool bestSp = false;            // Best S+P is armed (FT4)
     std::optional<bool> txFirst;    // set "Tx even/1st" (true: transmit in the first half of the minute)
     std::optional<int> txFreq;      // new Tx audio offset
     std::optional<int> rxFreq;      // new Rx audio offset
@@ -185,6 +227,23 @@ public:
     Ft8SeqUpdate onTxStarted();                    // an over begins (or is restarted)
     Ft8SeqUpdate onTxFinished();                   // an over ended
     Ft8SeqUpdate onHalt();                         // Halt Tx
+    // The DX Call button (on_DX_Call_Button_clicked, 10096): Wait & Call goes on only with Auto Seq, a DX Call
+    // and FT8 / FT4; otherwise it is refused (waitCall false in the update).
+    Ft8SeqUpdate onDxCallButton(bool checked);
+    // A right-click on the DX Call button (10161): DX Call, DX Grid and Tx5 are cleared and the points reset.
+    Ft8SeqUpdate onDxCallButtonRightClick();
+    // A right-click on Enable Tx (10228): pounce on or off. Needs a respond pick and Wait features; it never
+    // arms by itself, only a CQ picked afterwards does.
+    Ft8SeqUpdate onPounceToggle();
+    Ft8SeqUpdate onBestSp();                       // the Best S+P button / Alt+B (15332); FT4 only
+    // The clock: the Wait & Reply / Wait & Call time-outs, the 3 s pounce window after a pick, Best S+P's 120 s.
+    Ft8SeqUpdate onTick();
+    // The state as the buttons show it, with no event.
+    Ft8SeqUpdate state() const { return snapshot(Ft8SeqUpdate{}); }
+    // A DX Call set by the network (UDP Configure) or a test is not the operator's act: Wait & Reply stays held.
+    void holdReply() { m_replyHeld = true; }
+    // The Log QSO dialog is opened (10596-10616): the points reset, the Wait time-outs stop.
+    Ft8SeqUpdate onLogQsoOpened();
     Ft8SeqUpdate onGenerateStdMsgs();              // "Generate Std Msgs"
     Ft8SeqUpdate onClearDx();                      // F4
     Ft8SeqUpdate onAbortQso();                     // Esc
@@ -208,6 +267,13 @@ public:
     const QString& rptSent() const { return m_rptSent; }
     bool txEnabled() const { return m_txEnabled; }
     bool callingCq() const { return m_callingCq; }
+    bool pounce() const { return pounceActive(); }
+    bool waitCall() const { return m_waitCall; }
+    bool bestSp() const { return m_bestSpArmed; }
+    // The pick scores (maxDPoints, maxdBPoints, mindBPoints).
+    int maxDistPoints() const { return m_maxDist; }
+    int maxDbPoints() const { return m_maxDb; }
+    int minDbPoints() const { return m_minDb; }
     bool txFirst() const { return m_txFirst; }
     int txFreq() const { return m_txFreq; }
     int rxFreq() const { return m_rxFreq; }
@@ -229,7 +295,15 @@ private:
     void setNtx(int n);                    // m_ntx = n, plus the radio button's toggled() effects
     void setProgress(Ft8QsoProgress p) { m_progress = p; }
     void setDateTimeQso(int n);            // set_dateTimeQSO, 8627-8647
-    void setTxEnabledInternal(bool on, Ft8SeqUpdate& u);
+    void setTxEnabledInternal(bool on, Ft8SeqUpdate& u);    // auto_tx_mode(on): on_autoButton_clicked
+    void resetPoints();
+    bool pounceActive() const;
+    void stopWaitTimers();
+    void waitFeaturesFor(const Ft8SeqDecode& d, const Parsed& p, Ft8SeqUpdate& u);
+    void pickRespond(const Ft8SeqDecode& d, const Parsed& p, Ft8SeqUpdate& u);
+    void applyPick(const Ft8SeqDecode& d, const Parsed& p, bool viaPounce, bool first, Ft8SeqUpdate& u);
+    void bestSpFor(const Ft8SeqDecode& d, const Parsed& p, Ft8SeqUpdate& u);
+    void markQsoStart();
     void halt(Ft8SeqUpdate& u);
     void clearDx();
     void emitQsoComplete(Ft8SeqUpdate& u);
@@ -264,6 +338,26 @@ private:
     QDateTime m_qsoOn;              // m_dateTimeQSOOn; invalid when unset
     bool m_qsoLogged = false;       // qsoComplete already emitted for this QSO
     qint64 m_selectedSlot = -1;     // the slot a Call 1st pick was made in
+
+    // Wait & Reply / Wait & Call / pounce (mainwindow.cpp:249-250, 263-268; the timers are deadlines on the clock).
+    bool m_pounce = false;
+    QDateTime m_pounceEnds;         // set when a pick arms Enable Tx: pounce drops 3 s later (3789); 2 s after a log (10608)
+    bool m_waitCall = false;        // wait_and_call (the DX Call button)
+    bool m_noWaitAndCall = false;
+    // Wait & Reply is held at the start, and after Halt Tx, the Tx watchdog and its own time-out, until the
+    // operator enables Tx, double-clicks or types a DX Call. WSJT-X re-arms on the very next message from the DX
+    // station, which would walk round Halt and the watchdog. (A deliberate difference.)
+    bool m_replyHeld = true;
+    QDateTime m_replyEnds;          // stopWRTimer
+    QDateTime m_callEnds;           // stopWCTimer
+    int m_maxDist = 0;              // maxDPoints
+    int m_maxDb = -28;              // maxdBPoints
+    int m_minDb = 99;               // mindBPoints
+    // Best S+P
+    bool m_bestSpArmed = false;
+    QDateTime m_bestSpStart;
+    QString m_bestPriority;         // m_BestCQpriority
+    qint64 m_bestSlot = -1;
 };
 
 } // namespace AetherSDR

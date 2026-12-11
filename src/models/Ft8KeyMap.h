@@ -6,7 +6,7 @@
 //
 // Not ported: the help windows (F1, F3, F5), file decoding (F6, Shift+F6, Ctrl+O), the dial
 // nudges (Ctrl+Shift+F11/F12), Alt+D / Shift+D decode again, Alt+O change operator, Ctrl+I /
-// Ctrl+L (lookup and the ignore list), Alt+M / Alt+S monitor, Alt+E erase, QMAP, Best S+P.
+// Ctrl+L (lookup and the ignore list), Alt+M / Alt+S monitor, Alt+E erase, QMAP.
 // Ctrl+F (edit the free text) is left out because AetherSDR's View menu owns Ctrl+F.
 
 #include <Qt>
@@ -21,7 +21,8 @@ enum class Ft8Key {
     GenStdMsgs,      // Alt+G
     TxNow,           // Alt+1..6 (and F1..F5 in the alternate bindings): `n`
     TxNext,          // Ctrl+1..6: `n`
-    ToggleCall1st,   // Alt+C (F6 in the alternate bindings)
+    ToggleCall1st,   // Alt+C (F6 in the alternate bindings): steps the respond box (CQ: None, First, Max Dist, back)
+    BestSp,          // Alt+B: Best S+P on or off (FT4 only; the panel checks the mode)
     ToggleEnableTx,  // Alt+N
     ToggleTune,      // Alt+T
     TxEven,          // Ctrl+E: Tx even/1st on
@@ -81,6 +82,7 @@ inline Ft8KeyCommand ft8KeyCommand(int key, Qt::KeyboardModifiers mod, bool alte
             return {Ft8Key::TxNext, key - Qt::Key_0, false};
         }
         return {};
+    case Qt::Key_B: return alt ? Ft8KeyCommand{Ft8Key::BestSp, 0, false} : Ft8KeyCommand{};
     case Qt::Key_C: return alt ? Ft8KeyCommand{Ft8Key::ToggleCall1st, 0, false} : Ft8KeyCommand{};
     case Qt::Key_E:
         if (shift) {

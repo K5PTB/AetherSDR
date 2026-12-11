@@ -6,6 +6,7 @@
 #include "models/Ft8KeyMap.h"
 #include "models/Ft8Log.h"
 #include "models/Ft8Message.h"
+#include "models/Ft8Respond.h"
 #include "models/Ft8StdMessages.h"
 #include "models/Ft8TxLevel.h"
 #include "models/Ft8TxController.h"
@@ -18,6 +19,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLoggingCategory>
@@ -127,7 +129,14 @@ void Ft8QsoPanel::build()
     m_dxCall->setObjectName(QStringLiteral("ft8DxCall"));
     m_dxCall->setMaxLength(20);
     m_dxCall->setMaximumWidth(120);
-    m_dxCall->setPlaceholderText(tr("DX Call"));
+    // WSJT-X's "DX Call" button (DX_Call_Button): Wait & Call. A right-click clears the DX Call box.
+    m_waitCall = plainButton(tr("DX Call"), "ft8WaitCall", this);
+    m_waitCall->setCheckable(true);
+    m_waitCall->setProperty("compact", true);
+    m_waitCall->setToolTip(tr("Wait & Call: with a DX Call and Auto Seq, call that station when it sends CQ or signs "
+                              "off, and turn Enable Tx off again after 6 periods without an answer. Right-click "
+                              "clears the DX Call box."));
+    m_waitCall->installEventFilter(this);
     m_dxGrid = new QLineEdit(this);
     m_dxGrid->setObjectName(QStringLiteral("ft8DxGrid"));
     m_dxGrid->setMaxLength(8);
@@ -158,7 +167,7 @@ void Ft8QsoPanel::build()
     m_rxOffset->setSuffix(tr(" Hz"));
     m_rxOffset->setKeyboardTracking(false);
     m_rxOffset->setToolTip(tr("Rx audio offset: the Rx Frequency pane's centre. A plain click on the waterfall sets it."));
-    for (QWidget* w : std::initializer_list<QWidget*>{m_dxCall, m_dxGrid, m_report, m_genStd, m_logQso}) {
+    for (QWidget* w : std::initializer_list<QWidget*>{m_waitCall, m_dxCall, m_dxGrid, m_report, m_genStd, m_logQso}) {
         dx->addWidget(w);
     }
     dx->addStretch(1);
@@ -204,10 +213,25 @@ void Ft8QsoPanel::build()
     m_autoSeq = new QCheckBox(tr("Auto Seq"), this);
     m_autoSeq->setObjectName(QStringLiteral("ft8AutoSeq"));
     m_autoSeq->setToolTip(tr("Pick the next message from what the other station sends"));
-    m_call1st = new QCheckBox(tr("Call 1st"), this);
-    m_call1st->setObjectName(QStringLiteral("ft8Call1st"));
-    m_call1st->setToolTip(tr("While calling CQ, answer the first station that replies (WSJT-X's \"CQ: First\"). "
-                             "Needs Auto Seq (Alt+C)."));
+    m_respond = new QComboBox(this);
+    m_respond->setObjectName(QStringLiteral("ft8Respond"));
+    for (int i = 0; i < kFt8RespondCount; ++i) {
+        m_respond->addItem(ft8RespondText(ft8RespondFromIndex(i)));
+    }
+    m_respond->setToolTip(tr("What to do with CQs and callers, with Auto Seq (Alt+C steps it). While you call CQ: "
+                             "First answers the first caller, Max Dist the farthest, Max dB the strongest, Min dB "
+                             "the weakest. With Pounce on, the same picks choose among the CQs you hear."));
+    m_pounce = plainButton(tr("Pounce"), "ft8Pounce", this);
+    m_pounce->setCheckable(true);
+    m_pounce->setToolTip(tr("Wait & Pounce: answer a CQ chosen by the respond box. Turns Enable Tx on when it picks one. "
+                            "Needs a respond pick other than CQ: None and Enable Wait features. WSJT-X's "
+                            "right-click on Enable Tx does the same."));
+    m_pounce->setEnabled(false);
+    m_bestSp = plainButton(tr("Best S+P"), "ft8BestSp", this);
+    m_bestSp->setCheckable(true);
+    m_bestSp->setToolTip(tr("FT4: answer the first CQ that is a new call on this band, then a new DXCC (Alt+B). "
+                            "Armed for 2 minutes, or until you transmit."));
+    m_bestSp->setVisible(false);
     m_hold = new QCheckBox(tr("Hold Tx Freq"), this);
     m_hold->setObjectName(QStringLiteral("ft8HoldTx"));
     m_hold->setToolTip(tr("Keep the Tx offset when a station is picked"));
@@ -221,12 +245,15 @@ void Ft8QsoPanel::build()
     m_watchdog->setObjectName(QStringLiteral("ft8TxWatchdog"));
     m_watchdog->setToolTip(tr("Minutes until the Tx watchdog turns Enable Tx off. Any key or click in this window resets it."));
     ctl->addWidget(m_enable);
+    ctl->addWidget(m_pounce);
     ctl->addWidget(m_halt);
     ctl->addWidget(m_tune);
     ctl->addSpacing(8);
-    for (QCheckBox* c : {m_autoSeq, m_call1st, m_hold, m_txFirst}) {
-        ctl->addWidget(c);
-    }
+    ctl->addWidget(m_autoSeq);
+    ctl->addWidget(m_respond);
+    ctl->addWidget(m_hold);
+    ctl->addWidget(m_txFirst);
+    ctl->addWidget(m_bestSp);
     ctl->addSpacing(8);
     ctl->addWidget(m_state, 1);
     ctl->addWidget(m_watchdog);
@@ -301,9 +328,14 @@ void Ft8QsoPanel::build()
     connect(m_enable, &QPushButton::clicked, this, &Ft8QsoPanel::onEnableClicked);
     connect(m_halt, &QPushButton::clicked, this, [this] { doHalt(); });
     connect(m_tune, &QPushButton::clicked, this, &Ft8QsoPanel::onTuneClicked);
-    for (QCheckBox* c : {m_autoSeq, m_call1st, m_hold, m_txFirst}) {
+    for (QCheckBox* c : {m_autoSeq, m_hold, m_txFirst}) {
         connect(c, &QCheckBox::toggled, this, [this] { onSequencingToggled(); });
     }
+    connect(m_respond, &QComboBox::currentIndexChanged, this, [this] { onRespondChanged(); });
+    connect(m_pounce, &QPushButton::clicked, this, &Ft8QsoPanel::onPounceClicked);
+    connect(m_waitCall, &QPushButton::clicked, this, &Ft8QsoPanel::onWaitCallClicked);
+    connect(m_bestSp, &QPushButton::clicked, this, &Ft8QsoPanel::onBestSpClicked);
+    m_enable->installEventFilter(this);
     connect(m_pwr, &QSlider::valueChanged, this, &Ft8QsoPanel::onPwrMoved);
     showPower();
     connect(m_txOffset, &QSpinBox::valueChanged, this, [this](int hz) {
@@ -383,6 +415,36 @@ void Ft8QsoPanel::markKeyingControls()
         [this](const QString& action, const QString& value) {
             return wantsOn(m_tune->isChecked(), action, value);
         });
+    // Pounce, Wait & Call and Best S+P are the receive controls that start an automatic response (the CQ they
+    // pick turns Enable Tx on). The bridge may set them without TX permission, but then nothing they pick can
+    // arm; with permission a pick arms through the controller it captured.
+    registerReceiveControlAction(m_pounce,
+        [this](const std::shared_ptr<TxController>& controller, const QString& action,
+               const QString& value) -> TxKeyingAction::Prepared {
+            if (!isToggleAction(action)) {
+                return {};
+            }
+            const bool on = wantsOn(m_pounce->isChecked(), action, value);
+            return [this, controller, on] { setPounce(on, controller, true); };
+        });
+    registerReceiveControlAction(m_waitCall,
+        [this](const std::shared_ptr<TxController>& controller, const QString& action,
+               const QString& value) -> TxKeyingAction::Prepared {
+            if (!isToggleAction(action)) {
+                return {};
+            }
+            const bool on = wantsOn(m_waitCall->isChecked(), action, value);
+            return [this, controller, on] { setWaitCall(on, controller, true); };
+        });
+    registerReceiveControlAction(m_bestSp,
+        [this](const std::shared_ptr<TxController>& controller, const QString& action,
+               const QString& value) -> TxKeyingAction::Prepared {
+            if (!isToggleAction(action)) {
+                return {};
+            }
+            const bool on = wantsOn(m_bestSp->isChecked(), action, value);
+            return [this, controller, on] { setBestSp(on, controller, true); };
+        });
     for (int i = 0; i < 6; ++i) {
         const int n = i + 1;
         registerTxKeyingAction(m_now[i],
@@ -437,7 +499,9 @@ void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, cons
     m_mode = Ft8ModeInfo::fromName(cfg.decoder.mode);
     m_myCall = myCall.trimmed().toUpper();
     m_hasStation = !m_myCall.isEmpty();
+    m_myGrid = myGrid.trimmed().toUpper();
     m_gen.setStation(m_myCall, myGrid);
+    m_bestSp->setVisible(m_mode == Ft8Mode::Ft4);      // the button is FT4's (mainwindow.cpp:1319)
 
     m_txOffset->setRange(cfg.waterfall.startHz, cfg.waterfall.endHz);
     m_rxOffset->setRange(cfg.waterfall.startHz, cfg.waterfall.endHz);
@@ -452,7 +516,7 @@ void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, cons
     }
     showPower();
     m_autoSeq->setChecked(m_tx.autoSeq);
-    m_call1st->setChecked(m_tx.call1st);
+    m_respond->setCurrentIndex(qBound(0, m_tx.respondCq, kFt8RespondCount - 1));
     m_hold->setChecked(m_tx.holdTxFreq);
     m_txFirst->setChecked(m_tx.txFirst);
 
@@ -476,7 +540,9 @@ void Ft8QsoPanel::applySeqSettings()
     s.myCall = m_myCall;
     s.ft4 = m_mode == Ft8Mode::Ft4;
     s.autoSeq = m_autoSeq->isChecked();
-    s.call1st = m_call1st->isChecked();
+    s.respond = ft8RespondFromIndex(m_respond->currentIndex());
+    s.waitFeatures = m_tx.waitFeatures;
+    s.myGrid = m_myGrid;
     s.forceCall1st = m_tx.forceCall1st;
     s.holdTxFreq = m_hold->isChecked();
     s.disableTxOn73 = m_tx.disableTxAfter73;
@@ -548,7 +614,19 @@ void Ft8QsoPanel::applyUsable()
     const bool offsetFree = !keyed || m_tx.allowTxQsy;
     m_txOffset->setEnabled(offsetFree);
     m_hold->setEnabled(offsetFree);
-    m_call1st->setEnabled(m_autoSeq->isChecked());
+    // The respond box is WSJT-X's, shown with Auto Seq (on_cbAutoSeq_toggled, mainwindow.cpp:14092).
+    m_respond->setEnabled(m_autoSeq->isChecked());
+    const bool pounceable = usable && m_autoSeq->isChecked() && m_tx.waitFeatures
+        && ft8RespondFromIndex(m_respond->currentIndex()) != Ft8Respond::None;
+    // A pounce that is on can always be turned off.
+    m_pounce->setEnabled(pounceable || m_pounce->isChecked());
+    m_pounce->setToolTip(pounceable ? tr("Wait & Pounce: answer a CQ chosen by the respond box. Turns Enable Tx on "
+                                        "when it picks one. WSJT-X's right-click on Enable Tx does the same.")
+                                    : usable ? tr("Needs Auto Seq, Enable Wait features and a respond pick other than "
+                                                  "CQ: None")
+                                             : why);
+    m_waitCall->setEnabled(usable || m_waitCall->isChecked());
+    m_bestSp->setEnabled((usable && m_mode == Ft8Mode::Ft4) || m_bestSp->isChecked());
 }
 
 // ---- state shown ------------------------------------------------------------------------------
@@ -676,9 +754,10 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
         }
         if (u.autoSeqForcedOn) {
             m_autoSeq->setChecked(true);
-            m_call1st->setChecked(true);
+            m_respond->setCurrentIndex(int(Ft8Respond::First));
         }
-        m_call1st->setEnabled(m_autoSeq->isChecked());
+        m_respond->setEnabled(m_autoSeq->isChecked());
+        syncWaitButtons(u);
     }
     // Offsets and the checkboxes tell the panel's owner, so these are outside the guard.
     if (u.txFreq) {
@@ -689,7 +768,7 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
     }
     if (u.txFirst || u.autoSeqForcedOn) {
         m_tx.autoSeq = m_autoSeq->isChecked();
-        m_tx.call1st = m_call1st->isChecked();
+        m_tx.respondCq = m_respond->currentIndex();
         m_tx.txFirst = m_txFirst->isChecked();
         applySeqSettings();
         emit sequencingChanged();
@@ -722,9 +801,11 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
         case Ft8Log::Action::None:
             break;
         case Ft8Log::Action::Prompt:
+            m_seq.onLogQsoOpened();
             emit logQsoRequested(*u.qsoComplete, false);
             break;
         case Ft8Log::Action::Auto:
+            m_seq.onLogQsoOpened();
             emit logQsoRequested(*u.qsoComplete, true);
             break;
         }
@@ -766,13 +847,17 @@ void Ft8QsoPanel::selectNext(int n, bool now)
 
 void Ft8QsoPanel::startEnable(const std::shared_ptr<TxController>& explicitController)
 {
-    // A bridge double-click without TX permission cannot arm, whatever the sequencer asked for.
-    if (m_scopedNoArm) {
+    // A bridge double-click without TX permission cannot arm, whatever the sequencer asked for. Nor can a
+    // decode arm for a Wait feature the bridge switched on without TX permission.
+    if (m_scopedNoArm || (m_decodeDriven && m_programReceiveOnly)) {
         m_seq.setTxEnabled(false);
         setEnableChecked(false);
         return;
     }
-    const std::shared_ptr<TxController>& controller = explicitController ? explicitController : m_scopedController;
+    std::shared_ptr<TxController> controller = explicitController ? explicitController : m_scopedController;
+    if (!controller && m_decodeDriven) {
+        controller = m_programController;      // set by the bridge with TX permission; null for an operator's click
+    }
     if (!txUsable()) {
         if (m_replaying) {
             emit status(tr("Replaying files"));
@@ -1108,6 +1193,20 @@ void Ft8QsoPanel::onToggleTx1(bool enabled)
 
 bool Ft8QsoPanel::eventFilter(QObject* watched, QEvent* event)
 {
+    if (event->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent*>(event)->button() == Qt::RightButton) {
+        if (watched == m_enable && m_enable->isEnabled()) {
+            // WSJT-X's pounce: a right-click on Enable Tx (mainwindow.cpp:10228).
+            if (m_pounce->isEnabled()) {
+                m_pounce->click();
+            }
+            return true;
+        }
+        if (watched == m_waitCall) {
+            // A right-click on the DX Call button clears the DX Call box (10161).
+            applyUpdate(m_seq.onDxCallButtonRightClick());
+            return true;
+        }
+    }
     if (event->type() == QEvent::MouseButtonDblClick) {
         for (int i = 0; i < 6; ++i) {
             if (watched != m_next[i] && watched != m_now[i]) {
@@ -1135,20 +1234,105 @@ void Ft8QsoPanel::onSequencingToggled()
         return;
     }
     m_tx.autoSeq = m_autoSeq->isChecked();
-    m_tx.call1st = m_call1st->isChecked();
+    m_tx.respondCq = m_respond->currentIndex();
     m_tx.holdTxFreq = m_hold->isChecked();
     m_tx.txFirst = m_txFirst->isChecked();
     applySeqSettings();
-    m_call1st->setEnabled(m_autoSeq->isChecked());
+    applyUsable();
     emit sequencingChanged();
     emit engineSettingsChanged();
+}
+
+void Ft8QsoPanel::onRespondChanged()
+{
+    onSequencingToggled();
+}
+
+// Pounce, Wait & Call and Best S+P are the Wait features: each is a toggle on the sequencer, and the button
+// shows what the sequencer says (a refused one springs back). They never key by themselves: a CQ or a message
+// they pick turns Enable Tx on through startEnable(), like a double-click.
+void Ft8QsoPanel::syncWaitButtons(const Ft8SeqUpdate& u)
+{
+    SyncGuard guard(m_syncing);
+    m_pounce->setChecked(u.pounce);
+    m_waitCall->setChecked(u.waitCall);
+    m_bestSp->setChecked(u.bestSp);
+    if (!u.pounce && !u.waitCall && !u.bestSp) {
+        m_programController.reset();     // no program left: the next one is whoever sets it
+        m_programReceiveOnly = false;
+    }
+}
+
+// Who set the automatic response: an operator's click (no controller, may arm), or the automation bridge with
+// the controller it captured (arms through it) or without one (receive-only: it can never arm).
+void Ft8QsoPanel::setProgramController(const std::shared_ptr<TxController>& controller, bool receiveOnly)
+{
+    m_programController = controller;
+    m_programReceiveOnly = receiveOnly;
+}
+
+void Ft8QsoPanel::onPounceClicked(bool on)
+{
+    if (m_syncing != 0) {
+        return;
+    }
+    setPounce(on, nullptr, false);
+}
+
+void Ft8QsoPanel::setPounce(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge)
+{
+    if (on) {
+        setProgramController(fromBridge ? controller : nullptr, fromBridge && !controller);
+    }
+    applyUpdate(m_seq.pounce() != on ? m_seq.onPounceToggle() : m_seq.state());
+}
+
+void Ft8QsoPanel::onWaitCallClicked(bool on)
+{
+    if (m_syncing != 0) {
+        return;
+    }
+    setWaitCall(on, nullptr, false);
+}
+
+void Ft8QsoPanel::setWaitCall(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge)
+{
+    if (on) {
+        setProgramController(fromBridge ? controller : nullptr, fromBridge && !controller);
+    }
+    applyUpdate(m_seq.onDxCallButton(on));
+}
+
+void Ft8QsoPanel::onBestSpClicked(bool on)
+{
+    if (m_syncing != 0) {
+        return;
+    }
+    setBestSp(on, nullptr, false);
+}
+
+void Ft8QsoPanel::setBestSp(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge)
+{
+    if (on) {
+        setProgramController(fromBridge ? controller : nullptr, fromBridge && !controller);
+    }
+    applyUpdate(m_seq.bestSp() != on ? m_seq.onBestSp() : m_seq.state());
+}
+
+void Ft8QsoPanel::onClockTick()
+{
+    m_decodeDriven = true;       // the clock only turns things off, but never arms either
+    applyUpdate(m_seq.onTick());
+    m_decodeDriven = false;
 }
 
 // ---- decodes ----------------------------------------------------------------------------------
 
 void Ft8QsoPanel::onDecode(const Ft8SeqDecode& decode)
 {
+    m_decodeDriven = true;
     applyUpdate(m_seq.onDecode(decode));
+    m_decodeDriven = false;
 }
 
 void Ft8QsoPanel::onDecodeDoubleClicked(const Ft8SeqDecode& decode, Qt::KeyboardModifiers modifiers,
@@ -1175,7 +1359,7 @@ void Ft8QsoPanel::onDecodeDoubleClicked(const Ft8SeqDecode& decode, Qt::Keyboard
 void Ft8QsoPanel::collect(Ft8PocConfig::Transmit& t) const
 {
     t.autoSeq = m_autoSeq->isChecked();
-    t.call1st = m_call1st->isChecked();
+    t.respondCq = m_respond->currentIndex();
     t.holdTxFreq = m_hold->isChecked();
     t.txFirst = m_txFirst->isChecked();
     t.sendRR73 = m_tx.sendRR73;
@@ -1225,6 +1409,7 @@ void Ft8QsoPanel::onLogQsoClicked()
     if (m_seq.dxCall().isEmpty()) {
         emit status(tr("Warning: DX Call field is empty."));
     }
+    m_seq.onLogQsoOpened();
     emit logQsoRequested(m_seq.currentQso(), false);
 }
 
@@ -1311,6 +1496,8 @@ void Ft8QsoPanel::onUdpConfigure(const QString& dxCall, const QString& dxGrid, b
     if (generateMessages && m_genStd->isEnabled()) {
         m_genStd->click();
     }
+    // A DX Call from the network is not the operator typing it: Wait & Reply stays held.
+    m_seq.holdReply();
     if (m_port) {
         m_port->noteOperatorAction();    // tx_watchdog(false)
     }
@@ -1351,8 +1538,14 @@ bool Ft8QsoPanel::handleKey(QKeyEvent* e)
         selectNext(c.n, false);
         return true;
     case Ft8Key::ToggleCall1st:
+        // Alt+C and the alternate F6 step the respond box: None, First, Max Dist, None (mainwindow.cpp:3886-3888).
         if (m_autoSeq->isChecked()) {
-            m_call1st->setChecked(!m_call1st->isChecked());
+            m_respond->setCurrentIndex(ft8RespondNextByKey(m_respond->currentIndex()));
+        }
+        return true;
+    case Ft8Key::BestSp:
+        if (m_bestSp->isVisible() && m_bestSp->isEnabled()) {
+            m_bestSp->click();
         }
         return true;
     case Ft8Key::ToggleEnableTx:

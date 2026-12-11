@@ -45,6 +45,10 @@ public:
     // labels. (The Rx Frequency pane and decodes.tsv are never filtered.)
     static bool hidden(const QString& message, const Ft8PocConfig::Filters& f, const Ft8FilterContext& ctx);
 
+    // True when the hide list or the show-only list (and not Always Pass, nor any other filter) is what hides the
+    // message: a pounce resets its Max / Min scores on such a decode (mainwindow.cpp:2706-2716, 6523-6535).
+    static bool hiddenByLists(const QString& message, const Ft8PocConfig::Filters& f, const Ft8FilterContext& ctx);
+
     // The ids of the Filters menu's highlight rules that apply to the message's
     // sender ("workedBand", "workedToday", "ignored", "territory1".."territory4",
     // "whitelist"), whether or not the rule is enabled.

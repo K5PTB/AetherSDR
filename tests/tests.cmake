@@ -5979,6 +5979,11 @@ add_executable(ft8_qso_sequencer_test tests/ft8_qso_sequencer_test.cpp)
 target_include_directories(ft8_qso_sequencer_test PRIVATE src)
 target_link_libraries(ft8_qso_sequencer_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_qso_sequencer_test COMMAND ft8_qso_sequencer_test)
+# FT8 PoC transmit (item 12h): the respond combo's picks, Wait & Reply / Wait & Call, pounce and Best S+P.
+add_executable(ft8_qso_respond_test tests/ft8_qso_respond_test.cpp)
+target_include_directories(ft8_qso_respond_test PRIVATE src)
+target_link_libraries(ft8_qso_respond_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_qso_respond_test COMMAND ft8_qso_respond_test)
 
 # FT8 PoC transmit engine (item 12d): WHEN to key (WSJT-X's slot, late-start, Tx delay and watchdog
 # rules, pure), the sample-at-a-time FT8/FT4 source held to the whole-waveform reference, and the

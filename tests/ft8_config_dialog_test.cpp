@@ -441,10 +441,10 @@ void notYetControlsAreDisabled()
     for (auto* c : d.findChildren<QComboBox*>())
         sawDisabledCombo |= !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet"));
     for (auto* c : d.findChildren<QCheckBox*>())
-        sawDisabledCheck |= !c->isEnabled() && c->text() == QLatin1String("Enable Wait features")
+        sawDisabledCheck |= !c->isEnabled() && c->text() == QLatin1String("Tx messages to Rx frequency window")
                                  && c->toolTip().contains(QLatin1String("Not yet"));
     check(sawDisabledCombo, "a sample combo (Message generation) is disabled with the not-yet tooltip");
-    check(sawDisabledCheck, "a sample check box (Enable Wait features) is disabled with the not-yet tooltip");
+    check(sawDisabledCheck, "a sample check box (Tx messages to Rx frequency window) is disabled with the not-yet tooltip");
     check(find<QCheckBox>(d, "ft8CfgEnableAp")->isEnabled() && find<QLineEdit>(d, "ft8CfgMyCall")->isEnabled(),
           "the wired controls are enabled");
     bool pageMarked = false;
@@ -506,9 +506,9 @@ void transmitPageRoundTrip()
         for (const char* n : {"ft8CfgTxWatchdog", "ft8CfgTuneWatchdog", "ft8CfgDisableAfter73", "ft8CfgQuickCall",
                               "ft8CfgForceCall1st", "ft8CfgAllowTxQsy", "ft8CfgMonitorOff", "ft8CfgMonitorLast",
                               "ft8CfgRxToTx", "ft8CfgClearDxCall", "ft8CfgClearDxGrid", "ft8CfgSingleDecode",
-                              "ft8CfgProgressRed", "ft8CfgAltBindings", "ft8CfgSeqAuto", "ft8CfgSeqCall1st",
+                              "ft8CfgProgressRed", "ft8CfgAltBindings", "ft8CfgSeqAuto", "ft8CfgSeqRespond",
                               "ft8CfgSeqHold", "ft8CfgSeqTxFirst", "ft8CfgTxDelay", "ft8CfgPwrTxMemory",
-                              "ft8CfgPwrTuneMemory"})
+                              "ft8CfgPwrTuneMemory", "ft8CfgWaitFeatures"})
             allLive = allLive && d.findChild<QWidget*>(QLatin1String(n)) && d.findChild<QWidget*>(QLatin1String(n))->isEnabled();
         check(allLive, "every wired control on the page is enabled");
         find<QPushButton>(d, "ft8CfgOk")->click();
@@ -521,16 +521,18 @@ void transmitPageRoundTrip()
         find<QSpinBox>(d, "ft8CfgTuneWatchdogS")->setValue(30);
         for (const char* n : {"ft8CfgForceCall1st", "ft8CfgAllowTxQsy", "ft8CfgMonitorOff", "ft8CfgRxToTx",
                               "ft8CfgClearDxCall", "ft8CfgClearDxGrid", "ft8CfgSingleDecode", "ft8CfgAltBindings",
-                              "ft8CfgSeqAuto", "ft8CfgSeqCall1st", "ft8CfgSeqHold", "ft8CfgSeqTxFirst",
+                              "ft8CfgSeqAuto", "ft8CfgSeqHold", "ft8CfgSeqTxFirst",
                               "ft8CfgPwrTxMemory", "ft8CfgPwrTuneMemory"})
             cb(d, n)->setChecked(true);
+        cb(d, "ft8CfgWaitFeatures")->setChecked(false);
+        find<QComboBox>(d, "ft8CfgSeqRespond")->setCurrentIndex(3);
         for (const char* n : {"ft8CfgDisableAfter73", "ft8CfgQuickCall", "ft8CfgProgressRed"}) cb(d, n)->setChecked(false);
         find<QDoubleSpinBox>(d, "ft8CfgTxDelay")->setValue(0.4);
         find<QPushButton>(d, "ft8CfgOk")->click();
         const Ft8PocConfig::Transmit& t = d.config().transmit;
         check(d.result() == QDialog::Accepted && t.watchdogMinutes == 0 && !t.tuneWatchdog && t.tuneWatchdogS == 30
                   && t.forceCall1st && t.allowTxQsy && t.monitorOff && t.rxToTxAfterQso && t.clearDxCall && t.clearDxGrid
-                  && t.singleDecode && t.alternateBindings && t.autoSeq && t.call1st && t.holdTxFreq && t.txFirst
+                  && t.singleDecode && t.alternateBindings && t.autoSeq && t.respondCq == 3 && !t.waitFeatures && t.holdTxFreq && t.txFirst
                   && !t.disableTxAfter73 && !t.quickCall && !t.progressRed && t.txDelayS == 0.4
                   && t.pwrBandTxMemory && t.pwrBandTuneMemory,
               "every edited Transmit control comes back");
@@ -548,16 +550,26 @@ void transmitPageRoundTrip()
         check(d.config().transmit.txOffsetHz == 2000 && d.config().transmit.sendRR73,
               "the window's Tx offset and RR73 pass through OK untouched");
     }
-    {   // the still-unbuilt items name their reason
+    {   // Enable Wait features and the respond combo are live (item 12h)
         Ft8ConfigDialog d(configured(), QString(), QString());
-        int named = 0;
-        for (auto* c : d.findChildren<QCheckBox*>()) {
-            if (c->isEnabled()) continue;
-            if (c->text() == QLatin1String("Enable Wait features") && c->toolTip().contains(QLatin1String("12h"))) ++named;
-        }
-        check(named == 1, "Enable Wait (12h) stays disabled and says why; the power memory (12g) is live");
+        check(cb(d, "ft8CfgWaitFeatures")->isChecked() && cb(d, "ft8CfgWaitFeatures")->isEnabled(),
+              "Enable Wait features is live, on by default (Configuration.cpp:2633)");
+        auto* respond = find<QComboBox>(d, "ft8CfgSeqRespond");
+        check(respond->isEnabled() && respond->count() == 5 && respond->currentIndex() == 0
+                  && respond->itemText(0) == QLatin1String("CQ: None") && respond->itemText(1) == QLatin1String("CQ: First")
+                  && respond->itemText(2) == QLatin1String("CQ: Max Dist") && respond->itemText(3) == QLatin1String("CQ: Max dB")
+                  && respond->itemText(4) == QLatin1String("CQ: Min dB"),
+              "the respond combo has WSJT-X's five items, None first (mainwindow.cpp:1059-1063)");
         check(cb(d, "ft8CfgPwrTxMemory")->isEnabled() && cb(d, "ft8CfgPwrTuneMemory")->isEnabled(),
               "the power memory options are enabled");
+    }
+    {   // an earlier version's Call 1st reads as CQ: First
+        Ft8PocConfig in = configured();
+        in.transmit.respondCq = 1;
+        Ft8ConfigDialog d(in, QString(), QString());
+        check(find<QComboBox>(d, "ft8CfgSeqRespond")->currentIndex() == 1, "CQ: First shows");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().transmit.respondCq == 1, "and comes back");
     }
 }
 
@@ -844,11 +856,17 @@ void filtersPageRoundTrip()
         }
         check(off, "the Filters defaults are WSJT-X's (everything off)");
         check(enabled, "the Filters controls are enabled");
-        bool notYet = false;
+        bool wired = true;
+        for (const char* n : {"ft8CfgFiltersForWait", "ft8CfgIgnoreWorkedBand", "ft8CfgIgnoreWorkedToday", "ft8CfgIgnoreIgnored"}) {
+            auto* c = find<QCheckBox>(d, n);
+            wired &= c && c->isEnabled() && !c->isChecked();
+        }
+        check(wired, "\"Use filters for Wait and Pounce ...\" and the three Ignore items are live, off by default");
+        bool stillNotYet = false;
         for (auto* c : d.findChildren<QCheckBox*>())
-            notYet |= !c->isEnabled() && c->text() == QLatin1String("Use filters for Wait and Pounce, CQ: First, etc. only")
-                      && c->toolTip().contains(QLatin1String("Not yet"));
-        check(notYet, "\"Use filters for Wait and Pounce ...\" and the Ignore items stay not yet");
+            stillNotYet |= !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet"))
+                           && (c->text().contains(QLatin1String("Wait and Pounce")) || c->text().startsWith(QLatin1String("worked")));
+        check(!stillNotYet, "no Wait or Ignore control is left not yet");
         find<QPushButton>(d, "ft8CfgOk")->click();
         check(d.config() == configured(), "the Filters defaults round trip");
     }
@@ -878,6 +896,10 @@ void filtersPageRoundTrip()
         find<QCheckBox>(d, "ft8CfgHideIgnored")->setChecked(true);
         find<QCheckBox>(d, "ft8CfgHideContinentEU")->setChecked(true);
         find<QCheckBox>(d, "ft8CfgHideContinentAN")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgFiltersForWait")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgIgnoreWorkedBand")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgIgnoreWorkedToday")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgIgnoreIgnored")->setChecked(true);
         find<QPushButton>(d, "ft8CfgIgnoreListAdd")->click();
         find<QListWidget>(d, "ft8CfgIgnoreList")->item(0)->setText(QStringLiteral("w1aw"));
         find<QPushButton>(d, "ft8CfgOk")->click();
@@ -894,6 +916,8 @@ void filtersPageRoundTrip()
               "OK returns the territories and their Hide boxes");
         check(f.hideContinents == QStringList({QStringLiteral("EU"), QStringLiteral("AN")}), "OK returns the continents");
         check(f.ignoreList == QStringList{QStringLiteral("W1AW")}, "OK returns the Ignore List");
+        check(f.forWaitAndPounceOnly && f.ignoreWorkedBand && f.ignoreWorkedToday && f.ignoreIgnored,
+              "OK returns \"Use filters for Wait and Pounce only\" and the three Ignore items");
     }
     {   // The highlight items are the Colors rules: one flag, two places.
         Ft8ConfigDialog d(configured(), QString(), QString());

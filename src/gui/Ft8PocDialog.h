@@ -8,12 +8,14 @@
 
 #include "CanonWindow.h"
 #include "models/Ft8Alerts.h"
+#include "models/Ft8DecodeFilter.h"
 #include "models/Ft8FalseDecodeFilter.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8Jt9PocModel.h"
 #include "models/Ft8Log.h"
 #include "models/Ft8UdpMessages.h"
 #include "models/Ft8PocConfig.h"
+#include "models/Ft8QsoSequencer.h"
 #include "models/Ft8TxController.h"
 
 #include <QHash>
@@ -201,6 +203,9 @@ private:
     // the waterfall labels (not the Rx Frequency pane). The last ~30 minutes of
     // decodes are kept so a change of filters redraws all three.
     bool filteredOut(const Ft8PocDecode& d) const;
+    bool filteredForPicks(const Ft8PocDecode& d) const;
+    Ft8FilterContext filterContext(const Ft8PocDecode& d) const;
+    Ft8SeqDecode sequencerDecode(const Ft8PocDecode& d) const;
     void noteDecode(const Ft8PocDecode& d, const Ft8Message& msg, const Ft8Highlight& hl, bool toMe);
     void rerenderFromKept();
 
