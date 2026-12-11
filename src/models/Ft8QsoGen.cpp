@@ -10,6 +10,15 @@ void Ft8QsoGen::setStation(const QString& myCall, const QString& myGrid)
     m_myGrid = myGrid.trimmed().toUpper();
 }
 
+void Ft8QsoGen::setContest(const Ft8PocConfig::Contest& contest)
+{
+    m_specOp = Ft8Contest::activity(contest);
+    m_fieldDayExchange = contest.fieldDayExchange.trimmed().toUpper();
+    m_rttyExchange = contest.rttyExchange.trimmed().toUpper();
+    m_contestName = contest.contestName.trimmed().toUpper();
+    m_individualContestName = contest.individualContestName;
+}
+
 void Ft8QsoGen::setCqTypeFromTx6(const QString& tx6Text)
 {
     m_cqType = ft8CqTypeFromText(tx6Text.toUpper());
@@ -31,6 +40,13 @@ Ft8QsoTxSet Ft8QsoGen::generate(const Ft8QsoGenInput& in)
     m.cqType = m_cqType;
     m.unconditional = in.unconditional;
     m.lastCallsign = m_lastCallsign;
+    m.specOp = m_specOp;
+    m.fieldDayExchange = m_fieldDayExchange;
+    m.rttyExchange = m_rttyExchange;
+    m.serial = m_serial;
+    m.contestName = m_contestName;
+    m.individualContestName = m_individualContestName;
+    m.tuMessage = in.tuMessage;
     const Ft8StdMsgs out = ft8GenStdMsgs(m);
     m_lastCallsign = out.lastCallsign;
 

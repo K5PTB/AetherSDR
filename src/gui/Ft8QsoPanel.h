@@ -109,6 +109,12 @@ public:
     void setRfPower(int percent);
     // The window's own persisted state, written into `t` (the other fields of `t` are left alone).
     void collect(Ft8PocConfig::Transmit& t) const;
+    // The special operating activity in force (item 14) and the serial number box, which WSJT-X shows only for
+    // EU VHF and for FT Roundup with a "DX" or "#" exchange.
+    Ft8SpecOp specOp() const { return m_specOp; }
+    int serialNumber() const;
+    void setSerialNumber(int n);
+    bool serialVisible() const;
     Ft8QsoSequencer& sequencer() { return m_seq; }
     const Ft8QsoSequencer& sequencer() const { return m_seq; }
 
@@ -247,6 +253,8 @@ private:
     Ft8PocConfig::Transmit m_tx;       // the Transmit page's options in force
     Ft8PocConfig::Logging m_log;       // the Logging page's options in force
     Ft8Mode m_mode = Ft8Mode::Ft8;
+    Ft8PocConfig::Contest m_contest;   // the Special Operating Activity page's options in force
+    Ft8SpecOp m_specOp = Ft8SpecOp::None;
     QString m_myCall;
     QString m_myGrid;
     bool m_replaying = false;
@@ -278,6 +286,7 @@ private:
     QLineEdit* m_dxCall{nullptr};
     QLineEdit* m_dxGrid{nullptr};
     QSpinBox* m_report{nullptr};
+    QSpinBox* m_serial{nullptr};         // sbSerialNumber: hidden unless the activity uses it
     QPushButton* m_genStd{nullptr};
     QPushButton* m_logQso{nullptr};
     QLineEdit* m_txEdit[6]{};          // Tx5 is the combo's line edit

@@ -54,6 +54,8 @@ class Ft8AlertPlayer;
 class Ft8PskReporterSpotter;
 class Ft8SlotClock;
 class Ft8UdpServer;
+class Ft8CabrilloLog;
+class Ft8CabrilloLogWindow;
 class Ft8QsoLogger;
 class Ft8LogSecrets;
 class Ft8LogQsoDialog;
@@ -180,6 +182,11 @@ private:
     void onQsoAccepted(const AetherSDR::Ft8LogQso& qso, const Ft8PocConfig::Logging::Remember& remember,
                        bool storeRemember, bool simulated = false);
     void applyLoggingConfig();
+    // The special operating activity (item 14): the header's indicator, and the contest log (File menu).
+    void updateActivityIndicator();
+    void showCabrilloLog();
+    void exportCabrillo();
+    void resetCabrillo();
 
     // Decode Lists settings: the tables' columns, font, rows and separators.
     void applyDisplayConfig();
@@ -293,6 +300,9 @@ private:
     Ft8QsoLogger* m_logger{nullptr};  // the log file, worked-before, UDP and uploads of an accepted QSO
     Ft8LogSecrets* m_secrets{nullptr};   // the API key and the eQSL password, in the keychain
     QPointer<Ft8LogQsoDialog> m_logDialog;
+    Ft8CabrilloLog* m_cabrillo{nullptr};                 // the contest log, in the FT8 data folder
+    QPointer<Ft8CabrilloLogWindow> m_cabrilloWindow;
+    QLabel* m_specOpChip{nullptr};     // the header's activity indicator, shown while one is selected
     QList<Ft8ExternalHighlight> m_external;   // HighlightCallsign requests, the top-priority rule
     QVector<Ft8PocDecode> m_kept;     // every shown-or-hidden decode of the last ~30 min, in arrival order
     int m_subSlot = -1;               // the slot the Band activity subtitle counts

@@ -11,6 +11,7 @@
 class QCheckBox;
 class QComboBox;
 class QDateTimeEdit;
+class QLabel;
 class QLineEdit;
 
 namespace AetherSDR {
@@ -60,6 +61,7 @@ private:
     QCheckBox* m_saveSatellite{nullptr};
     QComboBox* m_satMode{nullptr};
     QCheckBox* m_saveSatMode{nullptr};
+    QLabel* m_error{nullptr};         // "Invalid QSO Data": an activity needs an exchange sent and received
     QLineEdit* m_freqRx{nullptr};
     QCheckBox* m_saveFreqRx{nullptr};
 };

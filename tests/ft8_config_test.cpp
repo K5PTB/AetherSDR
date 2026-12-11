@@ -630,7 +630,7 @@ int testLogging()
     const Ft8PocConfig d;
     const auto& l = d.logging;
     if (l.promptToLog || !l.autoLog || !l.contestingOnly || !l.opCall.isEmpty() || l.logAsRtty || l.reportInComments
-        || l.log4DigitGrids || l.zz00)
+        || l.log4DigitGrids || l.zz00 || l.specOpInComments)
         return fail("Logging defaults: PromptToLog off, AutoLog on, ContestingOnly on, the rest off");
     if (l.cloudlog || !l.cloudlogUrl.isEmpty() || l.cloudlogStationId != 1 || l.eqsl || !l.eqslUser.isEmpty()
         || !l.eqslNick.isEmpty() || l.n1mm || l.n1mmServer != "127.0.0.1" || l.n1mmPort != 2333)
@@ -643,6 +643,7 @@ int testLogging()
     c.logging.contestingOnly = false;
     c.logging.opCall = "  k5abc ";
     c.logging.logAsRtty = c.logging.reportInComments = c.logging.log4DigitGrids = c.logging.zz00 = true;
+    c.logging.specOpInComments = true;
     c.logging.cloudlog = true;
     c.logging.cloudlogUrl = " https://log.example.org ";
     c.logging.cloudlogStationId = 123456;
@@ -779,7 +780,7 @@ int testTransmit()
         || t.clearDxCall || t.clearDxGrid || !t.progressRed || t.alternateBindings || t.txDelayS != 0.2
         || t.cwIdAfter73 || t.cwIdIntervalMin != 0 || t.autoSeq || t.respondCq != 0 || !t.waitFeatures || t.holdTxFreq || t.txFirst || t.sendRR73 || t.txOffsetHz != 1500
         || t.macros != QStringList{"TNX 73 GL"}
-        || t.outAttenuation != 0 || t.pwrBandTxMemory || t.pwrBandTuneMemory
+        || t.outAttenuation != 0 || t.pwrBandTxMemory || t.pwrBandTuneMemory || t.serialNumber != 1
         || !t.pwrBandTxTable.isEmpty() || !t.pwrBandTuneTable.isEmpty())
         return fail("Transmit defaults are WSJT-X's");
 
@@ -798,6 +799,7 @@ int testTransmit()
     x.waitFeatures = false;
     x.txOffsetHz = 2100;
     x.macros = {"73 GL", "QRZ?"};
+    x.serialNumber = 77;                       // the serial number box (item 14)
     x.outAttenuation = 123;                    // the Pwr slider and its memory by band (item 12g)
     x.pwrBandTxMemory = x.pwrBandTuneMemory = true;
     x.pwrBandTxTable = {{"20m", 60}, {"40m", 0}};
@@ -861,13 +863,76 @@ int testTransmit()
     wild.transmit.tuneWatchdogS = 0;
     wild.transmit.txDelayS = 3.0;
     wild.transmit.txOffsetHz = 9000;
+    wild.transmit.serialNumber = 9999;
     wild.normalize();
+    if (wild.transmit.serialNumber != 4095) return fail("the serial number is clamped to 1..4095");
+    wild.transmit.serialNumber = 0;
+    wild.normalize();
+    if (wild.transmit.serialNumber != 1) return fail("the serial number is at least 1");
     if (wild.transmit.watchdogMinutes != 99 || wild.transmit.tuneWatchdogS != 1 || wild.transmit.txDelayS != 0.5
         || wild.transmit.txOffsetHz != wild.waterfall.endHz)
         return fail("Transmit values are clamped to their ranges");
     if (wild.transmit.outAttenuation != 450 || wild.transmit.pwrBandTxTable.size() != 2
         || wild.transmit.pwrBandTxTable.value("20m") != 0 || wild.transmit.pwrBandTxTable.value("40m") != 450)
         return fail("Pwr is clamped to 0..450, its band tables too, and a blank band name is dropped");
+    return 0;
+}
+
+// Item 14: the Special Operating Activity section, at WSJT-X's stored defaults (Configuration.cpp:2351-2353, 2644-2645,
+// 2657): no activity, NA VHF selected, the exchanges empty.
+int testContest()
+{
+    using namespace AetherSDR;
+    const Ft8PocConfig d;
+    const auto& k = d.contest;
+    if (k.enabled || k.selected != 1 || !k.fieldDayExchange.isEmpty() || !k.rttyExchange.isEmpty() || !k.contestName.isEmpty()
+        || k.individualContestName || k.nccc || !(k.cabrillo == Ft8PocConfig::Contest::Cabrillo()))
+        return fail("Contest defaults: off, NA VHF selected, the exchanges and names empty");
+
+    Ft8PocConfig c;
+    c.contest.enabled = true;
+    c.contest.selected = 4;
+    c.contest.fieldDayExchange = " 6a snj ";
+    c.contest.rttyExchange = " nj ";
+    c.contest.contestName = " sprint ";
+    c.contest.individualContestName = true;
+    c.contest.nccc = true;
+    c.contest.cabrillo.location = " SNJ ";
+    c.contest.cabrillo.contest = "ARRL-RTTY";
+    c.contest.cabrillo.callsign = "K5PTB";
+    c.contest.cabrillo.categoryOperator = "SINGLE-OP";
+    c.contest.cabrillo.categoryTransmitter = "ONE";
+    c.contest.cabrillo.categoryPower = "LOW";
+    c.contest.cabrillo.categoryAssisted = "NON-ASSISTED";
+    c.contest.cabrillo.categoryBand = "ALL";
+    c.contest.cabrillo.claimedScore = "12";
+    c.contest.cabrillo.operators = "K5PTB";
+    c.contest.cabrillo.club = "LAARK";
+    c.contest.cabrillo.name = "Paul";
+    c.contest.cabrillo.address1 = "a";
+    c.contest.cabrillo.address2 = "b";
+    c.normalize();
+    if (c.contest.fieldDayExchange != "6A SNJ" || c.contest.rttyExchange != "NJ" || c.contest.contestName != "SPRI"
+        || c.contest.cabrillo.location != "SNJ")
+        return fail("the exchanges are trimmed and upper case, the contest name is at most 4 characters");
+    const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c));
+    if (!(back.contest == c.contest)) return fail("the Contest section round trips, the Cabrillo fields too");
+    // An id outside WSJT-X's range reads as NA VHF; Fox, Hound and Q65 Pileup are kept as stored.
+    for (int id : {6, 7, 9}) {
+        Ft8PocConfig f;
+        f.contest.selected = id;
+        if (Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, f)).contest.selected != id)
+            return fail("a Fox, Hound or Q65 Pileup selection is kept");
+    }
+    Ft8PocConfig wild;
+    wild.contest.selected = 42;
+    wild.normalize();
+    if (wild.contest.selected != 1) return fail("an unknown activity id reads as the default");
+    const QJsonObject kept = Ft8PocConfig::toDocument(
+        QJsonDocument::fromJson(R"({"sets":{"Default":{"contest":{"future":1,"cabrillo":{"also":2}}}}})").object(), c);
+    const QJsonObject ko = kept["sets"].toObject()["Default"].toObject()["contest"].toObject();
+    if (ko["future"].toInt() != 1 || ko["cabrillo"].toObject()["also"].toInt() != 2)
+        return fail("unknown keys in the contest section survive");
     return 0;
 }
 
@@ -883,6 +948,7 @@ int main()
     if (int rc = testSaving()) return rc;
     if (int rc = testNetwork()) return rc;
     if (int rc = testLogging()) return rc;
+    if (int rc = testContest()) return rc;
     if (int rc = testPskReporter()) return rc;
     if (int rc = testAlerts()) return rc;
     if (int rc = testNormalize()) return rc;

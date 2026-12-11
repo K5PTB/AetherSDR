@@ -440,6 +440,7 @@ void Ft8PocConfig::normalize()
         }
         t.macros = macros;
         t.outAttenuation = std::clamp(t.outAttenuation, 0, 450);   // the slider's range
+        t.serialNumber = std::clamp(t.serialNumber, 1, 4095);      // sbSerialNumber's range
         for (QMap<QString, int>* table : {&t.pwrBandTxTable, &t.pwrBandTuneTable}) {
             QMap<QString, int> kept;
             for (auto it = table->cbegin(); it != table->cend(); ++it) {
@@ -487,6 +488,21 @@ void Ft8PocConfig::normalize()
         l.n1mmPort = std::clamp(l.n1mmPort, 0, 65534);   // WSJT-X's spin box maximum
         l.remember.txPower = l.remember.txPower.trimmed();
         l.remember.freqRx = l.remember.freqRx.trimmed();
+    }
+
+    {
+        Contest& k = contest;
+        k.fieldDayExchange = k.fieldDayExchange.trimmed().toUpper();
+        k.rttyExchange = k.rttyExchange.trimmed().toUpper();
+        k.contestName = k.contestName.trimmed().toUpper().left(4);   // the box takes 4 characters
+        // WSJT-X ids: 1 NA VHF .. 5 WW Digi, 6 Fox, 7 Hound, 8 ARRL Digi, 9 Q65 Pileup.
+        if (k.selected < 1 || k.selected > 9) k.selected = 1;
+        for (QString* f : {&k.cabrillo.location, &k.cabrillo.contest, &k.cabrillo.callsign,
+                           &k.cabrillo.categoryOperator, &k.cabrillo.categoryTransmitter,
+                           &k.cabrillo.categoryPower, &k.cabrillo.categoryAssisted, &k.cabrillo.categoryBand,
+                           &k.cabrillo.claimedScore, &k.cabrillo.operators, &k.cabrillo.club, &k.cabrillo.name,
+                           &k.cabrillo.address1, &k.cabrillo.address2})
+            *f = f->trimmed();
     }
 
     pskReporter.host = pskReporter.host.trimmed();
@@ -658,6 +674,7 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
         t.sendRR73 = boolOr(tx, "sendRR73", t.sendRR73);
         t.txOffsetHz = intOr(tx, "txOffsetHz", t.txOffsetHz);
         t.outAttenuation = intOr(tx, "outAttenuation", t.outAttenuation);
+        t.serialNumber = intOr(tx, "serialNumber", t.serialNumber);
         t.pwrBandTxMemory = boolOr(tx, "pwrBandTxMemory", t.pwrBandTxMemory);
         t.pwrBandTuneMemory = boolOr(tx, "pwrBandTuneMemory", t.pwrBandTuneMemory);
         for (const auto& [key, table] : {std::pair{"pwrBandTxTable", &t.pwrBandTxTable},
@@ -706,6 +723,7 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
         l.reportInComments = boolOr(lg, "reportInComments", l.reportInComments);
         l.log4DigitGrids = boolOr(lg, "log4DigitGrids", l.log4DigitGrids);
         l.zz00 = boolOr(lg, "zz00", l.zz00);
+        l.specOpInComments = boolOr(lg, "specOpInComments", l.specOpInComments);
         l.cloudlog = boolOr(lg, "cloudlog", l.cloudlog);
         l.cloudlogUrl = stringOr(lg, "cloudlogUrl", l.cloudlogUrl);
         l.cloudlogStationId = intOr(lg, "cloudlogStationId", l.cloudlogStationId);
@@ -729,6 +747,34 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
         r.satellite = stringOr(rm, "satellite", r.satellite);
         r.satMode = stringOr(rm, "satMode", r.satMode);
         r.freqRx = stringOr(rm, "freqRx", r.freqRx);
+    }
+
+    const QJsonObject ct = set.value(QStringLiteral("contest")).toObject();
+    {
+        Contest& k = c.contest;
+        k.enabled = boolOr(ct, "enabled", k.enabled);
+        k.selected = intOr(ct, "selected", k.selected);
+        k.fieldDayExchange = stringOr(ct, "fieldDayExchange", k.fieldDayExchange);
+        k.rttyExchange = stringOr(ct, "rttyExchange", k.rttyExchange);
+        k.contestName = stringOr(ct, "contestName", k.contestName);
+        k.individualContestName = boolOr(ct, "individualContestName", k.individualContestName);
+        k.nccc = boolOr(ct, "nccc", k.nccc);
+        const QJsonObject cb = ct.value(QStringLiteral("cabrillo")).toObject();
+        Contest::Cabrillo& b = k.cabrillo;
+        b.location = stringOr(cb, "location", b.location);
+        b.contest = stringOr(cb, "contest", b.contest);
+        b.callsign = stringOr(cb, "callsign", b.callsign);
+        b.categoryOperator = stringOr(cb, "categoryOperator", b.categoryOperator);
+        b.categoryTransmitter = stringOr(cb, "categoryTransmitter", b.categoryTransmitter);
+        b.categoryPower = stringOr(cb, "categoryPower", b.categoryPower);
+        b.categoryAssisted = stringOr(cb, "categoryAssisted", b.categoryAssisted);
+        b.categoryBand = stringOr(cb, "categoryBand", b.categoryBand);
+        b.claimedScore = stringOr(cb, "claimedScore", b.claimedScore);
+        b.operators = stringOr(cb, "operators", b.operators);
+        b.club = stringOr(cb, "club", b.club);
+        b.name = stringOr(cb, "name", b.name);
+        b.address1 = stringOr(cb, "address1", b.address1);
+        b.address2 = stringOr(cb, "address2", b.address2);
     }
 
     const QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();
@@ -928,6 +974,7 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
         tx.insert(QStringLiteral("txOffsetHz"), t.txOffsetHz);
         tx.insert(QStringLiteral("macros"), toJson(t.macros));
         tx.insert(QStringLiteral("outAttenuation"), t.outAttenuation);
+        tx.insert(QStringLiteral("serialNumber"), t.serialNumber);
         tx.insert(QStringLiteral("pwrBandTxMemory"), t.pwrBandTxMemory);
         tx.insert(QStringLiteral("pwrBandTuneMemory"), t.pwrBandTuneMemory);
         for (const auto& [key, table] : {std::pair{"pwrBandTxTable", &t.pwrBandTxTable},
@@ -974,6 +1021,7 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
         lg.insert(QStringLiteral("reportInComments"), l.reportInComments);
         lg.insert(QStringLiteral("log4DigitGrids"), l.log4DigitGrids);
         lg.insert(QStringLiteral("zz00"), l.zz00);
+        lg.insert(QStringLiteral("specOpInComments"), l.specOpInComments);
         lg.insert(QStringLiteral("cloudlog"), l.cloudlog);
         lg.insert(QStringLiteral("cloudlogUrl"), l.cloudlogUrl);
         lg.insert(QStringLiteral("cloudlogStationId"), l.cloudlogStationId);
@@ -999,6 +1047,36 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
         rm.insert(QStringLiteral("freqRx"), r.freqRx);
         lg.insert(QStringLiteral("remember"), rm);
         set.insert(QStringLiteral("logging"), lg);
+    }
+
+    {
+        const Contest& k = c.contest;
+        QJsonObject ct = set.value(QStringLiteral("contest")).toObject();
+        ct.insert(QStringLiteral("enabled"), k.enabled);
+        ct.insert(QStringLiteral("selected"), k.selected);
+        ct.insert(QStringLiteral("fieldDayExchange"), k.fieldDayExchange);
+        ct.insert(QStringLiteral("rttyExchange"), k.rttyExchange);
+        ct.insert(QStringLiteral("contestName"), k.contestName);
+        ct.insert(QStringLiteral("individualContestName"), k.individualContestName);
+        ct.insert(QStringLiteral("nccc"), k.nccc);
+        QJsonObject cb = ct.value(QStringLiteral("cabrillo")).toObject();
+        const Contest::Cabrillo& b = k.cabrillo;
+        cb.insert(QStringLiteral("location"), b.location);
+        cb.insert(QStringLiteral("contest"), b.contest);
+        cb.insert(QStringLiteral("callsign"), b.callsign);
+        cb.insert(QStringLiteral("categoryOperator"), b.categoryOperator);
+        cb.insert(QStringLiteral("categoryTransmitter"), b.categoryTransmitter);
+        cb.insert(QStringLiteral("categoryPower"), b.categoryPower);
+        cb.insert(QStringLiteral("categoryAssisted"), b.categoryAssisted);
+        cb.insert(QStringLiteral("categoryBand"), b.categoryBand);
+        cb.insert(QStringLiteral("claimedScore"), b.claimedScore);
+        cb.insert(QStringLiteral("operators"), b.operators);
+        cb.insert(QStringLiteral("club"), b.club);
+        cb.insert(QStringLiteral("name"), b.name);
+        cb.insert(QStringLiteral("address1"), b.address1);
+        cb.insert(QStringLiteral("address2"), b.address2);
+        ct.insert(QStringLiteral("cabrillo"), cb);
+        set.insert(QStringLiteral("contest"), ct);
     }
 
     QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();

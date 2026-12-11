@@ -2,6 +2,7 @@
 
 #include "BandSettings.h"
 #include "DecoderAudioModel.h"
+#include "Ft8Contest.h"
 #include "Ft8Jt9DecData.h"
 #include "Ft8Jt9Version.h"
 #include "Ft8Message.h"
@@ -701,8 +702,10 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     pr.n2pass = 2;
     pr.nranera = 6;
     pr.naggressive = 0;
-    // Single decode adds 32 (mainwindow.cpp:5496); only FST4 reads it (lib/decoder.f90:138, 1209).
-    pr.nexp_decode = d.config.transmit.singleDecode ? 32 : 0;
+    // nexp_decode follows the special operating activity (mainwindow.cpp:5492-5495: 1 for a 4-character grid
+    // exchange, 2 EU VHF, 3 Field Day, 4 FT Roundup); Single decode adds 32 (:5496), which only FST4 reads
+    // (lib/decoder.f90:138, 1209).
+    pr.nexp_decode = Ft8Contest::nexpDecode(Ft8Contest::activity(d.config.contest), d.config.transmit.singleDecode);
     pr.b_even_seq = (d.nutc % 10) == 0;
     pr.b_superfox = false;
     pr.yymmdd = replay ? int(QDateTime::fromMSecsSinceEpoch(d.slotStartMs, QTimeZone::UTC).toString(QStringLiteral("yyMMdd")).toInt()) : -1;

@@ -5,6 +5,7 @@
 // keychain is never touched.
 
 #include "ft8_fake_services.h"
+#include "models/Ft8CabrilloLog.h"
 #include "models/Ft8Log.h"
 #include "models/Ft8LogSecrets.h"
 #include "models/Ft8LogUploads.h"
@@ -477,12 +478,31 @@ void simulatedQso()
     check(n1mm.got.isEmpty(), "nothing went to the secondary UDP server");
     check(cloud.requests.isEmpty() && eqsl.requests.isEmpty(), "no Cloudlog or eQSL upload");
 
+    // An activity's QSO made with simulated decodes never reaches the contest log either (item 17's rule, item 14).
+    Ft8CabrilloLog cabrillo;
+    cabrillo.setPath(Ft8CabrilloLog::filePath(dir.path()));
+    logger.setCabrillo(&cabrillo);
+    Ft8LogQso cq = q;
+    cq.specOp = Ft8SpecOp::NaVhf;
+    cq.xSent = QStringLiteral("EM13");
+    cq.xRcvd = QStringLiteral("FN42");
+    check(logger.acceptSimulated(cq), "acceptSimulated: an activity's QSO");
+    check(cabrillo.count() == 0 && !QFileInfo::exists(Ft8CabrilloLog::filePath(dir.path())),
+          "the contest log did not learn it, and no contest log file was made");
+
     // The control: the same QSO, real, reaches every one of them, so the checks above can fail.
+    check(logger.accept(cq) && cabrillo.count() == 1, "the same activity QSO logged for real is in the contest log");
+    {
+        Ft8LogQso bad = cq;
+        bad.xRcvd.clear();
+        check(!logger.accept(bad) && logger.lastRefused() && cabrillo.count() == 1,
+              "an activity's QSO the contest log refuses is not logged at all");
+    }
     check(logger.accept(q), "the same QSO logged for real...");
-    check(waitFor([&] { return server.count(5) == 1 && server.count(12) == 1 && !n1mm.got.isEmpty()
-                               && cloud.requests.size() == 1 && eqsl.requests.size() == 1; }),
+    check(waitFor([&] { return server.count(5) == 2 && server.count(12) == 2 && !n1mm.got.isEmpty()
+                               && cloud.requests.size() == 2 && eqsl.requests.size() == 2; }),
           "...reaches the UDP server, N1MM, Cloudlog and eQSL");
-    check(QFileInfo::exists(logger.logPath()) && worked == 1, "...and the real log and worked-before");
+    check(QFileInfo::exists(logger.logPath()) && worked == 2, "...and the real log and worked-before");
 }
 
 int main(int argc, char** argv)

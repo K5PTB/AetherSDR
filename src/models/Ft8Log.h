@@ -6,6 +6,7 @@
 //   initLogQSO       widgets/logqso.cpp:214-360        what the dialog starts with, and whether it shows
 //   the decision     mainwindow.cpp:8113, logqso.cpp:353-354
 
+#include "models/Ft8Contest.h"
 #include "models/Ft8PocConfig.h"
 
 #include <QByteArray>
@@ -34,8 +35,9 @@ struct Ft8LogQso {
     QString myGrid;
     QString txPower;
     QString operatorCall;
-    QString xSent;             // kept, empty: there are no special operating activities here
+    QString xSent;             // the contest exchange sent and received (empty outside an activity)
     QString xRcvd;
+    Ft8SpecOp specOp = Ft8SpecOp::None;   // the activity: the ADIF record's contest fields follow it (logbook.cpp:165-176)
     QString propMode;          // ADIF PROP_MODE id, "" for none
     QString satellite;
     QString satMode;
@@ -48,12 +50,12 @@ enum class Action { None, Prompt, Auto };
 
 // A QSO is complete (the sequencer says so): what happens. WSJT-X starts the log timer only when
 // PromptToLog or AutoLog is on (mainwindow.cpp:8113); initLogQSO then logs without the dialog when
-// AutoLog is on and ContestingOnly is off (logqso.cpp:353-354, no special activity here), else it
-// shows the dialog. The Log QSO button always shows it (on_logQSOButton_clicked).
-Action decide(const Ft8PocConfig::Logging& l);
+// AutoLog is on and either an activity is selected (NONE < op < FOX, or ARRL Digi: every activity here) or
+// ContestingOnly is off (logqso.cpp:353-354), else it shows the dialog. The Log QSO button always shows it
+// (on_logQSOButton_clicked).
+Action decide(const Ft8PocConfig::Logging& l, Ft8SpecOp op = Ft8SpecOp::None);
 
-// LogBook::QSOToADIF, minus the Field Day / RTTY contest branches (no special activities). The
-// record has no <eor>.
+// LogBook::QSOToADIF. The record has no <eor>.
 QByteArray qsoToAdif(const Ft8LogQso& q);
 // MessageClient::logged_ADIF's text (MessageClient.cpp:675): a header, the record and " <EOR>".
 QByteArray loggedAdifText(const QByteArray& record);
@@ -72,7 +74,8 @@ QString testLogFilePath(const QString& dir);
 // window's state when the button was pressed), `dialHz` the dial plus the Tx offset.
 Ft8LogQso initialQso(const Ft8QsoComplete& complete, const QString& mode, quint64 dialHz,
                      const QString& band, const QString& myCall, const QString& myGrid,
-                     const Ft8PocConfig::Logging& l);
+                     const Ft8PocConfig::Logging& l,
+                     const Ft8PocConfig::Contest& contest = Ft8PocConfig::Contest());
 
 // The Log QSO dialog's memory (LogQSO::storeSettings) after the QSO was accepted.
 void remember(Ft8PocConfig::Logging::Remember& r, const Ft8LogQso& q);

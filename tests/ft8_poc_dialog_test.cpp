@@ -305,6 +305,14 @@ int main(int argc, char** argv)
         for (QAction* a : fileBtn ? fileBtn->menu()->actions() : QList<QAction*>{})
             outputAction = outputAction || a->text() == QLatin1String("Show output folder");
         check(outputAction, "the File menu has Show output folder");
+        // Item 14: the contest log is reached from the File menu, not from new buttons.
+        QStringList fileItems;
+        for (QAction* a : fileBtn ? fileBtn->menu()->actions() : QList<QAction*>{}) fileItems << a->text();
+        check(fileItems.contains(QStringLiteral("Contest log...")) && fileItems.contains(QStringLiteral("Export Cabrillo log..."))
+                  && fileItems.contains(QStringLiteral("Reset Cabrillo log...")),
+              "the File menu has the contest log, its export and its reset");
+        check(inHeader("ft8Activity") && !dialog.findChild<QLabel*>(QStringLiteral("ft8Activity"))->isVisible(),
+              "the activity indicator is in the header and hidden with no activity");
         check(!dialog.findChild<QLabel*>(QStringLiteral("ft8Muted")) || dialog.findChild<QLabel*>(QStringLiteral("ft8Muted"))->text().isEmpty()
                   || !dialog.findChild<QLabel*>(QStringLiteral("ft8Muted"))->text().startsWith(QLatin1String("Logging to")),
               "no \"Logging to <folder>\" line");
@@ -453,6 +461,28 @@ int main(int argc, char** argv)
                 check(std::abs(p2 - 500) > 30, "(it differs from the default layout, so it was restored)");
             }
         }
+    }
+
+    // Item 14: a window opened with an activity selected shows it in the header, with its serial box rules.
+    {
+        Ft8PocConfig withActivity = model.config();
+        withActivity.contest.enabled = true;
+        withActivity.contest.selected = 3;     // Field Day
+        withActivity.contest.fieldDayExchange = QStringLiteral("6A SNJ");
+        model.setConfig(withActivity);
+        Ft8PocDialog contestWin(&model, &dxcc);
+        contestWin.show();
+        settle();
+        auto* chip = contestWin.findChild<QLabel*>(QStringLiteral("ft8Activity"));
+        check(chip && chip->isVisible() && chip->text() == QLatin1String("Field Day") && chip->toolTip().contains(QLatin1String("ARRL Field Day")),
+              "the header shows \"Field Day\" with a tooltip while the activity is selected");
+        auto* tx1 = contestWin.findChild<QLineEdit*>(QStringLiteral("ft8Tx1Text"));
+        check(tx1 && !tx1->isEnabled(), "Field Day leaves Tx1 out in the real window");
+        auto* serial = contestWin.findChild<QSpinBox*>(QStringLiteral("ft8Serial"));
+        check(serial && !serial->isVisible(), "Field Day has no serial number box");
+        contestWin.hide();
+        withActivity.contest.enabled = false;
+        model.setConfig(withActivity);
     }
 
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");

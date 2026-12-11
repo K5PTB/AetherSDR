@@ -226,6 +226,8 @@ struct Ft8PocConfig {
         int outAttenuation = 0;
         bool pwrBandTxMemory = false;
         bool pwrBandTuneMemory = false;
+        // The serial number box (item 14): "SerialNumber" (mainwindow.cpp:1485, 1729), 1..4095.
+        int serialNumber = 1;
         QMap<QString, int> pwrBandTxTable;
         QMap<QString, int> pwrBandTuneTable;
         bool operator==(const Transmit&) const = default;
@@ -275,6 +277,7 @@ struct Ft8PocConfig {
         bool reportInComments = false;     // "dBtoComments" (:2586)
         bool log4DigitGrids = false;       // "Log4digitGrids" (:2612)
         bool zz00 = false;                 // "ZZ00" (:2611): log ZZ00 for a missing grid
+        bool specOpInComments = false;     // "specOptoComments" (:2587): the activity's name goes in the comments
         bool cloudlog = false;             // "CloudLog" (:2653)
         QString cloudlogUrl;               // "CloudLogApiUrl" (:2654)
         int cloudlogStationId = 1;         // "CloudLogStationID" (:2656)
@@ -302,6 +305,27 @@ struct Ft8PocConfig {
         } remember;
         bool operator==(const Logging&) const = default;
     } logging;
+
+    // The Special Operating Activity page (item 14), FT8 / FT4 activities only: NA VHF, EU VHF, ARRL Field Day,
+    // FT Roundup messages, WW Digi, ARRL Digi. Stored defaults are WSJT-X v3.0.2's (Configuration.cpp:2351-2353,
+    // 2644-2645, 2657): no activity, the first one ("NA VHF") selected, the exchanges empty. Q65 Pileup, Fox and
+    // Hound (ids 9, 6, 7) are kept as stored but are not activities here: activity() says None for them.
+    struct Contest {
+        bool enabled = false;               // "SpecialOpActivity": the group box
+        int selected = 1;                   // "SelectedActivity": WSJT-X's SpecialOperatingActivity id
+        QString fieldDayExchange;           // "Field_Day_Exchange": "6A SNJ"
+        QString rttyExchange;               // "RTTY_Exchange": "NJ", "DX", "#", "0001"
+        QString contestName;                // "Contest_Name", at most 4 characters, upper case
+        bool individualContestName = false; // "Individual_Contest_Name": CQ <name> and the comments use it
+        bool nccc = false;                  // "NCCC_Sprint": stored; the FT4 sprint sequencing is not ported
+        // The Export Cabrillo dialog's memory (widgets/ExportCabrillo.cpp:27-56), one string per field.
+        struct Cabrillo {
+            QString location, contest, callsign, categoryOperator, categoryTransmitter, categoryPower,
+                categoryAssisted, categoryBand, claimedScore, operators, club, name, address1, address2;
+            bool operator==(const Cabrillo&) const = default;
+        } cabrillo;
+        bool operator==(const Contest&) const = default;
+    } contest;
 
     // The Network Services page's PSK Reporter group (WSJT-X's Settings > Reporting). Stored defaults
     // are WSJT-X v3.0.2's (Configuration.cpp:2498-2499, PSKReporter.cpp:34-35): off, UDP, and

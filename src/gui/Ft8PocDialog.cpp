@@ -4,6 +4,7 @@
 #include "CanonScrollBarStyle.h"
 #include "CanonTableStyle.h"
 #include "FramelessResizer.h"
+#include "Ft8CabrilloWindow.h"
 #include "Ft8ConfigDialog.h"
 #include "Ft8KeyGuard.h"
 #include "Ft8LogQsoDialog.h"
@@ -19,6 +20,8 @@
 #include "map/MapDisplayWidget.h"
 #include "models/BandSettings.h"
 #include "models/Ft8AlertPlayer.h"
+#include "models/Ft8CabrilloLog.h"
+#include "models/Ft8Contest.h"
 #include "models/Ft8DecodeFilter.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8MapSelection.h"
@@ -43,6 +46,7 @@
 #include <QRegularExpression>
 #include <QUrl>
 #include <QMenu>
+#include <QMessageBox>
 #include <QButtonGroup>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -367,6 +371,7 @@ QPushButton#ft8EnableTx:checked, QPushButton#ft8Tune:checked {
 }
 QLabel#ft8TxState[transmitting="true"] { color: {{color.accent.danger}}; font-weight: 700; }
 QLabel#ft8TxWatchdog[warn="true"] { color: {{color.canon.onAccent}}; background: {{color.accent.warning}}; border-radius: 4px; }
+QLabel#ft8Activity { color: {{color.canon.ink}}; background: {{color.canon.raised}}; border: 1px solid {{color.canon.lineHi}}; border-radius: 9px; padding: 1px 8px; font-size: 12px; }
 QLabel#ft8Warning { color: {{color.canon.onAccent}}; background: {{color.accent.warning}}; border-radius: 9px; padding: 1px 8px; font-size: 12px; }
 QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
 )");
@@ -630,6 +635,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_logger = new Ft8QsoLogger(this);
     m_logger->setUdp(m_udp);
     m_logger->setSecrets(m_secrets);
+    m_cabrillo = new Ft8CabrilloLog;
+    m_logger->setCabrillo(m_cabrillo);
     m_logger->setWorkedSink([this](const Ft8LogQso& q) {
         if (!m_dxcc) return;
         QsoRecord rec;   // what AdifParser would read from the record: FT8 and FT4 are DATA
@@ -674,6 +681,8 @@ Ft8PocDialog::~Ft8PocDialog()
         m_txCtl->shutdown();
     }
     flushSave();
+    delete m_cabrillo;   // the logger that holds it is a child, already gone or going: it is not used again
+    m_cabrillo = nullptr;
 }
 
 void Ft8PocDialog::setTxController(Ft8TxController* ctl)
@@ -857,6 +866,11 @@ void Ft8PocDialog::buildHeaderControls(QWidget* header)
         menu->addAction(tr("Decode remaining files in directory..."), this, [this] { openReplayFile(true); });
         menu->addAction(tr("Open folder..."), this, [this] { openReplayFolder(); });
         menu->addSeparator();
+        // WSJT-X's File menu: Contest Log, Export Cabrillo log, Reset Cabrillo log (mainwindow.cpp:4870, 11991, 11971).
+        menu->addAction(tr("Contest log..."), this, [this] { showCabrilloLog(); });
+        menu->addAction(tr("Export Cabrillo log..."), this, [this] { exportCabrillo(); });
+        menu->addAction(tr("Reset Cabrillo log..."), this, [this] { resetCabrillo(); });
+        menu->addSeparator();
         m_outputAction = menu->addAction(tr("Show output folder"), this, [this] {
             if (!m_model->outputDir().isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(m_model->outputDir()));
         });
@@ -877,6 +891,11 @@ void Ft8PocDialog::buildHeaderControls(QWidget* header)
     connect(m_settingsBtn, &QPushButton::clicked, this, &Ft8PocDialog::openSettings);
     row->addWidget(m_settingsBtn);
 
+    m_specOpChip = new QLabel(header);
+    m_specOpChip->setObjectName(QStringLiteral("ft8Activity"));
+    m_specOpChip->setAccessibleName(tr("FT8 special operating activity"));
+    m_specOpChip->hide();
+    row->addWidget(m_specOpChip);
     m_warning = new WarningChip(header);
     m_warning->setAccessibleName(tr("FT8 warning"));
     row->addWidget(m_warning);
@@ -1061,7 +1080,7 @@ void Ft8PocDialog::openSettings()
     pushTxSettings();
     rebuildBandCombo();                      // the Frequencies page and the IARU region
     m_udp->setConfig(m_model->config().network);   // the UDP server: a new address restarts it
-    applyLoggingConfig();
+    applyLoggingConfig();   // also the activity indicator
     m_psk->setConfig(m_model->config().pskReporter);
     updatePskStation(m_lastBand);                  // a new call, grid or antenna
     tick();
@@ -2354,6 +2373,13 @@ void Ft8PocDialog::applyLoggingConfig()
     const Ft8PocConfig& cfg = m_model->config();
     m_logger->setConfig(cfg.logging);
     m_logger->setLogDir(Ft8Saver::allTxtDir(cfg.saving));   // next to ALL.TXT, never WSJT-X's own folder
+    // The contest log lives there too; a new folder has its own.
+    const QString cabrilloPath = Ft8CabrilloLog::filePath(Ft8Saver::allTxtDir(cfg.saving));
+    if (m_cabrillo && m_cabrillo->path() != cabrilloPath) {
+        m_cabrillo->setPath(cabrilloPath);
+        if (m_cabrilloWindow) m_cabrilloWindow->refresh();
+    }
+    updateActivityIndicator();
     if (m_dxcc) m_dxcc->loadOwnLog(m_logger->logPath());   // a new folder's log counts too (a QSO in both counts once)
 }
 
@@ -2374,11 +2400,15 @@ void Ft8PocDialog::startLogging(const Ft8QsoComplete& qso, bool automatic)
     const quint64 dialHz = slice ? quint64(std::llround(slice->frequency() * 1.0e6)) + quint64(std::max(qso.txFreq, 0)) : 0;
     const Ft8LogQso initial = Ft8Log::initialQso(qso, Ft8ModeInfo::name(m_model->mode()), dialHz,
                                                  Ft8FrequencyList::bandName(qint64(dialHz)), m_model->myCall(),
-                                                 m_model->myGrid(), cfg.logging);
+                                                 m_model->myGrid(), cfg.logging, cfg.contest);
     // A QSO with a station heard in a simulated decode is not a QSO: it goes to the test log, never the real one.
     const bool simulated = m_simCalls.contains(Ft8Message::baseCall(qso.dxCall.toUpper()));
-    if (automatic) {
-        onQsoAccepted(initial, cfg.logging.remember, false, simulated);
+    // An automatic log of an activity's QSO needs its exchange (LogQSO::accept, logqso.cpp:379-426); without it the
+    // dialog opens, as it does in WSJT-X.
+    Ft8LogQso automaticQso = initial;
+    QString why;
+    if (automatic && Ft8Contest::finalizeQso(initial.specOp, automaticQso, &why)) {
+        onQsoAccepted(automaticQso, cfg.logging.remember, false, simulated);
         return;
     }
     m_logDialog = new Ft8LogQsoDialog(
@@ -2410,8 +2440,12 @@ void Ft8PocDialog::onQsoAccepted(const Ft8LogQso& q, const Ft8PocConfig::Logging
         m_qsoPanel->finishQso();
         return;
     }
-    if (!m_logger->accept(q, &error)) showWarning(error);
+    if (!m_logger->accept(q, &error)) {
+        showWarning(error);
+        if (m_logger->lastRefused()) return;   // not logged at all (an activity's QSO the contest log refused)
+    }
     m_qsoPanel->finishQso();
+    if (m_cabrilloWindow) m_cabrilloWindow->refresh();
     if (storeRemember && !(remember == m_model->config().logging.remember)) {
         Ft8PocConfig cfg = m_model->config();
         cfg.logging.remember = remember;
@@ -2419,6 +2453,72 @@ void Ft8PocDialog::onQsoAccepted(const Ft8LogQso& q, const Ft8PocConfig::Logging
         m_pendingSave = m_model->config();
         m_saveTimer->start();
     }
+}
+
+// ---- special operating activity (item 14) ---------------------------------------------------------
+
+// The indicator (WSJT-X's labDXped, mainwindow.cpp:11111-11118): the activity's name, only while one is selected.
+void Ft8PocDialog::updateActivityIndicator()
+{
+    const Ft8SpecOp op = Ft8Contest::activity(m_model->config().contest);
+    m_specOpChip->setText(Ft8Contest::indicatorText(op));
+    m_specOpChip->setToolTip(op == Ft8SpecOp::None ? QString()
+                                                 : tr("Special operating activity: %1. Change it in Settings, Special "
+                                                      "Operating Activity.").arg(Ft8Contest::pageName(op)));
+    m_specOpChip->setVisible(op != Ft8SpecOp::None);
+}
+
+// on_contest_log_action_triggered (mainwindow.cpp:4870).
+void Ft8PocDialog::showCabrilloLog()
+{
+    if (!m_cabrilloWindow) m_cabrilloWindow = new Ft8CabrilloLogWindow(m_cabrillo, this);
+    m_cabrilloWindow->refresh();
+    m_cabrilloWindow->show();
+    m_cabrilloWindow->raise();
+}
+
+// on_actionExport_Cabrillo_log_triggered (mainwindow.cpp:11991): the fields, then where to save. Nothing is written
+// anywhere but the file the operator picks.
+void Ft8PocDialog::exportCabrillo()
+{
+    auto* dlg = new Ft8CabrilloExportDialog(m_model->config().contest.cabrillo, this);
+    connect(dlg, &Ft8CabrilloExportDialog::exportRequested, this,
+            [this](const Ft8PocConfig::Contest::Cabrillo& header) {
+                Ft8PocConfig cfg = m_model->config();
+                cfg.contest.cabrillo = header;
+                m_model->setConfig(cfg);
+                m_pendingSave = m_model->config();
+                m_saveTimer->start();
+                const QString path = QFileDialog::getSaveFileName(
+                    this, tr("Save Log File"), Ft8Saver::allTxtDir(m_model->config().saving),
+                    tr("Cabrillo Log (*.cbr)"));
+                if (path.isEmpty()) return;
+                QString error;
+                if (m_cabrillo->exportTo(path, m_model->config().contest.cabrillo, m_model->myCall(), &error))
+                    showWarning(tr("Cabrillo log saved to %1").arg(path));
+                else
+                    showWarning(error);
+            });
+    dlg->show();
+    dlg->raise();
+}
+
+// on_reset_cabrillo_log_action_triggered (mainwindow.cpp:11971): after a confirmation. The serial number goes back
+// to 1 (not for the "SCC" exchange); the ADIF log keeps the QSOs.
+void Ft8PocDialog::resetCabrillo()
+{
+    if (QMessageBox::question(this, tr("Confirm Reset"),
+                              tr("Are you sure you want to erase your contest log?\n\nDoing this will remove all QSO "
+                                 "records for the current contest. They will be kept in the ADIF log file but will not "
+                                 "be available for export in your Cabrillo log.")) != QMessageBox::Yes)
+        return;
+    QString error;
+    if (!m_cabrillo->reset(&error)) {
+        showWarning(error);
+        return;
+    }
+    if (m_model->config().contest.rttyExchange != QLatin1String("SCC")) m_qsoPanel->setSerialNumber(1);
+    if (m_cabrilloWindow) m_cabrilloWindow->refresh();
 }
 
 // ---- automation support (sprint item 17) ----------------------------------------------------------

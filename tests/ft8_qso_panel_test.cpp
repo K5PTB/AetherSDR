@@ -1095,6 +1095,95 @@ void pwrFitsTheLayout()
     check(with <= without, "the Pwr slider does not widen the panel's minimum");
 }
 
+// Item 14: the special operating activity in the panel: the serial number box, Tx1 left out, the messages, the
+// automatic log, the hint.
+void contestActivity()
+{
+    const auto withActivity = [](Ft8SpecOp op, const QString& rtty = QString()) {
+        Ft8PocConfig cfg = config();
+        cfg.contest.enabled = op != Ft8SpecOp::None;
+        cfg.contest.selected = Ft8Contest::id(op);
+        cfg.contest.rttyExchange = rtty;
+        cfg.contest.fieldDayExchange = QStringLiteral("6A SNJ");
+        return cfg;
+    };
+    {
+        Rig r;
+        check(r.w<QSpinBox>("ft8Serial") && !r.panel.serialVisible(), "no activity: the serial number box is hidden");
+        check(r.w<QLineEdit>("ft8Tx1Text")->isEnabled(), "no activity: Tx1 is in use");
+    }
+    {
+        Rig r(withActivity(Ft8SpecOp::EuVhf));
+        check(r.panel.serialVisible() && r.w<QSpinBox>("ft8Serial")->prefix() == QLatin1String("Tx# "),
+              "EU VHF: the serial number box is shown (Tx# )");
+        check(r.w<QLineEdit>("ft8Tx1Text")->isEnabled(), "EU VHF: Tx1 stays");
+    }
+    {
+        Rig r(withActivity(Ft8SpecOp::Rtty, QStringLiteral("DX")));
+        check(r.panel.serialVisible(), "FT Roundup with DX: the serial number box is shown");
+    }
+    {
+        Rig r(withActivity(Ft8SpecOp::Rtty, QStringLiteral("NJ")));
+        check(!r.panel.serialVisible(), "FT Roundup with NJ: the serial number box is hidden");
+    }
+    {
+        Rig r(withActivity(Ft8SpecOp::NaVhf));
+        check(!r.panel.serialVisible() && !r.w<QLineEdit>("ft8Tx1Text")->isEnabled(),
+              "NA VHF: no serial box, and Tx1 is left out");
+        QSignalSpy hint(&r.panel, &Ft8QsoPanel::status);
+        r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ TEST W1AW FN31"), -8, 1000), Qt::NoModifier);
+        check(r.next() == 2, "NA VHF: answering a CQ starts at Tx2");
+        check(r.tx(2) == QLatin1String("W1AW K5PTB EM10"), "NA VHF: Tx2 carries my grid");
+        check(r.tx(6) == QLatin1String("CQ TEST K5PTB EM10"), "NA VHF: Tx6 says CQ TEST");
+        check(hint.isEmpty(), "(no hint for a plain CQ)");
+        r.panel.onDecode(dec(QStringLiteral("K5PTB W1AW 3A WI"), -8, 1000));
+        r.panel.onDecodeDoubleClicked(dec(QStringLiteral("K5PTB W1AW 3A WI"), -8, 1000), Qt::NoModifier);
+        bool said = false;
+        for (const auto& a : hint) said |= a.first().toString().contains(QLatin1String("Field Day"));
+        check(said, "a Field Day exchange in NA VHF shows the \"Should you switch\" hint");
+        // An activity QSO is logged without the dialog (Log automatically, Contesting only on): 353-354.
+    }
+    {
+        Ft8PocConfig cfg = withActivity(Ft8SpecOp::NaVhf);
+        cfg.transmit.sendRR73 = true;     // sending RR73 is the first 73: the QSO is complete then
+        Rig r(cfg);
+        QSignalSpy request(&r.panel, &Ft8QsoPanel::logQsoRequested);
+        r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ TEST W1AW FN31"), -8, 1000), Qt::NoModifier);
+        r.overStarts();
+        r.overEnds();
+        r.panel.onDecode(dec(QStringLiteral("K5PTB W1AW R FN31"), -8, 1000));
+        r.overStarts();
+        check(request.size() == 1, "NA VHF: the QSO is complete when RR73 starts");
+        if (request.size() != 1) return;
+        check(request.first().at(1).toBool(), "NA VHF with Log automatically and Contesting only: logged without the dialog");
+        const Ft8QsoComplete q = request.first().first().value<Ft8QsoComplete>();
+        check(q.xSent == QLatin1String("EM10") && q.xRcvd == QLatin1String("FN31"), "the QSO carries the grid exchange");
+        // acceptQSO: the serial number goes up, the exchange is cleared.
+        const int before = r.panel.serialNumber();
+        r.panel.finishQso();
+        check(r.panel.serialNumber() == before + 1, "the serial number goes up after a logged QSO of an activity");
+        Ft8PocConfig out = cfg;
+        r.panel.collect(out.transmit);
+        check(out.transmit.serialNumber == before + 1, "...and is kept for the next run (collect)");
+    }
+    {
+        Rig r;
+        const int before = r.panel.serialNumber();
+        r.panel.finishQso();
+        check(r.panel.serialNumber() == before, "no activity: the serial number does not move");
+    }
+    {
+        // An activity change puts Tx1 back, then leaves it out (set_mode, 3663-3668, 8238-8253).
+        Rig r(withActivity(Ft8SpecOp::NaVhf));
+        r.panel.setConfig(withActivity(Ft8SpecOp::EuVhf), QStringLiteral("K5PTB"), QStringLiteral("EM13KL"));
+        check(r.w<QLineEdit>("ft8Tx1Text")->isEnabled(), "NA VHF to EU VHF: Tx1 is back");
+        r.panel.setConfig(withActivity(Ft8SpecOp::FieldDay), QStringLiteral("K5PTB"), QStringLiteral("EM13KL"));
+        check(!r.w<QLineEdit>("ft8Tx1Text")->isEnabled(), "EU VHF to Field Day: Tx1 is left out");
+        r.panel.setConfig(config(), QStringLiteral("K5PTB"), QStringLiteral("EM13KL"));
+        check(r.w<QLineEdit>("ft8Tx1Text")->isEnabled(), "back to no activity: Tx1 is back");
+    }
+}
+
 // Item 12h: the respond box, Pounce, Wait & Call, Best S+P and what the bridge may do with them.
 void waitFeatures()
 {
@@ -1273,6 +1362,7 @@ int main(int argc, char** argv)
     pwrSlider();
     pwrFitsTheLayout();
     waitFeatures();
+    contestActivity();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

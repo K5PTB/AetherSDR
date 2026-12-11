@@ -9,6 +9,9 @@
 //                                     10228-10236), the 8 x / 6.2 x period time-outs (4555-4570)
 //   Best S+P              7243-7262   FT4 only (7893 disarms it at the start of an over, 8488 after 120 s)
 //   the Tx-start block    8070-8138   73 detection, logging, "disable Tx after 73"
+//   the special operating activities (item 14): processMessage 9060-9170, 9250-9272, auto_sequence 7519-7531
+//                                     (the exchange received), the Tx-start block 8055-8066 (the exchange sent),
+//                                     the Log QSO button 10556-10590 (what is logged), the FT4 "TU; " Tx3 9658-9666
 //   set_ntx / txrb / txb  8648-8812   Next / Now selection
 //   clearDX, abortQSO, stopTx, auto_tx_mode   9807, 9533, 12290, 3827
 //
@@ -23,11 +26,12 @@
 // calls genStdMsgs, and sends whatever it returned.
 //
 // Not ported, each with the WSJT-X line it lives at:
-//  - Fox / Hound (m_specOp FOX, HOUND), and every contest / special operating
-//    activity branch: NA_VHF, WW_DIGI, ARRL_DIGI, Q65_PILEUP, EU_VHF, FIELD_DAY,
-//    RTTY (8919-9462 passim, 7289-7310 FOX, 7396-7430, 9087-9140, 9172-9181);
-//    the "Should you switch to EU VHF / Field Day / RTTY mode?" prompts
-//    (9065-9074); the "TU; " message (m_bTUmsg, 9187-9190, 9443)
+//  - Fox / Hound (m_specOp FOX, HOUND; 7289-7310, 7396-7430), Q65 Pileup, SuperFox (item 15 or excluded)
+//  - NCCC Sprint (FT4 with NA VHF and the "NCCC Sprint" setting): the logging after Tx3 and after the
+//    exchange is received, the Wait & Reply to RR73 (6417-6450, 9117-9135, 8117, 9196, 9219, 10533)
+//  - the "TU; " message queued with a next call (m_bTUmsg, m_nextCall, 9176-9195, 8128-8135, 9442): WSJT-X
+//    disables it itself ("### Temporary") and never reaches it. The "TU; " in front of Tx3 that genStdMsgs adds
+//    (9658-9666) is ported
 //  - JT4, JT9, JT65, Q65, FST4, MSK144 and the fast-mode branches (8925-8932,
 //    9195-9226 MSK144/Q65 repeat Tx, 8946-8957 "CQ nnn" QSY, 12860-12876 m_nTx73)
 //  - the averaged-message auto reply (7289-7310), so autoReply never becomes true here (the branches that
@@ -65,6 +69,7 @@
 //  - a Tx6 free text is never a "73 message" (8105 type 6 test); only a message
 //    with a word that is exactly 73 or RR73 is.
 
+#include "models/Ft8Contest.h"
 #include "models/Ft8Respond.h"
 
 #include <QDateTime>
@@ -129,6 +134,7 @@ struct Ft8QsoGenInput {
     int report = 0;             // dB to send (rptSpinBox)
     bool sendRR73 = false;
     bool unconditional = false; // rewrite Tx5 even if the call is unchanged
+    bool tuMessage = false;     // FT4 FT Roundup, a double-click right after RR73: "TU; " in front of Tx3
 };
 
 struct Ft8SeqSettings {
@@ -147,6 +153,8 @@ struct Ft8SeqSettings {
     bool quickCall = true;          // "Double-click on call sets Tx enable" (QuickCall)
     bool sendRR73 = false;          // Tx4 is RR73 instead of RRR (m_send_RR73)
     bool clearDxGrid = false;       // clearDX also clears DX Grid (clear_DXgrid)
+    Ft8SpecOp specOp = Ft8SpecOp::None;   // the special operating activity (item 14)
+    bool zz00 = false;              // Logging's "Fill missing grids with ZZ00": it fills the exchange grid too
 };
 
 // What the operator would log. Times are UTC.
@@ -158,6 +166,10 @@ struct Ft8QsoComplete {
     QDateTime on;
     QDateTime off;
     int txFreq = 0;                 // audio offset
+    // The exchange as the Log QSO button works it out (10556-10590): sent and received, empty outside an
+    // activity. With an activity, rptSent / rptRcvd and dxGrid follow it (EU VHF takes the grid from it).
+    QString xSent;
+    QString xRcvd;
 };
 
 struct Ft8SeqUpdate {
@@ -187,6 +199,9 @@ struct Ft8SeqUpdate {
     std::optional<int> txFreq;      // new Tx audio offset
     std::optional<int> rxFreq;      // new Rx audio offset
     std::optional<Ft8QsoComplete> qsoComplete;
+    // A decode that looks like another activity than the selected one (9065-9074, 9087-9095): WSJT-X shows a
+    // message box "Should you switch to ... mode?"; here the text, for the caller to show.
+    QString activityHint;
 };
 
 class Ft8QsoSequencer {
@@ -252,8 +267,12 @@ public:
     // The QSO as the Log QSO button would log it (on_logQSOButton_clicked, 10545-10590): the times
     // default as emitQsoComplete does. Nothing is marked logged.
     Ft8QsoComplete currentQso() const;
-    // acceptQSO's "m_dateTimeQSOOn = QDateTime {}" (mainwindow.cpp:10683).
+    // acceptQSO's "m_dateTimeQSOOn = QDateTime {}" (mainwindow.cpp:10683) and its "m_xSent.clear (); m_xRcvd.clear ()"
+    // (10697-10698).
     void clearQsoStart() { m_qsoOn = QDateTime(); }
+    void clearExchange() { m_xSent.clear(); m_xRcvd.clear(); }
+    const QString& xSent() const { return m_xSent; }
+    const QString& xRcvd() const { return m_xRcvd; }
 
     // State.
     Ft8QsoProgress progress() const { return m_progress; }
@@ -336,6 +355,11 @@ private:
     QString m_currentMessage;       // the over most recently started
     QString m_lastMessage;          // the one before it
     QDateTime m_qsoOn;              // m_dateTimeQSOOn; invalid when unset
+    QString m_xSent;                // the contest exchange sent / received so far (m_xSent, m_xRcvd)
+    QString m_xRcvd;
+    QDateTime m_sentTx3;            // FT4: when an over last began (m_dateTimeSentTx3, 12673), and when RR73 came in
+    QDateTime m_rcvdRr73;           // (m_dateTimeRcvdRR73, 9176); invalid: never
+    bool m_doubleClicking = false;  // processMessage is acting on a double-click (m_bDoubleClicked)
     bool m_qsoLogged = false;       // qsoComplete already emitted for this QSO
     qint64 m_selectedSlot = -1;     // the slot a Call 1st pick was made in
 

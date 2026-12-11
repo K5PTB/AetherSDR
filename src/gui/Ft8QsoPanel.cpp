@@ -163,6 +163,17 @@ void Ft8QsoPanel::build()
     m_report->setRange(-50, 49);
     m_report->setPrefix(tr("Rpt "));
     m_report->setToolTip(tr("The report you send, in dB (WSJT-X's Report box). Changing it rewrites Tx2 and Tx3."));
+    // WSJT-X's sbSerialNumber (mainwindow.ui:2033): "Tx# ", 1 to 4095, shown for EU VHF and for FT Roundup with
+    // a "DX" or "#" exchange (mainwindow.cpp:10793-10799). It counts up after each logged QSO of an activity.
+    m_serial = new QSpinBox(this);
+    m_serial->setObjectName(QStringLiteral("ft8Serial"));
+    m_serial->setRange(1, 4095);
+    m_serial->setPrefix(tr("Tx# "));
+    m_serial->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_serial->setToolTip(tr("The serial number you send: EU VHF, and FT Roundup when your exchange is DX or #. "
+                            "It goes up by one after each logged QSO. Tx2 and Tx3 take it the next time they are made."));
+    m_serial->setProperty("compact", true);
+    m_serial->setVisible(false);
     m_genStd = plainButton(tr("Generate Std Msgs"), "ft8GenStd", this);
     m_genStd->setToolTip(tr("Make Tx1 to Tx6 from the DX Call, DX Grid and report (Alt+G)"));
     m_logQso = plainButton(tr("Log QSO"), "ft8LogQso", this);
@@ -271,6 +282,7 @@ void Ft8QsoPanel::build()
     lg->addWidget(m_hold, 5, 0, 1, 2);
     lg->addWidget(m_txFirst, 5, 2, 1, 2);
     lg->addWidget(m_bestSp, 6, 0, 1, 2);
+    lg->addWidget(m_serial, 6, 2, 1, 2);
     lg->addWidget(pwrLabel, 7, 0, Qt::AlignRight);
     lg->addWidget(m_pwr, 7, 1, 1, 2);
     lg->addLayout(pwrBox, 7, 3);
@@ -350,6 +362,10 @@ void Ft8QsoPanel::build()
     connect(m_dxCall, &QLineEdit::editingFinished, this, [this] { updateLookup(true); });
     connect(m_dxGrid, &QLineEdit::textEdited, this, &Ft8QsoPanel::onDxGridEdited);
     connect(m_report, &QSpinBox::valueChanged, this, &Ft8QsoPanel::onReportChanged);
+    connect(m_serial, &QSpinBox::valueChanged, this, [this](int v) {
+        m_gen.setSerial(v);
+        if (m_syncing == 0) emit sequencingChanged();
+    });
     connect(m_genStd, &QPushButton::clicked, this, &Ft8QsoPanel::onGenerate);
     connect(m_logQso, &QPushButton::clicked, this, [this] { onLogQsoClicked(); });
     connect(m_enable, &QPushButton::clicked, this, &Ft8QsoPanel::onEnableClicked);
@@ -528,6 +544,15 @@ void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, cons
     m_hasStation = !m_myCall.isEmpty();
     m_myGrid = myGrid.trimmed().toUpper();
     m_gen.setStation(m_myCall, myGrid);
+    // The activity (item 14): the messages, the sequencer, the serial box and whether Tx1 is left out.
+    m_contest = cfg.contest;
+    const Ft8SpecOp op = Ft8Contest::activity(m_contest);
+    const bool opChanged = op != m_specOp;
+    m_specOp = op;
+    m_gen.setContest(m_contest);
+    m_serial->setValue(cfg.transmit.serialNumber);
+    m_gen.setSerial(m_serial->value());
+    m_serial->setVisible(Ft8Contest::usesSerial(op, m_contest.rttyExchange.trimmed().toUpper()));
     m_bestSp->setVisible(m_mode == Ft8Mode::Ft4);      // the button is FT4's (mainwindow.cpp:1319)
 
     m_txOffset->setRange(cfg.waterfall.startHz, cfg.waterfall.endHz);
@@ -555,9 +580,15 @@ void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, cons
 
     applySeqSettings();
     m_gen.setTx1Enabled(m_gen.tx1Enabled() || !m_gen.elideTx1Allowed());
+    // set_mode (mainwindow.cpp:3663-3668, 8238-8253): a new activity puts Tx1 back, then every activity but EU
+    // VHF leaves it out (they start with Tx2) and EU VHF needs it.
+    if (opChanged) m_gen.setTx1Enabled(true);
+    if (Ft8Contest::startsWithTx2(op)) m_gen.setTx1Enabled(false);
+    else if (op == Ft8SpecOp::EuVhf) m_gen.setTx1Enabled(true);
     // Tx1..Tx6 made again for this call and grid (Tx5 is kept unless the DX call changed).
     m_seq.regenerate();
     refreshTxBoxes();
+    if (!m_gen.tx1Enabled() && m_seq.ntx() == 1) selectNext(2, false);
     applyUsable();
 }
 
@@ -576,6 +607,8 @@ void Ft8QsoPanel::applySeqSettings()
     s.quickCall = m_tx.quickCall;
     s.sendRR73 = m_tx.sendRR73 || s.ft4;
     s.clearDxGrid = m_tx.clearDxGrid;
+    s.specOp = m_specOp;
+    s.zz00 = m_log.zz00;
     m_seq.setSettings(s);
 }
 
@@ -827,7 +860,7 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
         emit qsoComplete(*u.qsoComplete);
         // The log timer starts only when Prompt or Auto log is on (mainwindow.cpp:8113), and then the
         // dialog shows unless AutoLog is on and ContestingOnly is off (logqso.cpp:353).
-        switch (Ft8Log::decide(m_log)) {
+        switch (Ft8Log::decide(m_log, m_specOp)) {
         case Ft8Log::Action::None:
             break;
         case Ft8Log::Action::Prompt:
@@ -840,6 +873,7 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
             break;
         }
     }
+    if (!u.activityHint.isEmpty()) emit status(u.activityHint);
     // A call the sequencer set (a pick, a clear) is looked up at once; one still being typed waits for its timer.
     updateLookup(m_seq.dxCall() != m_typedCall);
     refreshState();
@@ -1395,10 +1429,14 @@ void Ft8QsoPanel::collect(Ft8PocConfig::Transmit& t) const
     t.sendRR73 = m_tx.sendRR73;
     t.txOffsetHz = m_txOffset->value();
     t.outAttenuation = m_power.value();
+    t.serialNumber = m_serial->value();
     t.pwrBandTxTable = m_power.txTable();
     t.pwrBandTuneTable = m_power.tuneTable();
 }
 
+void Ft8QsoPanel::setSerialNumber(int n) { m_serial->setValue(n); }
+int Ft8QsoPanel::serialNumber() const { return m_serial->value(); }
+bool Ft8QsoPanel::serialVisible() const { return !m_serial->isHidden(); }
 int Ft8QsoPanel::txOffset() const { return m_txOffset->value(); }
 int Ft8QsoPanel::rxOffset() const { return m_rxOffset->value(); }
 bool Ft8QsoPanel::txFirst() const { return m_txFirst->isChecked(); }
@@ -1447,6 +1485,9 @@ void Ft8QsoPanel::onLogQsoClicked()
 void Ft8QsoPanel::finishQso()
 {
     m_seq.clearQsoStart();
+    m_seq.clearExchange();
+    // acceptQSO (mainwindow.cpp:10670-10672): the serial number goes up after a QSO of an activity.
+    if (m_specOp != Ft8SpecOp::None) m_serial->setValue(m_serial->value() + 1);
     if (m_tx.clearDxCall) {
         applyUpdate(m_seq.onClearDx());
     } else if (m_tx.clearDxGrid) {

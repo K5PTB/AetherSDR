@@ -48,14 +48,26 @@ Ft8StdMsgs ft8GenStdMsgs(const Ft8StdMsgInput& in)
     out.lastCallsign = in.lastCallsign;
     const QString myCall = in.myCall.trimmed().toUpper();
     const QString hisCall = in.dxCall.trimmed().toUpper();
-    const QString myGrid = in.myGrid.trimmed().toUpper().left(4);
+    const QString myGridFull = in.myGrid.trimmed().toUpper();
+    const QString myGrid = myGridFull.left(4);
     if (myCall.isEmpty()) return out;
 
-    // genCQMsg, no special operating activity (9466-9495): Tx6.
+    // genCQMsg (9466-9527): Tx6.
     if (!myGrid.isEmpty()) {
         out.tx[5] = ft8IsStdCall(myCall) ? QStringLiteral("%1 %2 %3").arg(in.cqType, myCall, myGrid)
                                          : QStringLiteral("%1 %2").arg(in.cqType, myCall);
         out.tx[5] = out.tx[5].toUpper();
+        // 9505-9526: an activity puts its word after CQ ("CQ TEST", "CQ FD", "CQ RU", "CQ WW", or the contest
+        // name). A modifier such as DX is dropped, as there: the message is rebuilt from the call and the grid.
+        if (in.specOp != Ft8SpecOp::None && ft8IsStdCall(myCall)) {
+            const QStringList tlist = out.tx[5].split(QLatin1Char(' '));
+            const QString cqStr = in.individualContestName ? in.contestName.toUpper()
+                                                           : Ft8Contest::cqWord(in.specOp);
+            if (tlist.value(1) == myCall)
+                out.tx[5] = QStringLiteral("CQ %1 %2 %3").arg(cqStr, tlist.value(1), tlist.value(2));
+            else if (tlist.value(2) == myCall)
+                out.tx[5] = QStringLiteral("CQ %1 %2 %3").arg(cqStr, tlist.value(2), tlist.value(3));
+        }
     }
 
     if (hisCall.isEmpty()) {                         // 9570-9577
@@ -88,9 +100,39 @@ Ft8StdMsgs ft8GenStdMsgs(const Ft8StdMsgInput& in)
     }
     out.tx[0] = tx1.toUpper();
 
+    // 9617-9657: the report, or what the activity sends in its place.
     const QString rpt = ft8FormatReport(in.report);
-    out.tx[1] = (t + rpt).toUpper();                                  // 9689
-    out.tx[2] = (t + "R" + rpt).toUpper();                            // 9690
+    QString sent = rpt;
+    int nn = (in.report + 36) / 6;                                    // 9619-9623
+    if (nn < 2) nn = 2;
+    if (nn > 9) nn = 9;
+    const QString rst = QStringLiteral("5") + QString::number(nn) + QStringLiteral("9 ");
+    const QString rs = rst.left(2);
+    switch (in.specOp) {
+    case Ft8SpecOp::NaVhf:
+    case Ft8SpecOp::WwDigi:
+    case Ft8SpecOp::ArrlDigi: sent = myGrid; break;                   // 9633-9636
+    case Ft8SpecOp::FieldDay: sent = in.fieldDayExchange; break;      // 9637
+    case Ft8SpecOp::Rtty: {                                           // 9638-9648
+        sent = rst + in.rttyExchange;
+        if (in.rttyExchange == QLatin1String("DX") || in.rttyExchange == QLatin1String("#"))
+            sent = rst + QStringLiteral("%1").arg(in.serial, 4, 10, QLatin1Char('0'));
+        break;
+    }
+    case Ft8SpecOp::EuVhf: {                                          // 9649-9654
+        const QString t0s = hisCall + " " + myCall + " ";
+        const QStringList parts = t0s.split(QLatin1Char(' '));
+        t = "<" + parts.at(0) + "> <" + parts.at(1) + "> ";
+        sent = rs + QStringLiteral("%1 ").arg(in.serial, 4, 10, QLatin1Char('0')) + myGridFull;
+        break;
+    }
+    case Ft8SpecOp::None: break;
+    }
+    out.tx[1] = (t + sent).toUpper();                                 // 9655
+    out.tx[2] = sent == rpt ? (t + "R" + sent).toUpper()              // 9656-9657
+                            : (t + "R " + sent).toUpper();
+    // 9658-9666: FT4 FT Roundup, a double-click right after RR73: "TU; " thanks the last station.
+    if (in.tuMessage && in.specOp == Ft8SpecOp::Rtty) out.tx[2] = "TU; " + out.tx[2];
 
     const QString closing = in.sendRR73 ? "RR73" : "RRR";
     QString tx4 = t0 + closing;                                       // 9699
