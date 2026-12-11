@@ -7,8 +7,10 @@
 #include "models/Ft8TxEncoder.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QString>
+#include <QTemporaryDir>
 
 #include <cstdio>
 #include <vector>
@@ -401,6 +403,96 @@ int main()
     check(!e.ok && e.error.contains("long"), "refused: over 37 characters");
     e = E::encode("FT8", QString::fromUtf8("CQ K5PTB \xc3\x89M13"), "/nonexistent/dir");
     check(!e.ok, "refused: non-ASCII");
+
+    // Item 19: the in-process backend (Ft8Pack77), and the "both" mode against a fake ft8code.
+    {
+        e = E::encodeInternal("FT8", "cq  k5ptb em13");
+        bool ok = e.ok && e.tones.size() == 79 && e.bits.size() == 77 && e.message == "CQ K5PTB EM13" && e.i3 == 1
+                  && e.n3 == -1 && e.typeName == "Standard msg";
+        for (int i = 0; ok && i < 79; ++i) ok = e.tones[i] == kFt8CqTones[i];
+        check(ok, "internal FT8: CQ K5PTB EM13 gives ft8code's captured tones, type and echo");
+        e = E::encodeInternal("FT4", "CQ K5PTB EM13");
+        check(e.ok && e.tones == ft4Tones(digits("00000000000000000000000000100000010011101001111100101110100010000011011101001")),
+              "internal FT4: the captured ft8code bits give Ft4Encode's tones");
+        e = E::encodeInternal("FT8", "K1ABC/QRP K5PTB -12");
+        check(!e.ok && e.error.contains("would send"), "internal: /QRP refused as ft8code refuses it");
+        e = E::encodeInternal("FT8", "NOTAMESSAGE LONGWORD XXXXXXXXXXXXX");
+        check(!e.ok, "internal: long free text refused");
+        e = E::encodeInternal("FT8", "K1ABC W9XYZ 6A XX");
+        check(!e.ok && e.error.contains("not well defined"),
+              "internal: a message whose ft8code answer reads an unset Fortran variable is refused");
+        e = E::encodeInternal("FT8", "CQ DX G4ABC/P");
+        check(e.ok && e.message == "CQ DX G4ABC/P" && e.i3 == 0 && e.typeName == "Free text", "internal: CQ DX G4ABC/P is encoded as free text, as ft8code does (not flagged undefined)");
+        e = E::encodeInternal("FT8", "QRZ PJ4/K1ABC");
+        check(e.ok && e.i3 == 0 && e.typeName == "Free text", "internal: QRZ PJ4/K1ABC is encoded as free text, as ft8code does");
+        e = E::encodeInternal("FT8", "-T");
+        check(!e.ok, "internal: the same prechecks as ft8code (a leading dash)");
+        e = E::encodeInternal("FT9", "CQ K5PTB EM13");
+        check(!e.ok && e.error.contains("unknown mode"), "internal: unknown mode refused");
+
+        check(E::backendFromName("") == Ft8EncoderBackend::Ft8code && E::backendFromName("x") == Ft8EncoderBackend::Ft8code
+                  && E::backendFromName("internal") == Ft8EncoderBackend::Internal
+                  && E::backendFromName("both") == Ft8EncoderBackend::Both
+                  && E::backendName(Ft8EncoderBackend::Both) == "both" && E::backendName(Ft8EncoderBackend::Ft8code) == "ft8code",
+              "backend names: ft8code is the default for anything unknown");
+        e = E::encode("FT8", "CQ K5PTB EM13", "/nonexistent/dir");
+        check(!e.ok && e.error.contains("not found"), "the default backend is still ft8code (it needs the tool)");
+        e = E::encode("FT8", "CQ K5PTB EM13", "/nonexistent/dir", Ft8EncoderBackend::Internal);
+        check(e.ok && e.tones.size() == 79, "the internal backend needs no tool");
+        e = E::encode("FT8", "CQ K5PTB EM13", "/nonexistent/dir", Ft8EncoderBackend::Both);
+        check(!e.ok && e.error.contains("not found"), "both: a missing ft8code refuses (it is the reference)");
+
+#ifndef Q_OS_WIN
+        // A fake ft8code that prints a file next to it.
+        QTemporaryDir fake;
+        auto setup = [&](const QString& output) {
+            QFile script(fake.filePath("ft8code"));
+            if (!script.open(QIODevice::WriteOnly)) return false;
+            script.write("#!/bin/sh\ncat \"$(dirname \"$0\")/out.txt\"\n");
+            script.close();
+            script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+            QFile out(fake.filePath("out.txt"));
+            if (!out.open(QIODevice::WriteOnly)) return false;
+            out.write(output.toLatin1());
+            return true;
+        };
+        const QString real = s(kFt4Cq);   // a complete ft8code run: the table, the 77 bits, the tones
+        check(fake.isValid() && setup(real), "fake ft8code set up");
+        e = E::encode("FT8", "CQ K5PTB EM13", fake.path(), Ft8EncoderBackend::Both);
+        check(e.ok && e.bits.size() == 77 && e.tones.size() == 79, "both: agreeing encoders succeed");
+        e = E::encode("FT4", "CQ K5PTB EM13", fake.path(), Ft8EncoderBackend::Both);
+        check(e.ok && e.tones.size() == 103, "both, FT4: agreeing encoders succeed");
+        e = E::encode("FT8", "CQ K5PTB EM13", fake.path());
+        check(e.ok && e.bits.size() == 77, "default backend through the fake tool succeeds, and keeps the bits");
+
+        QString wrongTone = real;
+        const int symRow = wrongTone.lastIndexOf("3140652 ");
+        wrongTone[symRow + 8] = wrongTone[symRow + 8] == QLatin1Char('0') ? QLatin1Char('1') : QLatin1Char('0');
+        check(setup(wrongTone), "fake ft8code with one tone changed");
+        e = E::encode("FT8", "CQ K5PTB EM13", fake.path(), Ft8EncoderBackend::Both);
+        check(!e.ok && e.tones.empty() && e.error.contains("disagree") && e.error.contains("tones"),
+              "both: a changed tone is refused");
+        e = E::encode("FT8", "CQ K5PTB EM13", fake.path());
+        check(e.ok, "the default backend trusts ft8code (no comparison)");
+
+        QString wrongBit = real;
+        const int bitRow = wrongBit.indexOf("77 bits:\n") + 9;
+        wrongBit[bitRow + 76] = wrongBit[bitRow + 76] == QLatin1Char('1') ? QLatin1Char('0') : QLatin1Char('1');
+        check(setup(wrongBit), "fake ft8code with one message bit changed");
+        e = E::encode("FT8", "CQ K5PTB EM13", fake.path(), Ft8EncoderBackend::Both);
+        check(!e.ok && e.error.contains("disagree") && e.error.contains("bits"), "both: a changed message bit is refused");
+
+        QString wrongType = real;
+        wrongType.replace("Standard msg", "Nonstandard call");
+        check(setup(wrongType), "fake ft8code with another type name");
+        e = E::encode("FT8", "CQ K5PTB EM13", fake.path(), Ft8EncoderBackend::Both);
+        check(!e.ok && e.error.contains("type name"), "both: a changed type name is refused");
+
+        check(setup(kFt8Cq), "fake ft8code that printed no bits (an old capture)");
+        e = E::encode("FT8", "CQ K5PTB EM13", fake.path(), Ft8EncoderBackend::Both);
+        check(!e.ok && e.error.contains("no message bits"), "both: nothing to compare against is a refusal");
+#endif
+    }
 
     // Live run of the real tools.
     const QString dir = QDir::homePath() + "/wsjtx/build-jt9";

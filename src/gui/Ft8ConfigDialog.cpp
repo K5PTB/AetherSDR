@@ -922,6 +922,7 @@ void Ft8ConfigDialog::forgetPageControls()
     m_seqHold = nullptr;
     m_seqTxFirst = nullptr;
     m_txDelay = nullptr;
+    m_encoder = nullptr;
     m_macros = nullptr;
     m_macrosNote = nullptr;
     m_macrosPage = nullptr;
@@ -2310,6 +2311,20 @@ QWidget* Ft8ConfigDialog::buildTransmitPage()
     v->addWidget(formRow(tr("Tx delay:"), m_txDelay));
     parts.append(box);
 
+    // Item 19: a prototype for comparing the two ways to pack a message. Not a WSJT-X setting.
+    box = makeGroup(tr("Message encoder (advanced)"), &v);
+    m_encoder = new QComboBox;
+    m_encoder->setObjectName(QStringLiteral("ft8CfgEncoder"));
+    m_encoder->addItem(tr("WSJT-X ft8code"), QStringLiteral("ft8code"));
+    m_encoder->addItem(tr("In process"), QStringLiteral("internal"));
+    m_encoder->addItem(tr("Both, refuse on a difference"), QStringLiteral("both"));
+    m_encoder->setCurrentIndex(std::max(0, m_encoder->findData(t.encoder)));
+    m_encoder->setToolTip(tr("PROTOTYPE, for comparison. How a message becomes tones: by running WSJT-X's ft8code "
+                             "(the default and the reference), by an in-process port of its packer, or both, "
+                             "refusing to send when they differ. Takes effect on OK."));
+    v->addWidget(formRow(tr("Encoder:"), m_encoder));
+    parts.append(box);
+
     // The Pwr slider's memory (item 12g): Configuration.cpp:2678-2679. The slider is in the FT8 window.
     box = makeGroup(tr("Remember power settings by band"), &v);
     m_pwrTxMemory = check(tr("Transmit"), "ft8CfgPwrTxMemory", t.pwrBandTxMemory,
@@ -3019,6 +3034,7 @@ bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
     tx.progressRed = m_progressRed->isChecked();
     tx.alternateBindings = m_altBindings->isChecked();
     tx.txDelayS = m_txDelay->value();
+    tx.encoder = m_encoder->currentData().toString();
     tx.pwrBandTxMemory = m_pwrTxMemory->isChecked();
     tx.pwrBandTuneMemory = m_pwrTuneMemory->isChecked();
     tx.autoSeq = m_seqAuto->isChecked();

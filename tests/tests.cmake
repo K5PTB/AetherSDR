@@ -6006,6 +6006,15 @@ add_executable(ft8_tx_encoder_test tests/ft8_tx_encoder_test.cpp)
 target_include_directories(ft8_tx_encoder_test PRIVATE src)
 target_link_libraries(ft8_tx_encoder_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_tx_encoder_test COMMAND ft8_tx_encoder_test)
+
+# FT8 PoC item 19: the in-process 77-bit packer (Ft8Pack77, a port of packjt77's pack77/unpack77 and genft8) against a golden
+# corpus made once with WSJT-X 3.0.2's ft8code (tests/data/ft8_pack77_golden.tsv): bit for bit.
+add_executable(ft8_pack77_test tests/ft8_pack77_test.cpp)
+target_include_directories(ft8_pack77_test PRIVATE src)
+target_link_libraries(ft8_pack77_test PRIVATE aethercore Qt6::Core)
+target_compile_definitions(ft8_pack77_test PRIVATE
+    FT8_PACK77_GOLDEN="${CMAKE_CURRENT_LIST_DIR}/data/ft8_pack77_golden.tsv")
+add_test(NAME ft8_pack77_test COMMAND ft8_pack77_test)
 add_executable(ft8_jt9_version_test tests/ft8_jt9_version_test.cpp)
 target_include_directories(ft8_jt9_version_test PRIVATE src)
 target_link_libraries(ft8_jt9_version_test PRIVATE aethercore Qt6::Core)

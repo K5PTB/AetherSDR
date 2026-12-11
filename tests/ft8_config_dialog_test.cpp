@@ -555,13 +555,20 @@ void transmitPageRoundTrip()
         find<QComboBox>(d, "ft8CfgSeqRespond")->setCurrentIndex(3);
         for (const char* n : {"ft8CfgDisableAfter73", "ft8CfgQuickCall", "ft8CfgProgressRed"}) cb(d, n)->setChecked(false);
         find<QDoubleSpinBox>(d, "ft8CfgTxDelay")->setValue(0.4);
+        {
+            QComboBox* enc = find<QComboBox>(d, "ft8CfgEncoder");
+            check(enc && enc->isEnabled() && enc->currentData().toString() == "ft8code" && enc->count() == 3
+                      && !enc->toolTip().isEmpty(),
+                  "the encoder combo is live, three entries, ft8code by default, with a tooltip");
+            enc->setCurrentIndex(enc->findData("both"));
+        }
         find<QPushButton>(d, "ft8CfgOk")->click();
         const Ft8PocConfig::Transmit& t = d.config().transmit;
         check(d.result() == QDialog::Accepted && t.watchdogMinutes == 0 && !t.tuneWatchdog && t.tuneWatchdogS == 30
                   && t.forceCall1st && t.allowTxQsy && t.monitorOff && t.rxToTxAfterQso && t.clearDxCall && t.clearDxGrid
                   && t.singleDecode && t.alternateBindings && t.autoSeq && t.respondCq == 3 && !t.waitFeatures && t.holdTxFreq && t.txFirst
                   && !t.disableTxAfter73 && !t.quickCall && !t.progressRed && t.txDelayS == 0.4
-                  && t.pwrBandTxMemory && t.pwrBandTuneMemory,
+                  && t.pwrBandTxMemory && t.pwrBandTuneMemory && t.encoder == "both",
               "every edited Transmit control comes back");
     }
     {   // the window's own boxes are the same setting: what the config holds is what the page shows

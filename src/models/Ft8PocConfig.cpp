@@ -441,6 +441,7 @@ void Ft8PocConfig::normalize()
         t.macros = macros;
         t.outAttenuation = std::clamp(t.outAttenuation, 0, 450);   // the slider's range
         t.serialNumber = std::clamp(t.serialNumber, 1, 4095);      // sbSerialNumber's range
+        if (t.encoder != QLatin1String("internal") && t.encoder != QLatin1String("both")) t.encoder = QStringLiteral("ft8code");
         for (QMap<QString, int>* table : {&t.pwrBandTxTable, &t.pwrBandTuneTable}) {
             QMap<QString, int> kept;
             for (auto it = table->cbegin(); it != table->cend(); ++it) {
@@ -683,6 +684,7 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
         t.txOffsetHz = intOr(tx, "txOffsetHz", t.txOffsetHz);
         t.outAttenuation = intOr(tx, "outAttenuation", t.outAttenuation);
         t.serialNumber = intOr(tx, "serialNumber", t.serialNumber);
+        t.encoder = stringOr(tx, "encoder", t.encoder);
         t.pwrBandTxMemory = boolOr(tx, "pwrBandTxMemory", t.pwrBandTxMemory);
         t.pwrBandTuneMemory = boolOr(tx, "pwrBandTuneMemory", t.pwrBandTuneMemory);
         for (const auto& [key, table] : {std::pair{"pwrBandTxTable", &t.pwrBandTxTable},
@@ -994,6 +996,7 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
         tx.insert(QStringLiteral("macros"), toJson(t.macros));
         tx.insert(QStringLiteral("outAttenuation"), t.outAttenuation);
         tx.insert(QStringLiteral("serialNumber"), t.serialNumber);
+        tx.insert(QStringLiteral("encoder"), t.encoder);
         tx.insert(QStringLiteral("pwrBandTxMemory"), t.pwrBandTxMemory);
         tx.insert(QStringLiteral("pwrBandTuneMemory"), t.pwrBandTuneMemory);
         for (const auto& [key, table] : {std::pair{"pwrBandTxTable", &t.pwrBandTxTable},

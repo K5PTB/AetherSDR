@@ -1339,6 +1339,7 @@ set(MODEL_SOURCES
     src/models/Ft8FoxSequencer.cpp # FT8 PoC Fox queues and slots (item 15)
     src/models/Ft8TxEncoder.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft4Encode.cpp # FT8 PoC transmit: FT4 tones from 77 bits (genft4 port)
+    src/models/Ft8Pack77.cpp # FT8 PoC transmit: in-process 77-bit packer, a prototype to compare with ft8code (item 19)
     src/models/Ft8Contest.cpp # FT8 PoC special operating activities (item 14)
     src/models/Ft8CabrilloLog.cpp # FT8 PoC contest (Cabrillo) log (item 14)
     src/models/Ft8StdMessages.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)

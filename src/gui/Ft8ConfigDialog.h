@@ -260,6 +260,7 @@ private:
     QCheckBox* m_seqHold{nullptr};
     QCheckBox* m_seqTxFirst{nullptr};
     QDoubleSpinBox* m_txDelay{nullptr};
+    QComboBox* m_encoder{nullptr};
     // Tx Macros
     QListWidget* m_macros{nullptr};
     QLabel* m_macrosNote{nullptr};
