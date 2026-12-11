@@ -412,7 +412,7 @@ int testFilters()
     const Ft8PocConfig d;
     const F& f = d.filters;
     if (f.hideListOn || f.showOnlyOn || f.alwaysPassOn || f.callingOnly || f.twoDays || f.cqOnly
-        || f.forWaitAndPounceOnly || f.ignoreWorkedBand || f.ignoreWorkedToday || f.ignoreIgnored   // WSJT-X: all off
+        || f.bypass || f.forWaitAndPounceOnly || f.ignoreWorkedBand || f.ignoreWorkedToday || f.ignoreIgnored   // WSJT-X: all off
         || f.hideWorkedBand || f.hideWorkedToday || f.hideIgnored || !f.hideContinents.isEmpty()
         || !f.hideList.isEmpty() || !f.showOnly.isEmpty() || !f.alwaysPass.isEmpty() || !f.ignoreList.isEmpty())
         return fail("filter defaults");
@@ -435,6 +435,7 @@ int testFilters()
     g.hideContinents = {QStringLiteral("EU"), QStringLiteral("AN")};
     g.ignoreList = {QStringLiteral("W1AW")};
     g.cqOnly = true;
+    g.bypass = true;
     g.forWaitAndPounceOnly = g.ignoreWorkedBand = g.ignoreWorkedToday = g.ignoreIgnored = true;
     if (!(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c)) == c)) return fail("filters round trip");
 

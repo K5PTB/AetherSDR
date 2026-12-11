@@ -26,7 +26,9 @@
 #include <QString>
 
 #include <functional>
+#include <initializer_list>
 #include <memory>
+#include <utility>
 
 class QButtonGroup;
 class QCheckBox;
@@ -115,8 +117,8 @@ public:
     QString pwrGainText() const;
     const Ft8PowerMemory& powerMemory() const { return m_power; }
     void setBand(const QString& band);
-    // The window's band, mode, File and Settings controls: row 0 of the left grid (the window creates them).
-    void setStationControls(QWidget* band, QWidget* mode, QWidget* file, QWidget* settings);
+    // The window's band and mode selectors: row 0 of the left grid (the window creates them).
+    void setStationControls(QWidget* band, QWidget* mode);
     // The Pwr label, slider and value, and the Tx watchdog label: owned here, but the window puts them in its
     // bottom strip (reparenting them). Hidden in a standalone panel, which has no room for them.
     QWidget* powerControl() const;
@@ -184,6 +186,10 @@ public:
     void onLookupFailed(const QString& call, const QString& message);
     void onLookupPhoto(const QString& call, const QString& imagePath);
     Ft8QrzCard* qrzCard() const { return m_qrz; }
+    // The country and continent of a call from cty.dat ("United States", "NA"; empty name: unknown), for the card's
+    // second line. The window supplies it (its DXCC data); without one the line is blank.
+    using CountryLookup = std::function<std::pair<QString, QString>(const QString& call)>;
+    void setCountryLookup(CountryLookup lookup) { m_country = std::move(lookup); refreshCard(); }
     // The card's content for `get ft8 qso` (call, name, location, grid; no e-mail).
     QJsonObject qrzSnapshot() const;
     static constexpr int kLookupDebounceMs = 800;
@@ -247,6 +253,8 @@ signals:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
 private:
     void build();
@@ -269,6 +277,7 @@ private:
     void onTxEdited(int n, const QString& text);
     void onDxCallEdited(const QString& text);
     void updateLookup(bool now);
+    void refreshCard();
     void onDxGridEdited(const QString& text);
     void onReportChanged(int db);
     void onGenerate();
@@ -296,6 +305,10 @@ private:
     void setEnableChecked(bool on);
     QString stateText() const;
     int compactHeightCap() const;
+    void fitToContent(QWidget* w);
+    void refitToFonts();
+    bool m_refitting = false;
+    void addLeftRow(int row, std::initializer_list<QWidget*> widgets);
 
     Ft8QsoSequencer m_seq;
     Ft8QsoGen m_gen;
@@ -335,6 +348,8 @@ private:
 
     LookupFunction m_lookup;
     SimulatedCheck m_isSimulated;
+    CountryLookup m_country;
+    bool m_miles = false;              // Settings, Miles: the card's distance
     Ft8PowerMemory m_power;
     QTimer* m_lookupTimer{nullptr};
     QString m_lookupCall;              // the DX Call the card was last settled for

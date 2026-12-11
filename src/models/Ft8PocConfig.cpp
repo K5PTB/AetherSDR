@@ -623,6 +623,7 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     f.hideContinents = stringListOr(fl, "hideContinents");
     f.ignoreList = stringListOr(fl, "ignoreList");
     f.cqOnly = boolOr(fl, "cqOnly", f.cqOnly);
+    f.bypass = boolOr(fl, "bypass", f.bypass);
     f.forWaitAndPounceOnly = boolOr(fl, "forWaitAndPounceOnly", f.forWaitAndPounceOnly);
     f.ignoreWorkedBand = boolOr(fl, "ignoreWorkedBand", f.ignoreWorkedBand);
     f.ignoreWorkedToday = boolOr(fl, "ignoreWorkedToday", f.ignoreWorkedToday);
@@ -932,6 +933,7 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     fl.insert(QStringLiteral("hideContinents"), toJson(f.hideContinents));
     fl.insert(QStringLiteral("ignoreList"), toJson(f.ignoreList));
     fl.insert(QStringLiteral("cqOnly"), f.cqOnly);
+    fl.insert(QStringLiteral("bypass"), f.bypass);
     fl.insert(QStringLiteral("forWaitAndPounceOnly"), f.forWaitAndPounceOnly);
     fl.insert(QStringLiteral("ignoreWorkedBand"), f.ignoreWorkedBand);
     fl.insert(QStringLiteral("ignoreWorkedToday"), f.ignoreWorkedToday);

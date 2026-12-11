@@ -352,6 +352,28 @@ void testCqOnly(const Fixture& fx)
     check(hidden(fx, f, "K5PTB K1ABC -10"), "CQ only is not beaten by always pass (WSJT-X's display test)");
 }
 
+// BP (WSJT-X's cbBypass): every filter is skipped, CQ only is not.
+void testBypass(const Fixture& fx)
+{
+    F f;
+    f.hideListOn = true;
+    f.hideList = {QStringLiteral("K1ABC")};
+    f.hideWorkedBand = true;
+    f.hideWorkedToday = true;
+    f.hideIgnored = true;
+    f.ignoreList = {QStringLiteral("K1ABC")};
+    f.hideContinents = {QStringLiteral("NA")};
+    Ft8FilterContext c = fx.ctx();
+    check(Ft8DecodeFilter::hidden(QStringLiteral("CQ K1ABC FN42"), f, c), "(control) the filters hide it");
+    c.bypass = true;
+    check(!Ft8DecodeFilter::hidden(QStringLiteral("CQ K1ABC FN42"), f, c)
+              && !Ft8DecodeFilter::hidden(QStringLiteral("K5PTB K1ABC -10"), f, c),
+          "bypass: the hide list, worked before/today, ignored and continents hide nothing");
+    f.cqOnly = true;
+    check(Ft8DecodeFilter::hidden(QStringLiteral("K5PTB K1ABC -10"), f, c) && !Ft8DecodeFilter::hidden(QStringLiteral("CQ K1ABC FN42"), f, c),
+          "bypass: CQ only still hides what is not a CQ");
+}
+
 void testHighlightKeys(const Fixture& fx)
 {
     F f;
@@ -415,6 +437,7 @@ int main(int argc, char** argv)
     testTerritories(fx);
     testCountryGuide(fx);
     testCqOnly(fx);
+    testBypass(fx);
     testHighlightKeys(fx);
     testHiddenByLists(fx);
     return failures == 0 ? 0 : 1;
