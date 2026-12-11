@@ -13969,3 +13969,10 @@ add_executable(ft8_udp_driver tools/ft8-udp/ft8_udp_driver.cpp)
 target_include_directories(ft8_udp_driver PRIVATE src)
 target_link_libraries(ft8_udp_driver PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
 set_target_properties(ft8_udp_driver PROPERTIES AUTOMOC ON)
+
+# FT8 PSK Reporter packet driver (E2E-TEST-PLAN 6): our spotter sends known spots to 127.0.0.1 only, for Wireshark's
+# IPFIX dissector to decode (tools/ft8-psk/compare.py). Not a ctest (it needs tshark and a loopback capture).
+add_executable(ft8_psk_driver tools/ft8-psk/ft8_psk_driver.cpp)
+target_include_directories(ft8_psk_driver PRIVATE src)
+target_link_libraries(ft8_psk_driver PRIVATE aethercore Qt6::Core Qt6::Network)
+set_target_properties(ft8_psk_driver PROPERTIES AUTOMOC ON)
