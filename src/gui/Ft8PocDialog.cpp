@@ -46,6 +46,9 @@
 #include <QApplication>
 #include <QFileDialog>
 #include <QJsonArray>
+#include <QGeoView/QGVProjection.h>
+#include <QGeoView/QGVMapQGView.h>
+#include <QGeoView/QGVMap.h>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QMenu>
@@ -869,6 +872,34 @@ void Ft8PocDialog::onLabelDoubleClicked(qint64 slotStartMs, const QString& call,
     }
 }
 
+// The station whose marker is under a point of the flat map's viewport (within 10 px; the map repeats sideways, so the
+// copies a world-width away count too), or empty. Only the stations the map shows now.
+QString Ft8PocDialog::mapStationAt(QWidget* where, const QPoint& pos) const
+{
+    auto* qgv = m_map->findChild<QGVMap*>();
+    if (!qgv || !qgv->isVisible() || where != qgv->geoView()->viewport()) return {};
+    const QGVProjection* proj = qgv->getProjection();
+    if (!proj) return {};
+    const double worldWidth = proj->boundaryProjRect().width();
+    constexpr int kHitPx = 10;
+    QString best;
+    int bestSq = kHitPx * kHitPx + 1;
+    for (const QString& call : m_mapShown) {
+        const auto st = m_stations.constFind(call);
+        if (st == m_stations.cend()) continue;
+        const QPointF p = proj->geoToProj(QGV::GeoPos(st->lat, st->lon));
+        for (int k = -1; k <= 1; ++k) {
+            const QPoint at = qgv->geoView()->mapFromScene(p + QPointF(k * worldWidth, 0));
+            const int dx = at.x() - pos.x(), dy = at.y() - pos.y();
+            if (dx * dx + dy * dy < bestSq) {
+                bestSq = dx * dx + dy * dy;
+                best = call;
+            }
+        }
+    }
+    return best;
+}
+
 // A station double-clicked on the map: its latest decode that reached the map (never a simulated one), worked as
 // its Band activity line would be.
 void Ft8PocDialog::onMapStationDoubleClicked(const QString& call)
@@ -905,12 +936,18 @@ bool Ft8PocDialog::eventFilter(QObject* watched, QEvent* event)
         && m_model->config().decoder.labelDoubleClick && !m_model->config().decoder.disableWaterfallClicks) {
         auto* w = qobject_cast<QWidget*>(watched);
         const auto* me = static_cast<QMouseEvent*>(event);
-        if (w && (w == m_map || m_map->isAncestorOf(w)) && me->button() == Qt::LeftButton && !m_mapPressCall.isEmpty()
-            && QDateTime::currentMSecsSinceEpoch() - m_mapPressMs <= QApplication::doubleClickInterval() + 100) {
-            const QString call = m_mapPressCall;
+        if (w && (w == m_map || m_map->isAncestorOf(w)) && me->button() == Qt::LeftButton) {
+            // The flat map: which of our stations is under the pointer, from where each is drawn (the shared map
+            // reports no marker presses here). The globe: the press it reported (markerClicked) just before.
+            QString call = mapStationAt(w, me->position().toPoint());
+            if (call.isEmpty() && !m_mapPressCall.isEmpty()
+                && QDateTime::currentMSecsSinceEpoch() - m_mapPressMs <= QApplication::doubleClickInterval() + 100)
+                call = m_mapPressCall;
             m_mapPressCall.clear();
-            onMapStationDoubleClicked(call);
-            return true;   // not a zoom
+            if (!call.isEmpty()) {
+                onMapStationDoubleClicked(call);
+                return true;   // not a zoom
+            }
         }
     }
     if ((event->type() == QEvent::KeyPress || event->type() == QEvent::MouseButtonPress) && m_txPort) {

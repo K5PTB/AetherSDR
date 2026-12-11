@@ -19,6 +19,10 @@
 #include <QTimeZone>
 #include "gui/map/MapDisplayWidget.h"
 #include <QTest>
+#include "core/MaidenheadLocator.h"
+#include <QGeoView/QGVProjection.h>
+#include <QGeoView/QGVMapQGView.h>
+#include <QGeoView/QGVMap.h>
 
 #include <QAbstractButton>
 #include <QAbstractSpinBox>
@@ -756,19 +760,25 @@ int main(int argc, char** argv)
         auto* map = dialog.findChild<QWidget*>(QStringLiteral("ft8Map"));
         auto* dx = dialog.findChild<QLineEdit*>(QStringLiteral("ft8DxCall"));
         auto* panel = dialog.findChild<Ft8QsoPanel*>();
-        MapDisplayWidget::Marker mk;
-        mk.tooltip = QStringLiteral("KE5EEE  -6 dB\nKD4DDD KE5EEE EM10");
-        const auto doubleClickMarker = [&](bool real) {
-            emit static_cast<MapDisplayWidget*>(map)->markerClicked(mk);
-            const QPoint at(map->width() / 2, map->height() / 2);
+        // Real clicks on the real marker of KE5EEE (EM10) in the flat map's viewport (the stand-in signal of the first
+        // version passed while the real map never reported marker presses: Paul found it).
+        auto* qgv = map->findChild<QGVMap*>();
+        check(qgv != nullptr, "(the flat map)");
+        double kLat = 0, kLon = 0;
+        MaidenheadLocator::toLatLon(QStringLiteral("EM10"), kLat, kLon);
+        QWidget* vp = qgv ? qgv->geoView()->viewport() : nullptr;
+        const auto doubleClickMarker = [&](bool real, QPoint offset = {}) {
+            if (!vp) return;
+            const QPoint at = qgv->geoView()->mapFromScene(qgv->getProjection()->geoToProj(QGV::GeoPos(kLat, kLon))) + offset;
             if (real) {
-                QTest::mouseDClick(map, Qt::LeftButton, Qt::NoModifier, at);
+                QTest::mouseClick(vp, Qt::LeftButton, Qt::NoModifier, at);
+                QTest::mouseDClick(vp, Qt::LeftButton, Qt::NoModifier, at);
             } else {
-                QMouseEvent dbl(QEvent::MouseButtonDblClick, QPointF(at), map->mapToGlobal(QPointF(at)), Qt::LeftButton,
+                QMouseEvent dbl(QEvent::MouseButtonDblClick, QPointF(at), vp->mapToGlobal(QPointF(at)), Qt::LeftButton,
                                 Qt::LeftButton, Qt::NoModifier);
-                QApplication::sendEvent(map, &dbl);
+                QApplication::sendEvent(vp, &dbl);
             }
-            settle(100);
+            settle(150);
         };
         QKeyEvent f4(QEvent::KeyPress, Qt::Key_F4, Qt::NoModifier);
         panel->handleKey(&f4);
@@ -778,6 +788,8 @@ int main(int argc, char** argv)
         model.setConfig(c);
         doubleClickMarker(false);
         check(dx->text().isEmpty(), "...the automation bridge's (synthetic) double-click never works a station");
+        doubleClickMarker(true, QPoint(60, 60));
+        check(dx->text().isEmpty(), "...a real double-click away from every marker works nothing");
         doubleClickMarker(true);
         check(dx->text() == QLatin1String("KE5EEE"), "...a real double-click on a marker works the station's latest decode");
         panel->handleKey(&f4);
