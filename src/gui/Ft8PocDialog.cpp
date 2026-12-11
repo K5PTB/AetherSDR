@@ -58,6 +58,7 @@
 #include <QFileInfo>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QScreen>
 #include <QDoubleSpinBox>
 #include <QFrame>
 #include <QGroupBox>
@@ -298,11 +299,17 @@ Ft8PocDialog::Ft8PocDialog(Ft8Jt9PocModel* model, DxccColorProvider* dxcc, QWidg
     theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
     setGeometryKey(QStringLiteral("Ft8PocDialogGeometry"));
     FramelessResizer::install(this);
-    // 1040 wide: the three QSO panels side by side (the controls, the Tx column and the QRZ card, and the margins)
-    // need 1004 px with macOS's font and 1029 with the offscreen platform's wider one; the rest is room for other
-    // platforms' fonts. 720 high: the 780 of before, less the footer strip that moved into the header (about 60 px).
-    setMinimumSize(1040, 720);
-    resize(1280, 980);
+    // No fixed minimum: the layout sets it from what the panes need with this platform's fonts, so the window can
+    // never be made smaller than its contents (a fixed 720 high once hid a layout that needed 797 and clipped the
+    // QSO panel). The layout is kept small enough to fit a 1024x768 screen less a taskbar or a menu bar and Dock
+    // (about 965x670 with macOS's font, 990x690 with the offscreen platform's wider one; ft8_poc_dialog_test).
+    // The first-open size is capped to the screen's free area, for the same small screens.
+    {
+        QSize launch(1280, 980);
+        if (const QScreen* screen = parent ? parent->screen() : QGuiApplication::primaryScreen())
+            launch = launch.boundedTo(screen->availableGeometry().size());
+        resize(launch);
+    }
     // Return in DX Call or a Tx box must never press a button: Enable Tx and Tune are buttons.
     setReturnClicksDefault(false);
     // Selection is left to the canon table's control band (never the accent).
@@ -381,8 +388,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     });
 
     auto* root = new QVBoxLayout(bodyWidget());
-    root->setContentsMargins(14, 12, 14, 12);
-    root->setSpacing(8);
+    root->setContentsMargins(10, 10, 10, 10);
+    root->setSpacing(6);
     QWidget* header = makeCanonHeader(Ft8ModeInfo::name(m_model->mode()));
     m_title = header->findChild<QLabel*>(QStringLiteral("canonHeaderTitle"));   // shows the mode
     root->addWidget(header);
@@ -396,6 +403,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     // The band selector: tunes the slice and sets DIGU.
     m_band = new QComboBox(bodyWidget());
     m_band->setObjectName(QStringLiteral("ft8BandCombo"));
+    m_band->setProperty("compact", true);   // the height of the row's text, not of a full control
     m_band->setMinimumContentsLength(14);
     m_band->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_band->setToolTip(tr("Tune the slice to a working frequency and set its mode to DIGU. "
@@ -439,7 +447,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
                                       {m_callsChip, m_displayBtn});
 
     m_map = new MapDisplayWidget(bodyWidget());
-    m_map->setMinimumSize(280, 200);
+    m_map->setMinimumSize(240, 100);   // with the waterfall's 100, the top panes fit a 768-high screen
     m_nearBtn = new QToolButton(bodyWidget());
     m_nearBtn->setText(tr("Near"));
     m_worldBtn = new QToolButton(bodyWidget());

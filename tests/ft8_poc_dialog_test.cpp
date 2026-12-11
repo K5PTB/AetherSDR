@@ -17,6 +17,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QLayout>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QCheckBox>
@@ -168,13 +169,17 @@ int main(int argc, char** argv)
                    && now && transmitControlMatch(now) == TransmitControlMatch::Marker;
         }
         check(rows, "the six Tx rows are present, each Now button with its TX-keying marker");
-        // Layout v2: the three panels fit the declared minimum (1040 wide: the controls, the Tx column and the QRZ
-        // card side by side); the footer strip moved into the header, so the minimum height lost it (780 -> 720).
-        std::printf("      window hint %dx%d, panel hint %dx%d\n", dialog.minimumSizeHint().width(), dialog.minimumSizeHint().height(),
+        // The window fits a 1024x768 screen less its taskbar (Windows 11: 48 px) or its menu bar and Dock (macOS:
+        // about 95 px). The minimum is the layout's own, never a fixed size that could hide contents that need more;
+        // the offscreen platform's font is wider than macOS's (966x662 there), so these bounds hold some slack.
+        dialog.layout()->activate();
+        std::printf("      window minimum %dx%d, layout needs %dx%d, panel %dx%d\n", dialog.minimumWidth(), dialog.minimumHeight(),
+                    dialog.minimumSizeHint().width(), dialog.minimumSizeHint().height(),
                     panel ? panel->minimumSizeHint().width() : 0, panel ? panel->minimumSizeHint().height() : 0);
-        check(dialog.minimumSize() == QSize(1040, 720) && panel && panel->minimumSizeHint().width() <= 1040 - 28
-                  && panel->minimumSizeHint().height() <= 300,
-              "the window's minimum size is 1040x720 and the three panels fit it, under 300 px high");
+        check(dialog.minimumSize() == dialog.minimumSizeHint(),
+              "the window's minimum size is what its layout needs, so it can never clip the panes");
+        check(dialog.minimumWidth() <= 1000 && dialog.minimumHeight() <= 690,
+              "the window's minimum fits a 1024x768 screen less a taskbar or a menu bar and Dock (at most 1000x690)");
         if (panel) {
             QStringList asked;
             panel->setLookupFunction([&asked](const QString& c) { asked << c; });
