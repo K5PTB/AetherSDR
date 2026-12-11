@@ -761,6 +761,7 @@ void Ft8PocDialog::pushTxSettings()
     st.tuneWatchdog = cfg.transmit.tuneWatchdog;
     st.tuneWatchdogS = cfg.transmit.tuneWatchdogS;
     st.toolDir = QFileInfo(m_model->jt9Path()).absolutePath();
+    st.encoder = cfg.transmit.encoder;
     m_txCtl->setSettings(st);
 }
 

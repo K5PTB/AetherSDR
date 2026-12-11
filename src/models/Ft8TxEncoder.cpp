@@ -1,15 +1,19 @@
 #include "Ft8TxEncoder.h"
 
 #include "Ft4Encode.h"
+#include "Ft8Pack77.h"
 
 #include <QDir>
 #include <QFileInfo>
+#include <QLoggingCategory>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStringList>
 #include <QTemporaryDir>
 
 namespace AetherSDR {
+
+Q_LOGGING_CATEGORY(lcFt8Enc, "aether.ft8ft4", QtInfoMsg)
 
 namespace {
 
@@ -68,6 +72,21 @@ Ft8TxEncoding Ft8TxEncoder::parseToolOutput(const QString& mode, const QString& 
     const int i3 = m.captured(1).toInt();
     const int n3 = m.captured(2).isEmpty() ? -1 : m.captured(2).toInt();
 
+    // "Source-encoded message, 77 bits:" then one line of 77 digits (FT4 needs it; FT8 keeps it for the comparison).
+    std::vector<int> bits;
+    bool bitsFound = false, bitsBadChar = false;
+    for (int i = 0; i + 1 < lines.size(); ++i) {
+        if (!lines[i].startsWith(QLatin1String("Source-encoded message"))) continue;
+        bitsFound = true;
+        for (const QChar c : lines[i + 1]) {
+            if (c.isSpace()) continue;
+            if (c != QLatin1Char('0') && c != QLatin1Char('1')) { bitsBadChar = true; break; }
+            bits.push_back(c.digitValue());
+        }
+        break;
+    }
+    const bool bitsBad = bitsBadChar || int(bits.size()) != kFt4MessageBits;
+
     std::vector<int> tones;
     if (ft8) {
         // "Channel symbols (79 tones):", a header row, then the tone digits.
@@ -87,24 +106,12 @@ Ft8TxEncoding Ft8TxEncoder::parseToolOutput(const QString& mode, const QString& 
             return refuse(QStringLiteral("the %1 encoder printed %2 tones, expected 79")
                               .arg(mode).arg(tones.size()));
         }
+        if (bitsBad) bits.clear();   // FT8 never needed them
     } else {
-        // "Source-encoded message, 77 bits:" then one line of 77 digits.
-        int src = -1;
-        for (int i = 0; i < lines.size(); ++i) {
-            if (lines[i].startsWith(QLatin1String("Source-encoded message"))) { src = i; break; }
-        }
-        if (src < 0 || src + 1 >= lines.size())
-            return refuse(QStringLiteral("the FT8 encoder printed no message bits"));
-        std::vector<int> bits;
-        for (const QChar c : lines[src + 1]) {
-            if (c.isSpace()) continue;
-            if (c != QLatin1Char('0') && c != QLatin1Char('1'))
-                return refuse(QStringLiteral("unreadable message bit line"));
-            bits.push_back(c.digitValue());
-        }
-        if (int(bits.size()) != kFt4MessageBits) {
-            return refuse(QStringLiteral("the FT8 encoder printed %1 message bits, expected 77")
-                              .arg(bits.size()));
+        if (!bitsFound) return refuse(QStringLiteral("the FT8 encoder printed no message bits"));
+        if (bitsBadChar) return refuse(QStringLiteral("unreadable message bit line"));
+        if (bitsBad) {
+            return refuse(QStringLiteral("the FT8 encoder printed %1 message bits, expected 77").arg(bits.size()));
         }
         // pack77 stores i3 in bits 74-76 and, for i3 0, n3 in bits 71-73.
         const int bitsI3 = bits[74] * 4 + bits[75] * 2 + bits[76];
@@ -121,6 +128,7 @@ Ft8TxEncoding Ft8TxEncoder::parseToolOutput(const QString& mode, const QString& 
     Ft8TxEncoding e;
     e.ok = true;
     e.tones = std::move(tones);
+    e.bits = std::move(bits);
     e.message = decoded;
     e.i3 = i3;
     e.n3 = n3;
@@ -128,21 +136,25 @@ Ft8TxEncoding Ft8TxEncoder::parseToolOutput(const QString& mode, const QString& 
     return e;
 }
 
-Ft8TxEncoding Ft8TxEncoder::encode(const QString& mode, const QString& message,
-                                   const QString& toolDir)
-{
-    if (mode != "FT8" && mode != "FT4")
-        return refuse(QStringLiteral("unknown mode %1").arg(mode));
-    const QString msg = normalise(message);
-    if (msg.isEmpty()) return refuse(QStringLiteral("empty message"));
-    if (msg.size() > kMaxMessageChars) return refuse(QStringLiteral("message too long"));
-    // Printable ASCII only, and never an argument the tool would take for an option.
-    for (const QChar c : msg)
-        if (c.unicode() < 0x20 || c.unicode() > 0x7e)
-            return refuse(QStringLiteral("message has characters FT8 cannot send"));
-    if (msg.startsWith(QLatin1Char('-')))
-        return refuse(QStringLiteral("a message cannot start with \"-\""));
+namespace {
 
+// The checks every backend makes before it packs anything: the mode, and a message that is not empty, not too long,
+// printable ASCII, and never an argument the tool would take for an option. Empty error: msg is ready.
+QString precheck(const QString& mode, const QString& message, QString* msg)
+{
+    if (mode != "FT8" && mode != "FT4") return QStringLiteral("unknown mode %1").arg(mode);
+    *msg = Ft8TxEncoder::normalise(message);
+    if (msg->isEmpty()) return QStringLiteral("empty message");
+    if (msg->size() > kMaxMessageChars) return QStringLiteral("message too long");
+    for (const QChar c : *msg)
+        if (c.unicode() < 0x20 || c.unicode() > 0x7e)
+            return QStringLiteral("message has characters FT8 cannot send");
+    if (msg->startsWith(QLatin1Char('-'))) return QStringLiteral("a message cannot start with \"-\"");
+    return {};
+}
+
+Ft8TxEncoding runFt8code(const QString& mode, const QString& msg, const QString& toolDir)
+{
     const QString tool = QDir(toolDir).filePath("ft8code");
     const QFileInfo info(tool);
     if (!info.isFile() || !info.isExecutable())
@@ -161,7 +173,102 @@ Ft8TxEncoding Ft8TxEncoder::encode(const QString& mode, const QString& message,
     }
     if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0)
         return refuse(QStringLiteral("%1 failed").arg(info.fileName()));
-    return parseToolOutput(mode, msg, QString::fromLatin1(p.readAllStandardOutput()));
+    return Ft8TxEncoder::parseToolOutput(mode, msg, QString::fromLatin1(p.readAllStandardOutput()));
+}
+
+// The in-process backend on a message that has passed precheck(). The refusals are ft8code's own: the echo must be
+// the request after normalisation.
+Ft8TxEncoding runInternal(const QString& mode, const QString& msg)
+{
+    const bool ft8 = mode == "FT8";
+    const Ft8Pack77Result r = ft8Pack77(msg.toStdString());
+    if (r.undefined) {
+        return refuse(QStringLiteral("cannot pack \"%1\": WSJT-X's packer is not well defined for it").arg(msg));
+    }
+    const QString decoded = Ft8TxEncoder::normalise(QString::fromStdString(r.echo));
+    if (decoded != msg) {
+        return refuse(QStringLiteral("cannot send \"%1\" as written: %2 would send \"%3\"")
+                          .arg(msg, mode, decoded));
+    }
+    Ft8TxEncoding e;
+    e.bits = r.bits;
+    e.tones = ft8 ? r.tones : ft4Tones(r.bits);
+    if (int(e.tones.size()) != (ft8 ? 79 : 103)) return refuse(QStringLiteral("%1 tone generation failed").arg(mode));
+    e.ok = true;
+    e.message = decoded;
+    e.i3 = r.i3;
+    e.n3 = r.i3 == 0 ? r.n3 : -1;   // ft8code prints n3 for i3 0 only
+    e.typeName = QString::fromStdString(ft8Pack77TypeName(r.i3, r.n3));
+    return e;
+}
+
+} // namespace
+
+QString Ft8TxEncoder::differences(const Ft8TxEncoding& a, const Ft8TxEncoding& b)
+{
+    QStringList d;
+    if (!a.bits.empty() && !b.bits.empty() && a.bits != b.bits) d << QStringLiteral("bits");
+    if (a.tones != b.tones) d << QStringLiteral("tones");
+    if (a.i3 != b.i3 || a.n3 != b.n3) d << QStringLiteral("i3.n3");
+    if (a.typeName != b.typeName) d << QStringLiteral("type name");
+    if (a.message != b.message) d << QStringLiteral("echo");
+    return d.join(QLatin1String(", "));
+}
+
+Ft8EncoderBackend Ft8TxEncoder::backendFromName(const QString& name)
+{
+    if (name == QLatin1String("internal")) return Ft8EncoderBackend::Internal;
+    if (name == QLatin1String("both")) return Ft8EncoderBackend::Both;
+    return Ft8EncoderBackend::Ft8code;
+}
+
+QString Ft8TxEncoder::backendName(Ft8EncoderBackend backend)
+{
+    switch (backend) {
+    case Ft8EncoderBackend::Internal: return QStringLiteral("internal");
+    case Ft8EncoderBackend::Both: return QStringLiteral("both");
+    case Ft8EncoderBackend::Ft8code: break;
+    }
+    return QStringLiteral("ft8code");
+}
+
+Ft8TxEncoding Ft8TxEncoder::encodeInternal(const QString& mode, const QString& message)
+{
+    QString msg;
+    const QString err = precheck(mode, message, &msg);
+    if (!err.isEmpty()) return refuse(err);
+    return runInternal(mode, msg);
+}
+
+Ft8TxEncoding Ft8TxEncoder::encode(const QString& mode, const QString& message,
+                                   const QString& toolDir, Ft8EncoderBackend backend)
+{
+    QString msg;
+    const QString err = precheck(mode, message, &msg);
+    if (!err.isEmpty()) return refuse(err);
+    if (backend == Ft8EncoderBackend::Internal) return runInternal(mode, msg);
+    const Ft8TxEncoding ref = runFt8code(mode, msg, toolDir);
+    if (backend == Ft8EncoderBackend::Ft8code) return ref;
+
+    // Both: ft8code is the reference, so its refusal stands; then the two must agree on everything.
+    if (!ref.ok) return ref;
+    const Ft8TxEncoding mine = runInternal(mode, msg);
+    if (!mine.ok) {
+        qCWarning(lcFt8Enc) << "encoder comparison:" << msg << mode << "the in-process encoder refused ("
+                            << mine.error << ") where ft8code did not";
+        return refuse(QStringLiteral("the in-process encoder refused \"%1\" where ft8code did not: %2")
+                          .arg(msg, mine.error));
+    }
+    if (ref.bits.empty()) {
+        return refuse(QStringLiteral("ft8code printed no message bits to compare with"));
+    }
+    const QString diff = differences(mine, ref);
+    if (!diff.isEmpty()) {
+        qCWarning(lcFt8Enc) << "encoder comparison:" << msg << mode << "in-process and ft8code differ in" << diff
+                            << "in-process echo" << mine.message << "ft8code echo" << ref.message;
+        return refuse(QStringLiteral("the in-process encoder and ft8code disagree on \"%1\" (%2)").arg(msg, diff));
+    }
+    return ref;
 }
 
 } // namespace AetherSDR

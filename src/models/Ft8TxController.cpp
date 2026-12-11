@@ -80,7 +80,7 @@ void Ft8TxController::setSettings(const Settings& settings)
     next.txDelayS = std::clamp(next.txDelayS, 0.0, 0.5);
     next.watchdogMinutes = std::clamp(next.watchdogMinutes, 0, 99);
     const bool callChanged = next.myCall != m_settings.myCall;
-    const bool toolChanged = next.toolDir != m_settings.toolDir;
+    const bool toolChanged = next.toolDir != m_settings.toolDir || next.encoder != m_settings.encoder;
     m_settings = next;
     m_watchdog.setLimitMinutes(next.watchdogMinutes);
     if (modeChanged || toolChanged) {
@@ -965,7 +965,8 @@ bool Ft8TxController::encodeMessage(QString* text, Ft8TxEncoding* encoding, QStr
           && m_cached.foxWave.empty() != fox && (!fox || m_cached.foxFreq == foxFreq))) {
         const QString modeName = Ft8ModeInfo::name(m_settings.mode);
         const auto encodeOne = [&](const QString& msg) {
-            return m_encoder ? m_encoder(modeName, msg) : Ft8TxEncoder::encode(modeName, msg, m_settings.toolDir);
+            return m_encoder ? m_encoder(modeName, msg) : Ft8TxEncoder::encode(modeName, msg, m_settings.toolDir,
+                                                                 Ft8TxEncoder::backendFromName(m_settings.encoder));
         };
         Ft8TxEncoding fresh;
         if (fox) {

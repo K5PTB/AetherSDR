@@ -228,6 +228,9 @@ struct Ft8PocConfig {
         bool pwrBandTuneMemory = false;
         // The serial number box (item 14): "SerialNumber" (mainwindow.cpp:1485, 1729), 1..4095.
         int serialNumber = 1;
+        // Item 19, a PROTOTYPE: how a message becomes tones. "ft8code" runs WSJT-X's ft8code (the default and the
+        // reference), "internal" packs in process (Ft8Pack77), "both" does both and refuses on any difference.
+        QString encoder = QStringLiteral("ft8code");
         QMap<QString, int> pwrBandTxTable;
         QMap<QString, int> pwrBandTuneTable;
         bool operator==(const Transmit&) const = default;

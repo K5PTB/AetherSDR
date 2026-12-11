@@ -75,6 +75,7 @@ public:
         int tuneWatchdogS = 90;         // Configuration.cpp:2627
         int outAttenuation = 0;         // the Pwr slider, tenths of a dB below the beacon policy's level (Ft8TxLevel.h)
         QString toolDir;                // the folder with ft8code (the jt9 in use)
+        QString encoder = QStringLiteral("ft8code");   // item 19 prototype: "ft8code" (default), "internal" or "both"
         bool fox = false;               // Fox mode (item 15): the message is a plan "m1|m2|..." sent as one summed waveform
     };
 

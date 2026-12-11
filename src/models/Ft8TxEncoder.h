@@ -21,6 +21,12 @@
 // Tones: FT8 79. FT4 103 (Ft4Encode): the sync and data symbols; the two ramp
 // symbols ft4code would add are handled by gen_ft4wave (see Ft8TxWaveform.h).
 //
+// Backends (item 19, a PROTOTYPE for comparing, setting transmit.encoder): "ft8code" (the default and the
+// reference), "internal" (Ft8Pack77: an in-process port of packjt77's pack77 and genft8, no process), and
+// "both" (encode both ways and refuse, with a Warning in aether.ft8ft4, when the bits, tones, type or echo differ).
+// "internal" also refuses a message whose ft8code answer would depend on an unset Fortran variable
+// (Ft8Pack77Result::undefined).
+//
 // Pure of radio and audio. The parser takes captured text so it can be tested
 // without the tools.
 
@@ -33,6 +39,7 @@ namespace AetherSDR {
 struct Ft8TxEncoding {
     bool ok = false;
     std::vector<int> tones;   // 79 (FT8) or 103 (FT4)
+    std::vector<int> bits;    // the 77 source bits; empty when the tool printed none (an old capture)
     QString message;          // normalised (what WSJT-X would transmit and decode)
     int i3 = -1;              // message type
     int n3 = -1;              // subtype, -1 when the tool prints none (i3 1 and 2)
@@ -45,11 +52,25 @@ struct Ft8TxEncoding {
     int foxFreq = 0;
 };
 
+enum class Ft8EncoderBackend { Ft8code, Internal, Both };
+
 class Ft8TxEncoder {
 public:
-    // mode "FT8" or "FT4"; toolDir holds ft8code.
+    // mode "FT8" or "FT4"; toolDir holds ft8code (unused by the Internal backend).
     static Ft8TxEncoding encode(const QString& mode, const QString& message,
-                                const QString& toolDir);
+                                const QString& toolDir,
+                                Ft8EncoderBackend backend = Ft8EncoderBackend::Ft8code);
+
+    // The in-process backend alone: Ft8Pack77 makes the bits, the echo and the FT8 tones; Ft4Encode the FT4 tones.
+    static Ft8TxEncoding encodeInternal(const QString& mode, const QString& message);
+
+    // What differs between two successful encodings (bits, tones, i3, n3, type name, echo); empty when
+    // they agree. A missing bits vector on either side is not compared.
+    static QString differences(const Ft8TxEncoding& a, const Ft8TxEncoding& b);
+
+    // "ft8code", "internal" or "both" (transmit.encoder); anything else reads as ft8code.
+    static Ft8EncoderBackend backendFromName(const QString& name);
+    static QString backendName(Ft8EncoderBackend backend);
 
     // The part of encode() after ft8code has run: parse its stdout and apply
     // the refusal checks against the requested message. Both modes take

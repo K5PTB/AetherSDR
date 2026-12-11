@@ -781,6 +781,7 @@ int testTransmit()
         || t.cwIdAfter73 || t.cwIdIntervalMin != 0 || t.autoSeq || t.respondCq != 0 || !t.waitFeatures || t.holdTxFreq || t.txFirst || t.sendRR73 || t.txOffsetHz != 1500
         || t.macros != QStringList{"TNX 73 GL"}
         || t.outAttenuation != 0 || t.pwrBandTxMemory || t.pwrBandTuneMemory || t.serialNumber != 1
+        || t.encoder != "ft8code"                      // item 19: ft8code stays the default
         || !t.pwrBandTxTable.isEmpty() || !t.pwrBandTuneTable.isEmpty())
         return fail("Transmit defaults are WSJT-X's");
 
@@ -800,6 +801,7 @@ int testTransmit()
     x.txOffsetHz = 2100;
     x.macros = {"73 GL", "QRZ?"};
     x.serialNumber = 77;                       // the serial number box (item 14)
+    x.encoder = "both";                        // the encoder prototype (item 19)
     x.outAttenuation = 123;                    // the Pwr slider and its memory by band (item 12g)
     x.pwrBandTxMemory = x.pwrBandTuneMemory = true;
     x.pwrBandTxTable = {{"20m", 60}, {"40m", 0}};
@@ -869,6 +871,14 @@ int testTransmit()
     wild.transmit.serialNumber = 0;
     wild.normalize();
     if (wild.transmit.serialNumber != 1) return fail("the serial number is at least 1");
+    for (const QString& e : {QString("internal"), QString("both"), QString("ft8code")}) {
+        wild.transmit.encoder = e;
+        wild.normalize();
+        if (wild.transmit.encoder != e) return fail("a known encoder name is kept");
+    }
+    wild.transmit.encoder = "ft8cod3";
+    wild.normalize();
+    if (wild.transmit.encoder != "ft8code") return fail("an unknown encoder name reads as ft8code");
     if (wild.transmit.watchdogMinutes != 99 || wild.transmit.tuneWatchdogS != 1 || wild.transmit.txDelayS != 0.5
         || wild.transmit.txOffsetHz != wild.waterfall.endHz)
         return fail("Transmit values are clamped to their ranges");
