@@ -1332,6 +1332,7 @@ set(MODEL_SOURCES
     src/models/Ft8DecodeFilter.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8Highlighter.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8Alerts.cpp # FT8 PoC (local branch poc/ft8-jt9)
+    src/models/Ft8WsjtxImport.cpp # FT8 PoC import from WSJT-X (item 18)
     src/models/Ft8TxWaveform.cpp # FT8 PoC transmit (local branch poc/ft8-jt9)
     src/models/Ft8FoxWaveform.cpp # FT8 PoC Fox: the multi-signal waveform (item 15)
     src/models/Ft8FoxLog.cpp # FT8 PoC Fox log (item 15)

@@ -58,6 +58,15 @@ public:
     // The input until OK has been accepted, then the edited, normalized result.
     Ft8PocConfig config() const { return m_result; }
 
+    // The overt "Import from WSJT-X..." step (item 18): opens the import window on `path` (empty: WSJT-X's own
+    // file for this platform). Its OK brings the accepted rows into THIS window's pending values (every page is
+    // rebuilt from them) and, for the two secrets, into the API key and password fields; nothing is stored
+    // until OK here. The window is a child named "Ft8WsjtxImportDialog", window-modal and not exec()'d.
+    void openWsjtxImport(const QString& path = QString());
+
+    // Cancel (and Escape) leave config() at the input.
+    void reject() override;
+
     // The encoder the Tx Macros page checks a macro with. The default runs WSJT-X's ft8code
     // from the folder of the jt9 in use; a test supplies its own.
     void setMacroEncoder(Ft8MacroEncoder encoder);
@@ -66,6 +75,10 @@ public:
 
 private:
     void onOk();
+    // Every control's value on top of m_result; false (and the reason) when a Frequencies cell cannot be read.
+    bool gather(Ft8PocConfig* out, QString* tableError) const;
+    void buildPages();
+    void forgetPageControls();
     bool fail(QTreeWidgetItem* page, QLabel* error, const QString& text, QWidget* field);
     QWidget* buildStationPage(const QString& radioCall, const QString& gpsGrid);
     QWidget* buildDecoderPage();
@@ -102,6 +115,11 @@ private:
                              const QString& keywords, QWidget* content, bool notYet);
 
     Ft8PocConfig m_result;
+    Ft8PocConfig m_original;           // the input: what Cancel returns
+    QString m_radioCall;
+    QString m_gpsGrid;
+    QLineEdit* m_search{nullptr};
+    QPushButton* m_importButton{nullptr};
     QTreeWidget* m_nav{nullptr};
     QLabel* m_pageTitle{nullptr};
     QStackedWidget* m_pages{nullptr};

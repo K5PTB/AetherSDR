@@ -5774,6 +5774,15 @@ target_include_directories(ft8_config_test PRIVATE src)
 target_link_libraries(ft8_config_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_config_test COMMAND ft8_config_test)
 
+# FT8 PoC "Import from WSJT-X" (item 18): the checklist model, on a synthetic WSJT-X.ini
+# (tests/data/ft8_wsjtx_import/WSJT-X.ini plus the binary values built in tests/ft8_wsjtx_fixture.h).
+add_executable(ft8_wsjtx_import_test tests/ft8_wsjtx_import_test.cpp)
+target_include_directories(ft8_wsjtx_import_test PRIVATE src tests)
+target_link_libraries(ft8_wsjtx_import_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+target_compile_definitions(ft8_wsjtx_import_test PRIVATE
+    FT8_WSJTX_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/ft8_wsjtx_import/WSJT-X.ini")
+add_test(NAME ft8_wsjtx_import_test COMMAND ft8_wsjtx_import_test)
+
 # FT8 PoC FT8/FT4 differences (Ft8Mode.h): the slot maths with half-second boundaries and nutc,
 # the constants jt9 is given, and jt9's decode line with its '~' or '+' mode column.
 add_executable(ft8_mode_test tests/ft8_mode_test.cpp)
@@ -5957,6 +5966,8 @@ target_include_directories(ft8_config_dialog_test PRIVATE src tests)
 target_link_libraries(ft8_config_dialog_test PRIVATE
     aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test)
 set_target_properties(ft8_config_dialog_test PROPERTIES AUTOMOC ON)
+target_compile_definitions(ft8_config_dialog_test PRIVATE
+    FT8_WSJTX_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/ft8_wsjtx_import/WSJT-X.ini")
 add_test(NAME ft8_config_dialog_test COMMAND ft8_config_dialog_test)
 set_tests_properties(ft8_config_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"

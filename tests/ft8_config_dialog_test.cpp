@@ -9,10 +9,15 @@
 #include "core/CtyDatParser.h"
 #include "gui/Ft8ConfigDialog.h"
 #include "ft8_fake_services.h"
+#include "ft8_wsjtx_fixture.h"
 #include "models/Ft8Jt9Version.h"
 #include "models/Ft8LogSecrets.h"
 
 #include <QApplication>
+#include <QCryptographicHash>
+#include <QEvent>
+#include <QTemporaryDir>
+#include <QTreeWidgetItemIterator>
 #include <QJsonDocument>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -29,6 +34,7 @@
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTreeWidget>
+#include <algorithm>
 #include <cstdio>
 #include <utility>
 
@@ -1284,6 +1290,190 @@ void loggingPageRoundTrip()
     }
 }
 
+// ---- Import from WSJT-X (item 18) -------------------------------------------------------------------------
+// The synthetic WSJT-X.ini of tests/data/ft8_wsjtx_import plus the binary values of ft8_wsjtx_fixture.h. The import window is
+// window-modal and not exec()'d, so the test drives its widgets.
+
+QTreeWidgetItem* importRow(QTreeWidget* list, const QString& name)
+{
+    for (QTreeWidgetItemIterator it(list); *it; ++it)
+        if ((*it)->text(0) == name && (*it)->data(0, Qt::UserRole).isValid()) return *it;
+    return nullptr;
+}
+
+CanonWindow* importWindow(Ft8ConfigDialog& d)
+{
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    return d.findChild<CanonWindow*>(QStringLiteral("Ft8WsjtxImportDialog"));
+}
+
+QByteArray hashOf(const QString& path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256) : QByteArray();
+}
+
+// Whether the credential store was written to or emptied (reads are fine: the secrets were loaded).
+bool changedKeychain(const Ft8Fake::MemoryStore* store)
+{
+    for (const QString& op : store->operations)
+        if (!op.startsWith(QLatin1String("read "))) return true;
+    return false;
+}
+
+void wsjtxImportThroughTheWindow()
+{
+    QTemporaryDir dir;
+    const QString ini = Ft8WsjtxFixture::writeIni(dir, QStringLiteral(FT8_WSJTX_FIXTURE));
+    const QByteArray iniHash = hashOf(ini);
+    auto* store = new Ft8Fake::MemoryStore;
+    Ft8LogSecrets secrets{std::shared_ptr<IKiwiSdrCredentialStore>(store)};
+    secrets.load();
+    Ft8Fake::waitFor([&] { return secrets.isLoaded(); });
+
+    {   // The button is there; nothing is read, and no import window exists, until it is pressed.
+        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+        auto* button = find<QPushButton>(d, "ft8CfgImportWsjtx");
+        check(button && button->isEnabled() && button->text() == QLatin1String("Import from WSJT-X..."),
+              "the settings window has an \"Import from WSJT-X...\" button");
+        check(importWindow(d) == nullptr, "no import window, and so nothing read, before the button is pressed");
+
+        // A pending edit that the import does not touch (Display distance in miles: not in the fixture).
+        find<QCheckBox>(d, "ft8CfgMiles")->setChecked(true);
+        d.openWsjtxImport(ini);
+        CanonWindow* imp = importWindow(d);
+        check(imp != nullptr, "the import window opens");
+        if (!imp) return;
+        auto* list = imp->findChild<QTreeWidget*>(QStringLiteral("ft8ImportList"));
+        auto* config = imp->findChild<QComboBox*>(QStringLiteral("ft8ImportConfig"));
+        check(list && list->topLevelItemCount() > 5 && config && config->count() == 2 && config->itemText(0) == QLatin1String("Default"),
+              "it lists the rows by page, and the configurations (the current one first)");
+        QTreeWidgetItem* myCall = importRow(list, QStringLiteral("My Call"));
+        QTreeWidgetItem* myGrid = importRow(list, QStringLiteral("My Grid"));
+        QTreeWidgetItem* cloudKey = importRow(list, QStringLiteral("Cloudlog API Key"));
+        QTreeWidgetItem* eqslPass = importRow(list, QStringLiteral("eQSL Password"));
+        QTreeWidgetItem* autoLog = importRow(list, QStringLiteral("Log automatically"));
+        check(myCall && myCall->text(1) == QLatin1String("K5TST") && myCall->text(2) == QLatin1String("K5PTB")
+                  && myCall->checkState(0) == Qt::Checked,
+              "a row shows the setting, WSJT-X's value and ours, checked");
+        check(autoLog == nullptr, "a setting at WSJT-X's default (Log automatically on) is not listed");
+        check(cloudKey && eqslPass && cloudKey->checkState(0) == Qt::Unchecked && eqslPass->checkState(0) == Qt::Unchecked
+                  && !cloudKey->text(1).contains(QLatin1String("FAKE")) && !eqslPass->text(1).contains(QLatin1String("FAKE")),
+              "the secrets are listed masked and unchecked");
+        auto* skippedList = imp->findChild<QTreeWidget*>(QStringLiteral("ft8ImportNotImported"));
+        auto* skippedButton = imp->findChild<QPushButton*>(QStringLiteral("ft8ImportShowSkipped"));
+        check(skippedList && skippedButton && skippedList->topLevelItemCount() > 5 && !skippedList->isVisibleTo(imp),
+              "\"Show what was not imported\" is a disclosure, closed at first, with a reason for each key");
+        skippedButton->setChecked(true);
+        check(skippedList->isVisibleTo(imp), "...and it opens");
+        QTreeWidgetItem* highlights = importRow(list, QStringLiteral("Decode highlighting (the colour rules)"));
+        check(highlights && highlights->childCount() == 16, "a list is one row with its entries as children (the details)");
+
+        // Skip My Grid, accept the Cloudlog API key.
+        myGrid->setCheckState(0, Qt::Unchecked);
+        cloudKey->setCheckState(0, Qt::Checked);
+        imp->findChild<QPushButton*>(QStringLiteral("ft8ImportOk"))->click();
+        check(importWindow(d) == nullptr, "OK closes the import window");
+        check(find<QLineEdit>(d, "ft8CfgMyCall")->text() == QLatin1String("K5TST") && find<QLineEdit>(d, "ft8CfgMyGrid")->text() == QLatin1String("EM13")
+                  && find<QCheckBox>(d, "ft8CfgAutoGrid")->isChecked(),
+              "the window's controls now hold the accepted rows (My Call, AutoGrid) and not the skipped one (My Grid)");
+        check(find<QCheckBox>(d, "ft8CfgMiles")->isChecked(), "a pending edit the import does not touch is kept");
+        check(find<QLineEdit>(d, "ft8CfgCloudlogKey")->text() == QLatin1String("FAKE-API-KEY-0000")
+                  && find<QLineEdit>(d, "ft8CfgEqslPassword")->text().isEmpty(),
+              "the accepted secret is in its field, the skipped one is not");
+        Ft8Fake::settle(50);
+        check(!changedKeychain(store) && secrets.cloudlogApiKey().isEmpty(),
+              "nothing is stored in the keychain until the settings window's OK");
+
+        // Cancel of the settings window: nothing of it is kept.
+        find<QPushButton>(d, "ft8CfgCancel")->click();
+        Ft8Fake::settle(50);
+        check(d.result() == QDialog::Rejected && d.config() == configured() && !changedKeychain(store),
+              "Cancel in the settings window after an import leaves the input and the keychain as they were");
+    }
+    {   // Cancel in the import window changes nothing.
+        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+        d.openWsjtxImport(ini);
+        CanonWindow* imp = importWindow(d);
+        check(imp != nullptr, "the import window opens again");
+        if (!imp) return;
+        imp->findChild<QPushButton*>(QStringLiteral("ft8ImportCancel"))->click();
+        check(importWindow(d) == nullptr && find<QLineEdit>(d, "ft8CfgMyCall")->text() == QLatin1String("K5PTB")
+                  && !find<QCheckBox>(d, "ft8CfgAutoGrid")->isChecked(),
+              "Cancel in the import window changes nothing");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config() == [] { Ft8PocConfig c = configured(); c.normalize(); return c; }(), "...and OK returns the input");
+    }
+    {   // Everything default-checked, then OK in both windows.
+        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+        d.openWsjtxImport(ini);
+        CanonWindow* imp = importWindow(d);
+        if (!imp) { check(false, "the import window opens a third time"); return; }
+        auto* list = imp->findChild<QTreeWidget*>(QStringLiteral("ft8ImportList"));
+        importRow(list, QStringLiteral("Cloudlog API Key"))->setCheckState(0, Qt::Checked);
+        importRow(list, QStringLiteral("eQSL Password"))->setCheckState(0, Qt::Checked);
+        imp->findChild<QPushButton*>(QStringLiteral("ft8ImportOk"))->click();
+        Ft8Fake::settle(50);
+        check(!changedKeychain(store), "still nothing in the keychain before OK");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted, "the settings window's OK accepts what was imported");
+        const Ft8PocConfig c = d.config();
+        Ft8FrequencyItem added1, added2, dropped;
+        Ft8WsjtxFixture::editedFrequencies(&added1, &added2, &dropped);
+        check(c.station.myCall == QLatin1String("K5TST") && c.decoder.mode == QLatin1String("FT4") && c.decoder.depth == 1
+                  && c.transmit.holdTxFreq && c.transmit.respondCq == 2 && c.fox.nSlots == 4 && c.contest.cabrillo.location == QLatin1String("DX")
+                  && c.logging.cloudlog && c.logging.opCall == QLatin1String("K5OP") && !c.network.acceptRequests,
+              "OK returns the imported values, across the pages (Station, Decoder, Transmit, Fox, Cabrillo, Logging)");
+        check(c.frequencies.list.contains(added1) && c.frequencies.list.contains(added2) && !c.frequencies.list.contains(dropped)
+                  && c.frequencies.stations.size() == 2 && c.station.iaruRegion == 2,
+              "...the frequency list and Station Information");
+        check(c.highlight.rules.size() == Ft8PocConfig::Highlight::ruleKeys().size() && c.highlight.rules.value(8).key == QLatin1String("cq"),
+              "...and the colour rules in WSJT-X's order");
+        Ft8Fake::waitFor([&] { return store->values.value(QString::fromLatin1(Ft8LogSecrets::kEqslKey)) == QLatin1String("FAKE-EQSL-PASSWORD"); });
+        check(store->values.value(QString::fromLatin1(Ft8LogSecrets::kCloudlogKey)) == QLatin1String("FAKE-API-KEY-0000")
+                  && store->values.value(QString::fromLatin1(Ft8LogSecrets::kEqslKey)) == QLatin1String("FAKE-EQSL-PASSWORD"),
+              "the secrets went to the credential store, on OK");
+        const QByteArray json = QJsonDocument(Ft8PocConfig::toDocument({}, c)).toJson(QJsonDocument::Compact);
+        check(!json.contains("FAKE-"), "...and are not in the config's JSON");
+    }
+    {   // The other configuration, and a row that could not be read.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        d.openWsjtxImport(ini);
+        CanonWindow* imp = importWindow(d);
+        if (!imp) { check(false, "the import window opens a fourth time"); return; }
+        auto* list = imp->findChild<QTreeWidget*>(QStringLiteral("ft8ImportList"));
+        auto* config = imp->findChild<QComboBox*>(QStringLiteral("ft8ImportConfig"));
+        check(importRow(list, QStringLiteral("Cloudlog API Key")) == nullptr && importRow(list, QStringLiteral("eQSL Password")) == nullptr,
+              "without a keychain the secrets are not offered");
+        config->setCurrentIndex(1);
+        QMetaObject::invokeMethod(config, "activated", Q_ARG(int, 1));
+        QTreeWidgetItem* myCall = importRow(list, QStringLiteral("My Call"));
+        QTreeWidgetItem* bad = importRow(list, QStringLiteral("Decode highlighting (the colour rules)"));
+        check(myCall && myCall->text(1) == QLatin1String("K1ABC") && importRow(list, QStringLiteral("AutoGrid")) == nullptr,
+              "choosing the second configuration lists its values");
+        check(bad && bad->checkState(0) == Qt::Unchecked && !(bad->flags() & Qt::ItemIsUserCheckable) && bad->text(1).contains(QLatin1String("could not be read")),
+              "a value that cannot be read is listed as such, unchecked and not tickable");
+        imp->findChild<QPushButton*>(QStringLiteral("ft8ImportOk"))->click();
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().station.myCall == QLatin1String("K1ABC") && d.config().station.myGrid == QLatin1String("FN42")
+                  && std::any_of(d.config().frequencies.list.cbegin(), d.config().frequencies.list.cend(),
+                                 [](const Ft8FrequencyItem& i) { return i.hz == 14080000 && i.mode == QLatin1String("FT8") && i.region == 2; }),
+              "the second configuration's values are applied (including its older-format frequency list)");
+    }
+    {   // No such file: a message, nothing to accept.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        d.openWsjtxImport(dir.filePath(QStringLiteral("none/WSJT-X.ini")));
+        CanonWindow* imp = importWindow(d);
+        if (!imp) { check(false, "the import window opens for a missing file"); return; }
+        check(!imp->findChild<QLabel*>(QStringLiteral("ft8ImportStatus"))->text().isEmpty()
+                  && imp->findChild<QTreeWidget*>(QStringLiteral("ft8ImportList"))->topLevelItemCount() == 0
+                  && !imp->findChild<QPushButton*>(QStringLiteral("ft8ImportOk"))->isEnabled(),
+              "a missing file is a message, an empty list and no OK");
+        imp->findChild<QPushButton*>(QStringLiteral("ft8ImportCancel"))->click();
+    }
+    check(hashOf(ini) == iniHash && !iniHash.isEmpty(), "the source file is unchanged after all the imports");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1314,6 +1504,7 @@ int main(int argc, char** argv)
     territoryGuide();
     territoryCountsAndPicker();
     prefillRules();
+    wsjtxImportThroughTheWindow();
 
     return g_failures ? 1 : 0;
 }
