@@ -101,6 +101,24 @@ void ctyAsWsjtx(const QString& dirPath)
           "maritime and aeronautical mobiles are in no entity");
     check(name("R1ABC") == "European Russia", "...while R alone is Russia");
 
+    // Highlight by Mode as WSJT-X: the exact mode, MODE or SUBMODE when MODE is MFSK (WorkedBefore.cpp:340-343).
+    {
+        QFile adif(dirPath + "/modes.adi");
+        adif.open(QIODevice::WriteOnly);
+        adif.write("<eoh>\n<call:5>K5ABC <band:3>20m <mode:4>MFSK <submode:3>FT4 <qso_date:8>20261201 <eor>\n"
+                   "<call:5>K6ABC <band:3>20m <mode:3>FT8 <qso_date:8>20261201 <eor>\n");
+        adif.close();
+        const QVector<QsoRecord> recs = AdifParser::parseFile(dirPath + "/modes.adi");
+        check(recs.size() == 2 && recs[0].mode == "FT4" && recs[1].mode == "FT8" && recs[0].modeGroup == "DATA",
+              "ADIF: MODE MFSK + SUBMODE FT4 is FT4, MODE FT8 is FT8; both in the DATA group");
+        DxccWorkedStatus m;
+        m.load(recs, &cty);
+        check(m.callWorked("K5ABC", "20m", "FT4") && !m.callWorked("K5ABC", "20m", "FT8")
+                  && m.callWorked("K6ABC", "20m", "FT8") && !m.callWorked("K6ABC", "20m", "FT4"),
+              "worked-before by exact mode: FT4 is not FT8");
+        check(m.callWorked("K5ABC", "20m", "DATA") && m.callWorked("K5ABC", "20m", ""), "...the group and any mode still match");
+    }
+
     // Worked-before learns a logged call's own zones.
     QsoRecord r = qso("N5NPD", "20m", "DATA", "", QDate(2026, 12, 1));
     r.dxccPrefix = cty.resolvePrimaryPrefix(r.callsign);

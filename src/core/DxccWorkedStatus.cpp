@@ -12,11 +12,13 @@ constexpr QChar kCall = u'C', kGrid = u'G', kField = u'F', kEntity = u'E', kCont
 } // namespace
 
 void DxccWorkedStatus::insertKeys(QChar kind, const QString& value, const QString& band,
-                                  const QString& modeGroup)
+                                  const QString& modeGroup, const QString& mode)
 {
     if (value.isEmpty()) return;
+    // Indexed under the record's exact mode (WSJT-X's "Highlight by Mode" compares FT8 with FT8, not with FT4),
+    // its mode group, and any mode.
     for (const QString& b : {band, QString()})
-        for (const QString& m : {modeGroup, QString()})
+        for (const QString& m : {mode.toUpper(), modeGroup.toUpper(), QString()})
             m_worked2.insert(QStringLiteral("%1|%2|%3|%4").arg(QString(kind), value, b, m));
 }
 
@@ -45,21 +47,21 @@ void DxccWorkedStatus::add(const QsoRecord& r, const CtyDatParser* cty)
         const QString base = Ft8Message::baseCall(r.callsign.toUpper());
         const QString band = r.band.toLower();
         // The call as logged: W1ABC/P is another call than W1ABC, as in WSJT-X (WorkedBefore::call_worked).
-        insertKeys(kCall, r.callsign.trimmed().toUpper(), band, r.modeGroup);
-        insertKeys(kGrid, r.gridsquare, band, r.modeGroup);
-        insertKeys(kField, r.gridsquare.left(2), band, r.modeGroup);
+        insertKeys(kCall, r.callsign.trimmed().toUpper(), band, r.modeGroup, r.mode);
+        insertKeys(kGrid, r.gridsquare, band, r.modeGroup, r.mode);
+        insertKeys(kField, r.gridsquare.left(2), band, r.modeGroup, r.mode);
         if (!base.isEmpty() && r.qsoDate.isValid() && r.qsoDate > m_lastQso.value(base))
             m_lastQso.insert(base, r.qsoDate);
         if (!r.dxccPrefix.isEmpty()) {
-            insertKeys(kEntity, r.dxccPrefix, band, r.modeGroup);
+            insertKeys(kEntity, r.dxccPrefix, band, r.modeGroup, r.mode);
             // The call's own entry, with cty.dat's per-call zone and continent overrides (as WorkedBefore
             // looks each logged call up), else the entity's.
             const DxccEntity* e = (cty && !r.callsign.isEmpty()) ? cty->entityForCallsign(r.callsign) : nullptr;
             if (cty && (!e || e->primaryPrefix != r.dxccPrefix)) e = cty->entityByPrefix(r.dxccPrefix);
             if (e) {
-                insertKeys(kContinent, e->continent, band, r.modeGroup);
-                insertKeys(kCqZone, QString::number(e->cqZone), band, r.modeGroup);
-                insertKeys(kItuZone, QString::number(e->ituZone), band, r.modeGroup);
+                insertKeys(kContinent, e->continent, band, r.modeGroup, r.mode);
+                insertKeys(kCqZone, QString::number(e->cqZone), band, r.modeGroup, r.mode);
+                insertKeys(kItuZone, QString::number(e->ituZone), band, r.modeGroup, r.mode);
             }
         }
         if (r.dxccPrefix.isEmpty() || r.band.isEmpty() || r.modeGroup.isEmpty())

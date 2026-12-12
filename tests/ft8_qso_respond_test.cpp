@@ -453,6 +453,47 @@ void testListFilteredResetsPounceScores()
     CHECK(r.seq.maxDbPoints() == -28, "and a filtered decode is not scored");
 }
 
+// 6522, 6551, 6671, 6700: a list hit with neither Bypass nor "Use filters for Wait and Pounce only" returns right
+// there: after the Wait features, before the picks, the reset of a pounce's scores and the auto sequence (E2E T1
+// filter comparison, Paul 2026-12-11: as WSJT-X).
+void testListDroppedStopsAfterWaitFeatures()
+{
+    Ft8SeqDecode d = dec(QStringLiteral("K5PTB W1AW FN31"), -9);
+    {
+        Rig control(Ft8Respond::MaxDb);
+        control.callCq();
+        CHECK(control.seq.onDecode(d).processed, "(control) calling CQ, a caller is answered");
+    }
+    {
+        Rig cq(Ft8Respond::MaxDb);
+        cq.callCq();
+        d.listFiltered = d.listDropped = true;
+        CHECK(!cq.seq.onDecode(d).processed, "calling CQ: a caller the lists drop is not answered");
+    }
+    {
+        Rig wr(Ft8Respond::None);
+        wr.seq.setDxCall(QStringLiteral("W1AW"));
+        Ft8SeqDecode w = dec(QStringLiteral("K5PTB W1AW FN31"), -9, 1300);
+        w.listFiltered = w.listDropped = true;
+        const auto u = wr.seq.onDecode(w);
+        CHECK(u.processed && u.enableTx, "Wait & Reply comes before the filters: the DX station is still answered");
+    }
+}
+
+// ...and the reset of a pounce's scores comes after that return: a dropped decode leaves them.
+void testListDroppedKeepsPounceScores()
+{
+    Rig p(Ft8Respond::MaxDb);
+    p.seq.onPounceToggle();
+    p.seq.onDecode(dec(QStringLiteral("CQ W1AW FN31"), -5));
+    CHECK(p.seq.maxDbPoints() == -5, "scored");
+    Ft8SeqDecode q = dec(QStringLiteral("CQ K6XX CM87"), 5);
+    q.eligible = false;
+    q.listFiltered = q.listDropped = true;
+    p.seq.onDecode(q);
+    CHECK(p.seq.maxDbPoints() == -5, "a dropped decode leaves a pounce's scores (the reset comes after the return)");
+}
+
 // ---- Wait & Reply -----------------------------------------------------------------------------------
 
 // 6438-6447: DX Call is set, Enable Tx is off, the DX station calls us: reply, Enable Tx on, off after 8 periods.
@@ -755,6 +796,8 @@ int main(int argc, char** argv)
     testHaltEndsPounce();
     testSimulatedNeverArms();
     testListFilteredResetsPounceScores();
+    testListDroppedStopsAfterWaitFeatures();
+    testListDroppedKeepsPounceScores();
     testWaitAndReply();
     testWaitAndReplyFt4Period();
     testWaitAndReplyConditions();

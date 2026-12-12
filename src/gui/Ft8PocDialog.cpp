@@ -720,6 +720,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         rec.callsign = q.call.toUpper();
         rec.band = q.band.toLower();
         rec.modeGroup = QStringLiteral("DATA");
+        rec.mode = q.mode.toUpper();   // FT8 or FT4, for Highlight by Mode
         rec.gridsquare = q.grid.left(4).toUpper();
         rec.qsoDate = q.on.date();
         m_dxcc->addQso(rec);
@@ -2115,10 +2116,12 @@ QStringList Ft8PocDialog::decodeCells(const Ft8PocDecode& d, const Ft8Message& m
     const Ft8PocConfig& cfg = m_model->config();
     const Ft8PocConfig::Display& dp = cfg.display;
 
-    // As WSJT-X: the country (or principal prefix) of the sender on CQ
-    // messages, on every message with "Show DXCC for all messages".
+    // As WSJT-X: the country (or principal prefix) of the sender on CQ, CQDX and QRZ messages, on 73 / RR73 when
+    // "Highlight also 73" is on (displaytext.cpp:505-511 CQcall), and on every message with "Show DXCC for all
+    // messages".
     QString country;
-    if (dp.showDxcc && m_cty && msg.hasSender() && (msg.cq || dp.dxccAllMessages))
+    const bool cqCall = msg.cq || Ft8DecodeFilter::isCqMessage(d.message, cfg.highlight.also73);
+    if (dp.showDxcc && m_cty && msg.hasSender() && (cqCall || dp.dxccAllMessages))
         if (const DxccEntity* e = m_cty->entityForCallsign(msg.from))
             country = dp.principalPrefix ? e->displayPrefix
                                            : Ft8Highlighter::countryName(e->name, cfg.highlight.includeWae);
@@ -2194,8 +2197,8 @@ void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
     // While a pounce is on, or Best S+P is armed in FT4, the right-hand window takes nothing new (mainwindow.cpp:7365).
     const Ft8QsoSequencer& seq = m_qsoPanel->sequencer();
     const bool paneQuiet = seq.pounce() || (seq.bestSp() && Ft8ModeInfo::fromName(d.mode) == Ft8Mode::Ft4);
-    if (fromMe || (!paneQuiet && Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz,
-                                                        activityNow()))) {
+    if (!listDropped(d) && (fromMe || (!paneQuiet && Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz,
+                                                        activityNow())))) {
         addQsoHeader(d);
         const int qrow = addRow(m_qso, m_qso->rowCount(), cells, QColor(), false);
         applyHighlight(m_qso, qrow, hl);
@@ -2497,6 +2500,7 @@ Ft8HighlightContext Ft8PocDialog::highlightContext(const Ft8PocDecode& d) const
     ctx.today = QDateTime::currentDateTimeUtc().date();   // the log's QSO dates are UTC
     ctx.external = &m_external;
     ctx.slotStartMs = d.slotStartMs;
+    ctx.modeGroup = d.mode.toUpper();   // the decode's own mode, FT8 or FT4 (Highlight by Mode, as WSJT-X)
     return ctx;
 }
 
@@ -2521,7 +2525,7 @@ Ft8FilterContext Ft8PocDialog::filterContext(const Ft8PocDecode& d) const
     const Ft8PocConfig& cfg = m_model->config();
     Ft8FilterContext ctx;
     ctx.band = d.band;
-    ctx.mode = cfg.highlight.byMode ? QStringLiteral("DATA") : QString();   // what FT8 is in the log's terms
+    ctx.mode = cfg.highlight.byMode ? d.mode.toUpper() : QString();   // FT8 or FT4, as WSJT-X compares the log's modes
     ctx.worked = m_dxcc ? &m_dxcc->workedStatus() : nullptr;
     ctx.cty = m_cty;
     ctx.also73 = cfg.highlight.also73;
@@ -2539,6 +2543,16 @@ bool Ft8PocDialog::filteredOut(const Ft8PocDecode& d) const
     if (cfg.filters.cqOnly && !Ft8DecodeFilter::isCqMessage(d.message, cfg.highlight.also73)) return true;
     if (cfg.filters.forWaitAndPounceOnly || cfg.filters.bypass) return false;
     return filteredForPicks(d);
+}
+
+// A hide / show-only list hit with neither Bypass nor "Use filters for Wait and Pounce only": WSJT-X drops the decode
+// (mainwindow.cpp:6522, 6551, 6671, 6700 `return`): not in Band activity, not in the Rx Frequency pane, and the
+// sequencer sees it only for the Wait features that come before (Paul, 2026-12-11: as WSJT-X).
+bool Ft8PocDialog::listDropped(const Ft8PocDecode& d) const
+{
+    const Ft8PocConfig::Filters& f = m_model->config().filters;
+    if (f.bypass || f.forWaitAndPounceOnly) return false;
+    return Ft8DecodeFilter::hiddenByLists(d.message, f, filterContext(d));
 }
 
 // `filtered` as the CQ: First, Max Dist, Max dB, Min dB, pounce and Best S+P picks read it: every filter but the CQ
@@ -2560,6 +2574,7 @@ Ft8SeqDecode Ft8PocDialog::sequencerDecode(const Ft8PocDecode& d) const
     f.cqOnly = false;
     const Ft8FilterContext ctx = filterContext(d);
     sd.listFiltered = Ft8DecodeFilter::hiddenByLists(d.message, f, ctx);
+    sd.listDropped = listDropped(d);
     const QSet<QString> keys = Ft8DecodeFilter::highlightKeys(d.message, f, ctx);
     sd.ignored = (f.ignoreIgnored && keys.contains(QStringLiteral("ignored")))
         || (f.ignoreWorkedToday && keys.contains(QStringLiteral("workedToday")));

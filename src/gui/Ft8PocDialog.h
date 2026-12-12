@@ -254,6 +254,7 @@ private:
     // the waterfall labels (not the Rx Frequency pane). The last ~30 minutes of
     // decodes are kept so a change of filters redraws all three.
     bool filteredOut(const Ft8PocDecode& d) const;
+    bool listDropped(const Ft8PocDecode& d) const;
     bool filteredForPicks(const Ft8PocDecode& d) const;
     Ft8FilterContext filterContext(const Ft8PocDecode& d) const;
     Ft8SeqDecode sequencerDecode(const Ft8PocDecode& d) const;

@@ -1066,6 +1066,55 @@ int main(int argc, char** argv)
             bp->setChecked(false);
             settle(250);
             check(rowsWith(QStringLiteral("CQ DL2XYZ JO62")) == 0, "BP off again: the hide list hides it again");
+            // WSJT-X drops a list hit outright (mainwindow.cpp:6522 `return`): a station on the hide list calling me
+            // is not in the RX Frequency pane either, unless Bypass is on (E2E T1 filter comparison, Paul 2026-12-11).
+            QTableWidget* rxPane = nullptr;
+            for (QTableWidget* t : dialog.findChildren<QTableWidget*>())
+                if (t->accessibleName() == QLatin1String("FT8 RX Frequency")) rxPane = t;
+            const auto rxWith = [&](const QString& text) {
+                int n = 0;
+                for (int r = 0; rxPane && r < rxPane->rowCount(); ++r)
+                    if (rxPane->item(r, 4) && rxPane->item(r, 4)->text().contains(text)) ++n;
+                return n;
+            };
+            live("K5PTB DL2XYZ -10", 23);
+            check(rxPane && rxWith(QStringLiteral("K5PTB DL2XYZ -10")) == 0,
+                  "a hide-listed station calling me is kept out of the RX Frequency pane too");
+            bp->setChecked(true);
+            settle(250);
+            live("K5PTB DL2XYZ -11", 24);
+            check(rxWith(QStringLiteral("K5PTB DL2XYZ -11")) == 1, "...and with BP on it is there");
+            bp->setChecked(false);
+            settle(250);
+            // displaytext.cpp:505-511: with "Highlight also 73" a 73 / RR73 message is a CQ call, and gets its
+            // sender's country (E2E T1 highlight comparison, Paul 2026-12-11).
+            {
+                QFile ctyFile(dir.filePath(QStringLiteral("cty-73.dat")));
+                ctyFile.open(QIODevice::WriteOnly);
+                ctyFile.write("Fed. Rep. of Germany:     14:  28:  EU:   51.00:   -10.00:    -1.0:  DL:\n    DL;\n");
+                ctyFile.close();
+                dxcc.loadCtyDat(ctyFile.fileName());
+                Ft8PocConfig c73 = model.config();
+                c73.filters.hideListOn = false;
+                c73.display.showDxcc = true;
+                c73.display.dxccAllMessages = false;
+                c73.highlight.also73 = true;
+                model.setConfig(c73);
+                const auto countryOf = [&](const QString& text) {
+                    for (int r = 0; r < activity->rowCount(); ++r)
+                        if (activity->item(r, 4) && activity->item(r, 4)->text().contains(text))
+                            return activity->item(r, 5) ? activity->item(r, 5)->text() : QString();
+                    return QStringLiteral("(no row)");
+                };
+                live("W9XYZ DL7ABC RR73", 25);
+                check(countryOf(QStringLiteral("W9XYZ DL7ABC RR73")) == QLatin1String("Fed. Rep. of Germany"),
+                      "Highlight also 73: an RR73 line shows its sender's country");
+                c73.highlight.also73 = false;
+                model.setConfig(c73);
+                live("W9XYZ DL7ABD RR73", 26);
+                check(countryOf(QStringLiteral("W9XYZ DL7ABD RR73")).isEmpty(), "...and without it, none (as WSJT-X)");
+            }
+            bc = model.config();
             bc.filters.hideListOn = false;
             model.setConfig(bc);
         }

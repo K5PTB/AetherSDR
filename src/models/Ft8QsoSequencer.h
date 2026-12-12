@@ -109,6 +109,10 @@ struct Ft8SeqDecode {
     // Filtered by the hide / show-only lists (not by the other filters): 2700-2735, 2855-2890 reset the
     // Max / Min points of a pounce.
     bool listFiltered = false;
+    // A list hit with neither Bypass nor "Use filters for Wait and Pounce only": WSJT-X drops the decode right there
+    // (mainwindow.cpp:6522, 6551, 6671, 6700 `return`), after the Wait features and before the picks, the auto
+    // sequence and both panes (E2E T1 filter comparison, Paul 2026-12-11: as WSJT-X).
+    bool listDropped = false;
     // `txLog.contains(deCall)`: the call is already in the log (the pick modes skip it, 7041).
     bool loggedBefore = false;
     // DisplayText's CQPriority for a CQ (or 73) message: the highlight rule that won, as
