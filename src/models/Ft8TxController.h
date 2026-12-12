@@ -122,7 +122,7 @@ public:
     bool enableTx(const std::shared_ptr<TxController>& controller);
     bool enableTx(const std::shared_ptr<TxController>& controller, TxCoordinator::Request program);
     // Halt Tx: stops at once, mid-over, and disables Enable Tx (on_stopTxButton_clicked, mainwindow.cpp:12291).
-    void halt();
+    void halt(const QString& reason = QString());   // reason: the stop's status (default "Halt Tx")
     // Enable Tx off WITHOUT cutting the over in progress (auto_tx_mode(false), mainwindow.cpp:3827):
     // what "Disable Tx after sending 73" does at the start of the 73. The session is released when
     // the over ends; with no over in progress it is released now.

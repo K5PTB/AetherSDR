@@ -22,19 +22,18 @@ void check(bool ok, const char* what)
 void mapping()
 {
     using namespace Ft8TxLevel;
-    check(levelDbFs(0, true) == float(psk::kBeaconLevelHostModulatedDbFs), "Pwr 0, host-modulated: the beacon's level");
-    check(levelDbFs(0, false) == float(psk::kBeaconLevelRadioModulatedDbFs), "Pwr 0, radio-modulated: the beacon's level");
-    check(levelDbFs(100, true) == -13.0f && levelDbFs(100, false) == -30.0f, "100 tenths is 10 dB below it");
-    check(levelDbFs(5, true) == -3.5f, "the slider steps are tenths of a dB");
-    check(levelDbFs(450, true) == -48.0f, "the host path at full attenuation");
-    check(levelDbFs(450, false) == kFloorDbFs, "the radio path bottoms out at the generator's floor (-60 dBFS)");
+    // WSJT-X: 0 dB of attenuation is full scale (Modulator.cpp:235, amp 32767), whichever side modulates.
+    check(levelDbFs(0, true) == 0.0f && levelDbFs(0, false) == 0.0f, "Pwr 0 is full scale (0 dBFS), as in WSJT-X");
+    check(levelDbFs(100, true) == -10.0f && levelDbFs(100, false) == -10.0f, "100 tenths is 10 dB below it");
+    check(levelDbFs(5, true) == -0.5f, "the slider steps are tenths of a dB");
+    check(levelDbFs(450, true) == -45.0f && levelDbFs(450, false) == -45.0f, "full attenuation is -45 dBFS");
     bool never = true;
     for (int a = -1000; a <= 1000; ++a) {
-        never = never && levelDbFs(a, true) <= -3.0f && levelDbFs(a, false) <= -20.0f
+        never = never && levelDbFs(a, true) <= 0.0f && levelDbFs(a, false) <= 0.0f
                 && levelDbFs(a, true) >= kFloorDbFs && levelDbFs(a, false) >= kFloorDbFs;
     }
-    check(never, "no slider value, in range or not, exceeds the policy's level or goes under the floor");
-    check(levelDbFs(-50, false) == -20.0f && levelDbFs(5000, true) == -48.0f, "out-of-range values are clamped first");
+    check(never, "no slider value, in range or not, exceeds full scale or goes under the floor");
+    check(levelDbFs(-50, false) == 0.0f && levelDbFs(5000, true) == -45.0f, "out-of-range values are clamped first");
     check(clampAttenuation(-1) == 0 && clampAttenuation(451) == 450, "the slider's range is 0..450");
     check(tooltip(0, false) == QLatin1String("Transmit digital gain 0dB"), "tooltip at 0 (mainwindow.cpp:12883-12891)");
     check(tooltip(123, false) == QLatin1String("Transmit digital gain -12.3dB"), "tooltip in tenths");

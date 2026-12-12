@@ -224,6 +224,8 @@ void testWorkingSomeoneElse()
     CHECK(!u.processed && u.ntx == 1, "an unrelated exchange: ignored");
     u = r.seq.onDecode(dec(QStringLiteral("N0XYZ W1AW -05"), -2, 1010));
     CHECK(u.haltTx && u.disableTx, "W1AW answers another caller on our frequency: halt");
+    CHECK(u.haltReason == QLatin1String("Stopped: W1AW answered N0XYZ on your Tx frequency"),
+          "... and says why, so it does not read as the operator's Halt");
     CHECK(u.ntx == 1 && u.progress == P::Replying, "state unchanged by the halt");
 }
 

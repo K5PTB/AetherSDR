@@ -1,4 +1,5 @@
 #include "Ft8PocDialog.h"
+#include "gui/KeyboardKeyingGuard.h"
 
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
@@ -658,6 +659,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     qApp->installEventFilter(new Ft8KeyGuard(this));
 
     connect(m_model, &Ft8Jt9PocModel::inputLevel, m_meter, &Ft8InputMeter::setLevel);
+    setProperty(kBlocksKeyboardKeyingProperty, true);   // no Space PTT / CW key shortcuts while this window is active
     connect(m_band, &QComboBox::activated, this, &Ft8PocDialog::onBandActivated);
     connect(m_mode, &QComboBox::activated, this, &Ft8PocDialog::onModeActivated);
     connect(m_model, &Ft8Jt9PocModel::runningChanged, this, &Ft8PocDialog::onRunningChanged);
@@ -819,6 +821,7 @@ void Ft8PocDialog::pushTxSettings()
     st.tuneWatchdogS = cfg.transmit.tuneWatchdogS;
     st.toolDir = QFileInfo(m_model->jt9Path()).absolutePath();
     st.encoder = cfg.transmit.encoder;
+    st.fox = activityNow() == Ft8SpecOp::Fox;   // a Fox's over is the plan "m1|m2|...", sent as foxgen's sum
     m_txCtl->setSettings(st);
 }
 
@@ -3266,7 +3269,7 @@ QJsonObject Ft8PocDialog::automationSnapshot(const QString& selectorIn, int limi
             {QStringLiteral("rptSent"), q.rptSent()},
             {QStringLiteral("rptRcvd"), q.rptRcvd()},
             {QStringLiteral("callingCq"), q.callingCq()},
-            {QStringLiteral("txFirst"), q.txFirst()},
+            {QStringLiteral("txFirst"), m_qsoPanel->txFirst()},   // the box keying uses, not the sequencer's last pick
             {QStringLiteral("txEnabled"), q.txEnabled()},
             {QStringLiteral("respond"), ft8RespondText(q.settings().respond)},
             {QStringLiteral("pounce"), q.pounce()},

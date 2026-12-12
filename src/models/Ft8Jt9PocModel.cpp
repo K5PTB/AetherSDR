@@ -382,7 +382,13 @@ bool Ft8Jt9PocModel::isTransmitting() const { return m->radio.transmitModel().is
 // the slot) can key close to the first decode stage; the engine's own request is the earlier word.
 // Once set, the slot in progress is skipped (skipSlot stays set to the slot's end), and so is the next one
 // if it is still on when that slot starts, exactly as for a radio-reported transmission.
-void Ft8Jt9PocModel::setTxActive(bool on) { m->txActive = on; if (on) m->markSkip(QStringLiteral("transmitting")); }
+void Ft8Jt9PocModel::setTxActive(bool on)
+{
+    m->txActive = on;
+    // Keyed at a slot start, the audio is still 50-80 ms into the slot before, which was heard whole: only the slot
+    // the clock is in is marked here; a new one is marked when its first audio arrives while txActive (onAudio).
+    if (on && m->clockMs() < m->slotStartMs + Ft8ModeInfo::slotMs(m->mode)) m->markSkip(QStringLiteral("transmitting"));
+}
 
 bool Ft8Jt9PocModel::isTxActive() const { return m->txActive; }
 

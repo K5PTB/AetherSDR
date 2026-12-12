@@ -130,6 +130,7 @@ void upperInPlace(QLineEdit* edit, const QString& text)
 bool Ft8TxControllerPort::enableTx() { return m_c && m_c->enableTx(); }
 void Ft8TxControllerPort::disableTx() { if (m_c) { m_c->disableTx(); } }
 void Ft8TxControllerPort::halt() { if (m_c) { m_c->halt(); } }
+void Ft8TxControllerPort::haltBecause(const QString& reason) { if (m_c) { m_c->halt(reason); } }
 bool Ft8TxControllerPort::tune(bool on) { return m_c && m_c->tune(on); }
 bool Ft8TxControllerPort::enableTx(const std::shared_ptr<TxController>& controller)
 {
@@ -1044,7 +1045,8 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
     // message again at its next over, and does not restart one on the air.
     if (m_port) {
         if (u.haltTx) {
-            m_port->halt();
+            if (u.haltReason.isEmpty()) m_port->halt();
+            else m_port->haltBecause(u.haltReason);
         }
         if (u.disableTx) {
             m_port->disableTx();

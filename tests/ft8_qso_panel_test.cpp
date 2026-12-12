@@ -58,6 +58,8 @@ struct FakePort : Ft8QsoPort {
     bool enableTx() override { ++enableCalls; if (refuse) return false; enabled = true; return true; }
     void disableTx() override { ++disableCalls; enabled = false; }
     void halt() override { ++haltCalls; enabled = false; tuning = false; transmitting = false; }
+    QString haltReason;
+    void haltBecause(const QString& reason) override { haltReason = reason; halt(); }
     std::function<void()> onTuneCall;   // runs when the panel asks for Tune on, as the engine reads its settings
     bool tune(bool on) override
     {
@@ -1661,6 +1663,20 @@ void foxMode()
     check(!f.panel.foxMode() && f.w<QStackedWidget>("ft8QsoMiddle")->currentIndex() == 0, "Fox: not in FT4");
 }
 
+// T3 (2026-12-12): WSJT-X's auto stop to avoid QRM (mainwindow.cpp:7532-7540) reaches the engine with its reason, so
+// the status does not read as the operator's Halt.
+void qrmStopSaysWhy()
+{
+    Rig r;
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    r.overStarts();
+    r.overEnds();
+    const int halts = r.port.haltCalls;
+    r.panel.onDecode(dec(QStringLiteral("N0XYZ W1AW -05"), -2, 1010));
+    check(r.port.haltCalls == halts + 1 && r.port.haltReason == QLatin1String("Stopped: W1AW answered N0XYZ on your Tx frequency"),
+          "W1AW answering another station on our Tx frequency stops Tx, saying why");
+}
+
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -1694,6 +1710,7 @@ int main(int argc, char** argv)
     contestActivity();
     houndMode();
     foxMode();
+    qrmStopSaysWhy();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }
