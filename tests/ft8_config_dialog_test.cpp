@@ -215,7 +215,7 @@ void frequenciesAndRegionRoundTrip()
         auto* monitor = find<QCheckBox>(d, "ft8CfgMonitorLast");
         check(region && region->isEnabled() && region->currentIndex() == 0 && region->count() == 4,
               "IARU Region is enabled, All by default");
-        check(table && table->isEnabled() && table->rowCount() == 140, "the Frequencies table holds WSJT-X's 140 rows");
+        check(table && table->isEnabled() && table->rowCount() == 168, "the Frequencies table holds WSJT-X's 168 rows");
         int visible = 0;
         for (int r = 0; r < table->rowCount(); ++r) visible += !table->isRowHidden(r);
         check(visible == 25, "filtered to FT8 by default: 25 rows");
@@ -242,7 +242,7 @@ void frequenciesAndRegionRoundTrip()
         const Ft8PocConfig c = d.config();
         check(d.result() == QDialog::Accepted && c.station.iaruRegion == 2 && c.transmit.monitorLastUsed,
               "the region and Monitor returns come back");
-        check(c.frequencies.list.size() == 141 && c.frequencies.list.last().hz == 14080500
+        check(c.frequencies.list.size() == 169 && c.frequencies.list.last().hz == 14080500
                   && c.frequencies.list.last().mode == QLatin1String("FT8") && c.frequencies.list.last().preferred
                   && c.frequencies.list.last().description == QLatin1String("local net"),
               "an added row comes back with its fields");
@@ -255,7 +255,7 @@ void frequenciesAndRegionRoundTrip()
         Ft8PocConfig edited = configured();
         edited.frequencies.list.removeFirst();
         Ft8ConfigDialog d(edited, QString(), QString());
-        check(find<QTableWidget>(d, "ft8CfgFreqTable")->rowCount() == 139, "an edited list is shown as stored");
+        check(find<QTableWidget>(d, "ft8CfgFreqTable")->rowCount() == 167, "an edited list is shown as stored");
         find<QPushButton>(d, "ft8CfgFreqReset")->click();
         find<QPushButton>(d, "ft8CfgOk")->click();
         check(d.config().frequencies.list == Ft8FrequencyList::defaults(), "Reset to WSJT-X defaults restores the list");

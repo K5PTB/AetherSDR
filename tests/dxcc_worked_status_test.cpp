@@ -38,6 +38,78 @@ QsoRecord qso(const char* call, const char* band, const char* mode, const char* 
 
 } // namespace
 
+// cty.dat looked up as WSJT-X's AD1CCty (E2E T1 highlight comparison, 2026-12-11): the first entity listing an
+// entry keeps it, only listed entries match, per-entry overrides apply, KG4 non-2x2 calls are the USA, and the
+// principal prefix is shown as cty.dat writes it without the WAE '*'.
+void ctyAsWsjtx(const QString& dirPath)
+{
+    QFile f(dirPath + "/cty2.dat");
+    f.open(QIODevice::WriteOnly);
+    f.write("Vienna Intl Ctr:          15:  28:  EU:   48.20:   -16.30:    -1.0:  *4U1V:\n    =4U1VIC,=C7A;\n"
+            "Shetland Islands:         14:  27:  EU:   60.50:     1.50:     0.0:  *GM/s:\n    =GM0AVR;\n"
+            "Scarborough Reef:         27:  50:  AS:   15.08:  -117.72:    -8.0:  BS7:\n    =BS7H;\n"
+            "Guantanamo Bay:           08:  11:  NA:   20.00:    75.00:     5.0:  KG4:\n    KG4;\n"
+            "China:                    24:  44:  AS:   36.00:  -102.00:    -8.0:  BY:\n    BS,BY;\n"
+            "Austria:                  15:  28:  EU:   47.33:   -13.33:    -1.0:  OE:\n    OE,=4U1VIC,=C7A;\n"
+            "Bonaire:                  09:  11:  SA:   12.15:    68.27:     4.0:  PJ4:\n    PJ4;\n"
+            "European Russia:          16:  29:  EU:   53.65:   -41.37:    -4.0:  UA:\n    R,UA;\n"
+            "United States:            05:  08:  NA:   37.53:    91.67:     5.0:  K:\n"
+            "    K,W,AA,=N5NPD(3)[6],=K1XYZ{EU}<50.0/-10.0>,AA7(3)[6];\n");
+    f.close();
+    CtyDatParser cty;
+    check(cty.loadFromFile(dirPath + "/cty2.dat"), "cty2: loads");
+    const DxccEntity* vic = cty.entityForCallsign("4U1VIC");
+    check(vic && vic->name == "Vienna Intl Ctr" && vic->waeOnly && vic->displayPrefix == "4U1V",
+          "a call listed by two entities is the first one's (4U1VIC: Vienna Intl Ctr, not Austria)");
+    const DxccEntity* oe = cty.entityForCallsign("OE1ABC");
+    check(oe && oe->name == "Austria" && !oe->waeOnly && oe->displayPrefix == "OE", "...the other entity keeps the rest");
+    const DxccEntity* shet = cty.entityForCallsign("GM0AVR");
+    check(shet && shet->displayPrefix == "GM/s" && shet->primaryPrefix == "*GM/S",
+          "displayPrefix keeps cty.dat's case without the '*'; the key is unchanged");
+    const DxccEntity* bs = cty.entityForCallsign("BS7XYZ");
+    check(bs && bs->name == "China" && cty.entityForCallsign("BS7H")->name == "Scarborough Reef",
+          "a primary prefix is not a prefix: BS7XYZ is China, only the listed BS7H is Scarborough Reef");
+    check(!cty.entityForCallsign("4U1VXX") || cty.entityForCallsign("4U1VXX")->name != "Vienna Intl Ctr",
+          "...and 4U1V alone matches nothing of Vienna's");
+    const DxccEntity* z = cty.entityForCallsign("N5NPD");
+    const DxccEntity* k = cty.entityForCallsign("K5ABC");
+    check(z && z->name == "United States" && z->cqZone == 3 && z->ituZone == 6 && k && k->cqZone == 5 && k->ituZone == 8,
+          "an exact call's (CQ)[ITU] overrides apply to that call only");
+    const DxccEntity* p = cty.entityForCallsign("AA7XY");
+    check(p && p->cqZone == 3 && p->ituZone == 6 && cty.entityForCallsign("AA6XY")->cqZone == 5,
+          "a prefix's overrides apply to the calls it matches");
+    const DxccEntity* c = cty.entityForCallsign("K1XYZ");
+    check(c && c->continent == "EU" && qAbs(c->latitude - 50.0) < 1e-9 && qAbs(c->longitude - 10.0) < 1e-9,
+          "{continent} and <lat/lon> overrides (longitude west-positive in the file)");
+    check(cty.entityByPrefix("K")->cqZone == 5, "the entity itself is untouched");
+    check(cty.entityForCallsign("KG4AB")->name == "Guantanamo Bay" && cty.resolvePrimaryPrefix("KG4AB") == "KG4",
+          "KG4 2x2: Guantanamo Bay");
+    check(cty.entityForCallsign("KG4ABC")->name == "United States" && cty.resolvePrimaryPrefix("KG4ABC") == "K"
+              && cty.entityForCallsign("KG4A")->name == "United States",
+          "KG4 2x3 and 2x1: the USA (AD1CCty.cpp:188-193)");
+
+    // Compound calls by Radio.cpp effective_prefix: the shorter side, not a portable suffix; /MM and /AM: none.
+    const auto name = [&](const char* call) {
+        const DxccEntity* e = cty.entityForCallsign(call);
+        return e ? e->name : QStringLiteral("(none)");
+    };
+    check(name("PJ4/W1XX") == "Bonaire" && name("W1XX/PJ4") == "Bonaire", "a prefix before or after the call");
+    check(name("W1XX/R") == "United States" && name("W1XX/P") == "United States" && name("W1XX/4") == "United States"
+              && name("W1XX/QRP") == "United States" && name("W1XX/LH") == "United States",
+          "a portable suffix is not a prefix (W1XX/R is not Russia)");
+    check(name("K1ABC/MM") == "(none)" && name("K1ABC/AM") == "(none)" && cty.resolvePrimaryPrefix("K1ABC/MM").isEmpty(),
+          "maritime and aeronautical mobiles are in no entity");
+    check(name("R1ABC") == "European Russia", "...while R alone is Russia");
+
+    // Worked-before learns a logged call's own zones.
+    QsoRecord r = qso("N5NPD", "20m", "DATA", "", QDate(2026, 12, 1));
+    r.dxccPrefix = cty.resolvePrimaryPrefix(r.callsign);
+    DxccWorkedStatus w;
+    w.load({r}, &cty);
+    check(w.cqZoneWorked(3, "", "") && w.ituZoneWorked(6, "", "") && !w.cqZoneWorked(5, "", ""),
+          "worked-before: a logged call's overridden zones");
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -49,6 +121,7 @@ int main(int argc, char** argv)
     f.close();
     CtyDatParser cty;
     cty.loadFromFile(dir.filePath("cty.dat"));
+    ctyAsWsjtx(dir.path());
 
     QVector<QsoRecord> log = {
         qso("K1ABC", "20m", "DATA", "FN42", QDate(2026, 12, 1)),
@@ -71,7 +144,9 @@ int main(int argc, char** argv)
           "call: overall, per band, per band and mode");
     check(!w.callWorked("K1ABC", "20m", "PHONE") && !w.callWorked("K1ABC", "15m", "") && !w.callWorked("N0CALL", "", ""),
           "call: not worked on another mode or band, or at all");
-    check(w.callWorked("G3ABC", "40m", "CW") && w.callWorked("G3ABC/P", "", ""), "call: by base call");
+    // The call as logged, as WSJT-X's WorkedBefore::call_worked (Paul, 2026-12-11): G3ABC/P is not G3ABC.
+    check(w.callWorked("G3ABC/P", "40m", "CW") && !w.callWorked("G3ABC", "", "") && !w.callWorked("K1ABC/P", "", ""),
+          "call: the call as logged, a portable call is another call");
     check(w.gridWorked("FN42", "", "") && w.gridWorked("fn42ab", "20m", "DATA") && !w.gridWorked("FN42", "40m", ""),
           "grid: four characters, per band");
     check(!w.gridWorked("FN44", "", "") && w.gridWorked("FN44", "", "", true) && !w.gridWorked("JO62", "", "", true),

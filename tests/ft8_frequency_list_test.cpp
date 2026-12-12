@@ -47,8 +47,8 @@ const QDateTime kNow(QDate(2026, 12, 9), QTime(12, 0), QTimeZone::utc());
 void testSeeding()
 {
     const auto& d = Ft8FrequencyList::defaults();
-    // 140 rows in models/FrequencyList.cpp default_frequency_list.
-    check(d.size() == 140, "seeded with all 140 rows of WSJT-X's default list");
+    // 168 rows in models/FrequencyList.cpp default_frequency_list (the 28 above 1296 MHz were missing until 2026-12-11).
+    check(d.size() == 168, "seeded with all 168 rows of WSJT-X's default list");
     int ft8 = 0, ft4 = 0, preferredFt8 = 0;
     for (const Ft8FrequencyItem& i : d) {
         if (i.mode == QLatin1String("FT8")) { ++ft8; preferredFt8 += i.preferred; }
@@ -83,12 +83,19 @@ void testRegionFilter()
     const auto r1 = Ft8FrequencyList::selectable(d, 1, "FT8", kNow);
     const auto r2 = Ft8FrequencyList::selectable(d, 2, "FT8", kNow);
     const auto r3 = Ft8FrequencyList::selectable(d, 3, "FT8", kNow);
-    check(all.size() == 25 && has(all, 70154000) && has(all, 222174000),
+    check(all.size() == 27 && has(all, 70154000) && has(all, 222174000),
           "region All: every FT8 row, both regional ones too");
-    check(r1.size() == 24 && has(r1, 70154000) && !has(r1, 222174000) && has(r1, 14074000),
+    check(r1.size() == 26 && has(r1, 70154000) && !has(r1, 222174000) && has(r1, 14074000),
           "Region 1: its own row and the all-region rows, not Region 2's");
-    check(r2.size() == 24 && !has(r2, 70154000) && has(r2, 222174000), "Region 2: its own row, not Region 1's");
-    check(r3.size() == 23 && !has(r3, 70154000) && !has(r3, 222174000), "Region 3: only the all-region rows");
+    check(r2.size() == 26 && !has(r2, 70154000) && has(r2, 222174000), "Region 2: its own row, not Region 1's");
+    check(r3.size() == 25 && !has(r3, 70154000) && !has(r3, 222174000), "Region 3: only the all-region rows");
+    // FrequencyList.cpp:365, :380: QO-100's two mode-All rows are offered for FT8 in every region, as in WSJT-X.
+    const auto qo100 = [&](const QList<Ft8FrequencyItem>& l) {
+        int n = 0;
+        for (const auto& i : l) n += (i.hz == 2400040000LL || i.hz == 10489540000LL) && i.mode == QLatin1String("All");
+        return n;
+    };
+    check(qo100(all) == 2 && qo100(r1) == 2 && qo100(r3) == 2, "the QO-100 uplink and downlink rows are offered for FT8");
     // WSJT-X FrequencyList.cpp:658-663: a row of mode All passes any mode but FreqCal.
     Ft8FrequencyItem anyMode;
     anyMode.hz = 1000000; anyMode.mode = QStringLiteral("All");
@@ -115,7 +122,7 @@ void testSelectableOrder()
 {
     int preferred = 0;
     const auto s = Ft8FrequencyList::selectable(Ft8FrequencyList::defaults(), 1, "FT8", kNow, &preferred);
-    check(preferred == 15 && s.size() == 24, "Region 1: 15 preferred rows, 9 others");
+    check(preferred == 15 && s.size() == 26, "Region 1: 15 preferred rows, 11 others");
     bool order = true;
     for (int i = 0; i < s.size(); ++i) {
         if (i < preferred != s[i].preferred) order = false;
