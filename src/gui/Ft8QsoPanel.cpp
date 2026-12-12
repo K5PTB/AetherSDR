@@ -372,7 +372,7 @@ void Ft8QsoPanel::build()
     // Tx1..Tx6 in one compact column. A row is the Next radio, the text and a small Now button. The text boxes
     // are sized for a standard message (22 characters, kTxBoxChars) and do not stretch: a free text is 13
     // characters; a rare compound-call message such as "<PJ4/VK2ABC> ZL1XYZ RR73" (24) or a contest exchange (up
-    // to 37) scrolls in the box, with the whole text in its tooltip.
+    // to 38) scrolls in the box, with the whole text in its tooltip.
     auto* middle = new QWidget(this);
     middle->setObjectName(QStringLiteral("ft8QsoTxColumn"));
     auto* grid = new QGridLayout(middle);
@@ -402,7 +402,8 @@ void Ft8QsoPanel::build()
             m_txEdit[i] = new QLineEdit(this);
         }
         m_txEdit[i]->setObjectName(QStringLiteral("ft8Tx%1Text").arg(n));
-        m_txEdit[i]->setMaxLength(37);
+        // No length limit, as WSJT-X's tx1..tx6 (mainwindow.ui): a generated EU VHF message with a compound call
+        // reaches 38 characters, and a limit would cut it (E2E T1 standard-message comparison, 2026-12-11).
         QWidget* box = n == 5 ? static_cast<QWidget*>(m_tx5) : static_cast<QWidget*>(m_txEdit[i]);
         box->setFixedWidth(txBoxWidth);
         // Compact rows: the window's sheet trims their padding (QLineEdit/QComboBox/QPushButton[compact]).
