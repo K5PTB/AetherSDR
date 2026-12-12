@@ -74,6 +74,7 @@
 #include <QHideEvent>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QSlider>
 #include <QMouseEvent>
 #include <QResizeEvent>
 #include <QPainter>
@@ -1093,6 +1094,34 @@ QWidget* Ft8PocDialog::buildBottomStrip()
     pwr->setParent(strip);
     row->addWidget(pwr);
     pwr->show();
+    // Rx: the receive audio's gain, which sets the meter's level (ours; WSJT-X leaves it to the sound card, so a
+    // Flex user moved the DAX slider, which this window's audio does not pass through). Right is more gain.
+    {
+        auto* box = new QWidget(strip);
+        box->setObjectName(QStringLiteral("ft8RxGainBox"));
+        auto* lay = new QHBoxLayout(box);
+        lay->setContentsMargins(0, 0, 0, 0);
+        lay->setSpacing(4);
+        auto* label = new QLabel(tr("Rx"), box);
+        m_rxGain = new QSlider(Qt::Horizontal, box);
+        m_rxGain->setObjectName(QStringLiteral("ft8RxGain"));
+        m_rxGain->setAccessibleName(tr("Rx audio gain"));
+        m_rxGain->setFixedWidth(100);
+        m_rxGain->setRange(Ft8PocConfig::Decoder::kMinRxGainDb, Ft8PocConfig::Decoder::kMaxRxGainDb);
+        m_rxGain->setTickPosition(QSlider::TicksBelow);
+        m_rxGain->setTickInterval(10);
+        m_rxGain->setToolTip(tr("Adjust Rx audio level: what the decoder hears and the meter shows.\n"
+                                "About 30 dB with only noise; red on the meter means the peaks may clip."));
+        m_rxGainValue = new QLabel(box);
+        m_rxGainValue->setObjectName(QStringLiteral("ft8RxGainValue"));
+        m_rxGainValue->setMinimumWidth(m_rxGainValue->fontMetrics().horizontalAdvance(QStringLiteral("-50")));
+        lay->addWidget(label);
+        lay->addWidget(m_rxGain);
+        lay->addWidget(m_rxGainValue);
+        row->addWidget(box);
+        showRxGain();
+        connect(m_rxGain, &QSlider::valueChanged, this, &Ft8PocDialog::onRxGainMoved);
+    }
     m_meter = new Ft8InputMeter(strip);
     row->addWidget(m_meter);
     m_clock = new Ft8SlotClock(strip);
@@ -1595,8 +1624,33 @@ void Ft8PocDialog::showDisplayPanel()
 }
 
 // Controls and chip from the model's config.
+// The Rx slider: the model applies the gain to the next audio at once; the save waits like the Display panel's.
+void Ft8PocDialog::onRxGainMoved(int db)
+{
+    if (db == m_model->config().decoder.rxGainDb) return;
+    Ft8PocConfig cfg = m_model->config();
+    cfg.decoder.rxGainDb = db;
+    m_model->setConfig(cfg);
+    showRxGain();
+    m_pendingSave = m_model->config();
+    m_saveTimer->start();
+}
+
+void Ft8PocDialog::showRxGain()
+{
+    if (!m_rxGain) return;
+    const int db = m_model->config().decoder.rxGainDb;
+    {
+        const QSignalBlocker block(m_rxGain);
+        m_rxGain->setValue(db);
+    }
+    m_rxGainValue->setText(db > 0 ? QStringLiteral("+%1").arg(db) : QString::number(db));
+    m_rxGainValue->setToolTip(tr("Rx audio gain %1 dB").arg(m_rxGainValue->text()));
+}
+
 void Ft8PocDialog::syncDisplayControls()
 {
+    showRxGain();   // a whole new config (Settings, Import) may carry another Rx gain
     const Ft8PocConfig::Waterfall& w = m_model->config().waterfall;
     m_syncing = true;
     m_palette->setCurrentIndex(std::max(0, m_palette->findData(w.palette)));
@@ -3192,6 +3246,7 @@ QJsonObject Ft8PocDialog::automationSnapshot(const QString& selectorIn, int limi
             {QStringLiteral("dialMhz"), slice ? slice->frequency() : 0.0},
             {QStringLiteral("band"), slice ? BandSettings::bandForFrequency(slice->frequency()) : QString()},
             {QStringLiteral("rxOffsetHz"), m_qsoPanel->rxOffset()},
+            {QStringLiteral("rxGainDb"), m_model->config().decoder.rxGainDb},
             {QStringLiteral("txOffsetHz"), m_qsoPanel->txOffset()},
             {QStringLiteral("myCall"), m_model->myCall()},
             {QStringLiteral("myGrid"), m_model->myGrid()},

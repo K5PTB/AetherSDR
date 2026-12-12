@@ -47,6 +47,7 @@ int testDefaults()
     if (c.decoder.hideAp || c.decoder.reduceFalseDecodes) return fail("decoder display defaults");
     // WSJT-X: RxFreq 1500 (mainwindow.cpp:1872), DisableClicksOnWaterfall false (:1999).
     if (c.decoder.rxOffsetHz != 1500 || c.decoder.disableWaterfallClicks) return fail("Rx offset defaults");
+    if (c.decoder.rxGainDb != 0) return fail("Rx gain defaults to 0 dB (the audio as it comes)");
     if (c.decoder.labelDoubleClick) return fail("the waterfall label double-click is off by default (Paul)");
     if (c.decoder.mode != QLatin1String("FT8")) return fail("the mode defaults to FT8");
     // WSJT-X v3.0.2's stored defaults (Configuration.cpp ~2468-2636).
@@ -195,6 +196,7 @@ int testRoundTrip()
     c.decoder.hideAp = true;
     c.decoder.reduceFalseDecodes = true;
     c.decoder.rxOffsetHz = 1234;
+    c.decoder.rxGainDb = -23;
     c.decoder.mode = QStringLiteral("FT4");
     c.decoder.disableWaterfallClicks = true;
     c.decoder.labelDoubleClick = true;
@@ -258,6 +260,12 @@ int testNormalize()
     c.display.fontPt = 0;
     c.normalize();
     if (c.display.fontPt != 0) return fail("font size 0 stays the default");
+    c.decoder.rxGainDb = -99;
+    c.normalize();
+    if (c.decoder.rxGainDb != -50) return fail("Rx gain clamps up to -50 dB");
+    c.decoder.rxGainDb = 99;
+    c.normalize();
+    if (c.decoder.rxGainDb != 20) return fail("Rx gain clamps down to +20 dB");
     if (c.station.myCall != "K5PTB") return fail("call is trimmed and upper-cased");
     if (c.station.myGrid != "EM13QC") return fail("grid is upper-cased and cut to 6");
     if (c.decoder.depth != 3) return fail("depth clamps to 3");

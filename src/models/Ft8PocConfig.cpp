@@ -526,6 +526,7 @@ void Ft8PocConfig::normalize()
     w.endHz = std::clamp(w.endHz, w.startHz + kMinSpanHz, kMaxEndHz);
     w.timeSpanS = std::clamp(int(std::lround(w.timeSpanS / 15.0)) * 15, 60, 600);
     decoder.rxOffsetHz = std::clamp(decoder.rxOffsetHz, w.startHz, w.endHz);
+    decoder.rxGainDb = std::clamp(decoder.rxGainDb, Decoder::kMinRxGainDb, Decoder::kMaxRxGainDb);
     if (!kPalettes.contains(w.palette)) w.palette = QStringLiteral("glacier");
     if (w.levelMode != QLatin1String("manual")) w.levelMode = QStringLiteral("auto");
     w.autoOffsetDb = std::clamp(w.autoOffsetDb, 0, 20);
@@ -562,6 +563,7 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     c.decoder.hideAp = boolOr(dc, "hideAp", c.decoder.hideAp);
     c.decoder.reduceFalseDecodes = boolOr(dc, "reduceFalseDecodes", c.decoder.reduceFalseDecodes);
     c.decoder.rxOffsetHz = intOr(dc, "rxOffsetHz", c.decoder.rxOffsetHz);
+    c.decoder.rxGainDb = intOr(dc, "rxGainDb", c.decoder.rxGainDb);
     c.decoder.disableWaterfallClicks =
         boolOr(dc, "disableWaterfallClicks", c.decoder.disableWaterfallClicks);
     c.decoder.labelDoubleClick = boolOr(dc, "labelDoubleClick", c.decoder.labelDoubleClick);
@@ -876,6 +878,7 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     dc.insert(QStringLiteral("hideAp"), c.decoder.hideAp);
     dc.insert(QStringLiteral("reduceFalseDecodes"), c.decoder.reduceFalseDecodes);
     dc.insert(QStringLiteral("rxOffsetHz"), c.decoder.rxOffsetHz);
+    dc.insert(QStringLiteral("rxGainDb"), c.decoder.rxGainDb);
     dc.insert(QStringLiteral("disableWaterfallClicks"), c.decoder.disableWaterfallClicks);
     dc.insert(QStringLiteral("labelDoubleClick"), c.decoder.labelDoubleClick);
     {
