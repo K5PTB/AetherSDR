@@ -117,7 +117,13 @@ def check(text, name='<file>', exchange_words=None):
                 errs.append('line %d: END-OF-LOG is not the last line' % n)
             continue
         if rest != '' and not rest.startswith(' '):
-            errs.append('line %d: %s: must be followed by a space (%s)' % (n, tag, HEADER_URL))
+            if tag == 'START-OF-LOG' and n == 1:
+                # WSJT-X writes "START-OF-LOG:3.0" (ExportCabrillo.cpp:86) and sponsors' robots take it; ours matches
+                # WSJT-X by Paul's ruling (2026-12-11), so this one is a warning, not an error.
+                warns.append('line %d: %s: no space after the colon (as WSJT-X writes it; the spec shows one) (%s)'
+                             % (n, tag, HEADER_URL))
+            else:
+                errs.append('line %d: %s: must be followed by a space (%s)' % (n, tag, HEADER_URL))
         value = rest.strip()
         if tag == 'START-OF-LOG':
             if n != 1:
@@ -232,7 +238,7 @@ def selftest():
     breaks = {
         'no START-OF-LOG first': lambda t: 'CONTEST: X\n' + t,
         'START-OF-LOG 2.0': lambda t: t.replace('START-OF-LOG: 3.0', 'START-OF-LOG: 2.0'),
-        'no space after the colon': lambda t: t.replace('START-OF-LOG: 3.0', 'START-OF-LOG:3.0'),
+        'no space after the colon': lambda t: t.replace('CALLSIGN: K1ABC', 'CALLSIGN:K1ABC'),   # START-OF-LOG:3.0 is WSJT-X's form, a warning
         'END-OF-LOG missing': lambda t: t.replace('END-OF-LOG:\n', ''),
         'END-OF-LOG with a value': lambda t: t.replace('END-OF-LOG:', 'END-OF-LOG: 1'),
         'lines after END-OF-LOG': lambda t: t + 'NAME: x\n',

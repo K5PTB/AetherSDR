@@ -157,12 +157,8 @@ VARIANCES = [
      lambda d: d.detail["ours"] and wsjtx_abbreviate(d.detail["ours"], d.sw.get("includeWae", False)) == d.detail["oracle"],
      "WSJT-X shortens names (Islands -> Is., United States -> U.S.A., Fed. Rep. of Germany -> Germany ...) "
      "(widgets/displaytext.cpp:370-398, 441-466). Ours shows the cty.dat name (models/Ft8Highlighter.cpp countryName: only the WAE rule)."),
-    ("V8 73 / RR73 messages get no country in ours", "appended",
-     lambda d: not d.detail["ours"].strip() and is73(d) and d.detail["oracle"],
-     "WSJT-X treats a 73 / RR73 message like a CQ when 'Highlight also messages with 73 or RR73' is on and appends the country of "
-     "its sender (widgets/displaytext.cpp:505-511 CQcall, :559 appendWorkedB4). Ours fills the Country cell only for a CQ or with "
-     "'Show DXCC for all messages' (gui/Ft8PocDialog.cpp decodeCells: msg.cq || dxccAllMessages)."),
-    # V3, V4, V5, V9, V10 were FIXED 2026-12-11 (Paul: fix them; portable calls as WSJT-X): any return of them fails.
+    # V3, V4, V5, V9, V10 were FIXED 2026-12-11 (Paul: fix them; portable calls as WSJT-X), and V8 (country on 73 lines,
+    # Paul: as WSJT-X): any return of them fails.
 ]
 
 

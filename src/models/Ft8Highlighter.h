@@ -57,7 +57,9 @@ struct Ft8ExternalHighlight {
 struct Ft8HighlightContext {
     QString myCall;                          // as typed (a compound call is matched by its base call too)
     QString band;                            // "20m"; empty: any band
-    QString modeGroup = QStringLiteral("DATA");   // what FT8 is in the log's terms
+    // The mode "Highlight by Mode" compares with the log's (WSJT-X: the current mode, FT8 or FT4, against each
+    // logged QSO's MODE / SUBMODE, logbook.cpp:35, WorkedBefore.cpp:340).
+    QString modeGroup = QStringLiteral("FT8");
     const DxccWorkedStatus* worked = nullptr;     // null: an empty log, everything is new
     const CtyDatParser* cty = nullptr;       // null: no entity is known, so none is new
     const Ft8LotwUsers* lotw = nullptr;

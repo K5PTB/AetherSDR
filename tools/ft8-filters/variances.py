@@ -133,12 +133,8 @@ def _not_rx(pred):
 ALL = [
     Variance('V1', 'with no DX Call, "all messages for us" matches MyCall + space anywhere in the line (Rx Frequency)',
              'widgets/mainwindow.cpp:7344', v_hiscall_empty),
-    Variance('V2', 'a hide/show-only list hit without Bypass or "Wait and Pounce only" is dropped from BOTH panes',
-             'widgets/mainwindow.cpp:6522, 6551 (word 2), 6671, 6700 (anywhere)', v_list_return),
     Variance('V3', 'list entries are matched in the whole decoded line (time, report, DT, Hz), not the message alone',
              'widgets/mainwindow.cpp:6640-6657 (text = decodedtext.string(), :6415; the line starts with the time)', v_list_columns),
-    Variance('V5', 'Highlight by Mode: exact FT8 mode in WSJT-X, the DATA group here',
-             'logbook/logbook.cpp:35, logbook/WorkedBefore.cpp:584', _not_rx(v_by_mode)),
     Variance('V6', 'a message with no DE call (hash/one word) with a non-empty Ignore List matches "," and is hidden/ignored',
              'widgets/mainwindow.cpp:6803, 6814', _not_rx(v_empty_de_ignore)),
     Variance('V7', '"CALL DE CALL": WSJT-X takes "DE" as the sender for the continent/territory/log filters',

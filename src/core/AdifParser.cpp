@@ -156,6 +156,8 @@ QVector<QsoRecord> AdifParser::parse(const QByteArray& data)
         const QString mode    = recordFields.value("MODE").trimmed();
         const QString submode = recordFields.value("SUBMODE").trimmed();
         rec.modeGroup = normaliseMode(mode, submode);
+        // WorkedBefore.cpp:340-343: MODE, or SUBMODE when MODE is empty or MFSK.
+        rec.mode = (mode.isEmpty() || mode.compare(QLatin1String("MFSK"), Qt::CaseInsensitive) == 0 ? submode : mode).toUpper();
 
         // Grid field + square (JN58), and the date, for the FT8 tool's worked-before rules.
         const QString grid = recordFields.value("GRIDSQUARE").trimmed().toUpper();

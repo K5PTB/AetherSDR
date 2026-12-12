@@ -987,6 +987,7 @@ Ft8SeqUpdate Ft8QsoSequencer::onDecode(const Ft8SeqDecode& decode)
     }
 
     waitFeaturesFor(decode, p, u);                                 // 6426-6463, before the filters
+    if (decode.listDropped) return snapshot(u);                    // 6522 and three more: `return`
 
     // A decode the lists filter resets a pounce's best scores (2706-2716 and three more)
     if (decode.listFiltered && pounceActive()

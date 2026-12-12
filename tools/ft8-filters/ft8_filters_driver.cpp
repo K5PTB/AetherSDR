@@ -206,7 +206,7 @@ int main(int argc, char** argv)
         pf.cqOnly = false;
         Ft8FilterContext ctx;
         ctx.band = doc.value("band").toString();
-        ctx.mode = cfg.highlight.byMode ? QStringLiteral("DATA") : QString();
+        ctx.mode = cfg.highlight.byMode ? QStringLiteral("FT8") : QString();   // the decode's mode, as the window (2026-12-11)
         ctx.worked = &dxcc.workedStatus();
         ctx.cty = dxcc.ctyParser();
         ctx.also73 = cfg.highlight.also73;
@@ -218,13 +218,17 @@ int main(int argc, char** argv)
             const QString key = keyOf(s.hz, s.message);
             const bool dropped = fdr.shouldDrop(QStringLiteral("120000%1").arg(s.raw.mid(6)), cfg.decoder.reduceFalseDecodes);
             const bool hiddenForPicks = Ft8DecodeFilter::hidden(s.message, pf, ctx);
+            // Ft8PocDialog::listDropped: a list hit with neither Bypass nor "W&P only" stops the sequencer before
+            // the picks and the Ignore items (mainwindow.cpp:6522 `return`), so it is neither acted on nor ignored.
+            const bool listDropped = !pf.bypass && !pf.forWaitAndPounceOnly && Ft8DecodeFilter::hiddenByLists(s.message, pf, ctx);
             const QSet<QString> keys = Ft8DecodeFilter::highlightKeys(s.message, pf, ctx);
             bool ignored = (pf.ignoreIgnored && keys.contains(QStringLiteral("ignored")))
                 || (pf.ignoreWorkedToday && keys.contains(QStringLiteral("workedToday")));
             if (armed && pf.ignoreWorkedBand && !pf.bypass && keys.contains(QStringLiteral("workedBand"))) ignored = true;
             out({{"case", c.value("name").toString()}, {"i", i}, {"line", s.raw},
                  {"band", inBand.contains(key)}, {"rx", inRx.contains(key)},
-                 {"act", !dropped && !hiddenForPicks && !ignored}, {"ignored", !dropped && ignored}});
+                 {"act", !dropped && !listDropped && !hiddenForPicks && !ignored},
+                 {"ignored", !dropped && !listDropped && ignored}});
         }
     }
     return 0;

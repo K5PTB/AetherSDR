@@ -72,7 +72,7 @@ private:
     QSet<QString> m_worked2;
     QHash<QString, QDate> m_lastQso;   // base call -> latest QSO date
 
-    void insertKeys(QChar kind, const QString& value, const QString& band, const QString& modeGroup);
+    void insertKeys(QChar kind, const QString& value, const QString& band, const QString& modeGroup, const QString& mode);
     bool has(QChar kind, const QString& value, const QString& band, const QString& modeGroup) const;
 };
 
