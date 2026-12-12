@@ -13976,3 +13976,11 @@ add_executable(ft8_psk_driver tools/ft8-psk/ft8_psk_driver.cpp)
 target_include_directories(ft8_psk_driver PRIVATE src)
 target_link_libraries(ft8_psk_driver PRIVATE aethercore Qt6::Core Qt6::Network)
 set_target_properties(ft8_psk_driver PROPERTIES AUTOMOC ON)
+
+# FT8 logbook driver (E2E-TEST-PLAN 6): our ADIF record, Cabrillo lines and Cloudlog / eQSL requests for a JSON list of
+# QSOs, for comparison with WSJT-X's own code (tools/ft8-logbook/compare.py, the oracle in ~/ft8-jt9-probe/wsjtx-oracle).
+# Loopback only, secrets in a memory store. Not a ctest.
+add_executable(ft8_logbook_driver tools/ft8-logbook/ft8_logbook_driver.cpp)
+target_include_directories(ft8_logbook_driver PRIVATE src tests)
+target_link_libraries(ft8_logbook_driver PRIVATE aethercore Qt6::Core Qt6::Network)
+set_target_properties(ft8_logbook_driver PROPERTIES AUTOMOC ON)
