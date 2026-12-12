@@ -1281,6 +1281,16 @@ void contestActivity()
         check(r.panel.serialVisible() && r.w<QSpinBox>("ft8Serial")->prefix() == QLatin1String("Tx# "),
               "EU VHF: the serial number box is shown (Tx# )");
         check(r.w<QLineEdit>("ft8Tx1Text")->isEnabled(), "EU VHF: Tx1 stays");
+        // WSJT-X's Tx boxes have no length limit; an EU VHF message with a compound call reaches 38 characters
+        // (E2E T1 standard-message comparison, 2026-12-11: ours stopped at 37 and cut it).
+        const QString longMsg = QStringLiteral("<PJ4/K1ABC> <VK9/WA9XYZ> 570123 IO91NR");
+        bool allKeep = longMsg.size() == 38;
+        for (int n = 1; n <= 6; ++n) {
+            QLineEdit* e = r.w<QLineEdit>(QStringLiteral("ft8Tx%1Text").arg(n).toLatin1().constData());
+            e->setText(longMsg);
+            allKeep &= e->text() == longMsg;
+        }
+        check(allKeep, "every Tx box keeps a 38-character message whole");
     }
     {
         Rig r(withActivity(Ft8SpecOp::Rtty, QStringLiteral("DX")));

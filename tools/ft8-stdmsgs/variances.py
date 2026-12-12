@@ -38,7 +38,7 @@ def v_rr73_guard(case, field, port, ours):
 
 
 ALL = [
-    Variance('S1', 'Tx boxes stop at 37 characters (WSJT-X has no limit)', 'widgets/mainwindow.ui (tx1..tx4: no maxLength); mainwindow.cpp:9992-10043 msgtype()', v_truncated),
+    # S1 (Tx boxes stopped at 37 characters) FIXED 2026-12-11: any return fails.
     Variance('S2', 'Fox mode: genCQMsg leaves m_cqStr empty, so WSJT-X on a cold start sends "CQ  CALL GRID"',
              'widgets/mainwindow.cpp:9505-9524, :473', v_fox_cq),
     Variance('S3', 'Q65 Pileup is not an activity of ours: the plain messages are made', 'widgets/mainwindow.cpp:9636', v_q65),
