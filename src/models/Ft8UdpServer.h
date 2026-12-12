@@ -45,7 +45,9 @@ public:
     QString id() const { return m_id; }
     void setVersion(const QString& version, const QString& revision);
 
-    // Takes effect now when running (the socket is reopened if the server changed).
+    // Takes effect at once while the tool runs, as WSJT-X's MessageClient does: a new port is used from the next
+    // datagram on; a new server is looked up and greeted with a Heartbeat; no server or port 0 stops sending; a
+    // server set while there was none starts sending. Never a Close: WSJT-X sends that only when it exits.
     void setConfig(const Ft8PocConfig::Network& config);
     const Ft8PocConfig::Network& config() const { return m_config; }
 
@@ -117,6 +119,8 @@ private:
     int m_lookupId = -1;
     QQueue<QByteArray> m_pending;   // sent before a host-name lookup finished
     bool m_running = false;
+    bool m_wanted = false;   // between start() and stop(): the tool runs, whether or not there is a server
+    void halt(bool sendClose);   // stop sending; Close only when asked (stop(), not a settings change)
     quint32 m_schema = Ft8Udp::kFirstSchema;
     Ft8Udp::StatusFields m_status;
     bool m_haveStatus = false;

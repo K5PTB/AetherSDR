@@ -2151,12 +2151,13 @@ QStringList Ft8PocDialog::decodeCells(const Ft8PocDecode& d, const Ft8Message& m
 
 void Ft8PocDialog::onDecoded(const Ft8PocDecode& d)
 {
-    // "Reduce false decodes": a dropped decode is not shown anywhere (the
-    // model has already logged it to decodes.tsv). ALLCALL7.TXT is read on the
-    // first decode that needs it (below -20 dB), then kept.
-    const bool reduce = m_model->config().decoder.reduceFalseDecodes;
-    if (reduce && d.snr < -20) m_fdr.loadAllCallFor(m_model->jt9Path());
-    if (m_fdr.shouldDrop(d.raw, reduce, Ft8ModeInfo::fromName(d.mode))) return;
+    // WSJT-X's false decode steps: a dropped decode goes nowhere (the model has already logged it to decodes.tsv).
+    // One that passes is kept for the repeat check of step 1. ALLCALL7.TXT is read on the first decode that needs
+    // it (below -20 dB), then kept; its check only hides a decode (filteredOut).
+    const Ft8FalseDecodeFilter::Context fdr = fdrContext(d);
+    if (fdr.reduceFalseDecodes && d.snr < -20) m_fdr.loadAllCallFor(m_model->jt9Path());
+    if (m_fdr.shouldDrop(d.raw, fdr)) return;
+    m_fdr.noteShown(d.raw, fdr);
     // ALL.TXT, as WSJT-X writes it: before the display filters. A replayed decode is written with its file's
     // time stamp; a simulated one never (the model refuses it). PSK Reporter likewise never gets either
     // (the spotter refuses them), and neither does a UDP server (postDecode).
@@ -2541,6 +2542,9 @@ bool Ft8PocDialog::filteredOut(const Ft8PocDecode& d) const
 {
     const Ft8PocConfig& cfg = m_model->config();
     if (cfg.filters.cqOnly && !Ft8DecodeFilter::isCqMessage(d.message, cfg.highlight.also73)) return true;
+    // The ALLCALL7 check sets WSJT-X's `filtered` whatever Bypass says (mainwindow.cpp:6307, 6315); "Use filters for
+    // Wait and Pounce only" still shows the line (:6893).
+    if (!cfg.filters.forWaitAndPounceOnly && m_fdr.callsignCheckFails(d.raw, fdrContext(d))) return true;
     if (cfg.filters.forWaitAndPounceOnly || cfg.filters.bypass) return false;
     return filteredForPicks(d);
 }
@@ -2559,6 +2563,7 @@ bool Ft8PocDialog::listDropped(const Ft8PocDecode& d) const
 // only chip, which only decides what is displayed.
 bool Ft8PocDialog::filteredForPicks(const Ft8PocDecode& d) const
 {
+    if (m_fdr.callsignCheckFails(d.raw, fdrContext(d))) return true;   // WSJT-X's `filtered`, set before the picks
     Ft8PocConfig::Filters f = m_model->config().filters;
     f.cqOnly = false;
     return Ft8DecodeFilter::hidden(d.message, f, filterContext(d));
@@ -2964,6 +2969,21 @@ void Ft8PocDialog::onQsoAccepted(const Ft8LogQso& q, const Ft8PocConfig::Logging
 Ft8SpecOp Ft8PocDialog::activityNow() const
 {
     return Ft8Contest::forMode(Ft8Contest::activity(m_model->config().contest), m_model->mode() == Ft8Mode::Ft4);
+}
+
+Ft8FalseDecodeFilter::Context Ft8PocDialog::fdrContext(const Ft8PocDecode& d) const
+{
+    Ft8FalseDecodeFilter::Context c;
+    c.reduceFalseDecodes = m_model->config().decoder.reduceFalseDecodes;
+    c.mode = Ft8ModeInfo::fromName(d.mode);
+    c.specOpNone = Ft8Contest::forMode(Ft8Contest::activity(m_model->config().contest), c.mode == Ft8Mode::Ft4)
+                   == Ft8SpecOp::None;
+    const Ft8MultithreadSettings mt = m_model->effectiveMultithread();
+    c.multithread = c.mode == Ft8Mode::Ft8 && mt.enabled;
+    c.multithreadEarly = c.multithread && mt.decoderStart < 2;   // 2-Stage, 3-Stage (Ft8StageSchedule)
+    c.dialMhz = d.dialMhz;
+    c.slotStartMs = d.slotStartMs;
+    return c;
 }
 
 // The indicator (WSJT-X's labDXped, mainwindow.cpp:11051-11118): the activity's name, only while one is selected.
