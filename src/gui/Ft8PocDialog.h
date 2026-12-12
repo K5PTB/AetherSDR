@@ -171,6 +171,8 @@ private:
     QFrame* buildDisplayPanel();
     void showDisplayPanel();
     void syncDisplayControls();
+    void onRxGainMoved(int db);
+    void showRxGain();
     void syncFilterChips();
     void updateBandOffList();
     void onDisplayChanged();
@@ -349,6 +351,8 @@ private:
     QString m_lastReplayNote;          // what the last replay did, for `get ft8`
     QComboBox* m_mode{nullptr};
     Ft8InputMeter* m_meter{nullptr};   // the bottom strip's input level
+    QSlider* m_rxGain{nullptr};        // the bottom strip's Rx gain (config decoder.rxGainDb), left of the meter
+    QLabel* m_rxGainValue{nullptr};
     Ft8SlotClock* m_clock{nullptr};
     WarningChip* m_warning{nullptr};   // the header's warning chip
     QPushButton* m_settingsBtn{nullptr};

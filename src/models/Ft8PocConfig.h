@@ -40,6 +40,13 @@ struct Ft8PocConfig {
         // The Rx audio offset (WSJT-X's "RxFreq", default 1500): the Rx Frequency pane's
         // centre and jt9's nfqso. Clamped inside the waterfall's Start..End (WSJT-X: 200..5000).
         int rxOffsetHz = 1500;
+        // Ours (Paul, 2026-12-12): the receive audio's gain in dB, the window's "Rx" slider. WSJT-X has none: it
+        // decodes whatever level the sound card gives, set outside it (for a Flex, the DAX slider). Here the audio
+        // is the radio's own stream, so the window carries the control. Applied after resampling, to live audio
+        // only (a replayed file is decoded as recorded, as WSJT-X decodes disk data).
+        static constexpr int kMinRxGainDb = -50;
+        static constexpr int kMaxRxGainDb = 20;
+        int rxGainDb = 0;
         // WSJT-X's "DisableClicksOnWaterfall" (default off): a click then does not set the Rx offset.
         bool disableWaterfallClicks = false;
         // Ours (Paul, 2026-12-11), default off: a double-click on a waterfall callsign works that decode as a

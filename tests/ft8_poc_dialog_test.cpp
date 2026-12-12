@@ -154,6 +154,38 @@ int main(int argc, char** argv)
               && !qso.value(QStringLiteral("pounce")).toBool() && !qso.value(QStringLiteral("waitCall")).toBool()
               && !qso.value(QStringLiteral("bestSp")).toBool(),
           "qso: progress, ntx, Tx1-Tx6, DX call and grid, callingCq, txFirst, the respond pick and the Wait features");
+    // Paul (2026-12-12): the meter read 77 dB with no control for it in the window (WSJT-X's input level is the
+    // sound card's; a Flex user's DAX slider is not in this window's path). The Rx slider sets the gain.
+    {
+        auto* rx = dialog.findChild<QSlider*>(QStringLiteral("ft8RxGain"));
+        auto* value = dialog.findChild<QLabel*>(QStringLiteral("ft8RxGainValue"));
+        check(rx && value && rx->minimum() == -50 && rx->maximum() == 20 && rx->value() == 0 && value->text() == QLatin1String("0"),
+              "Rx gain: -50..+20 dB, at 0 by default");
+        if (rx) rx->setValue(-20);
+        check(model.config().decoder.rxGainDb == -20 && value && value->text() == QLatin1String("-20")
+                  && dialog.automationSnapshot(QString(), 5).value(QStringLiteral("window")).toObject()
+                         .value(QStringLiteral("rxGainDb")).toInt() == -20,
+              "moving it sets the config's Rx gain at once, the read-out and get ft8's window.rxGainDb");
+        if (rx) rx->setValue(5);
+        check(value && value->text() == QLatin1String("+5"), "a gain above 0 reads with its sign");
+        Ft8PocConfig cfg = model.config();
+        cfg.decoder.rxGainDb = -7;
+        model.setConfig(cfg);   // a whole new config, as Settings OK and Import bring one
+        auto* displayBtn = dialog.findChild<QToolButton*>(QStringLiteral("ft8DisplayBtn"));
+        if (displayBtn) displayBtn->click();   // syncDisplayControls, the path Settings OK takes too
+        if (QWidget* popup = QApplication::activePopupWidget()) popup->close();
+        check(rx && rx->value() == -7 && value && value->text() == QLatin1String("-7"), "a whole new config moves the slider");
+        if (rx) rx->setValue(0);
+
+        float x[3] = {1.0f, -0.5f, 0.25f};
+        Ft8Jt9PocModel::applyRxGain(x, 3, -20);
+        check(std::abs(x[0] - 0.1f) < 1e-6f && std::abs(x[1] + 0.05f) < 1e-6f && std::abs(x[2] - 0.025f) < 1e-6f,
+              "the model scales live audio by 10^(dB/20): -20 dB is a tenth");
+        float y[1] = {0.3f};
+        Ft8Jt9PocModel::applyRxGain(y, 1, 0);
+        check(y[0] == 0.3f, "0 dB leaves the audio as it is");
+    }
+
     // T3 (2026-12-12): qso.txFirst read false while keying ran in the even slots. It is the box keying uses, not the
     // sequencer's last pick (which only a double-click or a reply sets).
     {
@@ -522,8 +554,9 @@ int main(int argc, char** argv)
             check(strip && panel && strip->mapTo(&dialog, QPoint(0, 0)).y() >= panel->mapTo(&dialog, QPoint(0, 0)).y() + panel->height(),
                   "the bottom strip is below the QSO panel");
             check(xOf("ft8FileBtn") < xOf("ft8SettingsBtn") && xOf("ft8SettingsBtn") < xOf("ft8Pwr")
-                      && xOf("ft8Pwr") < xOf("ft8InputMeter") && xOf("ft8InputMeter") < xOf("ft8SlotClock"),
-                  "the strip reads File, Settings, Pwr, input meter, slot clock from left to right");
+                      && xOf("ft8Pwr") < xOf("ft8RxGain") && xOf("ft8RxGain") < xOf("ft8InputMeter")
+                      && xOf("ft8InputMeter") < xOf("ft8SlotClock"),
+                  "the strip reads File, Settings, Pwr, Rx gain, input meter, slot clock from left to right");
             check(strip && xOf("ft8FileBtn") - strip->mapTo(&dialog, QPoint(0, 0)).x() <= 2,
                   "File is at the strip's left end");
             auto* settingsBtn = dialog.findChild<QPushButton*>(QStringLiteral("ft8SettingsBtn"));
@@ -532,11 +565,11 @@ int main(int argc, char** argv)
             check(clk && clk->width() >= 255 && clk->minimumWidth() >= 225, "the slot clock is half as wide again (255, at least 225)");
             const int bottom = strip ? strip->mapTo(&dialog, QPoint(0, 0)).y() + strip->height() : 0;
             bool inStrip = strip != nullptr;
-            for (const char* n : {"ft8FileBtn", "ft8SettingsBtn", "ft8Pwr", "ft8InputMeter", "ft8SlotClock"}) {
+            for (const char* n : {"ft8FileBtn", "ft8SettingsBtn", "ft8Pwr", "ft8RxGain", "ft8InputMeter", "ft8SlotClock"}) {
                 QWidget* w = dialog.findChild<QWidget*>(QString::fromLatin1(n));
                 inStrip = inStrip && w && strip->isAncestorOf(w) && yOf(n) + w->height() <= bottom;
             }
-            check(inStrip, "File, Settings, Pwr, the meter and the clock are in the strip");
+            check(inStrip, "File, Settings, Pwr, Rx gain, the meter and the clock are in the strip");
             QWidget* clock = dialog.findChild<QWidget*>(QStringLiteral("ft8SlotClock"));
             check(clock && dialog.width() - (clock->mapTo(&dialog, QPoint(0, 0)).x() + clock->width()) <= 30,
                   "the slot clock's right edge is within about 20 px of the window's right edge");

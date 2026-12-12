@@ -175,6 +175,8 @@ public:
     // The input level of one block of samples, WSJT-X's symspec: *pxDb = 10 log10(mean square), *pxMaxDb =
     // 20 log10(peak), each 0 for silence. The model reports one block per kHsym (3456) samples.
     static void blockLevel(const qint16* x, int n, float* pxDb, float* pxMaxDb);
+    // The window's Rx gain (Ft8PocConfig::Decoder::rxGainDb) on live audio, in place: x times 10^(dB/20).
+    static void applyRxGain(float* x, int n, int gainDb);
 
 signals:
     void replayChanged(bool on, const QString& text);

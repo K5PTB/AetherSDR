@@ -363,6 +363,13 @@ QString Ft8Jt9PocModel::radioCallsign() const { return m->radio.callsign(); }
 QString Ft8Jt9PocModel::radioGpsGrid() const { return m->radio.gpsGrid(); }
 
 // WSJT-X's symspec (lib/symspec.f90:63-75) over one block of the slot buffer's int16 values.
+void Ft8Jt9PocModel::applyRxGain(float* x, int n, int gainDb)
+{
+    if (gainDb == 0) return;
+    const float g = std::pow(10.0f, float(gainDb) / 20.0f);
+    for (int i = 0; i < n; ++i) x[i] *= g;
+}
+
 void Ft8Jt9PocModel::blockLevel(const qint16* x, int n, float* pxDb, float* pxMaxDb)
 {
     double sq = 0.0;
@@ -564,6 +571,7 @@ void Ft8Jt9PocModel::onPcm(const DecoderPcmBlock& block)
     if (!d.resampler)
         d.resampler = std::make_unique<Resampler>(DecoderPcmBlock::kSampleRateHz, kRate, 16384);
     const int n = d.resampler->process(block.samples.constData(), int(block.samples.size()), d.resampled);
+    applyRxGain(reinterpret_cast<float*>(d.resampled.data()), n, d.config.decoder.rxGainDb);
     const float* out = reinterpret_cast<const float*>(d.resampled.constData());
 
     // Slot, lateness and the waterfall's time stamps go by when the audio was heard
