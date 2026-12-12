@@ -13984,3 +13984,51 @@ add_executable(ft8_logbook_driver tools/ft8-logbook/ft8_logbook_driver.cpp)
 target_include_directories(ft8_logbook_driver PRIVATE src tests)
 target_link_libraries(ft8_logbook_driver PRIVATE aethercore Qt6::Core Qt6::Network)
 set_target_properties(ft8_logbook_driver PROPERTIES AUTOMOC ON)
+
+# FT8 highlight driver (E2E-TEST-PLAN "Highlight rules"): the real FT8 window, offscreen, given the rules / log / LoTW list /
+# cty.dat of a JSON input and fed its decode lines through `ft8 inject`; prints each Band activity row's text, country and
+# colour for comparison with WSJT-X's DisplayText (tools/ft8-highlight/compare.py, the oracle in ~/ft8-jt9-probe/wsjtx-oracle).
+# Loopback only, private settings home. Not a ctest.
+add_executable(ft8_highlight_driver
+    tools/ft8-highlight/ft8_highlight_driver.cpp
+    src/gui/Ft8PocDialog.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8FoxWidgets.cpp
+    src/gui/Ft8QrzCard.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8LogQsoDialog.cpp
+    src/gui/Ft8CabrilloWindow.cpp
+    src/gui/Ft8FoxLogWindow.cpp
+    src/gui/map/MapProviderNetworkAccessManager.cpp
+    src/gui/map/CityLightsItem.cpp
+    src/gui/map/CityLightsSource.cpp
+    src/gui/map/OperaRadarNetwork.cpp
+    src/gui/map/LibreRadarNetwork.cpp
+    src/gui/map/RegionalRadarComposite.cpp
+    src/gui/map/WeatherRadarController.cpp
+    src/gui/map/WeatherRadarLegend.cpp
+    src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
+    src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
+    src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/map/WeatherRadarPlaybackItem.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_highlight_driver PRIVATE src tests)
+target_link_libraries(ft8_highlight_driver PRIVATE aetherdesktop_support qgeoview
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::OpenGL Qt6::OpenGLWidgets)
+set_target_properties(ft8_highlight_driver PROPERTIES AUTOMOC ON)
+
+# FT8 WSJT-X.ini import driver (E2E-TEST-PLAN "Import from WSJT-X"): Ft8WsjtxImport on a scratch copy of an ini, printing the
+# resulting highlight rules, frequency list and stations, for comparison with WSJT-X's own decoders of those binary values
+# (tools/ft8-highlight/compare_ini.py, the oracle in ~/ft8-jt9-probe/wsjtx-oracle). Not a ctest.
+add_executable(ft8_ini_driver tools/ft8-highlight/ft8_ini_driver.cpp)
+target_include_directories(ft8_ini_driver PRIVATE src)
+target_link_libraries(ft8_ini_driver PRIVATE aethercore Qt6::Core)
+set_target_properties(ft8_ini_driver PROPERTIES AUTOMOC ON)
