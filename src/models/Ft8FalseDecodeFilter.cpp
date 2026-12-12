@@ -29,7 +29,7 @@ bool has(const QString& s, const QRegularExpression& re)
     return s.contains(re);
 }
 
-// Step 1 (WSJT-X: not tied to the menu item there, here to the setting):
+// Step 1's shapes (WSJT-X: not tied to the menu item, and only with no special operating activity):
 // structurally suspect messages are only believed at SNR -12 or better.
 bool step1(const QString& line, int snr)
 {
@@ -162,13 +162,59 @@ bool Ft8FalseDecodeFilter::loadAllCallFor(const QString& jt9Path)
     return hasAllCall();
 }
 
-bool Ft8FalseDecodeFilter::shouldDrop(const QString& line, bool reduceFalseDecodes, Ft8Mode mode) const
+namespace {
+constexpr int kJt9LineWidth = 63;   // i6.6,i4,f5.1,i5,' ~ ',1x,a37,1x,a2
+}
+
+QString Ft8FalseDecodeFilter::repeatKey(const QString& line)
+{
+    return line.leftJustified(kJt9LineWidth, QLatin1Char(' ')).mid(23, 19);
+}
+
+// m_mode=="FT8" && ((m_multithreadFT8 && m_ft8DecoderStart<2) or m_freqNominal>45000000) (mainwindow.cpp:6191, 6945)
+bool Ft8FalseDecodeFilter::repeatApplies(const Context& c) const
+{
+    return c.mode == Ft8Mode::Ft8 && (c.multithreadEarly || c.dialMhz > 45.0);
+}
+
+bool Ft8FalseDecodeFilter::shouldDrop(const QString& line, const Context& c) const
 {
     const int snr = snrOf(line);
-    if (step1(line, snr)) return true;
-    if (!reduceFalseDecodes || mode != Ft8Mode::Ft8) return false;
-    if (step2(line, snr)) return true;
-    return hasAllCall() && snr < -20 && callsignCheck(line, m_allCall);
+    // FDR step 1 (mainwindow.cpp:6190-6196).
+    if (c.specOpNone || c.multithreadEarly) {
+        if (repeatApplies(c) && m_earlySlotMs == c.slotStartMs && m_early.contains(repeatKey(line))) return true;
+        if (c.specOpNone && step1(line, snr)) return true;
+    }
+    // FDR step 2 (:6198).
+    return c.specOpNone && c.reduceFalseDecodes && c.mode == Ft8Mode::Ft8 && step2(line, snr);
+}
+
+bool Ft8FalseDecodeFilter::shouldDrop(const QString& line, bool reduceFalseDecodes, Ft8Mode mode) const
+{
+    Context c;
+    c.reduceFalseDecodes = reduceFalseDecodes;
+    c.mode = mode;
+    return shouldDrop(line, c);
+}
+
+void Ft8FalseDecodeFilter::noteShown(const QString& line, const Context& c)
+{
+    if (!repeatApplies(c)) return;
+    if (m_earlySlotMs != c.slotStartMs) {
+        // WSJT-X empties earlyDecodes 10 s into each period (mainwindow.cpp:8289), between the last stage of one
+        // period and the first of the next; a new period here does the same, and also between replayed files,
+        // which WSJT-X never empties (a quirk not copied: a later file's lines would be judged against earlier ones).
+        m_early.clear();
+        m_earlySlotMs = c.slotStartMs;
+    }
+    m_early += line.leftJustified(kJt9LineWidth, QLatin1Char(' '));
+}
+
+bool Ft8FalseDecodeFilter::callsignCheckFails(const QString& line, const Context& c) const
+{
+    const int snr = snrOf(line);
+    return c.mode == Ft8Mode::Ft8 && !c.multithread && c.reduceFalseDecodes && snr < -20 && hasAllCall()
+        && callsignCheck(line, m_allCall);
 }
 
 } // namespace AetherSDR

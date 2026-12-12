@@ -674,6 +674,84 @@ int main(int argc, char** argv)
     check(readAll(QDir(cfg.saving.allTxtDir).filePath(QStringLiteral("ALL.TXT"))).contains(QLatin1String("CQ W1AW FN31")),
           "(control) ...and is written to ALL.TXT");
 
+    // WSJT-X's false decode step 1 repeat check (mainwindow.cpp:6189-6191, 6945): above 45 MHz the same message twice
+    // in one period is shown and written once; on 20 m with the single-threaded decoder, twice.
+    {
+        const QString allPath = QDir(cfg.saving.allTxtDir).filePath(QStringLiteral("ALL.TXT"));
+        auto* activity = dialog.findChild<QTableWidget*>(QStringLiteral("ft8Table"));
+        auto rowsWith = [&](const QString& text) {
+            int n = 0;
+            for (QTableWidget* t : dialog.findChildren<QTableWidget*>(QStringLiteral("ft8Table")))
+                if (t->accessibleName().contains(QLatin1String("Band activity")))
+                    for (int r = 0; r < t->rowCount(); ++r)
+                        n += t->item(r, 4) && t->item(r, 4)->text() == text;
+            return n;
+        };
+        check(activity != nullptr, "(Band activity)");
+        Ft8PocDecode six = live;
+        six.slotStartMs = live.slotStartMs + 15000;
+        six.slotUtc = 120015;
+        six.dialMhz = 50.313;
+        six.band = QStringLiteral("6m");
+        six.snr = -10;
+        six.hz = 1200;
+        six.message = QStringLiteral("CQ W6REP DM13");
+        six.raw = QStringLiteral("120015 -10  0.1 1200 ~  CQ W6REP DM13");
+        emit model.decoded(six);
+        six.snr = -7;
+        six.hz = 1201;
+        six.raw = QStringLiteral("120015  -7  0.2 1201 ~  CQ W6REP DM13");   // the later stage's copy
+        emit model.decoded(six);
+        settle(300);
+        check(readAll(allPath).count(QLatin1String("CQ W6REP DM13")) == 1 && rowsWith(QStringLiteral("CQ W6REP DM13")) == 1,
+              "6 m: a message repeated in the period is shown and written once (WSJT-X earlyDecodes)");
+        Ft8PocDecode twenty = six;
+        twenty.dialMhz = 14.074;
+        twenty.band = QStringLiteral("20m");
+        twenty.message = QStringLiteral("CQ W2REP FN20");
+        twenty.raw = QStringLiteral("120015 -10  0.1 1200 ~  CQ W2REP FN20");
+        emit model.decoded(twenty);
+        twenty.raw = QStringLiteral("120015  -7  0.2 1201 ~  CQ W2REP FN20");
+        emit model.decoded(twenty);
+        settle(300);
+        check(readAll(allPath).count(QLatin1String("CQ W2REP FN20")) == 2,
+              "(control) 20 m, single-threaded: both copies are written, as WSJT-X does");
+
+        // The ALLCALL7.TXT check hides a decode from Band activity but it is still written to ALL.TXT, as WSJT-X's
+        // `filtered` (mainwindow.cpp:6267 write_all before the check at :6276); "Wait and Pounce only" shows it.
+        QTemporaryDir jt9Dir;
+        QFile list(jt9Dir.filePath(QStringLiteral("ALLCALL7.TXT")));
+        check(list.open(QIODevice::WriteOnly) && list.write("K1ABC,\nW9XYZ,\n") > 0, "(an ALLCALL7.TXT)");
+        list.close();
+        Ft8PocConfig withList = model.config();
+        withList.decoder.jt9Path = jt9Dir.filePath(QStringLiteral("jt9"));
+        withList.decoder.reduceFalseDecodes = true;
+        model.setConfig(withList);
+        Ft8PocDecode junk = twenty;
+        junk.slotStartMs += 15000;
+        junk.slotUtc = 120030;
+        junk.snr = -22;
+        junk.message = QStringLiteral("QQQQ ZZZZ -22");
+        junk.raw = QStringLiteral("120030 -22  0.1 1300 ~  QQQQ ZZZZ -22");
+        emit model.decoded(junk);
+        settle(300);
+        check(readAll(allPath).contains(QLatin1String("QQQQ ZZZZ -22")) && rowsWith(QStringLiteral("QQQQ ZZZZ -22")) == 0,
+              "a decode failing the ALLCALL7 check is written to ALL.TXT but not shown");
+        Ft8PocConfig wp = withList;
+        wp.filters.forWaitAndPounceOnly = true;
+        model.setConfig(wp);
+        junk.message = QStringLiteral("QQQQ YYYY -22");
+        junk.raw = QStringLiteral("120030 -22  0.1 1310 ~  QQQQ YYYY -22");
+        emit model.decoded(junk);
+        settle(300);
+        check(rowsWith(QStringLiteral("QQQQ YYYY -22")) == 1, "... with \"Use filters for Wait and Pounce only\" it is shown");
+        Ft8PocConfig back = model.config();
+        back.decoder.jt9Path = cfg.decoder.jt9Path;
+        back.decoder.reduceFalseDecodes = cfg.decoder.reduceFalseDecodes;
+        back.filters.forWaitAndPounceOnly = cfg.filters.forWaitAndPounceOnly;
+        model.setConfig(back);
+    }
+
     // Paul (2026-12-11): a double-clicked waterfall label works the decode it names (slot, sender, offset), as its
     // Band activity row would: two calls in one slot, each found; an offset with no decode does nothing.
     {

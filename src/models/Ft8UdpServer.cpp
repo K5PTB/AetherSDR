@@ -45,13 +45,22 @@ quint16 Ft8UdpServer::localPort() const { return m_socket ? m_socket->localPort(
 
 void Ft8UdpServer::setConfig(const Ft8PocConfig::Network& config)
 {
-    const bool moved = config.udpServer != m_config.udpServer || config.udpPort != m_config.udpPort;
+    // WSJT-X sends Close only when its client goes away (MessageClient::impl::closedown from the destructor,
+    // MessageClient.cpp:57, 452), never on a settings change. A new port is used from the next datagram on
+    // (set_server_port, :564); a new server is looked up and greeted with a Heartbeat (set_server -> start,
+    // :108-131, :150-200). Before 2026-12-12 a change sent Close, and to the new server (T2 live UDP test).
+    const bool serverMoved = config.udpServer != m_config.udpServer;
     m_config = config;
-    if (!m_running) return;
-    if (moved) {
-        // Tell the old server we are leaving, then start afresh on the new one.
-        stop();
+    if (!m_wanted) return;
+    if (m_config.udpServer.isEmpty() || m_config.udpPort == 0) {
+        halt(false);   // nowhere to send: quiet
+        return;
+    }
+    if (!m_running || serverMoved) {
+        const QList<Ft8Udp::DecodeFields> kept = m_decodes;   // a Replay request from the new server still gets them
+        halt(false);
         start();
+        m_decodes = kept;
         return;
     }
     if (m_socket && m_server.isMulticast())
@@ -60,6 +69,7 @@ void Ft8UdpServer::setConfig(const Ft8PocConfig::Network& config)
 
 bool Ft8UdpServer::start()
 {
+    m_wanted = true;
     if (m_running) return true;
     if (m_config.udpServer.isEmpty() || m_config.udpPort == 0) return false;   // off, not an error
     m_server = QHostAddress(m_config.udpServer);
@@ -118,8 +128,15 @@ void Ft8UdpServer::open()
 
 void Ft8UdpServer::stop()
 {
+    m_wanted = false;
+    halt(true);
+}
+
+void Ft8UdpServer::halt(bool sendClose)
+{
     if (!m_running) return;
-    if (m_socket && m_socket->state() == QAbstractSocket::BoundState) sendNow(Ft8Udp::close(m_id, m_schema));
+    if (sendClose && m_socket && m_socket->state() == QAbstractSocket::BoundState)
+        sendNow(Ft8Udp::close(m_id, m_schema));
     m_running = false;
     m_heartbeat->stop();
     m_pending.clear();

@@ -74,25 +74,105 @@ int main()
     check(!f.shouldDrop(line(-21, "K1ABC W9XYZ -21", " 2.1"), true, Ft8Mode::Ft4), "the dt rule is FT8 only");
     check(f.shouldDrop(line(-13, "<K1ABC> <W9XYZ> -10"), false, Ft8Mode::Ft4), "step 1 applies to FT4");
     check(f.shouldDrop(line(-13, "K1ABC/P W9XYZ/P R-10"), true, Ft8Mode::Ft4), "step 1's /P rule applies to FT4");
+    Ft8FalseDecodeFilter::Context ft8;   // FT8, no activity, single-threaded, 20 m, "Reduce false decodes" on
+    ft8.reduceFalseDecodes = true;
+    ft8.dialMhz = 14.074;
+    ft8.slotStartMs = 1000;
     {
         Ft8FalseDecodeFilter fa;
         fa.setAllCall(QStringLiteral("K1ABC,\nW9XYZ,\n"));
-        check(fa.shouldDrop(line(-22, "QQQQ ZZZZ -22"), true, Ft8Mode::Ft8)
-                  && !fa.shouldDrop(line(-22, "QQQQ ZZZZ -22"), true, Ft8Mode::Ft4),
+        Ft8FalseDecodeFilter::Context ft4 = ft8;
+        ft4.mode = Ft8Mode::Ft4;
+        check(fa.callsignCheckFails(line(-22, "QQQQ ZZZZ -22"), ft8) && !fa.callsignCheckFails(line(-22, "QQQQ ZZZZ -22"), ft4),
               "the ALLCALL7 stage is FT8 only");
+        check(!fa.shouldDrop(line(-22, "QQQQ ZZZZ -22"), ft8),
+              "the ALLCALL7 stage never drops: it only hides, as WSJT-X's `filtered` (mainwindow.cpp:6307, 6315)");
+        Ft8FalseDecodeFilter::Context mt = ft8;
+        mt.multithread = true;
+        check(!fa.callsignCheckFails(line(-22, "QQQQ ZZZZ -22"), mt),
+              "the ALLCALL7 stage is skipped with the multithreaded decoder (!m_multithreadFT8, :6276)");
+        Ft8FalseDecodeFilter::Context off = ft8;
+        off.reduceFalseDecodes = false;
+        check(!fa.callsignCheckFails(line(-22, "QQQQ ZZZZ -22"), off), "the ALLCALL7 stage needs Reduce false decodes");
     }
 
     // The ALLCALL7 stage: SNR below -20 only.
     Ft8FalseDecodeFilter g;
     g.setAllCall(QStringLiteral("K1ABC,\nW9XYZ,\n"));
     check(g.hasAllCall(), "a list is set");
-    check(!g.shouldDrop(line(-22, "K1ABC W9XYZ -22"), true), "both calls in the list pass");
-    check(g.shouldDrop(line(-22, "QQQQ ZZZZ -22"), true), "calls in no list and of no call shape drop");
-    check(!g.shouldDrop(line(-19, "QQQQ ZZZZ -19"), true), "above -20 the list is not consulted");
-    check(!g.shouldDrop(line(-22, "CQ K1ABC FN42"), true), "a CQ from a listed call passes");
-    check(!g.shouldDrop(line(-22, "K5ZZZ W9XYZ -22"), true), "an unlisted but well-formed call passes");
-    check(!g.shouldDrop(line(-22, "K1ABC TNX 73"), true), "TNX is let through");
-    check(f.shouldDrop(line(-22, "QQQQ ZZZZ -22"), true) == false, "without a list the callsign stage is skipped");
+    check(!g.callsignCheckFails(line(-22, "K1ABC W9XYZ -22"), ft8), "both calls in the list pass");
+    check(g.callsignCheckFails(line(-22, "QQQQ ZZZZ -22"), ft8), "calls in no list and of no call shape fail");
+    check(!g.callsignCheckFails(line(-19, "QQQQ ZZZZ -19"), ft8), "above -20 the list is not consulted");
+    check(!g.callsignCheckFails(line(-22, "CQ K1ABC FN42"), ft8), "a CQ from a listed call passes");
+    check(!g.callsignCheckFails(line(-22, "K5ZZZ W9XYZ -22"), ft8), "an unlisted but well-formed call passes");
+    check(!g.callsignCheckFails(line(-22, "K1ABC TNX 73"), ft8), "TNX is let through");
+    check(!f.callsignCheckFails(line(-22, "QQQQ ZZZZ -22"), ft8), "without a list the callsign stage is skipped");
+
+    // Steps 1 and 2 apply only with no Special Operating Activity (mainwindow.cpp:6190-6198).
+    Ft8FalseDecodeFilter::Context contest = ft8;
+    contest.specOpNone = false;
+    check(f.shouldDrop(line(-13, "<K1ABC> <W9XYZ> -10"), ft8) && !f.shouldDrop(line(-13, "<K1ABC> <W9XYZ> -10"), contest),
+          "step 1's shapes are not judged during an activity");
+    check(f.shouldDrop(line(-16, "K1ABC/P W9XYZ R FN42"), ft8) && !f.shouldDrop(line(-16, "K1ABC/P W9XYZ R FN42"), contest),
+          "step 2 is not applied during an activity");
+    Ft8FalseDecodeFilter::Context contestMt = contest;
+    contestMt.multithread = contestMt.multithreadEarly = true;
+    check(!f.shouldDrop(line(-13, "<K1ABC> <W9XYZ> -10"), contestMt),
+          "an activity with MT at 2/3-Stage: step 1's shapes are still not judged (SpecOp::NONE==m_specOp && snr < -12)");
+
+    // Step 1's repeat check (WSJT-X's earlyDecodes): FT8 with the multithreaded decoder at 2-Stage/3-Stage, or above
+    // 45 MHz; a line whose padded columns 23-41 appear in a line already passed this period goes nowhere.
+    {
+        const QString first = line(-11, "KC8MLB AD8N RR73", " 0.3");
+        const QString again = line(-8, "KC8MLB AD8N RR73", " 0.2");   // the later stage: other SNR and DT
+        check(Ft8FalseDecodeFilter::repeatKey(first) == QStringLiteral(" KC8MLB AD8N RR73  "),
+              "the key is a space and the message's first 18 characters, padded as jt9 prints them");
+
+        Ft8FalseDecodeFilter::Context early = ft8;
+        early.multithread = early.multithreadEarly = true;
+        Ft8FalseDecodeFilter r;
+        check(!r.shouldDrop(first, early), "the first time a message passes");
+        r.noteShown(first, early);
+        check(r.shouldDrop(again, early), "MT 3-Stage: the same message again in the period is dropped");
+        check(!r.shouldDrop(line(-12, "KC8MLB AD8N 73"), early), "another message passes");
+        const QString ap = QStringLiteral("235615 -20  0.5 1816 ~  %1 a1").arg(QStringLiteral("KC8MLB AD8N RR73"), -37);
+        check(r.shouldDrop(ap, early), "an AP line repeating a plain one is dropped (padding matches)");
+        r.noteShown(line(-5, "KC8MLB/R W9XYZ/R R-10"), early);
+        check(r.shouldDrop(line(-5, "KC8MLB/R W9XYZ/R R+05"), early),
+              "WSJT-X's key is only the message's first 18 characters: a message differing after them counts as a repeat");
+        Ft8FalseDecodeFilter::Context next = early;
+        next.slotStartMs = 16000;
+        check(!r.shouldDrop(again, next), "a new period forgets the last one's lines");
+
+        Ft8FalseDecodeFilter::Context normal = ft8;
+        normal.multithread = true;   // multithreaded, Normal start
+        Ft8FalseDecodeFilter n;
+        n.noteShown(first, normal);
+        check(!n.shouldDrop(again, normal), "MT Normal start on 20 m: no repeat check (WSJT-X has none either)");
+        check(!n.shouldDrop(again, ft8), "single-threaded on 20 m: no repeat check");
+
+        Ft8FalseDecodeFilter::Context six = ft8;
+        six.dialMhz = 50.313;
+        Ft8FalseDecodeFilter s6;
+        s6.noteShown(first, six);
+        check(s6.shouldDrop(again, six), "above 45 MHz the repeat check applies without the multithreaded decoder");
+        Ft8FalseDecodeFilter::Context sixContest = six;
+        sixContest.specOpNone = false;
+        check(!s6.shouldDrop(again, sixContest), "... but not during an activity (unless MT starts at 2/3-Stage)");
+        Ft8FalseDecodeFilter::Context sixContestMt = sixContest;
+        sixContestMt.multithread = sixContestMt.multithreadEarly = true;
+        check(s6.shouldDrop(again, sixContestMt), "an activity with MT at 2/3-Stage still drops repeats");
+        Ft8FalseDecodeFilter::Context six4 = six;
+        six4.mode = Ft8Mode::Ft4;
+        Ft8FalseDecodeFilter s4;
+        s4.noteShown(first, six4);
+        check(!s4.shouldDrop(again, six4), "FT4 has no repeat check");
+        Ft8FalseDecodeFilter::Context at45 = ft8;
+        at45.dialMhz = 45.0;
+        Ft8FalseDecodeFilter s45;
+        s45.noteShown(first, at45);
+        check(!s45.shouldDrop(again, at45), "exactly 45 MHz is not above it (m_freqNominal>45000000)");
+    }
 
     // Loading ALLCALL7.TXT from the jt9 directory.
     QTemporaryDir dir;

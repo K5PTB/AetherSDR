@@ -107,9 +107,9 @@ struct Peer {
     QList<QByteArray> received;
     QHostAddress lastAddr;
     quint16 lastPort = 0;
-    Peer()
+    explicit Peer(const QHostAddress& at = QHostAddress(QHostAddress::LocalHost))
     {
-        socket.bind(QHostAddress::LocalHost, 0);
+        socket.bind(at, 0);
         QObject::connect(&socket, &QUdpSocket::readyRead, [this] {
             while (socket.hasPendingDatagrams()) {
                 const QNetworkDatagram d = socket.receiveDatagram();
@@ -358,6 +358,50 @@ void sendsAndCloses()
         waitFor([&] { return peer2.count(0) >= 1; });
     }
     check(waitFor([&] { return peer2.count(6) == 1; }), "closing the program while running sends Close");
+}
+
+// WSJT-X's MessageClient: a new port is used from the next datagram on (set_server_port, MessageClient.cpp:564); a
+// new server is looked up and greeted with a Heartbeat (set_server -> start, :108-131, :150-200); Close is sent only
+// when the client goes away (closedown from the destructor, :57, :452), never on a settings change.
+void settingsChangesSendNoClose()
+{
+    Peer a, b;
+    Ft8UdpServer server;
+    server.setConfig(configFor(a, false));
+    check(server.start(), "started");
+    check(waitFor([&] { return a.count(0) >= 1; }), "Heartbeat to the first server");
+
+    server.setConfig(configFor(b, false));   // the same server, another port
+    server.postDecode(sampleDecode());
+    check(waitFor([&] { return b.count(2) == 1; }), "after a port change the next datagram goes to the new port");
+    settle();
+    check(a.count(6) == 0 && b.count(6) == 0, "a port change sends no Close, to either port");
+    check(a.count(2) == 0 && b.count(0) == 0, "... nothing more to the old port, and no new Heartbeat (only the port changed)");
+
+    Peer c{QHostAddress(QHostAddress::LocalHostIPv6)};
+    Ft8PocConfig::Network v6;
+    v6.udpServer = QStringLiteral("::1");
+    v6.udpPort = c.port();
+    server.setConfig(v6);
+    check(waitFor([&] { return c.count(0) >= 1; }), "a new server is greeted with a Heartbeat");
+    settle();
+    check(a.count(6) == 0 && b.count(6) == 0 && c.count(6) == 0, "a server change sends no Close");
+
+    Ft8PocConfig::Network off = v6;
+    off.udpPort = 0;
+    server.setConfig(off);
+    settle();
+    check(!server.isRunning() && c.count(6) == 0, "port 0 while running: sending stops, without Close");
+    const int beats = a.count(0);
+    server.setConfig(configFor(a, false));
+    check(waitFor([&] { return a.count(0) > beats; }) && server.isRunning(),
+          "a server set again while the tool runs starts sending at once, with a Heartbeat");
+    server.stop();
+    check(waitFor([&] { return a.count(6) == 1; }), "stop() (the window closes) still sends Close");
+    Ft8PocConfig::Network again = configFor(b, false);
+    server.setConfig(again);
+    settle();
+    check(!server.isRunning() && b.count(0) == 0, "after stop() a settings change starts nothing");
 }
 
 void notSentWhenOffOrBroadcast()
@@ -711,6 +755,7 @@ int main(int argc, char** argv)
     messageLayouts();
     requestParsing();
     sendsAndCloses();
+    settingsChangesSendNoClose();
     notSentWhenOffOrBroadcast();
     acceptsRequests();
     loggedMessages();

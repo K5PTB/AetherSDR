@@ -335,6 +335,7 @@ private:
     QLabel* m_activityTitle{nullptr};
     qint64 m_foxPeriodMs = 0;                    // the slot the Fox's decodes are in
     Ft8SpecOp activityNow() const;
+    Ft8FalseDecodeFilter::Context fdrContext(const Ft8PocDecode& d) const;   // what the false decode rules depend on
     QLabel* m_specOpChip{nullptr};     // the header's activity indicator, shown while one is selected
     QList<Ft8ExternalHighlight> m_external;   // HighlightCallsign requests, the top-priority rule
     QVector<Ft8PocDecode> m_kept;     // every shown-or-hidden decode of the last ~30 min, in arrival order
