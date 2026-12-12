@@ -1076,8 +1076,8 @@ void wsprBeaconIsNotDisturbed()
     f.ctl->halt();
 }
 
-// Item 12g: the level the generator is given is the Pwr slider below the beacon policy's level for the
-// modulation path in use, read from the live model each time (never above that level).
+// Item 12g: the level the generator is given is the Pwr slider below full scale, as in WSJT-X, on whichever
+// modulation path is in use (never above full scale).
 void levelFollowsPwr()
 {
     Fixture f;
@@ -1086,18 +1086,19 @@ void levelFollowsPwr()
         s.outAttenuation = a;
         f.ctl->setSettings(s);
     };
+    // 0 dB is full scale on either modulation path, as in WSJT-X (Paul, 2026-12-12).
     f.model.transmitModel().setHostModulation(false);
-    check(f.ctl->levelDb() == -20.0f, "Pwr 0 on a radio-modulated path is the beacon's -20 dBFS");
+    check(f.ctl->levelDb() == 0.0f, "Pwr 0 on a radio-modulated path is full scale (0 dBFS)");
     setPwr(100);
-    check(f.ctl->levelDb() == -30.0f, "Pwr 100 (-10.0 dB) lowers it by 10 dB");
+    check(f.ctl->levelDb() == -10.0f, "Pwr 100 (-10.0 dB) lowers it by 10 dB");
     f.model.transmitModel().setHostModulation(true);
-    check(f.ctl->levelDb() == -13.0f, "the path is read from the model at the time: -3 dBFS host ceiling less 10 dB");
+    check(f.ctl->levelDb() == -10.0f, "the host-modulated path gets the same level");
     setPwr(0);
-    check(f.ctl->levelDb() == -3.0f, "Pwr 0 on a host-modulated path is -3 dBFS");
+    check(f.ctl->levelDb() == 0.0f, "Pwr 0 on a host-modulated path is full scale too");
     setPwr(-50);
-    check(f.ctl->levelDb() == -3.0f, "a value below 0 never goes above the policy's level");
+    check(f.ctl->levelDb() == 0.0f, "a value below 0 never goes above full scale");
     setPwr(450);
-    check(f.ctl->levelDb() == -48.0f, "Pwr 450 is -45 dB below it");
+    check(f.ctl->levelDb() == -45.0f, "Pwr 450 is -45 dBFS");
 }
 
 } // namespace

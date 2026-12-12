@@ -60,6 +60,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include "gui/KeyboardKeyingGuard.h"
+#include "models/Ft8TxController.h"
 #include <cstdlib>
 #include <functional>
 #include <vector>
@@ -152,6 +154,19 @@ int main(int argc, char** argv)
               && !qso.value(QStringLiteral("pounce")).toBool() && !qso.value(QStringLiteral("waitCall")).toBool()
               && !qso.value(QStringLiteral("bestSp")).toBool(),
           "qso: progress, ntx, Tx1-Tx6, DX call and grid, callingCq, txFirst, the respond pick and the Wait features");
+    // T3 (2026-12-12): qso.txFirst read false while keying ran in the even slots. It is the box keying uses, not the
+    // sequencer's last pick (which only a double-click or a reply sets).
+    {
+        auto* box = dialog.findChild<QCheckBox*>(QStringLiteral("ft8TxFirst"));
+        const bool was = box && box->isChecked();
+        bool follows = box != nullptr;
+        for (const bool want : {!was, was}) {
+            if (box) box->setChecked(want);
+            follows = follows && dialog.automationSnapshot(QStringLiteral("qso"), 5).value(QStringLiteral("qso")).toObject()
+                                         .value(QStringLiteral("txFirst")).toBool() == want;
+        }
+        check(follows, "qso.txFirst follows the TX even/1st box, both ways");
+    }
     const QString dump = QString::fromUtf8(QJsonDocument(all.value(QStringLiteral("config")).toObject()).toJson());
     check(!dump.contains(QLatin1String("hunter2")) && !dump.contains(QLatin1String("TOPSECRET")), "config: no secret in the snapshot");
     check(dialog.automationSnapshot(QStringLiteral("tx"), 5).keys() == QStringList{QStringLiteral("tx")}
@@ -1593,6 +1608,33 @@ int main(int argc, char** argv)
         }
         check(dialog.heardByClientForTest() == nullptr, "no PSK Reporter client is given to the window in the test: nothing is contacted");
         model.setConfig(before);
+    }
+
+    // T3 (2026-12-12): Space keyed MOX with this window focused. The window marks itself so MainWindow's keyboard
+    // keying (Space PTT hold, CW key shortcuts) takes no press while it is active (gui/KeyboardKeyingGuard.h).
+    {
+        QWidget plain;
+        auto* child = new QWidget(&dialog);
+        check(blocksKeyboardKeying(&dialog) && blocksKeyboardKeying(child) && !blocksKeyboardKeying(&plain)
+                  && !blocksKeyboardKeying(nullptr),
+              "the FT8 window (and anything in it) blocks keyboard keying; another window does not");
+        delete child;
+    }
+
+    // T3 (2026-12-12): Fox could not transmit, its plan went to the single-message encoder. The engine is told.
+    {
+        const Ft8PocConfig before = model.config();
+        Ft8TxController ctl(&radio, nullptr);
+        Ft8PocConfig fox = before;
+        fox.contest.enabled = true;
+        fox.contest.selected = 6;   // Fox
+        model.setConfig(fox);
+        dialog.setTxController(&ctl);
+        check(ctl.settings().fox, "with Fox selected the engine sends a Fox's plan as foxgen's sum (Settings::fox)");
+        model.setConfig(before);
+        dialog.setTxController(&ctl);
+        check(!ctl.settings().fox, "... and not without it");
+        dialog.setTxController(nullptr);
     }
 
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");

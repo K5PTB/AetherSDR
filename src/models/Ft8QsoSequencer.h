@@ -201,6 +201,7 @@ struct Ft8SeqUpdate {
     bool disableTx = false;         // turn Enable Tx off (after 73, Halt)
     bool houndWatchdog = false;     // Hound: five minutes since Enable Tx was last turned on (8332): Tx is off
     bool haltTx = false;            // stop the over in progress now
+    QString haltReason;             // why, when the sequencer itself stops it (shown as the stop's status)
     bool restartTx = false;         // an over is in progress: restart it with txMessage
     bool messagesChanged = false;   // the Tx1..Tx6 texts were regenerated
     bool autoSeqForcedOn = false;   // "Calling CQ forces Call 1st" turned Auto Seq and Call 1st on

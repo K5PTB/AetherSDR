@@ -53,7 +53,7 @@ bool Ft8TxGenerator::start(Ft8TxMode mode, const std::vector<int>& tones, double
     m_pendingTune.store(false, std::memory_order_relaxed);
     m_pendingWave.store(false, std::memory_order_relaxed);
     m_pendingF0Hz.store(std::clamp(f0Hz, 200.0, 4000.0), std::memory_order_relaxed);
-    m_pendingLevelDb.store(std::clamp(levelDb, -60.0f, -3.0f), std::memory_order_relaxed);
+    m_pendingLevelDb.store(std::clamp(levelDb, -60.0f, 0.0f), std::memory_order_relaxed);
     m_pendingPreRollFrames.store(std::max(0, preRollFrames), std::memory_order_relaxed);
     m_pendingSkipFrames.store(
         static_cast<int>(std::clamp<int64_t>(messageSkipFrames, 0, t.count - 1)),
@@ -89,7 +89,7 @@ bool Ft8TxGenerator::startWave(const float* samples, int count, float levelDb, i
     m_pendingTune.store(false, std::memory_order_relaxed);
     m_pendingMode.store(0, std::memory_order_relaxed);
     m_pendingF0Hz.store(1500.0, std::memory_order_relaxed);
-    m_pendingLevelDb.store(std::clamp(levelDb, -60.0f, -3.0f), std::memory_order_relaxed);
+    m_pendingLevelDb.store(std::clamp(levelDb, -60.0f, 0.0f), std::memory_order_relaxed);
     m_pendingPreRollFrames.store(std::max(0, preRollFrames), std::memory_order_relaxed);
     m_pendingSkipFrames.store(std::clamp(messageSkipFrames, 0, count - 1), std::memory_order_relaxed);
     m_lagFrames.store(m_sampleRate, std::memory_order_relaxed);
@@ -108,7 +108,7 @@ void Ft8TxGenerator::startTune(double f0Hz, float levelDb, int preRollFrames)
     m_pendingWave.store(false, std::memory_order_relaxed);
     m_pendingF0Hz.store(std::clamp(std::isfinite(f0Hz) ? f0Hz : 1500.0, 200.0, 4000.0),
                         std::memory_order_relaxed);
-    m_pendingLevelDb.store(std::clamp(levelDb, -60.0f, -3.0f), std::memory_order_relaxed);
+    m_pendingLevelDb.store(std::clamp(levelDb, -60.0f, 0.0f), std::memory_order_relaxed);
     m_pendingPreRollFrames.store(std::max(0, preRollFrames), std::memory_order_relaxed);
     m_pendingSkipFrames.store(0, std::memory_order_relaxed);
     m_lagFrames.store(m_sampleRate, std::memory_order_relaxed);

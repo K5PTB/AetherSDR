@@ -57,6 +57,7 @@ public:
     virtual bool enableTx() = 0;                  // false: refused (the engine says why in its status)
     virtual void disableTx() = 0;                 // Enable Tx off, the over in progress is sent to its end
     virtual void halt() = 0;                      // stop at once, mid-over, and disable
+    virtual void haltBecause(const QString& reason) { (void)reason; halt(); }   // the same, saying why
     virtual bool tune(bool on) = 0;
     // The same with the TxController the automation bridge captured the input identity on.
     virtual bool enableTx(const std::shared_ptr<TxController>& controller) = 0;
@@ -75,6 +76,7 @@ public:
     bool enableTx() override;
     void disableTx() override;
     void halt() override;
+    void haltBecause(const QString& reason) override;
     bool tune(bool on) override;
     bool enableTx(const std::shared_ptr<TxController>& controller) override;
     bool tune(bool on, const std::shared_ptr<TxController>& controller) override;

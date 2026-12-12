@@ -319,13 +319,13 @@ bool Ft8TxController::tune(bool on, const std::shared_ptr<TxController>& control
     return armed;
 }
 
-void Ft8TxController::halt()
+void Ft8TxController::halt(const QString& reason)
 {
     noteOperatorAction();
     if (!m_enabled && !m_tuning && !m_overActive && !m_program.valid()) {
         return;
     }
-    stopSession(tr("Halt Tx"), StopKind::Halt, Outcome::Cancelled);
+    stopSession(reason.isEmpty() ? tr("Halt Tx") : reason, StopKind::Halt, Outcome::Cancelled);
 }
 
 void Ft8TxController::shutdown()

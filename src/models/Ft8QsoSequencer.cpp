@@ -763,6 +763,8 @@ void Ft8QsoSequencer::autoSequence(const Ft8SeqDecode& d, int startTol, int stop
         && !(mw.at(2).contains(cq) || mw.at(2).contains(base))
         && mw.at(3).contains(baseCallsign(m_dxCall))) {
         halt(u);
+        // WSJT-X stops silently; here the operator is told it was not their Halt (T3, 2026-12-12).
+        u.haltReason = QStringLiteral("Stopped: %1 answered %2 on your Tx frequency").arg(mw.at(3), mw.at(2));
         return;
     }
     const bool sentFirst73 = m_sentFirst73 && m_txEnabled;         // 8181

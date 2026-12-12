@@ -60,6 +60,7 @@
 #include <QComboBox>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include "gui/KeyboardKeyingGuard.h"
 #include <QPlainTextEdit>
 #include <QSpinBox>
 #include <QStatusBar>
@@ -113,6 +114,8 @@ bool textInputCaptured()
 // the focus widget, so it still captures.
 bool textEntryCaptured()
 {
+    // The FT8/FT4 window takes no keyboard keying while it is active (gui/KeyboardKeyingGuard.h).
+    if (blocksKeyboardKeying(QApplication::activeWindow())) return true;
     auto* w = QApplication::focusWidget();
     if (!w) return false;
     if (auto* combo = qobject_cast<QComboBox*>(w))
