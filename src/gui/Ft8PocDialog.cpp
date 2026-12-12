@@ -2120,7 +2120,7 @@ QStringList Ft8PocDialog::decodeCells(const Ft8PocDecode& d, const Ft8Message& m
     QString country;
     if (dp.showDxcc && m_cty && msg.hasSender() && (msg.cq || dp.dxccAllMessages))
         if (const DxccEntity* e = m_cty->entityForCallsign(msg.from))
-            country = dp.principalPrefix ? e->primaryPrefix
+            country = dp.principalPrefix ? e->displayPrefix
                                            : Ft8Highlighter::countryName(e->name, cfg.highlight.includeWae);
 
     // Distance and azimuth only for a message that carries a grid.

@@ -494,8 +494,8 @@ int testFrequencies()
     using namespace AetherSDR;
     const Ft8PocConfig d;
     if (d.station.iaruRegion != 0) return fail("IARU Region defaults to All");
-    if (!(d.frequencies.list == Ft8FrequencyList::defaults()) || d.frequencies.list.size() != 140)
-        return fail("the working list defaults to WSJT-X's 140 rows");
+    if (!(d.frequencies.list == Ft8FrequencyList::defaults()) || d.frequencies.list.size() != 168)
+        return fail("the working list defaults to WSJT-X's 168 rows");
     if (!d.frequencies.stations.isEmpty()) return fail("no Station Information by default");
     if (d.transmit.monitorLastUsed || d.transmit.lastDialHz != 0) return fail("Monitor returns defaults off (Configuration.cpp:2497)");
 

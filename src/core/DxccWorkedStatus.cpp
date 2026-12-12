@@ -44,19 +44,23 @@ void DxccWorkedStatus::add(const QsoRecord& r, const CtyDatParser* cty)
         // empty band is indexed for "any band" only.
         const QString base = Ft8Message::baseCall(r.callsign.toUpper());
         const QString band = r.band.toLower();
-        insertKeys(kCall, base, band, r.modeGroup);
+        // The call as logged: W1ABC/P is another call than W1ABC, as in WSJT-X (WorkedBefore::call_worked).
+        insertKeys(kCall, r.callsign.trimmed().toUpper(), band, r.modeGroup);
         insertKeys(kGrid, r.gridsquare, band, r.modeGroup);
         insertKeys(kField, r.gridsquare.left(2), band, r.modeGroup);
         if (!base.isEmpty() && r.qsoDate.isValid() && r.qsoDate > m_lastQso.value(base))
             m_lastQso.insert(base, r.qsoDate);
         if (!r.dxccPrefix.isEmpty()) {
             insertKeys(kEntity, r.dxccPrefix, band, r.modeGroup);
-            if (cty)
-                if (const DxccEntity* e = cty->entityByPrefix(r.dxccPrefix)) {
-                    insertKeys(kContinent, e->continent, band, r.modeGroup);
-                    insertKeys(kCqZone, QString::number(e->cqZone), band, r.modeGroup);
-                    insertKeys(kItuZone, QString::number(e->ituZone), band, r.modeGroup);
-                }
+            // The call's own entry, with cty.dat's per-call zone and continent overrides (as WorkedBefore
+            // looks each logged call up), else the entity's.
+            const DxccEntity* e = (cty && !r.callsign.isEmpty()) ? cty->entityForCallsign(r.callsign) : nullptr;
+            if (cty && (!e || e->primaryPrefix != r.dxccPrefix)) e = cty->entityByPrefix(r.dxccPrefix);
+            if (e) {
+                insertKeys(kContinent, e->continent, band, r.modeGroup);
+                insertKeys(kCqZone, QString::number(e->cqZone), band, r.modeGroup);
+                insertKeys(kItuZone, QString::number(e->ituZone), band, r.modeGroup);
+            }
         }
         if (r.dxccPrefix.isEmpty() || r.band.isEmpty() || r.modeGroup.isEmpty())
             return;
@@ -95,7 +99,7 @@ DxccStatus DxccWorkedStatus::query(const QString& primaryPrefix,
 
 bool DxccWorkedStatus::callWorked(const QString& call, const QString& band, const QString& modeGroup) const
 {
-    return has(kCall, Ft8Message::baseCall(call.toUpper()), band, modeGroup);
+    return has(kCall, call.trimmed().toUpper(), band, modeGroup);
 }
 
 bool DxccWorkedStatus::gridWorked(const QString& grid, const QString& band, const QString& modeGroup,
