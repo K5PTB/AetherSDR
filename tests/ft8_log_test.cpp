@@ -5,6 +5,8 @@
 // keychain is never touched.
 
 #include "ft8_fake_services.h"
+#include "core/AdifParser.h"
+#include "core/DxccColorProvider.h"
 #include "models/Ft8CabrilloLog.h"
 #include "models/Ft8Log.h"
 #include "models/Ft8LogSecrets.h"
@@ -16,6 +18,7 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QNetworkDatagram>
 #include <QTemporaryDir>
@@ -509,6 +512,99 @@ void simulatedQso()
     check(QFileInfo::exists(logger.logPath()) && worked == 2, "...and the real log and worked-before");
 }
 
+// Not in WSJT-X (Paul, 2026-12-11): a QSO logged here is also appended to the app's ADIF log (the file chosen in
+// SpotHub > Display), which the provider watches, so the highlights and spot colours are current without a
+// re-export; the reload counts it once. Never for a simulated QSO, with the option off, twice into our own log,
+// or into a file that is not there.
+void appLog()
+{
+    QTemporaryDir dir;
+    {
+        QFile cty(dir.filePath(QStringLiteral("cty.dat")));
+        cty.open(QIODevice::WriteOnly);
+        cty.write("United States:           05:  08:  NA:   37.53:    91.67:     5.0:  K:\n    K,W,N;\n");
+    }
+    QString appPath = dir.filePath(QStringLiteral("export.adi"));
+    // An export whose last record has no line end.
+    const QByteArray original = "<adif_ver:5>3.1.0 <eoh>\n<call:4>W1AW <band:3>40m <mode:3>FT8 <qso_date:8>20261201 <eor>";
+    {
+        QFile f(appPath);
+        f.open(QIODevice::WriteOnly);
+        f.write(original);
+    }
+    const auto readAll = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+
+    DxccColorProvider p;
+    p.loadCtyDat(dir.filePath(QStringLiteral("cty.dat")));
+    int imports = 0;
+    QObject::connect(&p, &DxccColorProvider::importFinished, [&](int, int) { ++imports; });
+    p.importAdifFile(appPath);
+    p.setAutoReload(true, appPath);
+    check(waitFor([&] { return imports >= 1; }) && p.qsoCount() == 1, "the app's ADIF log is imported: one QSO");
+
+    Ft8QsoLogger logger;
+    logger.setLogDir(dir.filePath(QStringLiteral("ft8")));
+    logger.setAppLogSource([&] { return appPath; });
+    logger.setWorkedSink([&](const Ft8LogQso& q) {   // as the window does
+        QsoRecord rec;
+        rec.callsign = q.call.toUpper();
+        rec.band = q.band.toLower();
+        rec.modeGroup = QStringLiteral("DATA");
+        rec.gridsquare = q.grid.left(4).toUpper();
+        rec.qsoDate = q.on.date();
+        p.addQso(rec);
+    });
+    QStringList warnings;
+    QObject::connect(&logger, &Ft8QsoLogger::warning, [&](const QString& w) { warnings << w; });
+    Ft8PocConfig::Logging cfg;
+    logger.setConfig(cfg);
+
+    const Ft8LogQso q = sampleQso();
+    check(logger.accept(q), "accept: logged");
+    const QByteArray after = readAll(appPath);
+    const QVector<QsoRecord> records = AdifParser::parseFile(appPath);
+    check(after.startsWith(original) && records.size() == 2 && records.last().callsign == QLatin1String("K1ABC")
+              && records.last().band == QLatin1String("20m") && records.last().modeGroup == QLatin1String("DATA"),
+          "the QSO is appended to the app's ADIF log, after the untouched export, as a record the importer reads");
+    check(readAll(logger.logPath()).contains("<call:5>K1ABC"), "...and it is in our own log too");
+    check(p.qsoCount() == 2 && p.workedStatus().callWorked(QStringLiteral("K1ABC"), QStringLiteral("20m"), QStringLiteral("DATA")),
+          "the highlights know it at once");
+    const int before = imports;
+    check(waitFor([&] { return imports > before; }, 8000), "the provider reloads the changed file by itself");
+    check(p.qsoCount() == 2 && p.workedStatus().callWorked(QStringLiteral("K1ABC"), QStringLiteral("20m"), QStringLiteral("DATA")),
+          "...and counts the QSO once");
+
+    Ft8LogQso sim = q;
+    sim.call = QStringLiteral("K2SIM");
+    check(logger.acceptSimulated(sim) && readAll(appPath) == after, "a simulated QSO is not added to the app's log");
+
+    cfg.addToAppLog = false;
+    logger.setConfig(cfg);
+    Ft8LogQso off = q;
+    off.call = QStringLiteral("K3OFF");
+    check(logger.accept(off) && readAll(appPath) == after, "with the option off, the app's log is left alone");
+
+    cfg.addToAppLog = true;
+    logger.setConfig(cfg);
+    appPath = logger.logPath();
+    const int own = AdifParser::parseFile(appPath).size();
+    Ft8LogQso same = q;
+    same.call = QStringLiteral("K4OWN");
+    check(logger.accept(same) && AdifParser::parseFile(appPath).size() == own + 1,
+          "when the app's log is our own log, the QSO is written to it once");
+
+    appPath = dir.filePath(QStringLiteral("gone.adi"));
+    warnings.clear();
+    check(logger.accept(q) && !QFileInfo::exists(appPath) && warnings.size() == 1 && warnings.first().contains(QLatin1String("gone.adi")),
+          "a chosen log that is not there is not created; a warning says so");
+    appPath.clear();
+    warnings.clear();
+    check(logger.accept(q) && warnings.isEmpty(), "no log chosen: nothing more, no warning");
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -518,6 +614,7 @@ int main(int argc, char** argv)
     logFile();
     loggerSteps();
     simulatedQso();
+    appLog();
     testApi();
     secretsStayOutOfTheConfig();
     return g_failures ? 1 : 0;

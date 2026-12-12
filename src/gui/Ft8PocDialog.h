@@ -87,7 +87,7 @@ public:
     void setTxController(Ft8TxController* controller);
     // Decoding starts when the window opens, unless it is running already.
     void startMonitoringAtOpen();
-    // The PSK Reporter subscription behind the map's "Hear me" view (not owned; null: that view is empty, and
+    // The PSK Reporter subscription behind the map's "Sent" view (not owned; null: that view is empty, and
     // nothing ever contacts the service). The window starts it with My Call when it opens, stops it when it
     // closes, and restarts it when My Call changes.
     void setHeardByClient(PskReporterClient* client);
@@ -102,9 +102,9 @@ public:
     // `ft8 inject`: a simulated decode through the receive path. It reaches no file, spot, UDP client, map
     // or real log (Ft8PocDecode::simulated).
     bool injectDecode(const Ft8Jt9PocModel::Injection& injection, QString* error);
-    // The map's "Hear me" view: the reports of My Call's signal (the client's spots, as `spotsUpdated` hands them).
+    // The map's "Sent" view: the reports of My Call's signal (the client's spots, as `spotsUpdated` hands them).
     void onHeardBySpots(const QVector<PskReporterSpot>& spots);
-    // The slot (epoch ms) of my latest over: "Live" in Hear me shows the reports of that transmission.
+    // The slot (epoch ms) of my latest over: "Live" in Sent shows the reports of that transmission.
     void noteMyOver(qint64 slotStartMs);
     PskReporterClient* heardByClientForTest() const { return m_heardByClient; }
     // The band the map shows: the slice's. With no slice (tests), the band set here; empty: none.
@@ -392,7 +392,7 @@ private:
     QString m_mapBand;          // the band the map was last drawn for
     QString m_bandNoSlice;
 
-    // The map's two views (Ft8PocConfig::Map::view): "I hear" (decoded here) and "Hear me" (PSK Reporter reports).
+    // The map's two views (Ft8PocConfig::Map::view): "Heard" (decoded here) and "Sent" (PSK Reporter reports of my signal).
     bool heardByView() const;
     void setMapView(bool heardBy);
     void refreshHeardByMap();

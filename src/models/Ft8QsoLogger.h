@@ -3,7 +3,8 @@
 // MainWindow::acceptQSO, mainwindow.cpp:10619-10699), in WSJT-X's order:
 //   0 (an activity only) the contest log: LogQSO::accept adds the QSO to the Cabrillo log before anything else
 //     (logqso.cpp:417); when it cannot, nothing is logged. Then
-//   1 the ADIF record is appended to our own log file, 2 worked-before learns it, 3 QSO Logged and Logged ADIF
+//   1 the ADIF record is appended to our own log file (and, not in WSJT-X, to the app's ADIF log when
+//   Logging::addToAppLog is on), 2 worked-before learns it, 3 QSO Logged and Logged ADIF
 //   go to the UDP server, 4 the secondary (N1MM) UDP server gets the ADIF, 5 the Cloudlog / Wavelog and
 //   eQSL uploads, each only when its group is enabled.
 // Step 6 (the "after QSO" settings) belongs to the panel, which calls it after this returns.
@@ -37,6 +38,9 @@ public:
     void setSecrets(Ft8LogSecrets* secrets) { m_secrets = secrets; }
     // The contest log, owned by the caller. Never touched by a simulated QSO.
     void setCabrillo(Ft8CabrilloLog* log) { m_cabrillo = log; }
+    // The app's ADIF log (the file chosen in SpotHub > Display), asked at each QSO: it can change while the
+    // window is open. Empty: none chosen.
+    void setAppLogSource(std::function<QString()> source) { m_appLog = std::move(source); }
     // Step 2: called with each QSO that reached the file.
     void setWorkedSink(std::function<void(const Ft8LogQso&)> sink) { m_worked = std::move(sink); }
     Ft8Cloudlog* cloudlog() const { return m_cloudlog; }
@@ -65,6 +69,8 @@ private:
     Ft8CabrilloLog* m_cabrillo = nullptr;
     bool m_refused = false;
     std::function<void(const Ft8LogQso&)> m_worked;
+    std::function<QString()> m_appLog;
+    void appendToAppLog(const QByteArray& adif, const QString& version);
     Ft8Cloudlog* m_cloudlog;
     Ft8Eqsl* m_eqsl;
 };

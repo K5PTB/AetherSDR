@@ -6,6 +6,8 @@
 #include "models/Ft8UdpServer.h"
 
 #include <QCoreApplication>
+#include <QFile>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QUdpSocket>
 
@@ -54,6 +56,7 @@ bool Ft8QsoLogger::accept(const Ft8LogQso& q, QString* error)
                                     ? QStringLiteral("dev") : QCoreApplication::applicationVersion();
         ok = Ft8Log::appendToLog(logPath(), adif, QDateTime::currentDateTimeUtc(), version, &why);
         if (ok) {
+            appendToAppLog(adif, version);
             if (m_worked) m_worked(q);
         } else {
             if (error) *error = tr("Cannot open \"%1\": %2").arg(logPath(), why);
@@ -107,6 +110,33 @@ bool Ft8QsoLogger::accept(const Ft8LogQso& q, QString* error)
                        q.call, q.mode, q.on, q.rptSent, q.band, q.comments);
     }
     return ok;
+}
+
+// Not in WSJT-X (Paul, 2026-12-11): the same record goes to the app's ADIF log, so the spot colours and these
+// highlights have it after a restart too, before the station log is exported again. Only to a file that is
+// there (never one created where the operator did not choose) and is not our own log (it would count twice).
+// The provider's file watcher reloads it; a QSO the provider already learnt is not counted again.
+void Ft8QsoLogger::appendToAppLog(const QByteArray& adif, const QString& version)
+{
+    if (!m_cfg.addToAppLog || !m_appLog) return;
+    const QString path = m_appLog();
+    if (path.isEmpty()) return;
+    const QFileInfo info(path);
+    if (!info.isFile()) {
+        emit warning(tr("ADIF log \"%1\" not found: the QSO is only in %2").arg(path, logPath()));
+        return;
+    }
+    if (info.canonicalFilePath() == QFileInfo(logPath()).canonicalFilePath()) return;
+    // A file whose last record has no line end still gets the new record on a line of its own.
+    bool needsBreak = false;
+    {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly) && f.size() > 0 && f.seek(f.size() - 1)) needsBreak = f.read(1) != "\n";
+    }
+    QString why;
+    const QByteArray record = needsBreak ? QByteArray("\n") + adif : adif;
+    if (!Ft8Log::appendToLog(path, record, QDateTime::currentDateTimeUtc(), version, &why))
+        emit warning(tr("Could not add the QSO to the ADIF log \"%1\": %2").arg(path, why));
 }
 
 } // namespace AetherSDR

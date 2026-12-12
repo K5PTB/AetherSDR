@@ -26,7 +26,7 @@ inline bool shown(const QString& show, bool highlighted, bool lastWasCq)
     return true;
 }
 
-// "Hear me": the theme token for a report's SNR (dB; -999 = not reported, the weakest). Paul's scale: 0 or better,
+// "Sent" view: the theme token for a report's SNR (dB; -999 = not reported, the weakest). Paul's scale: 0 or better,
 // -1 to -10, -11 to -15, -16 to -20, below -20.
 inline const char* snrToken(int snr)
 {
