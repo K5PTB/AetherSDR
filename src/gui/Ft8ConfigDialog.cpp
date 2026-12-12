@@ -1495,7 +1495,14 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
     adifPath->setMinimumWidth(320);
     adifPath->setPlaceholderText(tr("No ADIF log chosen: every New rule reads as new"));
     lv->addWidget(formRow(tr("ADIF log:"), adifPath));
-    lv->addWidget(hint(tr("Set in the DX Cluster window's settings (the same log the spots colouring uses).")));
+    lv->addWidget(hint(tr("Chosen in Settings > SpotHub... > Display (the log the spot colours use).")));
+    m_addToAppLog = new QCheckBox(tr("Add QSOs logged here to this ADIF log"));
+    m_addToAppLog->setObjectName(QStringLiteral("ft8CfgAddToAppLog"));
+    m_addToAppLog->setChecked(m_result.logging.addToAppLog);
+    m_addToAppLog->setToolTip(tr("Not in WSJT-X. Each QSO logged in this window is also appended to the ADIF log "
+                                 "above, so the highlights and the spot colours stay current without exporting your "
+                                 "log again. It is always written to this window's own log (wsjtx_log.adi) too."));
+    lv->addWidget(m_addToAppLog);
     auto* logRow = new QHBoxLayout;
     auto* rescan = plainButton(tr("Rescan ADIF Log"));
     rescan->setObjectName(QStringLiteral("ft8CfgRescan"));
@@ -1513,7 +1520,7 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
         connect(m_dxcc, &DxccColorProvider::importFinished, this, showCounts);
         connect(rescan, &QPushButton::clicked, this, [this, adifPath, logStatus] {
             if (adifPath->text().isEmpty()) {
-                logStatus->setText(tr("Choose a log in the DX Cluster window's settings first."));
+                logStatus->setText(tr("Choose a log in Settings > SpotHub... > Display first."));
                 return;
             }
             m_dxcc->importAdifFile(adifPath->text());
@@ -1756,7 +1763,7 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
     QVBoxLayout* hv = nullptr;
     QGroupBox* hide = makeGroup(tr("Hide stations"), &hv);
     m_hideWorkedBand = check("ft8CfgHideWorkedBand", tr("worked before on band"), f.hideWorkedBand,
-                             tr("From the ADIF log chosen in the DX Cluster window's settings."));
+                             tr("From the ADIF log chosen in Settings > SpotHub... > Display."));
     m_hideWorkedToday = check("ft8CfgHideWorkedToday", tr("worked today or yesterday"), f.hideWorkedToday,
                               tr("Today; with the quick filter above also yesterday. UTC dates of the ADIF log."));
     m_hideIgnored = check("ft8CfgHideIgnored", tr("from the Ignore List"), f.hideIgnored);
@@ -3001,6 +3008,7 @@ bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
     lg.logAsRtty = m_logRtty->isChecked();
     lg.reportInComments = m_dbComments->isChecked();
     lg.log4DigitGrids = m_log4->isChecked();
+    if (m_addToAppLog) lg.addToAppLog = m_addToAppLog->isChecked();
     lg.zz00 = m_zz00->isChecked();
     lg.specOpInComments = m_logSpecOp->isChecked();
     {

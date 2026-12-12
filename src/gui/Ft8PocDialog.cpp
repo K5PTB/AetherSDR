@@ -456,8 +456,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_viewBtn = new QToolButton(bodyWidget());
     m_viewBtn->setObjectName(QStringLiteral("ft8MapViewBtn"));
     m_viewBtn->setProperty("chip", true);
-    m_viewBtn->setToolTip(tr("Stations I hear (decoded here) / stations that hear me (PSK Reporter reports of my "
-                             "signal). Click to switch."));
+    m_viewBtn->setToolTip(tr("Heard: stations decoded here. Sent: stations that heard my signal (PSK Reporter reports). "
+                             "Click to switch."));
     connect(m_viewBtn, &QToolButton::clicked, this, [this] { setMapView(!heardByView()); });
     m_mapDisplayBtn = new QToolButton(bodyWidget());
     m_mapDisplayBtn->setObjectName(QStringLiteral("ft8MapDisplayBtn"));
@@ -466,7 +466,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_mapDisplayBtn->setToolTip(tr("How long stations stay, which ones, and callsign labels"));
     m_mapPanel = buildMapPanel();
     connect(m_mapDisplayBtn, &QToolButton::clicked, this, &Ft8PocDialog::showMapPanel);
-    m_viewBtn->setText(m_model->config().map.view == QLatin1String("heardBy") ? tr("Hear me") : tr("I hear"));
+    m_viewBtn->setText(m_model->config().map.view == QLatin1String("heardBy") ? tr("Sent") : tr("Heard"));
     applyMapLook();
     QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_nearBtn, m_worldBtn, m_viewBtn, m_mapDisplayBtn});
 
@@ -490,10 +490,10 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         applyWaterfallConfig(cfg);
         rerenderFromKept();
     });
-    // BP (WSJT-X's cbBypass, mainwindow.ui:726): the Filters page stops hiding decodes. CQ only still does.
+    // Bypass (WSJT-X's BP check box, cbBypass, mainwindow.ui:726): the Filters page stops hiding decodes. CQ only still does.
     m_bpChip = new QToolButton(bodyWidget());
     m_bpChip->setObjectName(QStringLiteral("ft8BypassChip"));
-    m_bpChip->setText(tr("BP"));
+    m_bpChip->setText(tr("Bypass"));
     m_bpChip->setProperty("chip", true);
     m_bpChip->setCheckable(true);
     m_bpChip->setToolTip(tr("Bypass Filters toggled via Settings or the Filters menu."));
@@ -724,6 +724,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         rec.qsoDate = q.on.date();
         m_dxcc->addQso(rec);
     });
+    // The app's ADIF log (SpotHub > Display): a logged QSO is added to it too (Logging::addToAppLog).
+    m_logger->setAppLogSource([] { return AppSettings::instance().value(QStringLiteral("DxccAdifFilePath"), QString()).toString(); });
     connect(m_logger, &Ft8QsoLogger::warning, this, &Ft8PocDialog::showWarning);
     applyLoggingConfig();
     // WSJT-X reads its own wsjtx_log.adi into worked-before at startup (WorkedBefore.cpp); so does the tool.
@@ -1819,12 +1821,12 @@ void Ft8PocDialog::setMapView(bool heardBy)
     m_model->setConfig(cfg);
     m_pendingSave = m_model->config();
     m_saveTimer->start();
-    m_viewBtn->setText(heardBy ? tr("Hear me") : tr("I hear"));
+    m_viewBtn->setText(heardBy ? tr("Sent") : tr("Heard"));
     m_legend.clear();   // the legend differs between the views
     refreshMap();
 }
 
-// ---- Hear me: who reports my signal on PSK Reporter ----------------------------------
+// ---- Sent: who reports my signal on PSK Reporter ----------------------------------
 
 void Ft8PocDialog::setHeardByClient(PskReporterClient* client)
 {
@@ -1880,7 +1882,7 @@ void Ft8PocDialog::noteMyOver(qint64 slotStartMs)
     if (heardByView()) refreshMap();
 }
 
-// "Hear me": one marker per receiver (its latest report) on the slice's band and in the window's mode, coloured
+// "Sent" (stations that heard me): one marker per receiver (its latest report) on the slice's band and in the window's mode, coloured
 // by the report's SNR.
 void Ft8PocDialog::refreshHeardByMap()
 {

@@ -1015,7 +1015,7 @@ int main(int argc, char** argv)
         // BP and the CQ chip. Hide list names DL2XYZ; a live decode is fed in.
         auto* bp = dialog.findChild<QToolButton*>(QStringLiteral("ft8BypassChip"));
         auto* cq = dialog.findChild<QToolButton*>(QStringLiteral("ft8CqOnlyChip"));
-        check(bp && cq && bp->isCheckable() && bp->text() == QLatin1String("BP")
+        check(bp && cq && bp->isCheckable() && bp->text() == QLatin1String("Bypass")
                   && bp->toolTip() == QLatin1String("Bypass Filters toggled via Settings or the Filters menu."),
               "the BP chip: its text and WSJT-X's tooltip");
         if (bp && cq && activity) {
@@ -1252,7 +1252,7 @@ int main(int argc, char** argv)
     }
 
 
-    // The map's two views (Paul, 2026-12-11): "I hear" and "Hear me", the Globe/Paths/Day-night/Dark controls, and the
+    // The map's two views (Paul, 2026-12-11; renamed later that day): "Heard" and "Sent", the Globe/Paths/Day-night/Dark controls, and the
     // band the map shows. No PSK Reporter client is ever given to the window here: spots are fed straight in.
     {
         const Ft8PocConfig before = model.config();
@@ -1294,9 +1294,9 @@ int main(int argc, char** argv)
         check(chip && world && display && chip->mapTo(&dialog, QPoint(0, 0)).x() > world->mapTo(&dialog, QPoint(0, 0)).x()
                   && chip->mapTo(&dialog, QPoint(0, 0)).x() < display->mapTo(&dialog, QPoint(0, 0)).x(),
               "map view chip: right of World, before Display");
-        check(chip && chip->text() == QLatin1String("I hear") && view() == QLatin1String("hear"), "map view chip: starts on I hear");
+        check(chip && chip->text() == QLatin1String("Heard") && view() == QLatin1String("hear"), "map view chip: starts on Heard");
 
-        // I hear is per band: a station decoded on 40 m is not shown while the slice is on 20 m.
+        // Heard is per band: a station decoded on 40 m is not shown while the slice is on 20 m.
         const qint64 slot = QDateTime::currentMSecsSinceEpoch() / 15000 * 15000;
         const auto decode = [&](const QString& message, double mhz) {
             Ft8PocDecode d;
@@ -1315,23 +1315,23 @@ int main(int argc, char** argv)
         emit model.slotDecodesFinal(slot);
         settle(100);
         check(shown().contains(QLatin1String("KG7GGG")) && !shown().contains(QLatin1String("KH8HHH")),
-              "I hear: the 40 m station is not shown on 20 m");
+              "Heard: the 40 m station is not shown on 20 m");
         dialog.setMapBandWithoutSlice(QStringLiteral("40m"));
         check(shown().contains(QLatin1String("KH8HHH")) && !shown().contains(QLatin1String("KG7GGG")),
-              "I hear: ...and is shown when the band changes to 40 m, the 20 m one is not");
+              "Heard: ...and is shown when the band changes to 40 m, the 20 m one is not");
         dialog.setMapBandWithoutSlice(QStringLiteral("20m"));
         const QStringList hearShown = shown();
         check(subtitle() == QString::number(hearShown.size()) + (hearShown.size() == 1 ? QLatin1String(" station") : QLatin1String(" stations"))
                                 + QLatin1String(", last 30 min"),
               "subtitle: \"N stations, last M min\"");
 
-        // Hear me.
+        // Sent.
         chip->click();
         settle(50);
-        check(chip->text() == QLatin1String("Hear me") && view() == QLatin1String("heardBy")
+        check(chip->text() == QLatin1String("Sent") && view() == QLatin1String("heardBy")
                   && model.config().map.view == QLatin1String("heardBy"),
-              "map view chip: a click shows Hear me, in the chip, the snapshot and the config");
-        check(shown().isEmpty(), "Hear me: empty with no reports (and no client)");
+              "map view chip: a click shows Sent, in the chip, the snapshot and the config");
+        check(shown().isEmpty(), "Sent: empty with no reports (and no client)");
         const qint64 now = QDateTime::currentSecsSinceEpoch();
         const auto spot = [&](const QString& rx, const QString& loc, const QString& sender, const QString& mode,
                               qint64 hz, int snr, qint64 when) {
@@ -1357,12 +1357,12 @@ int main(int argc, char** argv)
         };
         dialog.onHeardBySpots(spots);
         check(shown() == (QStringList{QStringLiteral("DL1BBB"), QStringLiteral("G3AAA"), QStringLiteral("LA1GGG")}),
-              "Hear me: my reports on this band and mode, with a locator; not another sender, band, mode or no locator");
-        check(subtitle() == QLatin1String("3 stations, last 30 min"), "Hear me subtitle: 3 stations, last 30 min");
+              "Sent: my reports on this band and mode, with a locator; not another sender, band, mode or no locator");
+        check(subtitle() == QLatin1String("3 stations, last 30 min"), "Sent subtitle: 3 stations, last 30 min");
         // Band change: the 40 m report shows at once, no new spots.
         dialog.setMapBandWithoutSlice(QStringLiteral("40m"));
         check(shown() == QStringList{QStringLiteral("I1DDD")} && subtitle() == QLatin1String("1 station, last 30 min"),
-              "Hear me: a band change shows that band's reports without new spots");
+              "Sent: a band change shows that band's reports without new spots");
         dialog.setMapBandWithoutSlice(QStringLiteral("20m"));
         // Live: only the reports of my last over's slot.
         c = model.config();
@@ -1370,7 +1370,7 @@ int main(int argc, char** argv)
         model.setConfig(c);
         dialog.noteMyOver(-1);
         dialog.onHeardBySpots(spots);
-        check(shown().isEmpty() && subtitle() == QLatin1String("0 stations, Live"), "Hear me Live: no transmission yet, none");
+        check(shown().isEmpty() && subtitle() == QLatin1String("0 stations, Live"), "Sent Live: no transmission yet, none");
         dialog.noteMyOver((now - 60) * 1000 / 15000 * 15000);
         const qint64 overS = (now - 60) / 15 * 15;
         spots[0].flowStartSeconds = overS;
@@ -1378,12 +1378,12 @@ int main(int argc, char** argv)
         spots[7].flowStartSeconds = overS - 2;   // outside the slot and its slack
         dialog.onHeardBySpots(spots);
         check(shown() == (QStringList{QStringLiteral("DL1BBB"), QStringLiteral("G3AAA")}),
-              "Hear me Live: the reports of my last over's slot (1 s slack)");
+              "Sent Live: the reports of my last over's slot (1 s slack)");
         c.map.ageMinutes = 30;
         model.setConfig(c);
         dialog.onHeardBySpots(spots);
 
-        // Through the real client (E2E-TEST-PLAN 3, Hear me): PSK Reporter MQTT messages in their published JSON
+        // Through the real client (E2E-TEST-PLAN 3, Sent view): PSK Reporter MQTT messages in their published JSON
         // ("sq","f","md","rp","t","sc","sl","rc","rl","b") parsed by PskReporterClient, which is never started (nothing
         // is contacted), then handed to the window as its spotsUpdated connection hands them.
         {
@@ -1406,10 +1406,10 @@ int main(int argc, char** argv)
             mqtt(QStringLiteral("K5PTB"), QStringLiteral("JA1DDD"), QStringLiteral("PM95"), QStringLiteral("FT8"), 7075623, QStringLiteral("-9"), now - 30);
             mqtt(QStringLiteral("K5PTB"), QStringLiteral("EA1EEE"), QStringLiteral("IN73"), QStringLiteral("FT4"), 14081623, QStringLiteral("-9"), now - 30);
             mqtt(QStringLiteral("K5PTB"), QStringLiteral("OK1FFF"), QString(), QStringLiteral("FT8"), 14075623, QStringLiteral("-9"), now - 30);
-            check(client.spots().size() == 7, "Hear me via the client: seven MQTT messages parsed into spots");
+            check(client.spots().size() == 7, "Sent via the client: seven MQTT messages parsed into spots");
             dialog.onHeardBySpots(client.spots());
             check(shown() == (QStringList{QStringLiteral("G4AAA"), QStringLiteral("VK2BBB"), QStringLiteral("ZL1CCC")}),
-                  "Hear me via the client: reports of my signal on 20 m FT8 with a locator; not where I was the receiver, "
+                  "Sent via the client: reports of my signal on 20 m FT8 with a locator; not where I was the receiver, "
                   "not 40 m, FT4 or without a locator");
             const QJsonArray rows = dialog.automationSnapshot(QString(), 50).value(QStringLiteral("window")).toObject()
                                         .value(QStringLiteral("mapShown")).toArray();
@@ -1418,14 +1418,14 @@ int main(int argc, char** argv)
         }
 
         // The SNR token of a report drives its colour (the function is tested in ft8_map_selection_test); the double
-        // click does nothing here, and the I hear view comes back with its stations.
+        // click does nothing here, and the Heard view comes back with its stations.
         auto* map = dialog.findChild<QWidget*>(QStringLiteral("ft8Map"));
         check(map != nullptr, "(the map)");
         chip->click();
         settle(50);
-        check(chip->text() == QLatin1String("I hear") && view() == QLatin1String("hear") && shown() == hearShown
+        check(chip->text() == QLatin1String("Heard") && view() == QLatin1String("hear") && shown() == hearShown
                   && model.config().map.view == QLatin1String("hear"),
-              "switching back to I hear shows the decoded stations again");
+              "switching back to Heard shows the decoded stations again");
 
         // The Display panel's controls apply at once and are saved.
         auto* mapWidget = dialog.findChild<MapDisplayWidget*>();

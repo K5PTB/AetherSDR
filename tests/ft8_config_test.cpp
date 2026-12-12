@@ -657,6 +657,7 @@ int testLogging()
         || !l.eqslNick.isEmpty() || l.n1mm || l.n1mmServer != "127.0.0.1" || l.n1mmPort != 2333)
         return fail("upload and secondary UDP defaults: off, station 1, 127.0.0.1:2333");
     if (l.remember != Ft8PocConfig::Logging::Remember()) return fail("nothing is remembered at first");
+    if (!l.addToAppLog) return fail("a logged QSO is added to the app's ADIF log by default (Paul, 2026-12-11)");
 
     Ft8PocConfig c;
     c.logging.promptToLog = true;
@@ -677,6 +678,7 @@ int testLogging()
     c.logging.remember.saveComments = true;
     c.logging.remember.comments = "hello";
     c.logging.remember.propMode = "SAT";
+    c.logging.addToAppLog = false;
     c.normalize();
     if (c.logging.opCall != "K5ABC") return fail("Op Call is trimmed and upper case");
     if (c.logging.cloudlogUrl != "https://log.example.org" || c.logging.eqslUser != "K5PTB" || c.logging.eqslNick != "Home"

@@ -298,6 +298,7 @@ private:
     QCheckBox* m_logRtty{nullptr};
     QCheckBox* m_dbComments{nullptr};
     QCheckBox* m_log4{nullptr};
+    QCheckBox* m_addToAppLog{nullptr};
     QCheckBox* m_zz00{nullptr};
     QCheckBox* m_cloudEnabled{nullptr};
     QLineEdit* m_cloudUrl{nullptr};

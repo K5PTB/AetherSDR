@@ -1252,6 +1252,8 @@ void loggingPageRoundTrip()
         find<QCheckBox>(d, "ft8CfgLogDbComments")->setChecked(true);
         find<QCheckBox>(d, "ft8CfgLog4")->setChecked(true);
         find<QCheckBox>(d, "ft8CfgLogZz00")->setChecked(true);
+        check(find<QCheckBox>(d, "ft8CfgAddToAppLog")->isChecked(), "Colors > Log: Add QSOs logged here to this ADIF log, on by default");
+        find<QCheckBox>(d, "ft8CfgAddToAppLog")->setChecked(false);
         find<QCheckBox>(d, "ft8CfgCloudlog")->setChecked(true);
         find<QLineEdit>(d, "ft8CfgCloudlogUrl")->setText(QStringLiteral(" https://log.example.org "));
         find<QLineEdit>(d, "ft8CfgCloudlogKey")->setText(QStringLiteral("SEKRET-KEY-123"));
@@ -1268,7 +1270,7 @@ void loggingPageRoundTrip()
         check(d.result() == QDialog::Accepted && l.promptToLog && !l.autoLog && l.opCall == QLatin1String("K5ABC") && l.logAsRtty
                   && l.reportInComments && l.log4DigitGrids && l.zz00 && l.cloudlog && l.cloudlogUrl == QLatin1String("https://log.example.org")
                   && l.cloudlogStationId == 4 && l.eqsl && l.eqslUser == QLatin1String("K5PTB") && l.eqslNick == QLatin1String("Home")
-                  && l.n1mm && l.n1mmServer == QLatin1String("192.168.1.9") && l.n1mmPort == 2334,
+                  && l.n1mm && l.n1mmServer == QLatin1String("192.168.1.9") && l.n1mmPort == 2334 && !l.addToAppLog,
               "every Logging edit comes back through OK");
         Ft8Fake::waitFor([&] { return store->values.value(QString::fromLatin1(Ft8LogSecrets::kEqslKey)) == QLatin1String("pa$$w0rd-XYZ"); });
         check(store->values.value(QString::fromLatin1(Ft8LogSecrets::kCloudlogKey)) == QLatin1String("SEKRET-KEY-123")

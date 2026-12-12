@@ -293,6 +293,9 @@ struct Ft8PocConfig {
         bool log4DigitGrids = false;       // "Log4digitGrids" (:2612)
         bool zz00 = false;                 // "ZZ00" (:2611): log ZZ00 for a missing grid
         bool specOpInComments = false;     // "specOptoComments" (:2587): the activity's name goes in the comments
+        // Not in WSJT-X (Paul, 2026-12-11): a logged QSO is also appended to the app's ADIF log, the file chosen in
+        // SpotHub > Display that the spot colours and these highlights read, so it is current without a re-export.
+        bool addToAppLog = true;
         bool cloudlog = false;             // "CloudLog" (:2653)
         QString cloudlogUrl;               // "CloudLogApiUrl" (:2654)
         int cloudlogStationId = 1;         // "CloudLogStationID" (:2656)

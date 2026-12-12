@@ -736,6 +736,7 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
         l.logAsRtty = boolOr(lg, "logAsRtty", l.logAsRtty);
         l.reportInComments = boolOr(lg, "reportInComments", l.reportInComments);
         l.log4DigitGrids = boolOr(lg, "log4DigitGrids", l.log4DigitGrids);
+        l.addToAppLog = boolOr(lg, "addToAppLog", l.addToAppLog);
         l.zz00 = boolOr(lg, "zz00", l.zz00);
         l.specOpInComments = boolOr(lg, "specOpInComments", l.specOpInComments);
         l.cloudlog = boolOr(lg, "cloudlog", l.cloudlog);
@@ -1054,6 +1055,7 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
         lg.insert(QStringLiteral("logAsRtty"), l.logAsRtty);
         lg.insert(QStringLiteral("reportInComments"), l.reportInComments);
         lg.insert(QStringLiteral("log4DigitGrids"), l.log4DigitGrids);
+        lg.insert(QStringLiteral("addToAppLog"), l.addToAppLog);
         lg.insert(QStringLiteral("zz00"), l.zz00);
         lg.insert(QStringLiteral("specOpInComments"), l.specOpInComments);
         lg.insert(QStringLiteral("cloudlog"), l.cloudlog);
