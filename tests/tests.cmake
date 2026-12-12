@@ -14025,6 +14025,65 @@ target_link_libraries(ft8_highlight_driver PRIVATE aetherdesktop_support qgeovie
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::OpenGL Qt6::OpenGLWidgets)
 set_target_properties(ft8_highlight_driver PROPERTIES AUTOMOC ON)
 
+# FT8 decode-filter driver (E2E-TEST-PLAN row "Filters and BP"): the real FT8 window, offscreen, given the Filters page, My Call,
+# cty.dat and ADIF log of a JSON input and fed its decode lines through `ft8 inject`; prints which lines reached Band activity and the
+# RX Frequency pane, for comparison with the independent WSJT-X port (tools/ft8-filters/compare.py). Private settings home. Not a ctest.
+add_executable(ft8_filters_driver
+    tools/ft8-filters/ft8_filters_driver.cpp
+    src/gui/Ft8PocDialog.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8FoxWidgets.cpp
+    src/gui/Ft8QrzCard.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8LogQsoDialog.cpp
+    src/gui/Ft8CabrilloWindow.cpp
+    src/gui/Ft8FoxLogWindow.cpp
+    src/gui/map/MapProviderNetworkAccessManager.cpp
+    src/gui/map/CityLightsItem.cpp
+    src/gui/map/CityLightsSource.cpp
+    src/gui/map/OperaRadarNetwork.cpp
+    src/gui/map/LibreRadarNetwork.cpp
+    src/gui/map/RegionalRadarComposite.cpp
+    src/gui/map/WeatherRadarController.cpp
+    src/gui/map/WeatherRadarLegend.cpp
+    src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
+    src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
+    src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/map/WeatherRadarPlaybackItem.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_filters_driver PRIVATE src tests)
+target_link_libraries(ft8_filters_driver PRIVATE aetherdesktop_support qgeoview
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::OpenGL Qt6::OpenGLWidgets)
+set_target_properties(ft8_filters_driver PROPERTIES AUTOMOC ON)
+
+# FT8 standard-message driver (E2E-TEST-PLAN row "Contests (Tx messages)"): the real Ft8QsoPanel, offscreen with no engine, typed a
+# DX Call and report and Generate Std Msgs clicked; prints Tx1..Tx6 for comparison with the independent WSJT-X genStdMsgs port
+# (tools/ft8-stdmsgs/compare.py). No radio, audio or network. Not a ctest.
+add_executable(ft8_stdmsgs_driver
+    tools/ft8-stdmsgs/ft8_stdmsgs_driver.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8FoxWidgets.cpp
+    src/gui/Ft8QrzCard.cpp
+)
+target_include_directories(ft8_stdmsgs_driver PRIVATE src tests)
+target_link_libraries(ft8_stdmsgs_driver PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ft8_stdmsgs_driver PROPERTIES AUTOMOC ON)
+
+# FT8 Cabrillo driver (E2E-TEST-PLAN row "Cabrillo"): Ft8CabrilloLog::exportText for each contest of the tool, written to files for
+# tools/ft8-cabrillo/check_cabrillo.py. Model code only. Not a ctest.
+add_executable(ft8_cabrillo_driver tools/ft8-cabrillo/ft8_cabrillo_driver.cpp)
+target_include_directories(ft8_cabrillo_driver PRIVATE src tests)
+target_link_libraries(ft8_cabrillo_driver PRIVATE aethercore Qt6::Core)
+set_target_properties(ft8_cabrillo_driver PROPERTIES AUTOMOC ON)
+
 # FT8 WSJT-X.ini import driver (E2E-TEST-PLAN "Import from WSJT-X"): Ft8WsjtxImport on a scratch copy of an ini, printing the
 # resulting highlight rules, frequency list and stations, for comparison with WSJT-X's own decoders of those binary values
 # (tools/ft8-highlight/compare_ini.py, the oracle in ~/ft8-jt9-probe/wsjtx-oracle). Not a ctest.

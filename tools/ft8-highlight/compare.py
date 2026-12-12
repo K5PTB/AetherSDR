@@ -149,20 +149,6 @@ VARIANCES = [
      "WSJT-X draws the background of the highest rule that has one and the foreground of the highest that has one "
      "(widgets/displaytext.cpp:118-145 set_colours, rules with only a foreground such as LoTW in scheme 1). Ours has one colour per "
      "rule and the first match decides alone (models/Ft8Highlighter.h: 'no composition')."),
-    ("V3 a portable / area suffix makes a different call in WSJT-X", "rule",
-     lambda d: d.detail.get("oracle rule") in ("call", "callBand") and "/" in d.sender(),
-     "WSJT-X's worked-before compares the whole call (logbook/WorkedBefore.cpp call_worked: call.toUpper() as keyed), so W1AW/P and "
-     "W1AW/0 are new calls when only W1AW is in the log. Ours looks up the base call (core/DxccWorkedStatus.cpp:98 "
-     "Ft8Message::baseCall)."),
-    ("V4 KG4xxx calls with a three-letter suffix are United States in WSJT-X", ("rule", "appended"),
-     lambda d: re.fullmatch(r"KG4[A-Z]{3}", d.sender()) is not None
-     or (LOG_HAS_KG4[0] and "CQ Zone 8" in d.o["appended"]),     # zone 8 (Guantanamo) is 'worked' in ours through a KG4xxx call in the log
-     "WSJT-X special-cases KG4 calls that are not 3 or 5 characters as mainland US (logbook/AD1CCty.cpp:188-193); core/CtyDatParser.cpp "
-     "has no such rule and gives Guantanamo Bay (so a different zone and entity), for the sender and for the same calls in the log."),
-    ("V5 per-call zone overrides in cty.dat", "rule",
-     lambda d: d.sender() in d.cty_overrides,
-     "cty.dat gives some calls their own CQ / ITU zone, '=N5NPD(3)[6]'. WSJT-X applies them (logbook/AD1CCty.cpp:199-216 fixup); "
-     "core/CtyDatParser.cpp:14-20 strips them, so ours uses the entity's zone."),
     ("V6 the appended text of a continent / zone rule is the continent / zone", "appended",
      lambda d: ZONE_TEXT.match(d.detail["oracle"]) is not None,
      "When the top rule is a continent or zone rule WSJT-X appends 'OC', 'CQ Zone 3', 'ITU Zone 6' instead of the country "
@@ -176,15 +162,7 @@ VARIANCES = [
      "WSJT-X treats a 73 / RR73 message like a CQ when 'Highlight also messages with 73 or RR73' is on and appends the country of "
      "its sender (widgets/displaytext.cpp:505-511 CQcall, :559 appendWorkedB4). Ours fills the Country cell only for a CQ or with "
      "'Show DXCC for all messages' (gui/Ft8PocDialog.cpp decodeCells: msg.cq || dxccAllMessages)."),
-    ("V9 principal prefix shown as cty.dat writes it", "appended",
-     lambda d: d.sw.get("ppfx") and d.detail["ours"].lstrip("*").upper() == d.detail["oracle"].upper(),
-     "WSJT-X shows looked_up.primary_prefix with cty.dat's '*' (WAE-only entity) removed and its case kept: 'GM/s' "
-     "(logbook/AD1CCty.cpp, widgets/displaytext.cpp:392-405 default branch). Ours keeps the '*' and upper-cases "
-     "(core/CtyDatParser.cpp primaryPrefix, '*IT9', '*GM/S')."),
-    ("V10 a cty.dat entity named by its primary prefix only is not found", "appended",
-     lambda d: "4U1VIC" in d.words,
-     "cty.dat's 'Vienna Intl Ctr' has only its primary prefix '*4U1V' as a way in; WSJT-X's AD1CCty registers it, "
-     "core/CtyDatParser.cpp registers the starred text and never matches 4U1VIC, which falls to Austria."),
+    # V3, V4, V5, V9, V10 were FIXED 2026-12-11 (Paul: fix them; portable calls as WSJT-X): any return of them fails.
 ]
 
 
