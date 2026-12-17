@@ -379,6 +379,15 @@ void targetAvailability()
     publishFlexSliceStatus(*f.backend, 0, {{"mode", "FM"}});
     check(!enabled(Target::All) && !f.reset()->isEnabled() && f.commands.isEmpty(),
           "unsupported mode disables every target without a reset");
+    check(!f.target()->isEnabled() && !f.target()->toolTip().isEmpty(),
+          "with no target available the target menu greys with Reset and keeps its reason");
+    publishFlexSliceStatus(*f.backend, 0, {{"mode", "USB"}});
+    check(f.target()->isEnabled() && enabled(Target::All),
+          "a supported mode makes the target menu live again");
+    RadioModelSliceLifecycleTestAccess::identity(f.radio, "FLEX-8600", "4.2.20");
+    check(!f.target()->isEnabled() && !f.reset()->isEnabled()
+              && f.target()->toolTip().contains(QStringLiteral("4.3.16")),
+          "a radio without DSP reset support greys the target menu, not only Reset");
 }
 void invalidTargetSelection()
 {

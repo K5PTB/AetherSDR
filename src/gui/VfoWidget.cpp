@@ -7092,11 +7092,16 @@ void VfoWidget::updateDspParameterResetControls()
             ? m_radioModel->dspParameterResetUnavailableReason(m_dspResetSlice.data(), m_radioModel->receiveControlSession(), target)
             : tr("Connect to a radio to reset DSP parameters");
     };
+    // The target menu greys with Reset when no target can be reset at all
+    // (no radio, no reset support, an unsupported mode). While any target is
+    // available it stays live, so a dimmed current choice can still be changed.
+    bool anyTargetAvailable = false;
     auto* targets = qobject_cast<QStandardItemModel*>(m_dspResetTarget->model());
     if (targets) {
         for (int row = 0; row < m_dspResetTarget->count(); ++row) {
             const std::optional<DspParameterResetTarget> choice = dspParameterResetTarget(row);
             const QString reason = choice ? unavailableReason(*choice) : tr("Select a valid DSP parameter reset target");
+            anyTargetAvailable = anyTargetAvailable || reason.isEmpty();
             QStandardItem* item = targets->item(row);
             item->setEnabled(reason.isEmpty());
             item->setSelectable(reason.isEmpty());
@@ -7112,6 +7117,7 @@ void VfoWidget::updateDspParameterResetControls()
     const QString reason = target ? unavailableReason(*target) : tr("Select a valid DSP parameter reset target");
     const QString description = reason.isEmpty() ? scope : reason + QStringLiteral(". ") + scope;
     m_dspResetButton->setEnabled(reason.isEmpty());
+    m_dspResetTarget->setEnabled(anyTargetAvailable);
     m_dspResetButton->setToolTip(description);
     m_dspResetButton->setAccessibleDescription(description);
     m_dspResetTarget->setToolTip(description);
