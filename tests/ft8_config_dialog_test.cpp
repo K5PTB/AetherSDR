@@ -461,10 +461,10 @@ void notYetControlsAreDisabled()
     for (auto* c : d.findChildren<QComboBox*>())
         sawDisabledCombo |= !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet"));
     for (auto* c : d.findChildren<QCheckBox*>())
-        sawDisabledCheck |= !c->isEnabled() && c->text() == QLatin1String("Tx messages to Rx frequency window")
+        sawDisabledCheck |= !c->isEnabled() && c->text() == QLatin1String("Highlight DX Call in message")
                                  && c->toolTip().contains(QLatin1String("Not yet"));
     check(sawDisabledCombo, "a sample combo (Message generation) is disabled with the not-yet tooltip");
-    check(sawDisabledCheck, "a sample check box (Tx messages to Rx frequency window) is disabled with the not-yet tooltip");
+    check(sawDisabledCheck, "a sample check box (Highlight DX Call in message) is disabled with the not-yet tooltip");
     check(find<QCheckBox>(d, "ft8CfgEnableAp")->isEnabled() && find<QLineEdit>(d, "ft8CfgMyCall")->isEnabled(),
           "the wired controls are enabled");
     // Item 14 built the last unbuilt page: it is listed without "(not yet)", and its Q65 Pileup and OTP controls stay
@@ -513,13 +513,17 @@ void notYetControlsAreDisabled()
                                                                          Qt::MatchRecursive).isEmpty(),
               page);
     int disabledOnDecodeLists = 0;
-    for (const char* t : {"Tx messages to Rx frequency window", "Highlight DX Call in message",
+    for (const char* t : {"Highlight DX Call in message",
                           "Highlight DX Grid in message", "Show U.S. States in messages with grid",
                           "Map Grid locator to U.S. State"})
         for (auto* c : d.findChildren<QCheckBox*>())
             if (c->text() == QLatin1String(t) && !c->isEnabled() && c->toolTip().contains(QLatin1String("Not yet")))
                 ++disabledOnDecodeLists;
-    check(disabledOnDecodeLists == 5, "the transmit and state options stay disabled with the not-yet tooltip");
+    check(disabledOnDecodeLists == 4, "the highlight and state options stay disabled with the not-yet tooltip");
+    {
+        auto* tx = find<QCheckBox>(d, "ft8CfgTxToRxPane");
+        check(tx && tx->isEnabled() && tx->isChecked(), "Tx messages to Rx frequency window is a live option, on by default (WSJT-X Tx2QSO)");
+    }
 }
 
 // Item 12e: the Transmit page's live controls at WSJT-X's stored defaults, the four sequencing boxes, the

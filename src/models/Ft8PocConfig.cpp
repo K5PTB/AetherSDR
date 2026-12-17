@@ -593,6 +593,7 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     d.showAzimuth = boolOr(dp, "showAzimuth", d.showAzimuth);
     d.eraseOnBandChange = boolOr(dp, "eraseOnBandChange", d.eraseOnBandChange);
     d.alternateErase = boolOr(dp, "alternateErase", d.alternateErase);
+    d.txToRxPane = boolOr(dp, "txToRxPane", d.txToRxPane);
     d.fontFamily = stringOr(dp, "fontFamily", d.fontFamily);
     d.fontPt = intOr(dp, "fontPt", d.fontPt);
 
@@ -909,6 +910,7 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     dp.insert(QStringLiteral("showAzimuth"), d.showAzimuth);
     dp.insert(QStringLiteral("eraseOnBandChange"), d.eraseOnBandChange);
     dp.insert(QStringLiteral("alternateErase"), d.alternateErase);
+    dp.insert(QStringLiteral("txToRxPane"), d.txToRxPane);
     dp.insert(QStringLiteral("fontFamily"), d.fontFamily);
     dp.insert(QStringLiteral("fontPt"), d.fontPt);
     set.insert(QStringLiteral("display"), dp);

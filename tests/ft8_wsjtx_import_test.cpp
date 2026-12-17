@@ -66,6 +66,14 @@ void listsDifferencesOnly()
     check(call && call->wsjtxValue == QLatin1String("K5TST") && call->page == QLatin1String("Station")
               && call->name == QLatin1String("My Call") && call->checkedByDefault && call->readable,
           "a string that differs is a row (My Call), checked");
+    const Item* tx2qso = find(scan, "Configuration/Tx2QSO");
+    check(tx2qso && tx2qso->page == QLatin1String("Decode Lists"),
+          "Tx2QSO=false (Tx messages to Rx frequency window off) differs from our default and is a row");
+    if (tx2qso) {
+        Ft8PocConfig off = mine;
+        Ft8WsjtxImport::apply(off, {*tx2qso});
+        check(!off.display.txToRxPane, "... and accepting it turns the option off");
+    }
     const Item* autoGrid = find(scan, "Configuration/AutoGrid");
     check(autoGrid && autoGrid->wsjtxValue == QLatin1String("on") && autoGrid->currentValue == QLatin1String("off"),
           "a bool that differs is a row, with our current value beside it");

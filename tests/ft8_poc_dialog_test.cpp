@@ -1670,6 +1670,59 @@ int main(int argc, char** argv)
         dialog.setTxController(nullptr);
     }
 
+    // Queue (Paul, 2026-12-12): a message sent showed nowhere and ALL.TXT had no Tx lines. WSJT-X at PTT on
+    // (mainwindow.cpp:8185-8200) writes write_all("Tx", ...) and, with "Tx messages to Rx frequency window",
+    // shows "hhmmss  Tx  <TxFreq> ~  message" in the Rx Frequency pane (not for a Fox).
+    {
+        QTableWidget* rxPane = nullptr;
+        for (QTableWidget* t : dialog.findChildren<QTableWidget*>())
+            if (t->accessibleName() == QLatin1String("FT8 RX Frequency")) rxPane = t;
+        const QString allPath = QDir(cfg.saving.allTxtDir).filePath(QStringLiteral("ALL.TXT"));
+        const Ft8PocConfig before = model.config();
+        Ft8TxController ctl(&radio, nullptr);
+        dialog.setTxController(&ctl);
+        const int rows0 = rxPane ? rxPane->rowCount() : -1;
+        emit ctl.overStarted(QStringLiteral("K1ABC K5PTB -10"), QDateTime::currentMSecsSinceEpoch() / 15000 * 15000);
+        settle(300);
+        const int r = rxPane ? rxPane->rowCount() - 1 : -1;
+        const auto cell = [&](int c) { return rxPane && r >= 0 && rxPane->item(r, c) ? rxPane->item(r, c)->text() : QString(); };
+        QString txColor;
+        for (const auto& rule : model.config().highlight.rules)
+            if (rule.key == QLatin1String("tx") && rule.enabled) txColor = rule.color;
+        check(rxPane && rxPane->rowCount() == rows0 + 1 && cell(1) == QLatin1String("Tx") && cell(4) == QLatin1String("K1ABC K5PTB -10")
+                  && cell(3).toInt() > 0 && cell(0).size() == 6,
+              "a message sent is a row of the Rx Frequency pane: time, Tx, the Tx frequency, the message");
+        check(!txColor.isEmpty() && rxPane && r >= 0 && rxPane->item(r, 4)->data(Qt::ForegroundRole).isValid(),
+              "... in the Transmitted message colour (the rule is on by default)");
+        const QStringList txLines = readAll(allPath).split(QLatin1Char('\n')).filter(QStringLiteral(" Tx FT8 "));
+        check(!txLines.isEmpty() && txLines.last().endsWith(QLatin1String(" K1ABC K5PTB -10"))
+                  && txLines.last().contains(QLatin1String(" Tx FT8      0  0.0 ")),
+              "... and a Tx line in ALL.TXT, as WSJT-X writes it");
+
+        Ft8PocConfig off = before;
+        off.display.txToRxPane = false;
+        model.setConfig(off);
+        const int rows1 = rxPane ? rxPane->rowCount() : -1;
+        emit ctl.overStarted(QStringLiteral("K1ABC K5PTB RR73"), QDateTime::currentMSecsSinceEpoch() / 15000 * 15000);
+        settle(300);
+        check(rxPane && rxPane->rowCount() == rows1 && readAll(allPath).contains(QLatin1String(" K1ABC K5PTB RR73")),
+              "with Tx messages to Rx frequency window off: no row, but still the ALL.TXT line");
+
+        Ft8PocConfig fox = before;
+        fox.contest.enabled = true;
+        fox.contest.selected = 6;   // Fox
+        model.setConfig(fox);
+        const int rows2 = rxPane ? rxPane->rowCount() : -1;
+        emit ctl.overStarted(QStringLiteral("W9XYZ K5PTB -14|K2DEF K5PTB +02"), QDateTime::currentMSecsSinceEpoch() / 15000 * 15000);
+        settle(300);
+        const QString all = readAll(allPath);
+        check(rxPane && rxPane->rowCount() == rows2 && all.contains(QLatin1String(" Tx FT8      0  0.0 ")) && all.contains(QLatin1String(" W9XYZ K5PTB -14\n"))
+                  && all.contains(QLatin1String(" K2DEF K5PTB +02\n")) && !all.contains(QLatin1String("|")),
+              "a Fox: one ALL.TXT line per message of the plan, and no row");
+        model.setConfig(before);
+        dialog.setTxController(nullptr);
+    }
+
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

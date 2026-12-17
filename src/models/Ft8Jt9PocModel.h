@@ -140,6 +140,8 @@ public:
     // decodes", as WSJT-X writes ALL.TXT; a simulated decode is never written, whoever calls): appends its ALL.TXT line and counts it for the slot's
     // .wav under "Save decoded". The file work is queued on the writer thread.
     void saveDecode(const Ft8PocDecode& decode);
+    // A message sent, to ALL.TXT as WSJT-X writes it when the over is keyed (Ft8Saver::allTxtTxLine): the time is now.
+    void saveTransmitted(const QString& message, int txHz, double dialMhz);
 
     // The mode the model decodes in: the config's decoder.mode, as of the last setConfig().
     Ft8Mode mode() const;

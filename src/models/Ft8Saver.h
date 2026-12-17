@@ -35,6 +35,11 @@ public:
     // Returns "yymmdd_hhmmss  dial Rx FT8   -4 0.0  779 CQ ...", trimmed, without the line end.
     static QString allTxtLine(qint64 slotStartMs, double dialMhz, const QString& jt9Line,
                               const QString& mode = QStringLiteral("FT8"));
+    // The same for a message sent (write_all("Tx", ...), mainwindow.cpp:15250-15271): stamped with the time of the
+    // key (`utcMs`), not the slot; then the dial, "Tx", the mode padded to 6, "   0  0.0", the Tx audio frequency as
+    // "%5d" and the message: "261211_202254    14.074 Tx FT8      0  0.0 1554 AB3HP K5PTB EM13".
+    static QString allTxtTxLine(qint64 utcMs, double dialMhz, int txHz, const QString& message,
+                                const QString& mode = QStringLiteral("FT8"));
     // "ALL.TXT", "yyyy-ALL.TXT" or "yyyy-MM-ALL.TXT" by the slot's UTC time; empty when disabled.
     static QString allTxtFileName(Saving::AllTxt mode, qint64 slotStartMs);
 
