@@ -48,8 +48,13 @@ defaults to today's behaviour so no other radio changes.
 
 ## Minor, noted only
 
-- RX/TX antenna buttons show "ANT1" with nothing else to choose. Informative; left enabled.
-- DSP parameter reset: the target combo is enabled while the Reset button is greyed.
+- RX/TX antenna buttons show "ANT1" with nothing else to choose. Done 2026-12-17: a new
+  `OptionalControl::AntennaSelection`, listed by the X6200, greys the RX and TX ANT buttons
+  (VFO flag and RX applet) and the pan menu's RX ANT combo with "This radio has one antenna
+  port". They stay live when a KiwiSDR receiver (RX only) or a station antenna switch is on
+  offer, since those are real choices.
+- DSP parameter reset: the target combo is enabled while the Reset button is greyed. Done
+  2026-12-17: the combo greys with Reset whenever no target is available (all radios).
 
 ## Done (2026-12-08 night, uncommitted)
 

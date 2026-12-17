@@ -1081,7 +1081,8 @@ struct RadioCapabilities {
     // TunePower: a TUNE power AetherSDR can set (the X6200 keeps it on the radio).
     // SwrSweep: the pan menu's sweep, which retunes under a tune carrier.
     enum class OptionalControl { Xit, ClientTune, SpeechProcessor, CwTransmit, TransverterSetup,
-                                 ReceiveSlices, TxSliceSelection, Profiles, TunePower, SwrSweep };
+                                 ReceiveSlices, TxSliceSelection, Profiles, TunePower, SwrSweep,
+                                 AntennaSelection };
     QSet<OptionalControl> unofferedControls;
     bool offers(OptionalControl control) const { return !unofferedControls.contains(control); }
 

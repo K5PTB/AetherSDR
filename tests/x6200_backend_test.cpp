@@ -1660,7 +1660,8 @@ private slots:
                                    RadioCapabilities::OptionalControl::TransverterSetup,
                                    RadioCapabilities::OptionalControl::ReceiveSlices,
                                    RadioCapabilities::OptionalControl::TxSliceSelection,
-                                   RadioCapabilities::OptionalControl::Profiles}) {
+                                   RadioCapabilities::OptionalControl::Profiles,
+                                   RadioCapabilities::OptionalControl::AntennaSelection}) {
             QVERIFY(!caps.offers(control));
         }
         QVERIFY(!caps.canCreateSlices);

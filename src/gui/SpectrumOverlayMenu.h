@@ -119,7 +119,7 @@ public:
     // Grey, with the reason, what the connected radio does not offer: +RX
     // (false addReceiveSlice) and the SWR sweep's Start and Limit range (false
     // clientTune). True restores; idempotent.
-    void setOfferedControls(bool addReceiveSlice, bool swrSweep);
+    void setOfferedControls(bool addReceiveSlice, bool swrSweep, bool antennaSelection = true);
     // Whether the connected backend drives its own receive RF gain
     // (IRadioBackend::autoRfGainControl). False HIDES the Auto checkbox beside
     // the RF Gain slider rather than disabling it: on a family with no such
@@ -160,6 +160,8 @@ private:
     // The locked sentence for one control, or empty when not locked.
     QString receiveLockText(const QString& controlName) const;
     QString m_receiveLockReason;
+    bool m_antennaSelectionOffered{true};
+    void applyRxAntennaGrey();
 
 public:
     // Whether this radio has DAX audio/IQ channels at all

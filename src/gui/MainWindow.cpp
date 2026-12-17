@@ -8699,7 +8699,8 @@ void MainWindow::applyRadioSideDspToPanDisplay(SpectrumWidget* sw) const
                                                         : RadioCapabilities{};
             menu->setOfferedControls(offered.offers(RadioCapabilities::OptionalControl::ReceiveSlices),
                 offered.offers(RadioCapabilities::OptionalControl::ClientTune)
-                    && offered.offers(RadioCapabilities::OptionalControl::SwrSweep));
+                    && offered.offers(RadioCapabilities::OptionalControl::SwrSweep),
+                offered.offers(RadioCapabilities::OptionalControl::AntennaSelection));
         }
         // The Black Level button's HW position, which is a radio-side display
         // computation rather than radio-side audio DSP — so it needs its own
