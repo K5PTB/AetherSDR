@@ -8421,6 +8421,11 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
                 !connected || caps.offers(RadioCapabilities::OptionalControl::SpeechProcessor),
                 !connected || caps.offers(RadioCapabilities::OptionalControl::CwTransmit));
         }
+        if (m_cwxPanel) {
+            m_cwxPanel->setSpeedOffered(
+                !connected || caps.offers(RadioCapabilities::OptionalControl::CwTransmit),
+                tr("Set the CW speed on the radio (KEY Speed); this shows the radio's speed"));
+        }
         if (auto* band = m_appletPanel->bandApplet()) {
             band->setTransverterSetupOffered(!connected
                 || caps.offers(RadioCapabilities::OptionalControl::TransverterSetup));

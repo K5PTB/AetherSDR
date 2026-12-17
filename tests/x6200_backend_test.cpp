@@ -2120,11 +2120,6 @@ private slots:
         }));
     }
 
-    // RIT over TCI: AetherSDR's on/off and offset become the radio's one offset (0 = off),
-    // clamped to +-1500 Hz, coalesced during a drag, published only when the radio's
-    // rit_offset shows it; off keeps the offset; a change at the radio is published; a
-    // refused change snaps back after the settle time; our own change moving control to
-    // TCI is not reported as control lost.
     // CW text codecs (docs section 11): only what the radio can key, TCI's stand-ins
     // for the separators, a length limit; the radio's end-of-session and speed lines.
     void cwTextCodecs()
@@ -2161,8 +2156,9 @@ private slots:
 
     // CW text end to end against the fake radio: refused outside CW, sent as cw_macros in
     // CW, more text follows within the radio's queue, the session ends with the radio's
-    // cw_macros_empty, a refusal and a cut are told, a stop goes out even when idle, and
-    // the radio's KEY Speed is published. Nothing keys: the fake radio never transmits.
+    // cw_macros_empty, the radio's back-to-receive before that end is no failure, a
+    // refusal is told, a stop goes out even when idle, and the radio's KEY Speed is
+    // published. Nothing keys: the fake radio never transmits.
     void cwTextOverTci()
     {
         Session r(QByteArray(unlocked()).replace("\"mode\":3", "\"mode\":2"), 5000);   // USB
@@ -2228,23 +2224,26 @@ private slots:
         QCOMPARE(failSpy.count(), 0);
         QCOMPARE(warnSpy.count(), 0);
 
-        // Cut short after keying: trx:0,false then cw_macros_empty.
+        // Keyed whole, the radio's back-to-receive (its trx:0,false to every client) first,
+        // its cw_macros_empty after: no failure (Paul's live test, 2026-12-17: this order
+        // read as "stopped" on almost every live-typed character).
         r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
         QTRY_COMPARE(moxCount(txSpy), 3);
         r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
         r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));
+        QTest::qWait(X6200Backend::kCwRefusalWaitMs + 200);
+        QCOMPARE(failSpy.count(), 0);
         r.tci.socket->sendTextMessage(QStringLiteral("cw_macros_empty:0;"));
-        QTRY_COMPARE(failSpy.count(), 1);
-        QVERIFY(failSpy.last().at(0).toString().startsWith(QLatin1String("The X6200 stopped the CW text")));
+        QTest::qWait(100);
 
-        // Refused before keying.
+        // Refused before keying: trx:0,false, no TX, no end.
         QVERIFY(r.backend.sendCwText(QStringLiteral("TEST"), auth.operation).isEmpty());
         r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));
-        QTRY_COMPARE(failSpy.count(), 2);
+        QTRY_COMPARE(failSpy.count(), 1);
         QVERIFY(failSpy.last().at(0).toString().startsWith(QLatin1String("The X6200 refused the CW text")));
         r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));   // nothing of ours now
-        QTest::qWait(100);
-        QCOMPARE(failSpy.count(), 2);
+        QTest::qWait(X6200Backend::kCwRefusalWaitMs + 200);
+        QCOMPARE(failSpy.count(), 1);
 
         // A stop goes out whether or not anything plays.
         const int before = cwLines().size();
@@ -2273,11 +2272,73 @@ private slots:
         QCOMPARE(cwLines().size(), lines);
     }
 
+    // Live typing, a character a session: one sent while the radio is still on the air
+    // from the one before is not refused by that earlier one's back-to-receive, even when
+    // the radio is slow to key again; a TX that keyed is never told as a failure; and a
+    // session whose cw_macros_empty is lost ends once the radio has been on receive for
+    // two settle times (here 2 x 400 ms), so the queue count does not stay full.
+    void cwTextLiveTypingAndALostEnd()
+    {
+        Session r(QByteArray(unlocked()).replace("\"mode\":3", "\"mode\":4"), 400);   // CW
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        TxTestAuthority auth;
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QVERIFY(r.backend.sendCwText(QStringLiteral("E"), auth.operation).isEmpty());
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTRY_COMPARE(moxCount(txSpy), 1);
+        r.tci.socket->sendTextMessage(QStringLiteral("cw_macros_empty:0;"));   // E went
+        QTest::qWait(100);
+        // The next character while the radio still hangs on the air from E.
+        QVERIFY(r.backend.sendCwText(QStringLiteral("T"), auth.operation).isEmpty());
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));         // E's unkey
+        QTest::qWait(X6200Backend::kCwRefusalWaitMs + 100);                   // slow to key T
+        QCOMPARE(failSpy.count(), 0);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        r.tci.socket->sendTextMessage(QStringLiteral("cw_macros_empty:0;"));
+        QTest::qWait(100);
+        // The next character with the radio on receive, and T's unkey arriving late, after
+        // it: the radio keys the character, so no refusal.
+        QVERIFY(r.backend.sendCwText(QStringLiteral("A"), auth.operation).isEmpty());
+        r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));         // T's, late
+        QTest::qWait(100);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));
+        r.tci.socket->sendTextMessage(QStringLiteral("cw_macros_empty:0;"));
+        QTest::qWait(X6200Backend::kCwRefusalWaitMs + 200);
+        QCOMPARE(failSpy.count(), 0);
+
+        // A session filled to the radio's queue whose end never comes.
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTest::qWait(100);
+        for (int sent = 0; sent + kX6200CwTextMax <= kX6200CwQueueMax; sent += kX6200CwTextMax) {
+            QVERIFY(r.backend.sendCwText(QString(kX6200CwTextMax, u'E'), auth.operation).isEmpty());
+        }
+        QCOMPARE(r.backend.sendCwText(QString(kX6200CwTextMax, u'E'), auth.operation),
+                 QStringLiteral("the X6200's CW buffer is full; send more once it has keyed this"));
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        QTest::qWait(300);                                                   // not yet
+        QVERIFY(!r.backend.sendCwText(QString(kX6200CwTextMax, u'E'), auth.operation).isEmpty());
+        QTRY_VERIFY(r.backend.sendCwText(QString(kX6200CwTextMax, u'E'), auth.operation).isEmpty());
+        QCOMPARE(failSpy.count(), 0);
+    }
+
+    // RIT over TCI: AetherSDR's on/off and offset become the radio's one offset (0 = off),
+    // clamped to +-1500 Hz, coalesced during a drag, published when the radio's rit_offset
+    // shows it; a change at the radio is published; a refused change snaps back after the
+    // settle time; our own change moving control to TCI is not reported as control lost.
+    // AetherSDR shows the radio's value exactly (Paul, 2026-12-17): off is off at 0, an
+    // offset moved while off turns RIT on at it, On brings back the last offset in use.
     void ritOverTci()
     {
         Session r(unlocked(), 400);
         QVERIFY(r.ready());
         QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,0;"));   // the greeting
         QSignalSpy warnSpy(&r.backend, &IRadioBackend::configurationWarning);
         r.sliceSpy.clear();
         using Field = SliceControlRequest::Field;
@@ -2300,6 +2361,12 @@ private slots:
             return out;
         };
 
+        // On with no offset ever used: the radio cannot be on at 0, so off, sent nothing.
+        QTest::qWait(50);
+        QCOMPARE(rit(true, 0), ReceiveDispatch::Dispatched);
+        QCOMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{false, 0}}));
+        r.sliceSpy.clear();
+
         QCOMPARE(rit(true, 200), ReceiveDispatch::Dispatched);
         QTRY_COMPARE(ritLines(), QStringList{QStringLiteral("rit_offset:0,200;")});
         QTest::qWait(100);
@@ -2319,11 +2386,36 @@ private slots:
         r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,230;"));
         QTRY_COMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{true, 230}}));
 
-        // Off: 0 on the radio, the offset kept for the next on.
+        // Off: 0 on the radio, and off at 0 here, at once.
         QCOMPARE(rit(false, 230), ReceiveDispatch::Dispatched);
+        QCOMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{false, 0}}));
         QTRY_COMPARE(ritLines().last(), QStringLiteral("rit_offset:0,0;"));
         r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,0;"));
-        QTRY_COMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{false, 230}}));
+        QTest::qWait(50);
+        QCOMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{false, 0}}));
+
+        // On (AetherSDR sends its offset, 0 while off): the last offset in use comes back.
+        QTest::qWait(100);
+        QCOMPARE(rit(true, 0), ReceiveDispatch::Dispatched);
+        QCOMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{true, 230}}));
+        QTRY_COMPARE(ritLines().last(), QStringLiteral("rit_offset:0,230;"));
+        r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,230;"));
+
+        // Turned to 0 at the radio: off at 0, as the radio shows it.
+        r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,0;"));
+        QTRY_COMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{false, 0}}));
+
+        // An offset moved while off turns RIT on at it, as the radio's RIT knob does.
+        QTest::qWait(100);
+        QCOMPARE(rit(false, 150), ReceiveDispatch::Dispatched);
+        QCOMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{true, 150}}));
+        QTRY_COMPARE(ritLines().last(), QStringLiteral("rit_offset:0,150;"));
+        r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,150;"));
+        // Moved on, the GUI not yet caught up (still asking with off): still the offset.
+        QCOMPARE(rit(false, 160), ReceiveDispatch::Dispatched);
+        QCOMPARE(lastRit(), (std::optional<std::pair<bool, int>>{{true, 160}}));
+        QTRY_COMPARE(ritLines().last(), QStringLiteral("rit_offset:0,160;"));
+        r.tci.socket->sendTextMessage(QStringLiteral("rit_offset:0,160;"));
 
         // Clamped to the radio's range.
         QTest::qWait(100);

@@ -102,6 +102,11 @@ public:
     // the panel is visible or not. (#2582)
     void setShortcutsEnabled(bool enabled);
 
+    // A radio whose CW speed is set on the radio only (RadioCapabilities
+    // OptionalControl::CwTransmit not offered, the X6200): the Speed box is
+    // greyed with the reason and still shows the radio's speed.
+    void setSpeedOffered(bool offered, const QString& reason);
+
     // Inspection accessors for the in-flight bubble — used by tests to
     // verify the macro-history + ESC-strikeout behavior wired in #3146
     // without re-walking the history container ourselves.

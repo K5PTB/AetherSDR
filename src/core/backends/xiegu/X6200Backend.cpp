@@ -108,6 +108,8 @@ X6200Backend::X6200Backend(QObject* parent)
     m_tuneRenew.setSingleShot(false);
     initTimer(m_tuneConfirm, kTuneConfirmMs, &X6200Backend::onTuneConfirmTimeout);
     initTimer(m_atuRelease, kAtuHoldMs, &X6200Backend::releaseAtuKey);
+    initTimer(m_cwRefusalWait, kCwRefusalWaitMs, &X6200Backend::onCwRefusalWait);
+    initTimer(m_cwIdleEnd, kSettleMs * 2, &X6200Backend::onCwIdleEnd);
     // A coarse timer may fire 5% early; the hold is what makes the press a long one.
     m_atuRelease.setTimerType(Qt::PreciseTimer);
     initTimer(m_atuStart, kAtuStartMs, &X6200Backend::onAtuStartTimeout);
@@ -377,6 +379,7 @@ void X6200Backend::teardown(const QString& reason)
     m_ritSettle.stop();
     m_ritOn = false;
     m_ritHz = 0;
+    m_ritLastHz = 0;
     m_ownTciSetMs = 0;
     // A closed TCI socket stops this client's CW text on the radio.
     endCwText();
@@ -1198,7 +1201,7 @@ QString X6200Backend::sendCwText(const QString& text,
     }
     if (!m_cwText) {
         m_cwText = true;
-        m_cwKeyed = false;
+        m_cwKeyed = m_radioTx;               // still on the air from the text before (live typing)
         m_cwChars = 0;
         qCInfo(lcX6200) << "CW text started (cw_macros)";
     }
@@ -1227,6 +1230,24 @@ void X6200Backend::endCwText()
     m_cwText = false;
     m_cwKeyed = false;
     m_cwChars = 0;
+    m_cwRefusalWait.stop();
+    m_cwIdleEnd.stop();
+}
+
+void X6200Backend::onCwRefusalWait()
+{
+    if (!m_cwText || m_cwKeyed) { return; }
+    emit transmitFailed(tr("The X6200 refused the CW text: another client or the radio is on "
+                           "the air, TCI is set to view only, or \"Ask before TX\" is waiting "
+                           "on the radio's screen (allow it there, then send again)."));
+    endCwText();
+}
+
+void X6200Backend::onCwIdleEnd()
+{
+    if (!m_cwText || m_radioTx) { return; }
+    qCInfo(lcX6200) << "CW text over (the radio on receive, no cw_macros_empty)";
+    endCwText();
 }
 
 void X6200Backend::onCwTextDone()
@@ -1355,11 +1376,21 @@ void X6200Backend::publishTune(bool on)
 ReceiveDispatch X6200Backend::requestRit(bool on, int hz)
 {
     if (!m_connected || !m_tci) { return ReceiveDispatch::Unsupported; }
-    m_ritOn = on;
-    m_ritHz = std::clamp(hz, -kX6200RitMaxHz, kX6200RitMaxHz);   // the radio's range
-    const int target = on ? m_ritHz : 0;
+    hz = std::clamp(hz, -kX6200RitMaxHz, kX6200RitMaxHz);         // the radio's range
+    // AetherSDR sends its on/off and its offset together; the radio has one value.
+    int target = hz;                         // an offset: on at it, 0 is off
+    if (on && !m_ritOn) {
+        target = hz != 0 ? hz : m_ritLastHz; // On: the last offset in use (none: stays off)
+    } else if (!on && m_ritOn && hz == m_ritHz) {
+        target = 0;                          // Off
+    }
+    // Off with an offset moved is the offset (on at it), as the radio's RIT knob does.
+    adoptRit(target);
+    if (m_ritOn != on || m_ritHz != hz) {
+        publishRit();                        // at once where it is not what was asked
+    }
     if (!m_ritReq && m_ritRadio && *m_ritRadio == target) {
-        publishRit();                        // already so (on at 0 Hz is the radio's off)
+        if (m_ritOn == on && m_ritHz == hz) { publishRit(); }   // already so
         return ReceiveDispatch::Dispatched;
     }
     m_ritReq = target;
@@ -1397,12 +1428,15 @@ void X6200Backend::expireRit()
     m_ritReq.reset();
     m_ritQueued.reset();
     m_ritSettle.stop();
-    // The radio's value is the state: 0 is off (the remembered offset stays), else on.
-    if (m_ritRadio) {
-        m_ritOn = *m_ritRadio != 0;
-        if (*m_ritRadio != 0) { m_ritHz = *m_ritRadio; }
-    }
+    if (m_ritRadio) { adoptRit(*m_ritRadio); }   // the radio's value is the state
     publishRit();
+}
+
+void X6200Backend::adoptRit(int hz)
+{
+    m_ritOn = hz != 0;
+    m_ritHz = hz;
+    if (hz != 0) { m_ritLastHz = hz; }
 }
 
 // The radio's rit_offset: on connect, on every change (ours, the radio's knob, another
@@ -1411,8 +1445,7 @@ void X6200Backend::onRitOffset(int hz)
 {
     if (!m_connected) {
         m_ritRadio = hz;                     // the greeting can come before the Panel's state
-        m_ritOn = hz != 0;
-        if (hz != 0) { m_ritHz = hz; }
+        adoptRit(hz);
         return;
     }
     m_ritRadio = hz;
@@ -1424,8 +1457,7 @@ void X6200Backend::onRitOffset(int hz)
         publishRit();                        // confirmed: as asked
         return;
     }
-    m_ritOn = hz != 0;
-    if (hz != 0) { m_ritHz = hz; }
+    adoptRit(hz);
     publishRit();
 }
 
@@ -1830,7 +1862,11 @@ void X6200Backend::onTxState(bool tx)
         }
     }
     if (tx) {
-        if (m_cwText) { m_cwKeyed = true; }
+        if (m_cwText) {
+            m_cwKeyed = true;
+            m_cwRefusalWait.stop();
+            m_cwIdleEnd.stop();
+        }
         if (m_txIntent && !m_txConfirmed) {
             m_txConfirmed = true;
             m_keyConfirm.stop();
@@ -1839,6 +1875,7 @@ void X6200Backend::onTxState(bool tx)
         return;
     }
     qCInfo(lcX6200) << "the radio reports RX (tx 0)";
+    if (m_cwText) { m_cwIdleEnd.start(m_settleMs * 2); }
     // TX meter presentation ends with the transmission.
     emit meterUpdate(QStringLiteral("TX:FWDPWR"), 0.0);
     if (m_txIntent && m_txConfirmed) {
@@ -1867,15 +1904,12 @@ void X6200Backend::onTrxReply(bool keyed)
     // and is NOT retried; the operator keys again.
     if (!m_connected || keyed) { return; }
     if (m_cwText && !m_txIntent) {
-        // The radio refused the CW text (a start like a key), or cut it short; its
-        // cw_macros_empty follows a cut, and the session is over either way.
-        emit transmitFailed(m_cwKeyed
-            ? tr("The X6200 stopped the CW text (another sender took the keyer, or the "
-                 "radio stopped it: SWR, the band, the mode).")
-            : tr("The X6200 refused the CW text: another client or the radio is on the "
-                 "air, TCI is set to view only, or \"Ask before TX\" is waiting on the "
-                 "radio's screen (allow it there, then send again)."));
-        endCwText();
+        // The same line is the radio's refusal (before it keys, no cw_macros_empty), its
+        // cut (cw_macros_empty follows) and its every back-to-receive, which can come
+        // before the cw_macros_empty of a text that went whole (Paul's live test,
+        // 2026-12-17: live typing read as "stopped" on almost every character). Keyed,
+        // the session waits for its end; not yet keyed, TX or the end may still follow.
+        if (!m_cwKeyed) { m_cwRefusalWait.start(); }
         return;
     }
     if (!m_txIntent) { return; }
