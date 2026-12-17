@@ -58,6 +58,7 @@ bool X6200PanelLink::isAllowedText(const QString& text)
         "|set pwr [0-9]{1,2}"
         "|set (?:rfg|sql) (?:100|[1-9]?[0-9])"
         "|set (?:pre|att|nb|nr|atu) [01]"
+        "|set zoom [1248]"
         "|tune 0|tune 1 [1-9][0-9]{0,9}"
         "|key ATU [01])\\z"));
     return text == QLatin1String("screen 0") || text == QLatin1String("panel 1")

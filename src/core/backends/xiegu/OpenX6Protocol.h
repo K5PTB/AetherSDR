@@ -331,6 +331,28 @@ struct PanelPaired {
 // ATU button's bypass sends 0.
 [[nodiscard]] QString panelSetAtuCommand(bool inLine);
 
+// Zoom B (docs/x6200-zoom.md): AetherSDR's zoom stays free; the radio's zoom is chosen
+// behind it so the bins on screen are as fine as the radio makes them.
+// `set zoom N` for N in {1, 2, 4, 8} (the radio's steps), else std::nullopt.
+[[nodiscard]] std::optional<QString> panelSetZoomCommand(int zoom);
+// The span the radio sends at a zoom: the raw base PSD is 192 kHz over 2^dec with the
+// decimation capped at zoom 4 (OpenX6X00 hw_x6200.c PSD_MAX_DEC = 3: 192, 96, 48, 48 kHz);
+// the processed Panel spectrum is 100 kHz / zoom.
+[[nodiscard]] double x6200RadioSpanHz(int zoom, bool raw);
+// The radio zoom whose span is the narrowest that still holds viewHz with a quarter
+// again of room (a small drag, a frame slightly off the dial); zoom 1 when none does.
+// Raw never asks for 8, which is no finer than 4.
+[[nodiscard]] int x6200ZoomForView(double viewHz, bool raw);
+// The narrowest view offered: a few dozen raw bins at zoom 4.
+inline constexpr double kX6200MinViewHz = 5000.0;
+// The part of a spectrum (bins evenly over spanHz centred on centreHz) that covers viewHz
+// centred on dialHz, at the source's bin width (nearest bin, no interpolation, so the
+// values stay the radio's). Where the view runs past the source, floorDbm. At least one
+// bin, at most 4096; empty for an empty or non-finite source.
+[[nodiscard]] std::vector<float> cropSpectrumToView(const std::vector<float>& bins, double centreHz,
+                                                    double spanHz, double dialHz, double viewHz,
+                                                    float floorDbm);
+
 // The receive front end (P3, docs/x6200-panel-controls.md section 8). Each `set` the
 // radio takes as a number; the server reads only digits (`set nr on` is OFF), so the
 // switches go out as 0/1 and the levels as 0..100, nothing else.
