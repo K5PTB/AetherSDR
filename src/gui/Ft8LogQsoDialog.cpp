@@ -99,10 +99,13 @@ Ft8LogQsoDialog::Ft8LogQsoDialog(const Ft8LogQso& q, const Ft8PocConfig::Logging
     setAttribute(Qt::WA_DeleteOnClose);
     FramelessResizer::install(this);
     setMinimumSize(560, 520);
-    resize(620, 600);
+    resize(620, 640);   // every row at its natural height (ft8_log_qso_dialog_test)
     applyCanonSheet(bodyWidget(), [] {
         return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
-               + ft8ConfigRules() + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules();
+               + ft8ConfigRules() + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules()
+               // Compact fields (Paul, 2026-12-12: at the Dialog scale's padding 17 rows needed a window too tall to
+               // show their text): the FT8 window's compact rows' padding.
+               + QStringLiteral("QLineEdit, QComboBox, QDateTimeEdit { padding: 1px 6px; min-height: 0px; }");
     });
 
     auto* layout = new QVBoxLayout(bodyWidget());
@@ -121,7 +124,7 @@ Ft8LogQsoDialog::Ft8LogQsoDialog(const Ft8LogQso& q, const Ft8PocConfig::Logging
 
     auto* grid = new QGridLayout;
     grid->setHorizontalSpacing(10);
-    grid->setVerticalSpacing(7);
+    grid->setVerticalSpacing(4);
     int row = 0;
     auto addRow = [&](const QString& label, QWidget* field, QWidget* retainBox = nullptr) {
         grid->addWidget(new QLabel(label), row, 0);

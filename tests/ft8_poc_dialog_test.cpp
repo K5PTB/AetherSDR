@@ -61,6 +61,7 @@
 #include <cmath>
 #include <cstdio>
 #include "gui/KeyboardKeyingGuard.h"
+#include "models/Ft8Saver.h"
 #include "models/Ft8TxController.h"
 #include <cstdlib>
 #include <functional>
@@ -578,8 +579,17 @@ int main(int argc, char** argv)
         auto* fileBtn = dialog.findChild<QPushButton*>(QStringLiteral("ft8FileBtn"));
         bool outputAction = false;
         for (QAction* a : fileBtn ? fileBtn->menu()->actions() : QList<QAction*>{})
-            outputAction = outputAction || a->text() == QLatin1String("Show output folder");
-        check(outputAction, "the File menu has Show output folder");
+            outputAction = outputAction || a->text() == QLatin1String("Show jt9 working folder");
+        check(outputAction, "the File menu has Show jt9 working folder (was \"Show output folder\")");
+        // Queue (Paul, 2026-12-12): WSJT-X's File > Open log directory, the folder of ALL.TXT and wsjtx_log.adi.
+        {
+            QAction* logDir = fileBtn ? fileBtn->menu()->findChild<QAction*>(QStringLiteral("ft8OpenLogDir")) : nullptr;
+            if (fileBtn) emit fileBtn->menu()->aboutToShow();
+            check(logDir && logDir->text() == QLatin1String("Open log directory") && logDir->isEnabled()
+                      && logDir->toolTip() == Ft8Saver::allTxtDir(model.config().saving)
+                      && Ft8Saver::allTxtDir(model.config().saving) == cfg.saving.allTxtDir,
+                  "the File menu has Open log directory, naming the folder of ALL.TXT and the log");
+        }
         // Item 14: the contest log is reached from the File menu, not from new buttons.
         QStringList fileItems;
         for (QAction* a : fileBtn ? fileBtn->menu()->actions() : QList<QAction*>{}) fileItems << a->text();
@@ -1460,15 +1470,25 @@ int main(int argc, char** argv)
         };
         Q_UNUSED(sub);
 
-        // The chip: right of World, before Display; its text names the view shown; persisted.
+        // The chip: right of the span chip, before Display; its text names the view shown; persisted.
         auto* chip = dialog.findChild<QToolButton*>(QStringLiteral("ft8MapViewBtn"));
         auto* display = dialog.findChild<QToolButton*>(QStringLiteral("ft8MapDisplayBtn"));
-        QToolButton* world = nullptr;
-        for (auto* b : dialog.findChildren<QToolButton*>())
-            if (b->text() == QLatin1String("World")) world = b;
-        check(chip && world && display && chip->mapTo(&dialog, QPoint(0, 0)).x() > world->mapTo(&dialog, QPoint(0, 0)).x()
+        auto* span = dialog.findChild<QToolButton*>(QStringLiteral("ft8MapSpanBtn"));
+        check(chip && span && display && chip->mapTo(&dialog, QPoint(0, 0)).x() > span->mapTo(&dialog, QPoint(0, 0)).x()
                   && chip->mapTo(&dialog, QPoint(0, 0)).x() < display->mapTo(&dialog, QPoint(0, 0)).x(),
-              "map view chip: right of World, before Display");
+              "map view chip: right of the span chip, before Display");
+        // Queue (Paul, 2026-12-12): Near and World are one chip that alternates.
+        {
+            int nearOrWorld = 0;
+            for (auto* b : dialog.findChildren<QToolButton*>())
+                if (b != span && (b->text() == QLatin1String("Near") || b->text() == QLatin1String("World"))) ++nearOrWorld;
+            const bool startsNear = span && span->text() == QLatin1String("Near");
+            if (span) span->click();
+            const bool thenWorld = span && span->text() == QLatin1String("World");
+            if (span) span->click();
+            check(nearOrWorld == 0 && startsNear && thenWorld && span->text() == QLatin1String("Near") && !span->isCheckable(),
+                  "the map span is one chip: Near, a click World, a click Near again");
+        }
         check(chip && chip->text() == QLatin1String("Heard") && view() == QLatin1String("hear"), "map view chip: starts on Heard");
 
         // Heard is per band: a station decoded on 40 m is not shown while the slice is on 20 m.
@@ -1721,6 +1741,36 @@ int main(int argc, char** argv)
               "a Fox: one ALL.TXT line per message of the plan, and no row");
         model.setConfig(before);
         dialog.setTxController(nullptr);
+    }
+
+    // Queue (Paul, 2026-12-12): the RX Frequency pane gets a Clear of its own, at its top right like Band activity's.
+    {
+        QTableWidget* rxPane = nullptr;
+        QTableWidget* activity = nullptr;
+        for (QTableWidget* t : dialog.findChildren<QTableWidget*>()) {
+            if (t->accessibleName() == QLatin1String("FT8 RX Frequency")) rxPane = t;
+            if (t->accessibleName() == QLatin1String("FT8 Band activity")) activity = t;
+        }
+        auto* clear = dialog.findChild<QToolButton*>(QStringLiteral("ft8RxClearChip"));
+        QLabel* rxTitle = nullptr;
+        for (QLabel* l : dialog.findChildren<QLabel*>(QStringLiteral("ft8CardTitle")))
+            if (l->text() == QLatin1String("RX Frequency")) rxTitle = l;
+        check(clear && rxTitle && clear->text() == QLatin1String("Clear") && !clear->isHidden()
+                  && clear->mapTo(&dialog, QPoint(0, 0)).x() > rxTitle->mapTo(&dialog, QPoint(0, 0)).x()
+                  && std::abs(clear->mapTo(&dialog, QPoint(0, clear->height() / 2)).y()
+                              - rxTitle->mapTo(&dialog, QPoint(0, rxTitle->height() / 2)).y()) <= 6,
+              "the RX Frequency card has a Clear chip on its title row, right of the title");
+        const int activityRows = activity ? activity->rowCount() : -1;
+        if (rxPane && rxPane->rowCount() == 0) {   // make sure there is something to clear
+            Ft8TxController ctl(&radio, nullptr);
+            dialog.setTxController(&ctl);
+            emit ctl.overStarted(QStringLiteral("CQ K5PTB EM10"), QDateTime::currentMSecsSinceEpoch() / 15000 * 15000);
+            dialog.setTxController(nullptr);
+        }
+        const bool hadRows = rxPane && rxPane->rowCount() > 0;
+        if (clear) clear->click();
+        check(hadRows && rxPane->rowCount() == 0 && activity && activity->rowCount() == activityRows,
+              "a click erases the RX Frequency pane only");
     }
 
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");

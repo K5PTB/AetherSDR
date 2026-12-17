@@ -444,19 +444,14 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
 
     m_map = new MapDisplayWidget(bodyWidget());
     m_map->setMinimumSize(240, 100);   // with the waterfall's 100, the top panes fit a 768-high screen
-    m_nearBtn = new QToolButton(bodyWidget());
-    m_nearBtn->setText(tr("Near"));
-    m_worldBtn = new QToolButton(bodyWidget());
-    m_worldBtn->setText(tr("World"));
-    auto* spanGroup = new QButtonGroup(this);
-    for (QToolButton* b : {m_nearBtn, m_worldBtn}) {
-        b->setProperty("chip", true);
-        b->setCheckable(true);
-        spanGroup->addButton(b);
-    }
-    m_nearBtn->setChecked(true);
-    connect(m_nearBtn, &QToolButton::clicked, this, [this] { setMapNear(true); });
-    connect(m_worldBtn, &QToolButton::clicked, this, [this] { setMapNear(false); });
+    // One chip for the span (Paul, 2026-12-12; it was two, Near and World): its text names the span shown, a click
+    // switches to the other, as the Heard/Sent chip does.
+    m_spanBtn = new QToolButton(bodyWidget());
+    m_spanBtn->setObjectName(QStringLiteral("ft8MapSpanBtn"));
+    m_spanBtn->setProperty("chip", true);
+    m_spanBtn->setText(tr("Near"));
+    m_spanBtn->setToolTip(tr("Near: the stations around you. World: the whole map. Click to switch."));
+    connect(m_spanBtn, &QToolButton::clicked, this, [this] { setMapNear(!m_mapNear); });
     m_viewBtn = new QToolButton(bodyWidget());
     m_viewBtn->setObjectName(QStringLiteral("ft8MapViewBtn"));
     m_viewBtn->setProperty("chip", true);
@@ -472,7 +467,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     connect(m_mapDisplayBtn, &QToolButton::clicked, this, &Ft8PocDialog::showMapPanel);
     m_viewBtn->setText(m_model->config().map.view == QLatin1String("heardBy") ? tr("Sent") : tr("Heard"));
     applyMapLook();
-    QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_nearBtn, m_worldBtn, m_viewBtn, m_mapDisplayBtn});
+    QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_spanBtn, m_viewBtn, m_mapDisplayBtn});
 
     m_activity = makeTable(bodyWidget());
     m_clearChip = new QToolButton(bodyWidget());
@@ -534,7 +529,15 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
             m_colTimer->start();
         });
     }
-    QWidget* qsoCard = makeCard(tr("RX Frequency"), &m_qsoSub, m_qso);
+    // Ours (Paul, 2026-12-12): a Clear chip of the pane's own, at its top right as Band activity's is. It erases
+    // this pane only; WSJT-X reaches it through the one Erase button (right-click, or the alternate behaviour).
+    m_qsoClearChip = new QToolButton(bodyWidget());
+    m_qsoClearChip->setObjectName(QStringLiteral("ft8RxClearChip"));
+    m_qsoClearChip->setText(tr("Clear"));
+    m_qsoClearChip->setProperty("chip", true);
+    m_qsoClearChip->setToolTip(tr("Erase the RX Frequency pane."));
+    connect(m_qsoClearChip, &QToolButton::clicked, this, &Ft8PocDialog::eraseQso);
+    QWidget* qsoCard = makeCard(tr("RX Frequency"), &m_qsoSub, m_qso, {m_qsoClearChip});
     updateRxSubtitle();
     m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
     m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
@@ -1085,11 +1088,21 @@ void Ft8PocDialog::buildStationControls()
         menu->addAction(tr("Reset Cabrillo log..."), this, [this] { resetCabrillo(); });
         menu->addAction(tr("Fox log..."), this, [this] { showFoxLog(); });   // on_fox_log_action_triggered (4853)
         menu->addSeparator();
-        m_outputAction = menu->addAction(tr("Show output folder"), this, [this] {
+        // WSJT-X's File > Open log directory (mainwindow.cpp:12021-12024): the folder of ALL.TXT and wsjtx_log.adi
+        // (ours: Ft8Saver::allTxtDir, where the QSO logger writes too).
+        auto* logDir = menu->addAction(tr("Open log directory"), this, [this] {
+            const QString dir = Ft8Saver::allTxtDir(m_model->config().saving);
+            QDir().mkpath(dir);
+            QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+        });
+        logDir->setObjectName(QStringLiteral("ft8OpenLogDir"));
+        // jt9's scratch folder for the slot in progress (not WSJT-X's: it has no such item).
+        m_outputAction = menu->addAction(tr("Show jt9 working folder"), this, [this] {
             if (!m_model->outputDir().isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(m_model->outputDir()));
         });
         // Where ALL.TXT and the slot files go: the folder while decoding, the saved one otherwise.
-        connect(menu, &QMenu::aboutToShow, this, [this] {
+        connect(menu, &QMenu::aboutToShow, this, [this, logDir] {
+            logDir->setToolTip(Ft8Saver::allTxtDir(m_model->config().saving));
             const QString dir = m_model->outputDir();
             m_outputAction->setEnabled(!dir.isEmpty());
             m_outputAction->setToolTip(dir.isEmpty() ? tr("Nothing is written while decoding is stopped") : dir);
@@ -2051,6 +2064,8 @@ void Ft8PocDialog::setMapSubtitle(int stations, bool live, int ageMinutes)
 
 void Ft8PocDialog::setMapNear(bool near)
 {
+    m_mapNear = near;
+    m_spanBtn->setText(near ? tr("Near") : tr("World"));
     m_map->setHomeSpanDegrees(near ? kNearSpanDeg : kWorldSpanDeg);
     if (m_haveHome) m_map->resetToHome();
 }
