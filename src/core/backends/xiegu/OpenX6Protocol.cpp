@@ -751,10 +751,20 @@ int x6200ZoomForView(double viewHz, bool raw)
     return best;
 }
 
-std::vector<float> cropSpectrumToView(const std::vector<float>& bins, double centreHz, double spanHz,
-                                      double dialHz, double viewHz, float floorDbm)
+double x6200ClampViewCentreHz(double wantedHz, double dialHz, double viewHz, double radioSpanHz)
 {
-    if (bins.empty() || !std::isfinite(centreHz) || !std::isfinite(spanHz) || !std::isfinite(dialHz)
+    if (!std::isfinite(wantedHz) || !std::isfinite(dialHz) || !std::isfinite(viewHz)
+        || !std::isfinite(radioSpanHz) || viewHz >= radioSpanHz) {
+        return dialHz;
+    }
+    const double room = (radioSpanHz - viewHz) / 2.0;
+    return std::clamp(wantedHz, dialHz - room, dialHz + room);
+}
+
+std::vector<float> cropSpectrumToView(const std::vector<float>& bins, double centreHz, double spanHz,
+                                      double viewCentreHz, double viewHz, float floorDbm)
+{
+    if (bins.empty() || !std::isfinite(centreHz) || !std::isfinite(spanHz) || !std::isfinite(viewCentreHz)
         || !std::isfinite(viewHz) || spanHz <= 0.0 || viewHz <= 0.0) {
         return {};
     }
@@ -762,7 +772,7 @@ std::vector<float> cropSpectrumToView(const std::vector<float>& bins, double cen
     const double count = std::clamp(std::round(viewHz / width), 1.0, 4096.0);
     const auto m = static_cast<std::size_t>(count);
     const double lo = centreHz - spanHz / 2.0;
-    const double first = dialHz - viewHz / 2.0;
+    const double first = viewCentreHz - viewHz / 2.0;
     const double step = viewHz / count;
     std::vector<float> out(m, floorDbm);
     for (std::size_t j = 0; j < m; ++j) {
