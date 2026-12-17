@@ -54,6 +54,9 @@ public:
     // How long a key request may wait for the radio's own `tx 1` before it is
     // reported and withdrawn. The Panel reports TX state within ~100 ms.
     static constexpr int kKeyConfirmMs = 2000;
+    // CW text: how long a trx:0,false before the radio keyed waits for its TX before it
+    // reads as a refusal (the radio's back-to-receive for an earlier text can come then).
+    static constexpr int kCwRefusalWaitMs = 500;
     // TX audio waiting for a TX_CHRONO: 250 ms at 24 kHz, oldest dropped beyond it.
     static constexpr std::size_t kTxBufferMaxSamples = 6000;
     // Raw spectrum questions. The radio makes a new frame about every 48 ms and answers in
@@ -209,9 +212,13 @@ private:
     void flushRit();
     void expireRit();
     void onRitOffset(int hz);
+    // The radio's one RIT value as AetherSDR shows it: on when not 0, the offset as is.
+    void adoptRit(int hz);
     void onCwTextDone();
     void onCwSpeed(int wpm);
     void endCwText();
+    void onCwRefusalWait();
+    void onCwIdleEnd();
     void publishRit();
     void releaseAtuKey();
     void onAtuStartTimeout();
@@ -300,6 +307,10 @@ private:
     bool m_cwKeyed = false;
     int m_cwChars = 0;
     bool m_cwPendingSpace = false;   // a lone space typed, for the next text
+    // A trx:0,false before the radio keyed: a refusal unless TX or the end follows
+    // (kCwRefusalWaitMs). The radio on receive with no cw_macros_empty for two settle
+    // times: the session is let go, so a lost end never leaves it open.
+    QTimer m_cwRefusalWait, m_cwIdleEnd;
     // Zoom B: the view width AetherSDR zoomed to, Hz; 0 = none yet (the radio's span).
     double m_viewHz = 0.0;
     // Where a drag or an anchored zoom moved the view, Hz, clamped at each publish;
@@ -322,10 +333,13 @@ private:
     bool m_atuKeyHeld = false;
     bool m_atuCycle = false;                      // pressed, the cycle not yet over
     bool m_atuCycleTx = false;                    // the radio transmitted for it
-    // RIT: the radio keeps one offset, 0 = off. AetherSDR's on/off lives here, with the
-    // offset remembered while off, as a Flex slice keeps it.
+    // RIT: the radio keeps one offset, 0 = off, and AetherSDR shows exactly that: off is
+    // off at 0, not an offset kept while off as a Flex slice keeps it (Paul, 2026-12-17:
+    // AetherSDR at +-10 while the radio showed 0 read as a RIT the radio did not have).
+    // m_ritLastHz, the last offset in use, is what AetherSDR's On brings back.
     bool m_ritOn = false;
     int m_ritHz = 0;
+    int m_ritLastHz = 0;
     std::optional<int> m_ritRadio;            // the radio's last rit_offset
     std::optional<int> m_ritReq;              // asked, not yet shown by the radio
     std::optional<int> m_ritQueued;           // waiting for its window

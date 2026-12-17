@@ -681,6 +681,26 @@ void testPracticeButtonTogglesModelAndTint()
            && !input->styleSheet().contains(QStringLiteral("2px solid")));
 }
 
+// A radio whose CW speed is set on the radio only: the Speed box is greyed with the
+// reason, keeps showing the speed the radio reports, and comes back as it was.
+void testSpeedGreyedWhenTheRadioOwnsIt()
+{
+    Fixture fixture;
+    auto* spin = fixture.panel.findChild<QSpinBox*>(QStringLiteral("cwxSpeedSpin"));
+    report("Speed box is present", spin != nullptr);
+    if (!spin) { return; }
+    const QString reason = QStringLiteral("Set the CW speed on the radio");
+    fixture.panel.setSpeedOffered(false, reason);
+    report("Speed box greyed when not offered", !spin->isEnabled());
+    report("Speed box tooltip gives the reason", spin->toolTip().contains(reason));
+    fixture.model.adoptSpeed(27);
+    QCoreApplication::processEvents();
+    report("greyed Speed box shows the radio's speed", spin->value() == 27,
+           std::to_string(spin->value()));
+    fixture.panel.setSpeedOffered(true, reason);
+    report("Speed box live again when offered", spin->isEnabled() && !spin->toolTip().contains(reason));
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settingsProfile(QStringLiteral("aether-cwx-panel-test"));
@@ -707,6 +727,7 @@ int main(int argc, char** argv)
     reproduceIssue4945MinimizedHeight();
     testFireMacroFollowsFKeyRules();
     testSpeedStepPersistence();
+    testSpeedGreyedWhenTheRadioOwnsIt();
 
     std::printf("\n%s\n",
                 g_failed == 0

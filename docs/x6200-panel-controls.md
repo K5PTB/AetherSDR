@@ -306,7 +306,7 @@ are greyed with the pairing sentence (`ClientTune` unoffered, `TxApplet::setTune
 Whitelist additions: `tune 0`, `tune 1 N`, `key ATU 0|1`, `set atu 0|1`. Still never
 `key POWER` or `key LOCK`.
 
-## 10. RIT over TCI (built 2026-12-09, not yet tested on the radio)
+## 10. RIT over TCI (built 2026-12-09, tested on the radio 2026-12-17)
 
 The Panel has no RIT, but the firmware's TCI does (tci_server.c): `rit_offset:0,HZ;` sets
 the radio's one RIT value, 0 = off, clamped to +-1500 Hz (board.h `BOARD_RIT_MAX`);
@@ -318,13 +318,23 @@ always answer off/0, so XIT stays greyed.
 AetherSDR's RIT (on/off + offset) arrives on `requestSliceControl(Field::Rit)` (the X6200
 uses the optimistic policy) and goes out as one `rit_offset` (the offset, or 0 when off),
 coalesced per 50 ms during a drag, held until the radio's `rit_offset` shows it, and snapped
-back to the radio's value after the settle time otherwise. The offset is remembered while
-off, as a Flex slice keeps it; RIT on at 0 Hz is the radio's off and sends nothing. A TCI
+back to the radio's value after the settle time otherwise.
+
+AetherSDR shows the radio's one value exactly (changed after Paul's live test, 2026-12-17:
+first built as a Flex slice, with the offset kept while off, AetherSDR showed +-10 Hz while
+the radio showed 0, and an offset moved while off did nothing until On):
+- off is off at 0 Hz, whether turned off here or at the radio;
+- an offset moved while off turns RIT on at it, as the radio's own RIT knob does;
+- On brings back the last offset in use this session; with none, it stays off (the radio
+  cannot be on at 0);
+- where the result is not what AetherSDR asked (On at the last offset, Off at 0, on by an
+  offset), it is published at once, inside the request, so the next step of a drag starts
+  from it; an Off is told from a moved offset by the offset (an Off sends the one shown). A TCI
 setting moves control from our Panel session to TCI, so the "control went to ..." warning is
 suppressed for 3 s after our own TCI setting, as it is for our own keying; the next Panel
 `set` takes control back as usual. Test: `ritOverTci`.
 
-## 11. CW text over TCI (built 2026-12-17, not yet tested on the radio)
+## 11. CW text over TCI (built 2026-12-17, tested on the radio 2026-12-17)
 
 The Panel has no CW text or CW speed command; TCI has `cw_macros` (OpenX6X00 #179,
 `tci_server.c`). AetherSDR's CWX panel, its F1-F12 macros and every other CW text
@@ -352,10 +362,17 @@ entry point reach the radio through `sendCwText` / `abortCwText`, as on the Icom
   the radio drops it with only a log line. AetherSDR counts the characters sent in one
   session and refuses past 1000 ("the X6200's CW buffer is full"), a conservative bound,
   since the radio's first text is already on the keyer, not in the queue.
-- **End.** `cw_macros_empty:0;` ends the session (all sent). A cut (another sender took
-  the keyer; SWR, band or mode stopped it) comes as `trx:0,false;` first: told as "The
-  X6200 stopped the CW text". A refusal before the radio keyed is told as "The X6200
-  refused the CW text" with the usual reasons.
+- **End.** `cw_macros_empty:0;` ends the session (all sent, or cut short). The radio's
+  `trx:0,false;` is three things: its refusal (before it keys, no end follows), its cut
+  (the end follows), and its back-to-receive sent to every client, which can come before
+  the end of a text that went whole. So once the radio has keyed for the session, a
+  `trx:0,false;` only waits for the end; a cut is no longer told apart (Paul's live test,
+  2026-12-17: told as "The X6200 stopped the CW text", live typing failed on almost every
+  character). Before it keyed, it is a refusal ("The X6200 refused the CW text", the
+  usual reasons) unless TX or the end follows within 500 ms (an earlier text's
+  back-to-receive arriving late). A session starts keyed when the radio is still on the
+  air from the text before. If the end is lost, the session is let go once the radio has
+  been on receive for two settle times (3 s), so the queue count never stays full.
 - **Stop.** `cw_macros_stop;`, never gated (like an unkey). Our unkey and our leaving
   stop it on the radio as well.
 - **Speed.** The radio's KEY Speed, one speed for its paddle, its messages and TCI text.

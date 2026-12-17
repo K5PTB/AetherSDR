@@ -1,4 +1,5 @@
 #include "CwxPanel.h"
+#include "CapabilityGrey.h"
 #include "core/AppSettings.h"
 #include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
 #include "core/TxKeyingMarker.h"
@@ -883,6 +884,11 @@ int CwxPanel::historyBubbleCount() const
         if (dynamic_cast<CwxBubble*>(child)) ++n;
     }
     return n;
+}
+
+void CwxPanel::setSpeedOffered(bool offered, const QString& reason)
+{
+    AetherSDR::setCapabilityGrey(m_speedSpin, !offered, reason);
 }
 
 void CwxPanel::setShortcutsEnabled(bool enabled)
