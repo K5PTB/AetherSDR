@@ -314,7 +314,10 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
     m_speedSpin->setValue(20);
     m_speedSpin->setFixedWidth(50);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_speedSpin, "QSpinBox { background: {{color.background.1}}; color: {{color.text.primary}}; border: 1px solid {{color.background.2}}; "
-        "border-radius: 2px; font-size: 11px; padding: 2px; }");
+        "border-radius: 2px; font-size: 11px; padding: 2px; }"
+        // Greyed where the radio owns its CW speed (setSpeedOffered): the
+        // stylesheet's own colour would otherwise make it look live.
+        "QSpinBox:disabled { color: {{color.text.disabled}}; }");
     barLayout->addWidget(m_speedSpin);
 
     vbox->addWidget(bar);

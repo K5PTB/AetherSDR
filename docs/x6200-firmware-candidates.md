@@ -1,6 +1,13 @@
 # X6200: firmware changes that would enable AetherSDR controls
 
-Started 2026-12-17. A running list of OpenX6X00 changes that would turn on a control
+Started 2026-12-17. Paul, 2026-12-17: no further firmware changes until upstream is
+known to accept the raw-spectrum change; and whatever comes later, AetherSDR must detect
+whether the radio has it, feature by feature if need be (as `psd?` is detected today:
+stock firmware answers `err unknown command psd?` and AetherSDR falls back). The Panel
+already answers an unknown `set` with `err unknown setting NAME`, so a new setting can be
+told apart from stock firmware per setting; a single `features?` query answered with a
+list (stock: `err unknown command`) would tell them all at connect, before a control is
+shown live. A running list of OpenX6X00 changes that would turn on a control
 AetherSDR greys on the X6200 today. None is planned; Paul decides if and when there is a
 firmware round (decision 2026-12-08: no firmware change for NB/NR levels or RIT/XIT "for
 now, maybe later"; RIT has since gone over TCI with no firmware change).
