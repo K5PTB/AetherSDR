@@ -34,7 +34,7 @@ bool X6200TciLink::isAllowedText(const QString& text)
     if (text == tciAudioSampleRateCommand() || text == tciAudioSampleTypeCommand()
         || text == tciAudioChannelsCommand() || text == tciAudioStartCommand()
         || text == tciAudioStopCommand() || text == tciTrxStartCommand()
-        || text == tciTrxStopCommand()) {
+        || text == tciTrxStopCommand() || text == tciCwMacrosStopCommand()) {
         return true;
     }
     // \A..\z: `$` would also accept a trailing newline.
@@ -44,7 +44,9 @@ bool X6200TciLink::isAllowedText(const QString& text)
         "|rx_filter_band:0,[0-9]{1,6},[0-9]{1,6}"
         "|agc_mode:0,(?:off|slow|fast|auto)"
         "|drive:0,(?:[0-9]|[1-9][0-9]|100)"
-        "|rit_offset:0,(?:0|-?[1-9][0-9]{0,3}));\\z"));
+        "|rit_offset:0,(?:0|-?[1-9][0-9]{0,3})"
+        // CW text: what tciCwMacrosCommand() builds, the separators as TCI's stand-ins.
+        "|cw_macros:0,[A-Za-z0-9 !\"$'\\-./=?@_^~*]{1,250});\\z"));
     return controls.match(text).hasMatch();
 }
 
@@ -53,6 +55,9 @@ bool X6200TciLink::requestMode(int radioMode) { return sendRequest(tciModulation
 bool X6200TciLink::requestFilter(int loHz, int hiHz) { return sendRequest(tciFilterCommand(loHz, hiHz)); }
 bool X6200TciLink::requestAgc(int radioAgc) { return sendRequest(tciAgcCommand(radioAgc)); }
 bool X6200TciLink::requestRitOffset(int hz) { return sendRequest(tciRitOffsetCommand(hz)); }
+bool X6200TciLink::requestCwText(const QString& line) { return !m_closing && send(line); }
+// Never gated: like an unkey, a stop goes out whenever it can.
+bool X6200TciLink::requestCwStop() { return send(tciCwMacrosStopCommand()); }
 
 bool X6200TciLink::requestKey()
 {
@@ -104,6 +109,8 @@ void X6200TciLink::open(const QUrl& url)
         qCDebug(lcX6200Tci) << "reply (not a truth path):" << text.left(120);
         if (const auto keyed = parseTciTrxReply(text)) { emit trxReply(*keyed); }
         if (const auto rit = parseTciRitOffset(text)) { emit ritOffset(*rit); }
+        if (const auto wpm = parseTciCwSpeed(text)) { emit cwSpeed(*wpm); }
+        if (parseTciCwMacrosEmpty(text)) { emit cwTextDone(); }
     });
     connect(m_socket, &QWebSocket::binaryMessageReceived, this, &X6200TciLink::onBinary);
     connect(m_socket, &QWebSocket::disconnected, this, [this] {

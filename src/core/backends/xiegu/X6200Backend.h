@@ -96,6 +96,12 @@ public:
     void setTune(bool on, int tunePowerPercent, const AetherSDR::TxCoordinator::Operation& operation,
                  const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     void setTxPower(int percent) override;
+    // CW text with the radio's own keyer over TCI (docs section 11), in CW and CW-R, at
+    // the radio's KEY Speed. A start like a key; abortCwText sends cw_macros_stop.
+    QString sendCwText(const QString& text, const AetherSDR::TxCoordinator::Operation& operation,
+                       const AetherSDR::TxCoordinator::Completion& completion = {}) override;
+    void abortCwText(const AetherSDR::TxCoordinator::Operation& operation,
+                     const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     // The radio's own TUNE and ATU cycle over the Panel (stage 3, docs section 9).
     // Both key the transmitter; both need a paired session that may transmit.
     void setAtu(bool start, const AetherSDR::TxCoordinator::Operation& operation,
@@ -177,6 +183,9 @@ private:
     void flushRit();
     void expireRit();
     void onRitOffset(int hz);
+    void onCwTextDone();
+    void onCwSpeed(int wpm);
+    void endCwText();
     void publishRit();
     void releaseAtuKey();
     void onAtuStartTimeout();
@@ -257,6 +266,13 @@ private:
     bool m_txFailReported = false;
     bool m_radioTx = false;
     QTimer m_keyConfirm;
+    // CW text (docs section 11): m_cwText from this client's first cw_macros until the
+    // radio's cw_macros_empty (or a refusal, a stop, an unkey); m_cwKeyed once the radio
+    // reported TX during it; m_cwChars the characters sent in it, kept under the radio's
+    // queue (kX6200CwQueueMax) so none is dropped there unannounced.
+    bool m_cwText = false;
+    bool m_cwKeyed = false;
+    int m_cwChars = 0;
     // TUNE (docs section 9): m_tuneIntent while this client holds a `tune 1 PRESS`
     // lease; m_tuneSeen once the radio's state showed tune 1 for it. The lease is
     // renewed only while the coordinator still permits m_tuneOperation.

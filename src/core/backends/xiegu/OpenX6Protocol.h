@@ -213,6 +213,24 @@ inline constexpr int kX6200RitMaxHz = 1500;
 // drive:0,N; for an integer 0 <= percent <= 100, else std::nullopt.
 [[nodiscard]] std::optional<QString> tciDriveCommand(int percent);
 
+// CW text over TCI (docs/x6200-panel-controls.md section 11): `cw_macros:0,TEXT;` keys
+// TEXT with the radio's own keyer at its KEY Speed, in CW and CW-R only; it is a start
+// like a key (refused: `trx:0,false;`), more text while it plays waits on the radio
+// (OpenX6X00 CW_QUEUE, 1024 bytes, beyond which the radio drops it with no answer), and
+// the session ends with `cw_macros_empty:0;`. `cw_macros_stop;` stops it.
+// The text carries only what the radio can key (morse_code.c): letters, digits, space
+// and ! " $ ' , - . / : ; = ? @ _ . TCI's stand-ins replace the separators (: as ^, ,
+// as ~, ; as *). A text the radio would key nothing of is refused here: the radio
+// ignores it without an answer.
+inline constexpr int kX6200CwTextMax = 250;      // characters in one cw_macros
+inline constexpr int kX6200CwQueueMax = 1000;    // characters waiting, under CW_QUEUE
+struct TciCwText {
+    std::optional<QString> command;   // the line, or std::nullopt with...
+    QString rejection;                // ...the operator-facing reason
+};
+[[nodiscard]] TciCwText tciCwMacrosCommand(const QString& text);
+[[nodiscard]] QString tciCwMacrosStopCommand();
+
 // The radio's drive <-> watts map (firmware BOARD_PWR_MIN/MAX): linear, watts =
 // 0.1 + drive * 7.9 / 100.
 inline constexpr double kX6200PowerMinW = 0.1;
@@ -240,6 +258,11 @@ inline constexpr double kX6200PowerMaxW = 8.0;
 [[nodiscard]] std::optional<bool> parseTciTrxReply(const QString& text);
 // The last `rit_offset:0,HZ;` in a TCI text message, if any.
 [[nodiscard]] std::optional<int> parseTciRitOffset(const QString& text);
+// Whether a TCI text message carries `cw_macros_empty:0;` (this client's CW is over).
+[[nodiscard]] bool parseTciCwMacrosEmpty(const QString& text);
+// The radio's KEY Speed from the last `cw_macros_speed:N;` or `cw_keyer_speed:N;` (also
+// with the transceiver first, `:0,N;`), told on connect and on every change; 5..100 WPM.
+[[nodiscard]] std::optional<int> parseTciCwSpeed(const QString& text);
 
 // ---- Panel pairing and control (v2, docs/x6200-panel-controls.md section 7) ----
 
