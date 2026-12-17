@@ -452,7 +452,9 @@ void X6200Backend::completeConnect()
     emit meterDefined(d);
 
     // TX meters from the Panel's `t W SWR ALC` (design note D6). ALC is not defined:
-    // its scale is unknown until measured on the air.
+    // it is the radio's 0..10 bar, which on the X6200 reads about 0 whatever the
+    // drive (the firmware's own levelling ignores it), and AetherSDR's TX:ALC is a
+    // host ALC peak in dBFS (docs/x6200-backend-design.md, "ALC, settled").
     MeterDef fwd;
     fwd.index = kTxPowerIndex;
     fwd.source = QStringLiteral("TX");
@@ -1634,7 +1636,7 @@ void X6200Backend::onTxState(bool tx)
 
 void X6200Backend::onTxMeters(double watts, double swr, double alc)
 {
-    Q_UNUSED(alc);   // scale unknown: not published until measured (design note D6)
+    Q_UNUSED(alc);   // the radio's 0..10 bar, not TX:ALC's dBFS: not published
     if (!m_connected || !m_radioTx) { return; }
     if (m_txIntent) {
         m_txStats.peakWatts = std::max(m_txStats.peakWatts, watts);
