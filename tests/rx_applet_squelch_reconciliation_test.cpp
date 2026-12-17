@@ -1436,6 +1436,51 @@ private slots:
         QVERIFY(rit->isEnabled());
     }
 
+    // A transceiver with one antenna port and no port list (the X6200): the RX
+    // and TX ANT buttons in the RX applet and on the VFO flag are greyed with
+    // the reason, and come back when the radio offers a choice.
+    void singleAntennaPortGreysAntennaButtons()
+    {
+        RadioCapabilities caps;
+        caps.canTransmit = true;
+        caps.unofferedControls = {RadioCapabilities::OptionalControl::AntennaSelection};
+        RadioModel radio;
+        auto backend = std::make_unique<EngineSqlBackend>();
+        backend->published = caps;
+        EngineSqlBackend* source = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("test"));
+        SliceModel slice(0);
+        status(slice, false, 26, QStringLiteral("USB"));
+        RxApplet rx;
+        rx.setRadioModel(&radio);
+        rx.setSlice(&slice);
+        VfoWidget vfo;
+        vfo.setRadioModel(&radio);
+        vfo.setSlice(&slice);
+        const QString reason = QStringLiteral("This radio has one antenna port");
+
+        emit radio.capabilitiesChanged(true, caps);
+        for (QWidget* owner : {static_cast<QWidget*>(&rx), static_cast<QWidget*>(&vfo)}) {
+            for (const QString& name : {QStringLiteral("RX antenna"), QStringLiteral("TX antenna")}) {
+                QPushButton* button = control<QPushButton>(*owner, name);
+                QVERIFY2(button, qPrintable(name));
+                QVERIFY2(!button->isEnabled(), qPrintable(name));
+                QCOMPARE(button->toolTip(), reason);
+            }
+        }
+
+        caps.unofferedControls.clear();
+        source->published = caps;
+        emit radio.capabilitiesChanged(true, caps);
+        for (QWidget* owner : {static_cast<QWidget*>(&rx), static_cast<QWidget*>(&vfo)}) {
+            for (const QString& name : {QStringLiteral("RX antenna"), QStringLiteral("TX antenna")}) {
+                QPushButton* button = control<QPushButton>(*owner, name);
+                QVERIFY2(button->isEnabled(), qPrintable(name));
+                QVERIFY(button->toolTip() != reason);
+            }
+        }
+    }
+
     // #6092: a radio that publishes no squelch-to-pan mapping has no Auto SQL.
     void autoSkippedWhenUnavailable()
     {

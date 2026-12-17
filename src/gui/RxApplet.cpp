@@ -2253,6 +2253,23 @@ void RxApplet::setRadioModel(RadioModel* radioModel)
                 return rxAntennaFieldAvailable(connected, caps, m_slice, virtualAntennas,
                     m_radioModel && m_radioModel->hasStationAntennas());
             });
+        // A radio with one antenna port and no port list (the X6200): nothing to
+        // pick, unless a Kiwi receiver or a station switch is on offer. Greyed
+        // here instead of refused on click (AntennaChoiceGate.h).
+        m_filterAvailability->registerRestriction(m_rxAntBtn,
+            tr("This radio has one antenna port"),
+            [this](bool connected, const RadioCapabilities& caps) {
+                const bool virtualAntennas = m_kiwiSdrManager
+                    && !m_kiwiSdrManager->virtualAntennaTokens().isEmpty();
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::AntennaSelection)
+                    || virtualAntennas || (m_radioModel && m_radioModel->hasStationAntennas());
+            });
+        m_filterAvailability->registerRestriction(m_txAntBtn,
+            tr("This radio has one antenna port"),
+            [this](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::AntennaSelection)
+                    || (m_radioModel && m_radioModel->hasStationAntennas());
+            });
         // Each RIT control, not the row's container: the greyed colour and the
         // reason are set on the widget itself, so a disabled container leaves
         // its buttons looking live with no reason on hover.

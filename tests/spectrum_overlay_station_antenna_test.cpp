@@ -120,10 +120,48 @@ static void testOnePortComboShowsTheSwitch()
           "two RX ports: the field and the combo keep the radio's port");
 }
 
+// A radio with one antenna port and no port list (the X6200): the combo is
+// greyed with the reason, and lives again when a station switch offers a port
+// or the radio offers a choice.
+static void testSingleAntennaPortGreysCombo()
+{
+    QWidget parent;
+    parent.resize(800, 600);
+    SpectrumOverlayMenu menu(&parent);
+    RadioModel radio;
+    menu.setRadioModel(&radio);
+    QComboBox* combo = parent.findChild<QComboBox*>(QStringLiteral("panRxAntennaCombo"));
+    if (!combo) {
+        check(false, "single port: the RX ANT combo is discoverable");
+        return;
+    }
+    check(combo->isEnabled(), "single port: live before the radio says otherwise");
+    menu.setOfferedControls(true, true, false);
+    check(!combo->isEnabled() && combo->toolTip() == QStringLiteral("This radio has one antenna port"),
+          "single port: no antenna choice greys the combo with the reason");
+
+    StationAntennaView view = switchView();
+    QObject owner;
+    radio.addStationAntennaSource(&owner, view.id, [&view]() { return view; },
+                                  [](const QString&, bool) { return QString(); });
+    radio.notifyStationAntennasChanged();
+    QCoreApplication::processEvents();
+    check(combo->isEnabled(), "single port: a station switch makes the combo live");
+
+    view.active = false;
+    radio.notifyStationAntennasChanged();
+    QCoreApplication::processEvents();
+    check(!combo->isEnabled(), "single port: greyed again when the switch goes");
+    menu.setOfferedControls(true, true, true);
+    check(combo->isEnabled() && combo->toolTip() != QStringLiteral("This radio has one antenna port"),
+          "single port: a radio that offers a choice makes the combo live again");
+}
+
 int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
     testOnePortComboShowsTheSwitch();
+    testSingleAntennaPortGreysCombo();
     QWidget parent;
     parent.resize(800, 600);
     SpectrumOverlayMenu menu(&parent);

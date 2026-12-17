@@ -238,7 +238,9 @@ RadioCapabilities X6200Backend::capabilities() const
                            // One receiver: +RX, split and TX-slice selection; no radio profiles.
                            RadioCapabilities::OptionalControl::ReceiveSlices,
                            RadioCapabilities::OptionalControl::TxSliceSelection,
-                           RadioCapabilities::OptionalControl::Profiles};
+                           RadioCapabilities::OptionalControl::Profiles,
+                           // One antenna connector, so no RX or TX antenna choice.
+                           RadioCapabilities::OptionalControl::AntennaSelection};
     // Unpaired, the Panel refuses every `set`: the controls are greyed, not hidden.
     // TUNE needs it too (the Panel takes `tune` only from a paired session).
     if (m_rxLocked) {
