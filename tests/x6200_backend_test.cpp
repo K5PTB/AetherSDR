@@ -1158,6 +1158,134 @@ private slots:
     }
 
 
+    // ---- Zoom B (docs/x6200-zoom.md) ----
+
+    void zoomCodecs()
+    {
+        QCOMPARE(panelSetZoomCommand(1), std::optional<QString>(QStringLiteral("set zoom 1")));
+        QCOMPARE(panelSetZoomCommand(8), std::optional<QString>(QStringLiteral("set zoom 8")));
+        for (int bad : {0, 3, 5, 16, -1}) { QVERIFY(!panelSetZoomCommand(bad)); }
+        // Raw: 192 kHz over 2^dec, the decimation capped at zoom 4 (PSD_MAX_DEC = 3).
+        QCOMPARE(x6200RadioSpanHz(1, true), 192000.0);
+        QCOMPARE(x6200RadioSpanHz(2, true), 96000.0);
+        QCOMPARE(x6200RadioSpanHz(4, true), 48000.0);
+        QCOMPARE(x6200RadioSpanHz(8, true), 48000.0);
+        QCOMPARE(x6200RadioSpanHz(1, false), 100000.0);
+        QCOMPARE(x6200RadioSpanHz(8, false), 12500.0);
+        // The narrowest span holding the view with a quarter again of room.
+        QCOMPARE(x6200ZoomForView(150000.0, true), 1);
+        QCOMPARE(x6200ZoomForView(76800.0, true), 2);       // 96 kHz holds it exactly
+        QCOMPARE(x6200ZoomForView(76801.0, true), 1);
+        QCOMPARE(x6200ZoomForView(20000.0, true), 4);       // never 8 on raw: no finer
+        QCOMPARE(x6200ZoomForView(10000.0, false), 8);
+        QCOMPARE(x6200ZoomForView(30000.0, false), 2);
+        QCOMPARE(x6200ZoomForView(500000.0, false), 1);
+        QCOMPARE(x6200ZoomForView(std::nan(""), false), 1);
+
+        // 10 bins of 1 kHz over 7.070..7.080 MHz, value = index.
+        std::vector<float> bins(10);
+        for (int i = 0; i < 10; ++i) { bins[std::size_t(i)] = float(i); }
+        const auto same = cropSpectrumToView(bins, 7075000.0, 10000.0, 7075000.0, 10000.0, -130.0f);
+        QCOMPARE(same, bins);
+        const auto mid = cropSpectrumToView(bins, 7075000.0, 10000.0, 7075000.0, 4000.0, -130.0f);
+        QCOMPARE(mid, (std::vector<float>{3.0f, 4.0f, 5.0f, 6.0f}));
+        // Off-centre dial and a view wider than the source: the edges are the floor.
+        const auto wide = cropSpectrumToView(bins, 7075000.0, 10000.0, 7072000.0, 10000.0, -130.0f);
+        QCOMPARE(wide, (std::vector<float>{-130.0f, -130.0f, -130.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}));
+        QVERIFY(cropSpectrumToView({}, 7075000.0, 10000.0, 7075000.0, 4000.0, -130.0f).empty());
+        QCOMPARE(cropSpectrumToView(bins, 7075000.0, 10000.0, 7075000.0, 1.0e9, -130.0f).size(), std::size_t(4096));
+    }
+
+    // Paired, stock spectrum (100 kHz / zoom, kState zoom 4 = 25 kHz over 1024 bins): a zoom
+    // asks for a view width, the pan takes the dial as its centre, the frames are cut to the
+    // view, the radio's zoom follows behind it, a retune keeps the view, a centre alone (a
+    // drag) is still refused, and a view wider than the radio's widest span is clamped.
+    void zoomViewOverThePanel()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        QTRY_COMPARE(r.panel.received.count(QStringLiteral("psd?")), 1);
+        r.panel.socket->sendTextMessage(QStringLiteral("err unknown command psd?"));
+        QSignalSpy spec(&r.backend, &IRadioBackend::spectrumFrameReady);
+        QSignalSpy pan(&r.backend, &IRadioBackend::panCenterBandwidthChanged);
+        const auto zoom = [&r](std::optional<double> centreMhz, std::optional<double> widthMhz) {
+            PanGeometryRequest g;
+            g.centerMhz = centreMhz;
+            g.bandwidthMhz = widthMhz;
+            return r.backend.requestPanDisplay(QStringLiteral("0"), QString(),
+                                               PanDisplayRequest{PanDisplayField::Geometry, g});
+        };
+        const auto lastPan = [&pan] {
+            return std::pair{pan.last().at(1).toDouble(), pan.last().at(2).toDouble()};
+        };
+        const auto lastBins = [&spec] {
+            const QByteArray b = spec.last().at(1).toByteArray();
+            return std::vector<float>(reinterpret_cast<const float*>(b.constData()),
+                                      reinterpret_cast<const float*>(b.constData()) + b.size() / sizeof(float));
+        };
+
+        // Zoom in to 10 kHz, the widget's own centre off the dial: the dial stays the centre.
+        QCOMPARE(zoom(7.080, 0.010), ReceiveDispatch::Dispatched);
+        QVERIFY(!pan.isEmpty());
+        QVERIFY(std::abs(lastPan().first - 7.074) < 1e-9 && std::abs(lastPan().second - 0.010) < 1e-9);
+        QTRY_COMPARE(r.panel.received.count(QStringLiteral("set zoom 8")), 1);   // 12.5 kHz holds it
+        r.panel.socket->sendBinaryMessage(spectrumFrame(1024));
+        QTRY_COMPARE(spec.count(), 1);
+        QCOMPARE(lastBins().size(), std::size_t(410));   // 10 kHz of 25 kHz / 1024 bins
+
+        // A retune keeps the view.
+        r.sendState(QByteArray(unlocked()).replace("7074000", "7080000"));
+        QTRY_VERIFY(std::abs(lastPan().first - 7.080) < 1e-9);
+        QVERIFY(std::abs(lastPan().second - 0.010) < 1e-9);
+
+        // A centre alone (a drag) does not retune and is refused, as before.
+        const int sets = r.panel.received.size();
+        QCOMPARE(zoom(7.090, std::nullopt), ReceiveDispatch::Unsupported);
+        QTest::qWait(100);
+        QCOMPARE(r.panel.received.size(), sets);
+
+        // Wider than the radio's widest (100 kHz processed): clamped; the radio to zoom 1;
+        // the frames at its current 25 kHz padded with the floor.
+        QCOMPARE(zoom(7.080, 0.5), ReceiveDispatch::Dispatched);
+        QVERIFY(std::abs(lastPan().second - 0.100) < 1e-9);
+        QTRY_COMPARE(r.panel.received.count(QStringLiteral("set zoom 1")), 1);
+        r.panel.socket->sendBinaryMessage(spectrumFrame(1024));
+        QTRY_COMPARE(spec.count(), 2);
+        const auto padded = lastBins();
+        QCOMPARE(padded.size(), std::size_t(4096));
+        QCOMPARE(padded.front(), -130.0f);
+        QCOMPARE(padded[padded.size() / 2], -126.0f);
+    }
+
+    // Unpaired: the view still works on what the radio sends; the radio's zoom is not
+    // touched. Raw spectrum: its widest span (192 kHz) becomes the zoom's limit.
+    void zoomViewUnpairedAndRaw()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QSignalSpy limits(&r.backend, &IRadioBackend::panBandwidthLimitsChanged);
+        QSignalSpy spec(&r.backend, &IRadioBackend::spectrumFrameReady);
+        QTRY_COMPARE(r.panel.received.count(QStringLiteral("psd?")), 1);
+        r.panel.socket->sendBinaryMessage(rawSpectrum(512, 7074000, 48000, 1, 0, -1000));
+        QTRY_COMPARE(spec.count(), 1);
+        QVERIFY(!limits.isEmpty());
+        QVERIFY(std::abs(limits.last().at(1).toDouble() - 0.005) < 1e-9);
+        QVERIFY(std::abs(limits.last().at(2).toDouble() - 0.192) < 1e-9);
+
+        PanGeometryRequest g;
+        g.centerMhz = 7.074;
+        g.bandwidthMhz = 0.050;
+        QCOMPARE(r.backend.requestPanDisplay(QStringLiteral("0"), QString(),
+                                             PanDisplayRequest{PanDisplayField::Geometry, g}),
+                 ReceiveDispatch::Dispatched);
+        r.panel.socket->sendBinaryMessage(rawSpectrum(512, 7074000, 48000, 1, 0, -1000));
+        QTRY_COMPARE(spec.count(), 2);
+        QCOMPARE(spec.last().at(1).toByteArray().size(), qsizetype(533 * sizeof(float)));   // 50 kHz / 93.75 Hz
+        QTest::qWait(100);
+        for (const QString& t : r.panel.received) { QVERIFY2(!t.startsWith(QLatin1String("set zoom")), qPrintable(t)); }
+    }
+
     // ---- Raw spectrum (modified firmware, "psd?") vs the stock Panel spectrum ----
 
     // Stock firmware: "psd?" is asked, answered "err unknown command psd?", never asked again,
@@ -1362,7 +1490,9 @@ private slots:
                                   QStringLiteral("set nr 0"), QStringLiteral("tune 0"),
                                   QStringLiteral("tune 1 5"), QStringLiteral("tune 1 4294967295"),
                                   QStringLiteral("key ATU 1"), QStringLiteral("key ATU 0"),
-                                  QStringLiteral("set atu 0"), QStringLiteral("set atu 1")}) {
+                                  QStringLiteral("set atu 0"), QStringLiteral("set atu 1"),
+                                  QStringLiteral("set zoom 1"), QStringLiteral("set zoom 2"),
+                                  QStringLiteral("set zoom 4"), QStringLiteral("set zoom 8")}) {
             QVERIFY2(X6200PanelLink::isAllowedText(ok), qPrintable(ok));
             QVERIFY2(!X6200PanelLink::isAllowedText(ok + QLatin1Char('\n')), qPrintable(ok));
         }
@@ -1377,7 +1507,9 @@ private slots:
                                    QStringLiteral("set nr 2"), QStringLiteral("set att 01"),
                                    QStringLiteral("set rfg 101"), QStringLiteral("set rfg 007"),
                                    QStringLiteral("set sql -1"), QStringLiteral("set vol 50"),
-                                   QStringLiteral("set zoom 4"), QStringLiteral("set atu 2"),
+                                   QStringLiteral("set zoom 3"), QStringLiteral("set zoom 0"),
+                                   QStringLiteral("set zoom 16"), QStringLiteral("set zoom 44"),
+                                   QStringLiteral("set atu 2"),
                                    QStringLiteral("set pwr 100"), QStringLiteral("control release"),
                                    QStringLiteral("away"), QStringLiteral("revoke 0"), QStringLiteral("sessions"),
                                    QStringLiteral("auth ") + tok.left(31), QStringLiteral("auth ") + tok.toUpper(),
@@ -1639,8 +1771,10 @@ private slots:
         QVERIFY(r.ready());
         const RadioCapabilities caps = r.backend.capabilities();
         QVERIFY(caps.panDisplayControl && caps.panDisplayControl->supports(PanDisplayField::RfGain));
-        QVERIFY(!caps.panDisplayControl->supports(PanDisplayField::Geometry));
-        QVERIFY(!caps.panDisplayControl->declaresSpan());
+        // Zoom B: the view's width only; the centre is the dial.
+        QVERIFY(caps.panDisplayControl->supports(PanDisplayField::Geometry));
+        QVERIFY(caps.panDisplayControl->declaresSpan());
+        QVERIFY(!caps.panDisplayControl->geometry.contains(PanGeometryComponent::Center));
         QVERIFY(caps.panDisplayControl->localSpan);
         QVERIFY(!spanFixedOnPan(true, true,
                                 caps.panDisplayControl->declaresSpan() || caps.panDisplayControl->localSpan, false));

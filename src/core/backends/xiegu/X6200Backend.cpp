@@ -161,8 +161,9 @@ RadioCapabilities X6200Backend::capabilities() const
     // authority). receiveModeControl / receiveFilterControl stay absent, as Icom's do:
     // the setters work, but no headless verb is offered for them without a
     // profile-specific contract. The pan centre IS the dial and setPanCenter sends
-    // nothing; the pan display record carries only RF gain (P3), with the span zoomed
-    // locally (localSpan keeps AetherSDR's -/+ zoom live, as before P3).
+    // nothing; the pan display record carries RF gain (P3) and the view's width (zoom B,
+    // docs/x6200-zoom.md): the -/+ zoom cuts the view out of the radio's frames and sets
+    // the radio's own zoom behind it.
     c.tuningMinHz = static_cast<double>(kHfMinHz);
     c.tuningMaxHz = static_cast<double>(kVhfMaxHz);
     c.sliceFrequencyControl = {SliceFrequencyControl::Authority::Radio, kHfMinHz, kVhfMaxHz};
@@ -212,7 +213,9 @@ RadioCapabilities X6200Backend::capabilities() const
 
     // P3: the receive front end over the Panel (docs/x6200-panel-controls.md section 8).
     PanDisplayControl display;
-    display.fields = {PanDisplayField::RfGain};
+    display.fields = {PanDisplayField::RfGain, PanDisplayField::Geometry};
+    // Zoom B: the view's width only (requestPanDisplay); the centre is the dial.
+    display.geometry = {PanGeometryComponent::Bandwidth};
     display.localSpan = true;
     c.panDisplayControl = display;
     // The radio's own NB and NR (on/off, global), beside AetherSDR's NR modules, which
@@ -311,6 +314,7 @@ void X6200Backend::connectRadio(const RadioConnectRequest& request)
     m_rawPoll.stop();
     m_lastRawMs = 0;
     m_rawSpanHz = 0;
+    m_viewHz = 0.0;
     X6200Credentials::load(m_credentialId, this, [this, session = m_session](std::optional<QString> token) {
         if (session != m_session || m_phase == Phase::Idle) { return; }
         m_token = std::move(token);
@@ -447,8 +451,9 @@ void X6200Backend::completeConnect()
     emit capabilitiesChanged();
 
     emit panCenterBandwidthChanged(panId(), static_cast<double>(state.freq) / 1.0e6,
-                                   panSpanMhz(state.zoom));
+                                   shownSpanMhz(state.zoom));
     emit panRangeChanged(panId(), kPanFloorDbm, kPanCeilingDbm);
+    publishPanLimits();
 
     MeterDef d;
     d.index = kSMeterIndex;
@@ -508,7 +513,7 @@ void X6200Backend::publishChanges(const PanelState& state, bool full)
 
     if (panMoved) {
         emit panCenterBandwidthChanged(panId(), static_cast<double>(state.freq) / 1.0e6,
-                                       panSpanMhz(state.zoom));
+                                       shownSpanMhz(state.zoom));
     }
 
     SliceDelta s;
@@ -613,9 +618,68 @@ void X6200Backend::onSpectrum(const SpectrumFrame& frame)
         // Raw frames stopped: back to the Panel's span before its frames are drawn.
         m_rawSpanHz = 0;
         qCInfo(lcX6200) << "raw spectrum stopped; using the Panel's processed spectrum";
-        emit panCenterBandwidthChanged(panId(), static_cast<double>(m_last->freq) / 1.0e6, panSpanMhz(m_last->zoom));
+        m_viewHz = std::min(m_viewHz, x6200RadioSpanHz(1, false));
+        publishPanLimits();
+        emit panCenterBandwidthChanged(panId(), static_cast<double>(m_last->freq) / 1.0e6, shownSpanMhz(m_last->zoom));
     }
-    emit spectrumFrameReady(0, floatBytes(spectrumToDbm(frame, m_last->zoom, m_last->pre)));
+    emit spectrumFrameReady(0, floatBytes(toView(spectrumToDbm(frame, m_last->zoom, m_last->pre),
+                                                 static_cast<double>(m_last->freq),
+                                                 panSpanMhz(m_last->zoom) * 1.0e6)));
+}
+
+double X6200Backend::shownSpanMhz(int zoom) const
+{
+    return m_viewHz > 0.0 ? m_viewHz / 1.0e6 : panSpanMhz(zoom);
+}
+
+std::vector<float> X6200Backend::toView(std::vector<float> dbm, double centreHz, double spanHz) const
+{
+    if (m_viewHz <= 0.0 || !m_last) { return dbm; }
+    std::vector<float> view = cropSpectrumToView(dbm, centreHz, spanHz, static_cast<double>(m_last->freq),
+                                                 m_viewHz, static_cast<float>(kPanFloorDbm));
+    return view.empty() ? dbm : view;
+}
+
+void X6200Backend::publishPanLimits()
+{
+    if (!m_connected) { return; }
+    emit panBandwidthLimitsChanged(panId(), kX6200MinViewHz / 1.0e6,
+                                   x6200RadioSpanHz(1, m_rawSpanHz != 0) / 1.0e6);
+}
+
+ReceiveDispatch X6200Backend::requestPanDisplay(const QString& panId, const QString& clientHandle,
+                                                const PanDisplayRequest& request,
+                                                const RadioControlCompletion& completion,
+                                                const RadioControlFence& current)
+{
+    if (request.field != PanDisplayField::Geometry) {
+        return IRadioBackend::requestPanDisplay(panId, clientHandle, request, completion, current);
+    }
+    if (panId != this->panId() || !request.valid() || (current && !current())) {
+        return ReceiveDispatch::Unsupported;
+    }
+    const PanGeometryRequest geometry = std::get<PanGeometryRequest>(request.value);
+    if (!geometry.bandwidthMhz || !m_connected || !m_last) { return ReceiveDispatch::Unsupported; }
+    setPanBandwidth(panId, *geometry.bandwidthMhz * 1.0e6);
+    return ReceiveDispatch::Dispatched;
+}
+
+void X6200Backend::setPanBandwidth(const QString& id, double hz)
+{
+    if (!m_connected || !m_last || id != panId() || !std::isfinite(hz) || hz <= 0.0) { return; }
+    const bool raw = m_rawSpanHz != 0;
+    m_viewHz = std::clamp(hz, kX6200MinViewHz, x6200RadioSpanHz(1, raw));
+    // At once, so the model takes the dial as the centre (not the zoom's own centre).
+    emit panCenterBandwidthChanged(panId(), static_cast<double>(m_last->freq) / 1.0e6, m_viewHz / 1.0e6);
+    // The radio's zoom behind the view: paired only, never on the air, and only when
+    // it would change the radio's span (raw zoom 4 and 8 are the same 48 kHz).
+    const int zoom = x6200ZoomForView(m_viewHz, raw);
+    if (panelControlPath() && !m_radioTx
+        && x6200RadioSpanHz(zoom, raw) != x6200RadioSpanHz(m_last->zoom, raw)) {
+        if (panelSet(panelSetZoomCommand(zoom))) {
+            qCInfo(lcX6200) << "zoom: view" << m_viewHz << "Hz, radio zoom" << m_last->zoom << "->" << zoom;
+        }
+    }
 }
 
 double X6200Backend::panSpanMhz(int zoom) const
@@ -679,11 +743,14 @@ void X6200Backend::onRawSpectrum(const RawSpectrumFrame& frame)
     }
     m_lastRawMs = QDateTime::currentMSecsSinceEpoch();
     if (frame.spanHz != m_rawSpanHz) {
-        if (m_rawSpanHz == 0) { qCInfo(lcX6200) << "raw spectrum in use:" << frame.db.size() << "bins over" << frame.spanHz << "Hz"; }
+        const bool started = m_rawSpanHz == 0;
+        if (started) { qCInfo(lcX6200) << "raw spectrum in use:" << frame.db.size() << "bins over" << frame.spanHz << "Hz"; }
         m_rawSpanHz = frame.spanHz;
-        emit panCenterBandwidthChanged(panId(), static_cast<double>(m_last->freq) / 1.0e6, panSpanMhz(m_last->zoom));
+        if (started) { publishPanLimits(); }
+        emit panCenterBandwidthChanged(panId(), static_cast<double>(m_last->freq) / 1.0e6, shownSpanMhz(m_last->zoom));
     }
-    emit spectrumFrameReady(0, floatBytes(dbm));
+    emit spectrumFrameReady(0, floatBytes(toView(std::move(dbm), static_cast<double>(frame.centreHz),
+                                                 static_cast<double>(frame.spanHz))));
 }
 
 void X6200Backend::onRxAudio(const std::vector<float>& mono)
@@ -802,7 +869,7 @@ void X6200Backend::republishFrequency()
     if (!m_connected || !m_last || m_freqReq) { return; }
     const PanelState& s = *m_last;
     emit panCenterBandwidthChanged(panId(), static_cast<double>(s.freq) / 1.0e6,
-                                   panSpanMhz(s.zoom));
+                                   shownSpanMhz(s.zoom));
     SliceDelta d;
     d.frequency = static_cast<double>(s.freq) / 1.0e6;
     emit sliceChanged(sliceId(), d);

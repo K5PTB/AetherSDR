@@ -91,6 +91,15 @@ public:
     void setSliceFilter(int sliceId, int lowHz, int highHz) override;
     void setSliceAgc(int sliceId, const QString& mode, int thresholdDb) override;
     void setPanCenter(const QString& panId, double hz, PanCenterIntent intent) override;
+    // Zoom B (docs/x6200-zoom.md): AetherSDR's zoom asks for a view width; the centre
+    // stays the dial (a centre alone, a drag, is refused as before: it must not retune).
+    // The view is cut out of the radio's frames, kept across retunes, and the radio's
+    // own zoom is set behind it (paired) so the bins on screen are as fine as it makes.
+    ReceiveDispatch requestPanDisplay(const QString& panId, const QString& clientHandle,
+                                      const PanDisplayRequest& request,
+                                      const RadioControlCompletion& completion = {},
+                                      const RadioControlFence& current = {}) override;
+    void setPanBandwidth(const QString& panId, double hz) override;
     void setKeying(bool key, const AetherSDR::TxCoordinator::Operation& operation,
                    const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     void setTune(bool on, int tunePowerPercent, const AetherSDR::TxCoordinator::Operation& operation,
@@ -137,6 +146,12 @@ private:
     void onRawSpectrum(const RawSpectrumFrame& frame);
     // The pan's span: the raw frames' own span while they flow, else the Panel's 100 kHz / zoom.
     [[nodiscard]] double panSpanMhz(int zoom) const;
+    // What the pan shows: the view AetherSDR zoomed to, else the radio's span.
+    [[nodiscard]] double shownSpanMhz(int zoom) const;
+    // The frame cut to the view around the dial (unchanged while no view is set).
+    [[nodiscard]] std::vector<float> toView(std::vector<float> dbm, double centreHz, double spanHz) const;
+    // The zoom limits: kX6200MinViewHz up to the radio's widest span (raw or processed).
+    void publishPanLimits();
     [[nodiscard]] bool rawFresh() const;
     // One tick of the question clock: asks "psd?" when a place is free (see kRawAskEveryMs).
     void askRawSpectrum();
@@ -274,6 +289,8 @@ private:
     bool m_cwKeyed = false;
     int m_cwChars = 0;
     bool m_cwPendingSpace = false;   // a lone space typed, for the next text
+    // Zoom B: the view width AetherSDR zoomed to, Hz; 0 = none yet (the radio's span).
+    double m_viewHz = 0.0;
     // TUNE (docs section 9): m_tuneIntent while this client holds a `tune 1 PRESS`
     // lease; m_tuneSeen once the radio's state showed tune 1 for it. The lease is
     // renewed only while the coordinator still permits m_tuneOperation.

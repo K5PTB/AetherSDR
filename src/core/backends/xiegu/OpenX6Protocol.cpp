@@ -723,6 +723,58 @@ QString panelSetAtuCommand(bool inLine)
     return inLine ? QStringLiteral("set atu 1") : QStringLiteral("set atu 0");
 }
 
+std::optional<QString> panelSetZoomCommand(int zoom)
+{
+    if (zoom != 1 && zoom != 2 && zoom != 4 && zoom != 8) { return std::nullopt; }
+    return QStringLiteral("set zoom %1").arg(zoom);
+}
+
+double x6200RadioSpanHz(int zoom, bool raw)
+{
+    const int z = std::clamp(zoom, 1, 8);
+    if (raw) {
+        int dec = 0;
+        for (int v = z; v > 1; v >>= 1) { ++dec; }
+        return 192000.0 / static_cast<double>(1 << std::min(dec, 2));
+    }
+    return 100000.0 / static_cast<double>(z);
+}
+
+int x6200ZoomForView(double viewHz, bool raw)
+{
+    if (!std::isfinite(viewHz) || viewHz <= 0.0) { return 1; }
+    int best = 1;
+    for (const int z : {1, 2, 4, 8}) {
+        if (raw && z == 8) { break; }
+        if (x6200RadioSpanHz(z, raw) >= viewHz * 1.25) { best = z; }
+    }
+    return best;
+}
+
+std::vector<float> cropSpectrumToView(const std::vector<float>& bins, double centreHz, double spanHz,
+                                      double dialHz, double viewHz, float floorDbm)
+{
+    if (bins.empty() || !std::isfinite(centreHz) || !std::isfinite(spanHz) || !std::isfinite(dialHz)
+        || !std::isfinite(viewHz) || spanHz <= 0.0 || viewHz <= 0.0) {
+        return {};
+    }
+    const double width = spanHz / static_cast<double>(bins.size());
+    const double count = std::clamp(std::round(viewHz / width), 1.0, 4096.0);
+    const auto m = static_cast<std::size_t>(count);
+    const double lo = centreHz - spanHz / 2.0;
+    const double first = dialHz - viewHz / 2.0;
+    const double step = viewHz / count;
+    std::vector<float> out(m, floorDbm);
+    for (std::size_t j = 0; j < m; ++j) {
+        const double f = first + (static_cast<double>(j) + 0.5) * step;
+        const double k = std::floor((f - lo) / width);
+        if (k >= 0.0 && k < static_cast<double>(bins.size())) {
+            out[j] = bins[static_cast<std::size_t>(k)];
+        }
+    }
+    return out;
+}
+
 QString panelAtuKeyCommand(bool down)
 {
     return down ? QStringLiteral("key ATU 1") : QStringLiteral("key ATU 0");

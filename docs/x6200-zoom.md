@@ -1,7 +1,8 @@
-# X6200 zoom: using the radio's zoom to make AetherSDR's zoom better (DRAFT)
+# X6200 zoom: using the radio's zoom to make AetherSDR's zoom better
 
-Status 2026-12-08 night: research only, nothing built. **Paul's decisions: B; the radio's
-screen may zoom with AetherSDR; a retune must no longer undo the zoom.**
+Status 2026-12-17: **B built** (unit-tested against the fake radio; not yet tried in the GUI
+or on the radio). Paul's decisions 2026-12-08: B; the radio's screen may zoom with
+AetherSDR; a retune must no longer undo the zoom. See "As built" at the end.
 
 ## What happens today
 
@@ -84,3 +85,42 @@ radio's zoom to N, confirm it from the state").
 1. A (stepped, radio and AetherSDR in step), B (free zoom, radio follows behind), or C?
 2. Is it acceptable that AetherSDR's zoom also zooms the radio's own screen?
 3. Fix "a retune undoes the local zoom" in any case?
+
+## As built (2026-12-17)
+
+Facts settled from the firmware source, so no measurement was needed:
+- `hw_x6200.c` asks the base for one decimation step more than the GUI's zoom and caps it
+  at `PSD_MAX_DEC` = 3: the raw base PSD is **192, 96, 48, 48 kHz at zoom 1, 2, 4, 8**
+  (512 bins). Zoom 8 is no finer than 4 on the raw path. The Panel's processed spectrum
+  stays 100 kHz / zoom.
+- `set zoom N` on the Panel clamps to 1..8 (`remote_server.c`); AetherSDR sends only the
+  radio's own steps 1, 2, 4, 8 (whitelist `set zoom [1248]`).
+
+The seam: the base `IRadioBackend::requestPanDisplay` refuses a Geometry request that
+carries a centre when Center is not declared, and AetherSDR's -/+ zoom always sends the
+centre with the width. So the X6200 overrides `requestPanDisplay` for Geometry: the width
+is taken (`setPanBandwidth`), the centre is ignored (it is the dial), and a centre alone
+(a drag) is still refused, as before, so a drag never retunes.
+
+Behaviour:
+- Declared: `PanDisplayField::Geometry` with `PanGeometryComponent::Bandwidth` only, plus
+  `localSpan` as before. Zoom limits are published: 5 kHz up to the radio's widest span
+  (192 kHz raw, 100 kHz processed), so the -/+ no longer zooms out past the radio's span
+  into black edges.
+- A zoom stores the view width, publishes (dial, view) at once (so the model takes the
+  dial as the centre, not the zoom's own centre), and cuts every frame, raw or processed,
+  to the view around the dial at the radio's bin width (nearest bin, values unchanged;
+  floor where the view runs past the radio's span).
+- Every retune, zoom change and raw start/stop publishes the view width, not the radio's
+  span: **a retune no longer undoes the zoom.**
+- Behind it, paired and not on the air, the backend asks the radio for the narrowest zoom
+  whose span holds the view with a quarter again of room (`x6200ZoomForView`), only when
+  that changes the radio's span. Unpaired, nothing is sent; the cut-out still works on
+  whatever span the radio sends. A zoom changed at the radio is not fought: the view stays
+  AetherSDR's.
+
+To check in the GUI and on the radio (Paul): the -/+ feel (dial-centred, no jump back),
+a drag after a zoom (local shift, refused as before), the radio's screen following,
+the zoom kept over a retune and a band change, raw vs stock firmware, and whether the
+quarter of drag room is right.
+
