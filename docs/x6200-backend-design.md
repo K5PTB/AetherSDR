@@ -128,7 +128,7 @@ More complete at once, but puts pairing UI and credential storage on the critica
 | SLC:LEVEL | Panel `m <dBm>` ~10/s | already preamp-corrected |
 | TX:FWDPWR | Panel `t W ...` (or TCI `tx_sensors`) | published in dBm from watts, per the table |
 | TX:SWR | Panel `t` | firmware floors it at 1.00 |
-| TX:ALC | Panel `t` | scale unknown: check on air (D6) |
+| TX:ALC | Panel `t` | not published: see "ALC, settled" below |
 | TX:REFPWR | derived from FWD and SWR | or declare absent |
 | RAD:PATEMP, +13.8A | none | declared absent |
 
@@ -186,3 +186,20 @@ X6200 while the radio is operated at its front panel.
 - **D5 Fine audio spectrum.** Recommend deferring to v2.
 - **D6 TX meter source.** Recommend the Panel's `t` (one stream, every client sees it).
 - **D7 Commits.** This note committed on its own, at the start of the branch.
+
+## ALC, settled from the firmware (2026-12-17)
+
+The Panel's `t W SWR ALC` carries the radio's own ALC reading, on the radio's 0..10 bar
+(`tx_level.c` clamps it there; CAT scales it `alc * 120 / 10`). It is not published as
+TX:ALC, for two reasons found in OpenX6X00 v0.3.14:
+
+- The X6200's ALC barely moves: `tx_level.c` says it "reads about 0 whatever it gets",
+  and the firmware's own TX levelling ignores it on this radio (`power_hold`). In CW and
+  CW-R it only tells how far the base turned its own carrier down (`tx_info_get_alc`
+  greys it).
+- AetherSDR's TX:ALC is a host ALC peak in dBFS (MeterModel's TX waveform route, the
+  Phone/CW ALC gauges). A 0..10 radio bar fed into it would read as a level it is not.
+
+If an ALC meter is wanted later, it needs its own definition (a radio ALC, 0..10, no
+dBFS gauge), not TX:ALC.
+

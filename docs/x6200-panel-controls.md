@@ -250,6 +250,13 @@ mode"): the X6200 has no RIT over the Panel, and the controls did nothing before
 - **D3 Squelch.** Whether the radio's squelch mutes the TCI receive audio is not known from
   the source. Recommended: build it, check it live (Paul sets SQL, we listen), and drop it
   from P3 if the TCI audio is not gated. **Agreed.**
+  Live test 2026-12-08: it gates the audio, but the radio mutes completely at level 1.
+  Firmware check 2026-12-17: the level's meaning is not in OpenX6X00. `hw_x6200.c` passes
+  `sql` (0..100, `BOARD_SQL_MAX`) unchanged to the base, as both the voice squelch and the
+  FM squelch (`x6200_control_sql_set`, `x6200_control_sql_fm_set`, Xiegu's closed
+  library). So the scale needs a measurement: per mode (USB, FM), the lowest level that
+  closes on band noise with no antenna and with an antenna. Until then AetherSDR sends
+  its 1..100 as is.
 - **D4 Zoom (separate).** The radio's zoom sets the base's span: 192, 96 and 48 kHz at zoom
   1, 2 and 4 (4-8 all 48 kHz), so 375, 188 and 94 Hz bins. AetherSDR's zoom is local today
   (Paul's M2 choice). Recommended: not in P3; first look at zoom 4 on an FT8 frequency with
