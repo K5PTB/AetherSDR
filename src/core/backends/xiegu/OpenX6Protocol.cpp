@@ -399,6 +399,38 @@ std::optional<QString> tciRitOffsetCommand(int hz)
 QString tciTrxStartCommand() { return QStringLiteral("trx:0,true,tci;"); }
 QString tciTrxStopCommand() { return QStringLiteral("trx:0,false;"); }
 
+TciCwText tciCwMacrosCommand(const QString& text)
+{
+    static const QString keyable = QStringLiteral("!\"$',-./:;=?@_");
+    if (text.size() > kX6200CwTextMax) {
+        return {std::nullopt, QStringLiteral("X6200 CW text is limited to %1 characters a message")
+                                  .arg(kX6200CwTextMax)};
+    }
+    QString wire;
+    wire.reserve(text.size());
+    bool keys = false;
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar ch = text.at(i);
+        const char16_t u = ch.unicode();
+        const bool letterOrDigit = (u >= u'A' && u <= u'Z') || (u >= u'a' && u <= u'z')
+            || (u >= u'0' && u <= u'9');
+        if (u == u' ') {
+            wire.append(ch);
+            continue;
+        }
+        if (!letterOrDigit && !keyable.contains(ch)) {
+            return {std::nullopt,
+                    QStringLiteral("the X6200 cannot key the character at position %1").arg(i + 1)};
+        }
+        keys = true;
+        wire.append(u == u':' ? QChar(u'^') : u == u',' ? QChar(u'~') : u == u';' ? QChar(u'*') : ch);
+    }
+    if (!keys) { return {std::nullopt, QStringLiteral("message is empty")}; }
+    return {QStringLiteral("cw_macros:0,%1;").arg(wire), {}};
+}
+
+QString tciCwMacrosStopCommand() { return QStringLiteral("cw_macros_stop;"); }
+
 std::optional<QString> tciDriveCommand(int percent)
 {
     if (percent < 0 || percent > 100) { return std::nullopt; }
@@ -467,6 +499,34 @@ std::optional<bool> parseTciTrxReply(const QString& text)
         } else if (c.args[1].compare(QLatin1String("false"), Qt::CaseInsensitive) == 0) {
             out = false;
         }
+    }
+    return out;
+}
+
+bool parseTciCwMacrosEmpty(const QString& text)
+{
+    for (const TciCommand& c : parseTciText(text)) {
+        if (c.name.compare(QLatin1String("cw_macros_empty"), Qt::CaseInsensitive) == 0
+            && c.args.size() == 1 && c.args[0] == QLatin1String("0")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::optional<int> parseTciCwSpeed(const QString& text)
+{
+    std::optional<int> out;
+    for (const TciCommand& c : parseTciText(text)) {
+        if ((c.name.compare(QLatin1String("cw_macros_speed"), Qt::CaseInsensitive) != 0
+             && c.name.compare(QLatin1String("cw_keyer_speed"), Qt::CaseInsensitive) != 0)
+            || c.args.isEmpty() || c.args.size() > 2
+            || (c.args.size() == 2 && c.args[0] != QLatin1String("0"))) {
+            continue;
+        }
+        bool ok = false;
+        const int wpm = c.args.last().toInt(&ok);
+        if (ok && wpm >= 5 && wpm <= 100) { out = wpm; }
     }
     return out;
 }

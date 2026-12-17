@@ -45,6 +45,10 @@ public:
     bool requestFilter(int loHz, int hiHz);
     bool requestAgc(int radioAgc);
     bool requestRitOffset(int hz);
+    // CW text: a `cw_macros:0,...;` line from tciCwMacrosCommand() (refused unless it is
+    // on the whitelist), and `cw_macros_stop;`, sent whenever the socket is open.
+    bool requestCwText(const QString& line);
+    bool requestCwStop();
     // M3. requestKey sends trx:0,true,tci; and arms sendTxAudio; requestUnkey sends
     // trx:0,false; whenever the socket is open, keyed or not (an unkey is never
     // gated) and disarms it. requestDrive takes the radio's drive percent 0..100.
@@ -66,6 +70,11 @@ signals:
     // The radio's RIT offset (0 = off), on connect, on every change, and as the answer
     // to a refused change: the truth path for RIT.
     void ritOffset(int hz);
+    // The radio's KEY Speed (cw_macros_speed / cw_keyer_speed), on connect and on change.
+    void cwSpeed(int wpm);
+    // `cw_macros_empty:0;`: this client's CW text session is over (all sent, or cut short,
+    // which the radio tells with trx:0,false; first).
+    void cwTextDone();
     void linkLost(const QString& reason);
 
 private:

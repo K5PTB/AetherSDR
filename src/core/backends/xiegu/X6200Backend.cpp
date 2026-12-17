@@ -169,6 +169,9 @@ RadioCapabilities X6200Backend::capabilities() const
     // Transmit (M3): keyed over TCI, confirmed by the Panel's own `tx` readback, TX
     // audio over the seam at 24 kHz, power as TCI `drive` (the radio stores it).
     c.canTransmit = true;
+    // CW text with the radio's own keyer (TCI cw_macros, docs section 11): the CWX
+    // panel and macros. Its speed is the radio's KEY Speed; cwTextControl stays empty.
+    c.hasRadioSideCwKeyer = true;
     c.txPowerMaxWatts = kX6200PowerMaxW;
     c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{SliceFrequencyControl::Authority::Radio,
                                                                      /*tunePowerAppliesLive*/ false};
@@ -288,6 +291,8 @@ void X6200Backend::connectRadio(const RadioConnectRequest& request)
     connect(m_tci, &X6200TciLink::txChrono, this, &X6200Backend::onTxChrono);
     connect(m_tci, &X6200TciLink::trxReply, this, &X6200Backend::onTrxReply);
     connect(m_tci, &X6200TciLink::ritOffset, this, &X6200Backend::onRitOffset);
+    connect(m_tci, &X6200TciLink::cwTextDone, this, &X6200Backend::onCwTextDone);
+    connect(m_tci, &X6200TciLink::cwSpeed, this, &X6200Backend::onCwSpeed);
 
     // The pairing token for this radio, if one was saved: read once (the cache answers a
     // reconnect) and sent as `auth` once the Panel has greeted us.
@@ -365,6 +370,8 @@ void X6200Backend::teardown(const QString& reason)
     m_ritOn = false;
     m_ritHz = 0;
     m_ownTciSetMs = 0;
+    // A closed TCI socket stops this client's CW text on the radio.
+    endCwText();
     m_atuRelease.stop();
     m_atuStart.stop();
     m_atuKeyHeld = false;
@@ -1033,6 +1040,80 @@ void X6200Backend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation
     completion.finish();
 }
 
+QString X6200Backend::sendCwText(const QString& text,
+                                 const AetherSDR::TxCoordinator::Operation& operation,
+                                 const AetherSDR::TxCoordinator::Completion& completion)
+{
+    if (!operation.permitsDispatch(TxCoordinator::monotonicMs())) {
+        return tr("transmit operation is no longer admitted");
+    }
+    if (!m_connected || !m_last || !m_tci) { return tr("radio is not connected"); }
+    const std::optional<QString> mode = neutralModeForRadio(m_last->mode);
+    if (!mode || (*mode != QLatin1String("CW") && *mode != QLatin1String("CWL"))) {
+        return tr("the X6200 keys CW text only in CW or CW-R");
+    }
+    if (m_last->freq > kHfMaxHz) { return tr("the X6200 cannot transmit above 55 MHz"); }
+    if (m_txIntent || m_tuneIntent || m_atuCycle) {
+        return tr("AetherSDR is already transmitting on the X6200");
+    }
+    const TciCwText cw = tciCwMacrosCommand(text);
+    if (!cw.command) { return cw.rejection; }
+    const int chars = static_cast<int>(text.size());
+    if (m_cwText && m_cwChars + chars > kX6200CwQueueMax) {
+        return tr("the X6200's CW buffer is full; send more once it has keyed this");
+    }
+    if (!m_tci->requestCwText(*cw.command)) {
+        return tr("the CW text could not be sent to the X6200");
+    }
+    if (!m_cwText) {
+        m_cwText = true;
+        m_cwKeyed = false;
+        m_cwChars = 0;
+        qCInfo(lcX6200) << "CW text started (cw_macros)";
+    }
+    m_cwChars += chars;
+    completion.finish();
+    return {};
+}
+
+void X6200Backend::abortCwText(const AetherSDR::TxCoordinator::Operation& operation,
+                               const AetherSDR::TxCoordinator::Completion& completion)
+{
+    // A stop needs only the cleanup permit, as an unkey; never gated on m_cwText
+    // (harmless when nothing plays).
+    if (!TxCoordinator::Command{operation, false}.permitsDispatch(TxCoordinator::monotonicMs())) {
+        return;
+    }
+    if (m_tci) { m_tci->requestCwStop(); }
+    if (m_cwText) { qCInfo(lcX6200) << "CW text stopped (cw_macros_stop)"; }
+    endCwText();
+    completion.finish();
+}
+
+void X6200Backend::endCwText()
+{
+    m_cwText = false;
+    m_cwKeyed = false;
+    m_cwChars = 0;
+}
+
+void X6200Backend::onCwTextDone()
+{
+    if (!m_cwText) { return; }
+    qCInfo(lcX6200) << "CW text over (cw_macros_empty)";
+    endCwText();
+}
+
+void X6200Backend::onCwSpeed(int wpm)
+{
+    // The radio's KEY Speed, read only: setting it over TCI would take control of the
+    // radio from the Panel session, so the CW speed control stays the radio's.
+    if (!m_connected) { return; }
+    TransmitDelta t;
+    t.cwSpeed = wpm;
+    emit transmitChanged(t);
+}
+
 void X6200Backend::setTune(bool on, int tunePowerPercent,
                            const AetherSDR::TxCoordinator::Operation& operation,
                            const AetherSDR::TxCoordinator::Completion& completion)
@@ -1617,6 +1698,7 @@ void X6200Backend::onTxState(bool tx)
         }
     }
     if (tx) {
+        if (m_cwText) { m_cwKeyed = true; }
         if (m_txIntent && !m_txConfirmed) {
             m_txConfirmed = true;
             m_keyConfirm.stop();
@@ -1651,7 +1733,20 @@ void X6200Backend::onTrxReply(bool keyed)
     // Not a truth path for the TX state (the Panel's tx is). A false while our key
     // is out is the radio refusing it, or ending it: either way the request is over
     // and is NOT retried; the operator keys again.
-    if (!m_connected || keyed || !m_txIntent) { return; }
+    if (!m_connected || keyed) { return; }
+    if (m_cwText && !m_txIntent) {
+        // The radio refused the CW text (a start like a key), or cut it short; its
+        // cw_macros_empty follows a cut, and the session is over either way.
+        emit transmitFailed(m_cwKeyed
+            ? tr("The X6200 stopped the CW text (another sender took the keyer, or the "
+                 "radio stopped it: SWR, the band, the mode).")
+            : tr("The X6200 refused the CW text: another client or the radio is on the "
+                 "air, TCI is set to view only, or \"Ask before TX\" is waiting on the "
+                 "radio's screen (allow it there, then send again)."));
+        endCwText();
+        return;
+    }
+    if (!m_txIntent) { return; }
     if (!m_txConfirmed) {
         reportTxFailure(tr("The X6200 refused to transmit: another client or the radio is on "
                            "the air, TCI is set to view only, or \"Ask before TX\" is waiting on "
@@ -1896,9 +1991,10 @@ void X6200Backend::onPanelInfo(const PanelLine& line)
             m_control = ctl;
             // Told once when control leaves us, except to our own keying: a TCI start
             // borrows control and the radio gives it back when the over ends.
-            // Our own TCI setting (RIT) moves control to TCI the same way.
+            // Our own TCI setting (RIT) moves control to TCI the same way, and our CW
+            // text borrows it as a key does.
             const bool ownKeying = ctl->holder == PanelControlHolder::Tci
-                && (m_txIntent || m_radioTx
+                && (m_txIntent || m_radioTx || m_cwText
                     || QDateTime::currentMSecsSinceEpoch() - m_ownTciSetMs < 3000);
             if (wasMine && !ctl->mine && !ownKeying) {
                 emit configurationWarning(tr("Control of the X6200 went to %1. Changing something in "

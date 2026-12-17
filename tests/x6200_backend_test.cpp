@@ -538,7 +538,8 @@ private slots:
                                "agc_mode:0,off;", "agc_mode:0,auto;", "audio_start:0;", "audio_stop:0;",
                                "trx:0,true,tci;", "trx:0,false;", "drive:0,0;", "drive:0,7;", "drive:0,10;",
                                "drive:0,99;", "drive:0,100;", "rit_offset:0,0;", "rit_offset:0,100;",
-                               "rit_offset:0,-1500;", "rit_offset:0,1500;"}) {
+                               "rit_offset:0,-1500;", "rit_offset:0,1500;",
+                               "cw_macros:0,CQ TEST K5PTB;", "cw_macros:0,5NN~ TU^ 73*;", "cw_macros_stop;"}) {
             QVERIFY2(X6200TciLink::isAllowedText(QString::fromLatin1(ok)), ok);
         }
         for (const char* bad : {"trx:0,true;", "trx:0,false,tci;", "trx:0,true,tci", "trx:1,false;",
@@ -549,7 +550,11 @@ private slots:
                                 "rit_enable:0,true;", "rit_offset:0,-0;", "rit_offset:0,0100;",
                                 "rit_offset:1,100;", "rit_offset:0,100", "rit_offset:0,99999;",
                                 "rit_offset:0,+100;", "xit_offset:0,10;",
-                                "cw_macros_speed:20;", "vfo:0,0,abc;", "vfo:0,0,;", "vfo:0,0,12345678901;",
+                                "cw_macros_speed:20;", "cw_macros:0,;", "cw_macros:1,CQ;", "cw_macros:0,CQ",
+                                "cw_macros:0,CQ;\n", "cw_macros:0,CQ;trx:0,true,tci;", "cw_macros:0,A;B;",
+                                "cw_macros:0,A,B;", "cw_macros:0,A:B;", "cw_macros:0,<SK>;", "cw_macros:0,|AR|;",
+                                "cw_macros:0,\xc3\x89;", "cw_macros_stop", "cw_macros_stop:0;",
+                                "cw_macros_empty:0;", "vfo:0,0,abc;", "vfo:0,0,;", "vfo:0,0,12345678901;",
                                 "vfo:0,1,7000000;", "vfo:1,0,7000000;", "vfo:0,0,-7000000;",
                                 "vfo:0,0,7000000;trx:0,true,tci;", "vfo:0,0,7000000;\n",
                                 "modulation:0,fm;", "modulation:0,USB;", "modulation:1,usb;",
@@ -1891,6 +1896,147 @@ private slots:
     // rit_offset shows it; off keeps the offset; a change at the radio is published; a
     // refused change snaps back after the settle time; our own change moving control to
     // TCI is not reported as control lost.
+    // CW text codecs (docs section 11): only what the radio can key, TCI's stand-ins
+    // for the separators, a length limit; the radio's end-of-session and speed lines.
+    void cwTextCodecs()
+    {
+        const auto cmd = [](const QString& text) { return tciCwMacrosCommand(text).command; };
+        QCOMPARE(cmd(QStringLiteral("cq test k5ptb")), QStringLiteral("cw_macros:0,cq test k5ptb;"));
+        QCOMPARE(cmd(QStringLiteral("5NN, TU: 73;")), QStringLiteral("cw_macros:0,5NN~ TU^ 73*;"));
+        QCOMPARE(cmd(QStringLiteral("? / = @ _ ! $ ' \" - .")),
+                 QStringLiteral("cw_macros:0,? / = @ _ ! $ ' \" - .;"));
+        QVERIFY(X6200TciLink::isAllowedText(*cmd(QStringLiteral("? / = @ _ ! $ ' \" - . , : ;"))));
+        for (const QString& bad : {QString(), QStringLiteral("   "), QStringLiteral("AR+"),
+                                   QStringLiteral("<SK>"), QStringLiteral("|AR|"), QStringLiteral("a\tb"),
+                                   QStringLiteral("caf\u00e9"), QStringLiteral("(KN)"), QStringLiteral("~"),
+                                   QStringLiteral("^"), QStringLiteral("*"), QString(kX6200CwTextMax + 1, u'E')}) {
+            const TciCwText r = tciCwMacrosCommand(bad);
+            QVERIFY2(!r.command && !r.rejection.isEmpty(), qPrintable(bad));
+        }
+        QVERIFY(cmd(QString(kX6200CwTextMax, u'E')));
+        QVERIFY(X6200TciLink::isAllowedText(*cmd(QString(kX6200CwTextMax, u'E'))));
+        QCOMPARE(tciCwMacrosCommand(QStringLiteral("AB(")).rejection,
+                 QStringLiteral("the X6200 cannot key the character at position 3"));
+
+        QVERIFY(parseTciCwMacrosEmpty(QStringLiteral("trx:0,false;cw_macros_empty:0;")));
+        QVERIFY(!parseTciCwMacrosEmpty(QStringLiteral("cw_macros_empty:1;")));
+        QVERIFY(!parseTciCwMacrosEmpty(QStringLiteral("cw_macros:0,E;")));
+        QCOMPARE(parseTciCwSpeed(QStringLiteral("cw_macros_speed:25;")), std::optional<int>(25));
+        QCOMPARE(parseTciCwSpeed(QStringLiteral("cw_keyer_speed:0,18;")), std::optional<int>(18));
+        QCOMPARE(parseTciCwSpeed(QStringLiteral("cw_macros_speed:20;cw_keyer_speed:22;")), std::optional<int>(22));
+        for (const char* bad : {"cw_macros_speed:4;", "cw_macros_speed:101;", "cw_macros_speed:x;",
+                                "cw_macros_speed:1,20;", "cw_macros_speed:;", "cw_macros_speed;"}) {
+            QVERIFY2(!parseTciCwSpeed(QString::fromLatin1(bad)), bad);
+        }
+    }
+
+    // CW text end to end against the fake radio: refused outside CW, sent as cw_macros in
+    // CW, more text follows within the radio's queue, the session ends with the radio's
+    // cw_macros_empty, a refusal and a cut are told, a stop goes out even when idle, and
+    // the radio's KEY Speed is published. Nothing keys: the fake radio never transmits.
+    void cwTextOverTci()
+    {
+        Session r(QByteArray(unlocked()).replace("\"mode\":3", "\"mode\":2"), 5000);   // USB
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        TxTestAuthority auth;
+        QVERIFY(r.backend.capabilities().hasRadioSideCwKeyer);
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QSignalSpy warnSpy(&r.backend, &IRadioBackend::configurationWarning);
+        const auto cwLines = [&r] {
+            QStringList out;
+            for (const QString& t : r.tciRequests()) {
+                if (t.startsWith(QLatin1String("cw_macros"))) { out << t; }
+            }
+            return out;
+        };
+        // The backend's mode is the radio's last state: wait for it, then send ONCE
+        // (a QTRY on sendCwText itself would send again on success).
+        const auto modeIs = [&r](const char* mode) {
+            for (auto it = r.sliceSpy.crbegin(); it != r.sliceSpy.crend(); ++it) {
+                const auto d = it->at(1).value<SliceDelta>();
+                if (d.mode) { return *d.mode == QLatin1String(mode); }
+            }
+            return false;
+        };
+
+        QCOMPARE(r.backend.sendCwText(QStringLiteral("CQ"), auth.operation),
+                 QStringLiteral("the X6200 keys CW text only in CW or CW-R"));
+        r.sendState(QByteArray(unlocked()).replace("\"mode\":3", "\"mode\":5"));   // CW-R
+        QTRY_VERIFY(modeIs("CWL"));
+        QVERIFY(r.backend.sendCwText(QStringLiteral("CQ"), auth.operation).isEmpty());
+        QTRY_COMPARE(cwLines(), QStringList{QStringLiteral("cw_macros:0,CQ;")});
+        QCOMPARE(r.backend.sendCwText(QStringLiteral("AR+"), auth.operation),
+                 QStringLiteral("the X6200 cannot key the character at position 3"));
+        r.sendState(QByteArray(unlocked()).replace("\"mode\":3", "\"mode\":4"));   // CW
+        QTRY_VERIFY(modeIs("CW"));
+        QVERIFY(r.backend.sendCwText(QStringLiteral("DE K5PTB"), auth.operation).isEmpty());
+        QTRY_COMPARE(cwLines().size(), 2);
+        QVERIFY(sendInfoLine(r, QStringLiteral("ctl tci 0")));   // our CW borrows control
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTRY_COMPARE(moxCount(txSpy), 1);
+        // The radio's queue: beyond it the radio would drop the text with no answer.
+        int sent = 2 + 8;
+        while (sent + kX6200CwTextMax <= kX6200CwQueueMax) {
+            QVERIFY(r.backend.sendCwText(QString(kX6200CwTextMax, u'E'), auth.operation).isEmpty());
+            sent += kX6200CwTextMax;
+        }
+        QCOMPARE(r.backend.sendCwText(QString(kX6200CwTextMax, u'E'), auth.operation),
+                 QStringLiteral("the X6200's CW buffer is full; send more once it has keyed this"));
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        r.tci.socket->sendTextMessage(QStringLiteral("cw_macros_empty:0;"));
+        // Full until the session ends; then this starts the next one (a QTRY may send it
+        // twice, which the new session holds).
+        QTRY_VERIFY(r.backend.sendCwText(QString(kX6200CwTextMax, u'E'), auth.operation).isEmpty());
+        QCOMPARE(failSpy.count(), 0);
+        QCOMPARE(warnSpy.count(), 0);
+
+        // Cut short after keying: trx:0,false then cw_macros_empty.
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTRY_COMPARE(moxCount(txSpy), 3);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));
+        r.tci.socket->sendTextMessage(QStringLiteral("cw_macros_empty:0;"));
+        QTRY_COMPARE(failSpy.count(), 1);
+        QVERIFY(failSpy.last().at(0).toString().startsWith(QLatin1String("The X6200 stopped the CW text")));
+
+        // Refused before keying.
+        QVERIFY(r.backend.sendCwText(QStringLiteral("TEST"), auth.operation).isEmpty());
+        r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));
+        QTRY_COMPARE(failSpy.count(), 2);
+        QVERIFY(failSpy.last().at(0).toString().startsWith(QLatin1String("The X6200 refused the CW text")));
+        r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));   // nothing of ours now
+        QTest::qWait(100);
+        QCOMPARE(failSpy.count(), 2);
+
+        // A stop goes out whether or not anything plays.
+        const int before = cwLines().size();
+        r.backend.abortCwText(auth.operation);
+        QTRY_COMPARE(cwLines().size(), before + 1);
+        QCOMPARE(cwLines().last(), QStringLiteral("cw_macros_stop;"));
+
+        // The radio's KEY Speed, read only.
+        r.tci.socket->sendTextMessage(QStringLiteral("cw_macros_speed:23;"));
+        QTRY_VERIFY(std::any_of(txSpy.cbegin(), txSpy.cend(), [](const QList<QVariant>& a) {
+            const auto t = a.at(0).value<TransmitDelta>();
+            return t.cwSpeed && *t.cwSpeed == 23;
+        }));
+        const QStringList requests = r.tciRequests();
+        QVERIFY(!std::any_of(requests.cbegin(), requests.cend(),
+                             [](const QString& t) { return t.startsWith(QLatin1String("cw_macros_speed")); }));
+
+        // An operation whose coordinator is gone sends nothing.
+        auto gone = std::make_unique<TxTestAuthority>();
+        const TxCoordinator::Operation stale = gone->operation;
+        gone.reset();
+        const int lines = cwLines().size();
+        QCOMPARE(r.backend.sendCwText(QStringLiteral("CQ"), stale),
+                 QStringLiteral("transmit operation is no longer admitted"));
+        QTest::qWait(100);
+        QCOMPARE(cwLines().size(), lines);
+    }
+
     void ritOverTci()
     {
         Session r(unlocked(), 400);

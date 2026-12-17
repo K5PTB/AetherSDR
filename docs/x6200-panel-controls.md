@@ -323,3 +323,46 @@ off, as a Flex slice keeps it; RIT on at 0 Hz is the radio's off and sends nothi
 setting moves control from our Panel session to TCI, so the "control went to ..." warning is
 suppressed for 3 s after our own TCI setting, as it is for our own keying; the next Panel
 `set` takes control back as usual. Test: `ritOverTci`.
+
+## 11. CW text over TCI (built 2026-12-17, not yet tested on the radio)
+
+The Panel has no CW text or CW speed command; TCI has `cw_macros` (OpenX6X00 #179,
+`tci_server.c`). AetherSDR's CWX panel, its F1-F12 macros and every other CW text
+entry point reach the radio through `sendCwText` / `abortCwText`, as on the Icom:
+`hasRadioSideCwKeyer = true`, `cwTextControl` empty.
+
+- **Send.** `cw_macros:0,TEXT;` keys TEXT with the radio's own keyer (the CW keyboard's).
+  It is a start like a key: the same trust, control, "Ask before TX" and one
+  transmission at a time; refused, the radio answers `trx:0,false;`. It borrows control
+  of the radio as a TCI key does and gives it back, so no "control went to TCI" warning
+  is shown while our CW text plays.
+- **Refused here first:** a mode other than CW or CW-R (the radio refuses it there too),
+  above 55 MHz, while AetherSDR's own key, TUNE or ATU cycle is out, a character the
+  radio cannot key, more than 250 characters a message, or text that keys nothing (the
+  radio ignores that with no answer, so it would look sent).
+- **Characters.** Only what the radio keys (`morse_code.c`): letters, digits, space and
+  `! " $ ' , - . / : ; = ? @ _`. The radio leaves any other character out without
+  saying so, hence the refusal with its position. TCI's stand-ins carry the separators:
+  `:` as `^`, `,` as `~`, `;` as `*`. No prosign syntax (`<SK>`, `|AR|`) is offered:
+  `<` and `>` are speed steps on the radio, and `+` and `(` have no sign there.
+- **More text** while ours plays waits on the radio (`CW_QUEUE`, 1024 bytes); beyond that
+  the radio drops it with only a log line. AetherSDR counts the characters sent in one
+  session and refuses past 1000 ("the X6200's CW buffer is full"), a conservative bound,
+  since the radio's first text is already on the keyer, not in the queue.
+- **End.** `cw_macros_empty:0;` ends the session (all sent). A cut (another sender took
+  the keyer; SWR, band or mode stopped it) comes as `trx:0,false;` first: told as "The
+  X6200 stopped the CW text". A refusal before the radio keyed is told as "The X6200
+  refused the CW text" with the usual reasons.
+- **Stop.** `cw_macros_stop;`, never gated (like an unkey). Our unkey and our leaving
+  stop it on the radio as well.
+- **Speed.** The radio's KEY Speed, one speed for its paddle, its messages and TCI text.
+  `cw_macros_speed` sets it, but as a TCI set it takes control of the radio from the
+  Panel session, so AetherSDR does not set it: the CW speed control stays greyed
+  (`OptionalControl::CwTransmit`). The radio's `cw_macros_speed:N;` (on connect and on
+  every change) is read and published as the transmit model's CW speed, which also
+  bounds AetherSDR's "may still be playing" estimate.
+
+Open: the CWX panel's own Speed box still looks live and changes nothing on the X6200
+(the text goes at the radio's KEY Speed). Grey it, or have it show the radio's speed,
+in a later pass. Live test (dummy load, Paul's go): CWX text in CW and CW-R, a
+refusal with "Ask before TX", a stop mid-text, the KEY Speed shown.
