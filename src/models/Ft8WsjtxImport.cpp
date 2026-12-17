@@ -328,6 +328,7 @@ const QList<Row>& rows()
     SIMPLE("Configuration/showDistance", Kind::Bool, QVariant(false), "Decode Lists", "Show distance in messages with grid", "Configuration.cpp:2634", bool, display.showDistance, QString(), 0),
     SIMPLE("Configuration/showAzimuth", Kind::Bool, QVariant(false), "Decode Lists", "Show azimuth in messages with grid", "Configuration.cpp:2635", bool, display.showAzimuth, QString(), 0),
     SIMPLE("Configuration/erase_BandActivity", Kind::Bool, QVariant(false), "Decode Lists", "Erase decodes after band change", "Configuration.cpp:2684", bool, display.eraseOnBandChange, QString(), 0),
+    SIMPLE("Configuration/Tx2QSO", Kind::Bool, QVariant(true), "Decode Lists", "Tx messages to Rx frequency window", "Configuration.cpp:2628", bool, display.txToRxPane, QString(), 0),
     SIMPLE("Configuration/AlternateEraseButtonBehavior", Kind::Bool, QVariant(true), "Decode Lists", "Alternate Erase button behavior", "Configuration.cpp:2580", bool, display.alternateErase, QString(), 0),
     SIMPLE("Configuration/HighlightByMode", Kind::Bool, QVariant(false), "Colors", "Highlight by Mode", "Configuration.cpp:2574", bool, highlight.byMode, QString(), 0),
     SIMPLE("Configuration/IncludeWAEEntities", Kind::Bool, QVariant(false), "Colors", "Include extra WAE entities", "Configuration.cpp:2576", bool, highlight.includeWae, QString(), 0),

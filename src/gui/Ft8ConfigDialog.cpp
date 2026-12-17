@@ -857,6 +857,7 @@ void Ft8ConfigDialog::forgetPageControls()
     m_showAzimuth = nullptr;
     m_eraseOnBand = nullptr;
     m_alternateErase = nullptr;
+    m_txToRxPane = nullptr;
     m_fontButton = nullptr;
     m_fontLabel = nullptr;
     m_ruleTable = nullptr;
@@ -1300,7 +1301,9 @@ QWidget* Ft8ConfigDialog::buildDecodeListsPage()
     for (QWidget* w : {static_cast<QWidget*>(m_showDxcc), static_cast<QWidget*>(m_insertBlank),
                        static_cast<QWidget*>(m_detailedBlank), static_cast<QWidget*>(m_fromTop)})
         v->addWidget(w);
-    v->addWidget(notYetControl({'c', "Tx messages to Rx frequency window", "1"}));
+    m_txToRxPane = check("ft8CfgTxToRxPane", tr("Tx messages to Rx frequency window"), d.txToRxPane,
+                         tr("Each message sent is shown in the Rx Frequency pane, in the Transmitted message colour."));
+    v->addWidget(m_txToRxPane);
     v->addWidget(notYetControl({'c', "Highlight DX Call in message", "1"}));
     v->addWidget(notYetControl({'c', "Highlight DX Grid in message", "1"}));
     for (QWidget* w : {static_cast<QWidget*>(m_principalPrefix), static_cast<QWidget*>(m_dxccAll),
@@ -3149,6 +3152,7 @@ bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
     d.showAzimuth = m_showAzimuth->isChecked();
     d.eraseOnBandChange = m_eraseOnBand->isChecked();
     d.alternateErase = m_alternateErase->isChecked();
+    d.txToRxPane = m_txToRxPane->isChecked();
     d.fontFamily = m_fontFamily;
     d.fontPt = m_fontPt;
     *out = c;

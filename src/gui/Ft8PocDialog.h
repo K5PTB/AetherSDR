@@ -172,6 +172,7 @@ private:
     void showDisplayPanel();
     void syncDisplayControls();
     void onRxGainMoved(int db);
+    void noteTransmitted(const QString& message);
     void showRxGain();
     void syncFilterChips();
     void updateBandOffList();

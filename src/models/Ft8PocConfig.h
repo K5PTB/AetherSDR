@@ -107,6 +107,7 @@ struct Ft8PocConfig {
         bool showAzimuth = false;          // "showAzimuth"
         bool eraseOnBandChange = false;    // "erase_BandActivity"
         bool alternateErase = true;        // "AlternateEraseButtonBehavior"
+        bool txToRxPane = true;            // "Tx2QSO": "Tx messages to Rx frequency window"
         QString fontFamily;                // "DecodedTextFont"; empty: the default monospace
         int fontPt = 0;                    // 0: the default size
         bool operator==(const Display&) const = default;

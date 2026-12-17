@@ -887,6 +887,18 @@ void Ft8Jt9PocModel::saveDecode(const Ft8PocDecode& decode)
     });
 }
 
+void Ft8Jt9PocModel::saveTransmitted(const QString& message, int txHz, double dialMhz)
+{
+    Impl& d = *m;
+    const qint64 now = nowMs();   // the wall clock: a replay never transmits
+    const QString name = Ft8Saver::allTxtFileName(d.config.saving.allTxt, now);
+    if (name.isEmpty() || message.trimmed().isEmpty()) return;
+    queueWrite([dir = Ft8Saver::allTxtDir(d.config.saving), name,
+                line = Ft8Saver::allTxtTxLine(now, dialMhz, txHz, message.trimmed(), Ft8ModeInfo::name(d.mode))] {
+        return Ft8Saver::appendLine(dir, name, line);
+    });
+}
+
 void Ft8Jt9PocModel::onStdout()
 {
     Impl& d = *m;

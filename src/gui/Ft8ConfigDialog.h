@@ -186,6 +186,7 @@ private:
     QCheckBox* m_showAzimuth{nullptr};
     QCheckBox* m_eraseOnBand{nullptr};
     QCheckBox* m_alternateErase{nullptr};
+    QCheckBox* m_txToRxPane{nullptr};
     QPushButton* m_fontButton{nullptr};
     QLabel* m_fontLabel{nullptr};
     // Colors

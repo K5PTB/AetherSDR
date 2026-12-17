@@ -200,7 +200,7 @@ int testRoundTrip()
     c.decoder.mode = QStringLiteral("FT4");
     c.decoder.disableWaterfallClicks = true;
     c.decoder.labelDoubleClick = true;
-    c.display = {true, false, false, false, true, true, true, true, true, true, false,
+    c.display = {true, false, false, false, true, true, true, true, true, true, false, false,
                  QStringLiteral("Courier"), 12};
 
     const QJsonObject doc = Ft8PocConfig::toDocument({}, c);

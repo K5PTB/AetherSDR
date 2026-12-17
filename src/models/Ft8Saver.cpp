@@ -59,6 +59,14 @@ QString Ft8Saver::allTxtLine(qint64 slotStartMs, double dialMhz, const QString& 
     return line.trimmed();
 }
 
+QString Ft8Saver::allTxtTxLine(qint64 utcMs, double dialMhz, int txHz, const QString& message, const QString& mode)
+{
+    const QString line = QDateTime::fromMSecsSinceEpoch(utcMs, QTimeZone::UTC).toString(QStringLiteral("yyMMdd_hhmmss"))
+        + QStringLiteral("%1 ").arg(dialMhz, 10, 'f', 3) + QStringLiteral("Tx ") + mode.leftJustified(6, QLatin1Char(' '))
+        + QStringLiteral("   0  0.0") + QStringLiteral("%1").arg(txHz, 5) + QLatin1Char(' ') + message;
+    return line.trimmed();
+}
+
 QString Ft8Saver::allTxtFileName(Saving::AllTxt mode, qint64 slotStartMs)
 {
     const QDateTime t = slotTime(slotStartMs);

@@ -122,6 +122,8 @@ const char kRxColsKey[] = "Ft8PocDialogColsRx";
 constexpr int kDecodeRole = Qt::UserRole;
 // A slot separator row in the Rx Frequency pane keeps its base text here.
 constexpr int kHeaderRole = Qt::UserRole + 1;
+// A message sent, shown in the Rx Frequency pane (Tx messages to Rx frequency window), is marked here.
+constexpr int kTxRowRole = Qt::UserRole + 2;
 constexpr double kMilesPerKm = 0.621371;
 
 QColor token(const char* name)
@@ -791,6 +793,7 @@ void Ft8PocDialog::setTxController(Ft8TxController* ctl)
     connect(ctl, &Ft8TxController::overStarted, this,
             [this](const QString& message, qint64 slotStartMs) {
                 noteMyOver(slotStartMs);
+                noteTransmitted(message);
                 m_qsoPanel->onOverStarted(message);
             });
     connect(ctl, &Ft8TxController::overFinished, this,
@@ -801,6 +804,36 @@ void Ft8PocDialog::setTxController(Ft8TxController* ctl)
     // The decoder skips our Tx slots at once, not when the radio's own report arrives.
     connect(ctl, &Ft8TxController::transmittingChanged, this, [this](bool on) { m_model->setTxActive(on); });
     pushTxSettings();
+}
+
+// A message keyed (MainWindow::guiUpdate at PTT on, mainwindow.cpp:8185-8200): to ALL.TXT always (a Fox's plan
+// "m1|m2|..." one line per message, as writeFoxTxMsgs writes them, :15063-15070), and to the Rx Frequency pane
+// with "Tx messages to Rx frequency window", except for a Fox (displayTransmittedText, displaytext.cpp:699-739:
+// "hhmmss  Tx      1554 ~  message" in the Transmitted message colour). Tune is not a message (keyTune emits no
+// overStarted).
+void Ft8PocDialog::noteTransmitted(const QString& message)
+{
+    const int txHz = m_qsoPanel->txOffset();
+    SliceModel* slice = m_model->slice();
+    const double dialMhz = slice ? slice->frequency() : 0.0;
+    const bool fox = activityNow() == Ft8SpecOp::Fox;
+    const QStringList parts = fox ? message.split(QLatin1Char('|'), Qt::SkipEmptyParts) : QStringList{message};
+    for (const QString& part : parts) m_model->saveTransmitted(part.trimmed(), txHz, dialMhz);
+    if (fox || !m_model->config().display.txToRxPane) return;
+    const QString now = QDateTime::currentDateTimeUtc().toString(QStringLiteral("hhmmss"));
+    const int row = addRow(m_qso, m_qso->rowCount(),
+                           {now, tr("Tx"), QString(), QString::number(txHz), message.trimmed(), QString(), QString(), QString()},
+                           QColor(), false);
+    // set_colours with the one type Highlight::Tx: the "Transmitted message" rule's colour when it is enabled.
+    Ft8Highlight hl;
+    for (const auto& rule : m_model->config().highlight.rules)
+        if (rule.key == QLatin1String("tx") && rule.enabled) {
+            hl.matched = true;
+            hl.key = rule.key;
+            hl.color = rule.color;
+        }
+    applyHighlight(m_qso, row, hl);
+    if (QTableWidgetItem* first = m_qso->item(row, 0)) first->setData(kTxRowRole, true);
 }
 
 // What the engine reads at its next over, from the settings and the QSO panel.
