@@ -273,6 +273,7 @@ private:
     bool m_cwText = false;
     bool m_cwKeyed = false;
     int m_cwChars = 0;
+    bool m_cwPendingSpace = false;   // a lone space typed, for the next text
     // TUNE (docs section 9): m_tuneIntent while this client holds a `tune 1 PRESS`
     // lease; m_tuneSeen once the radio's state showed tune 1 for it. The lease is
     // renewed only while the coordinator still permits m_tuneOperation.

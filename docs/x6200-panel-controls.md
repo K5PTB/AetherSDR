@@ -345,6 +345,9 @@ entry point reach the radio through `sendCwText` / `abortCwText`, as on the Icom
   saying so, hence the refusal with its position. TCI's stand-ins carry the separators:
   `:` as `^`, `,` as `~`, `;` as `*`. No prosign syntax (`<SK>`, `|AR|`) is offered:
   `<` and `>` are speed steps on the radio, and `+` and `(` have no sign there.
+- **Live typing** sends a character at a time. A lone space keys nothing on the radio
+  (it would ignore the text), so it is held and sent in front of the next text, which
+  keeps the word gap.
 - **More text** while ours plays waits on the radio (`CW_QUEUE`, 1024 bytes); beyond that
   the radio drops it with only a log line. AetherSDR counts the characters sent in one
   session and refuses past 1000 ("the X6200's CW buffer is full"), a conservative bound,

@@ -372,6 +372,7 @@ void X6200Backend::teardown(const QString& reason)
     m_ownTciSetMs = 0;
     // A closed TCI socket stops this client's CW text on the radio.
     endCwText();
+    m_cwPendingSpace = false;
     m_atuRelease.stop();
     m_atuStart.stop();
     m_atuKeyHeld = false;
@@ -1056,9 +1057,19 @@ QString X6200Backend::sendCwText(const QString& text,
     if (m_txIntent || m_tuneIntent || m_atuCycle) {
         return tr("AetherSDR is already transmitting on the X6200");
     }
-    const TciCwText cw = tciCwMacrosCommand(text);
+    // Live CWX typing sends a character at a time, spaces too. The radio ignores a
+    // text that keys nothing, so a lone space is held and goes in front of the next
+    // text: the word gap is kept.
+    if (!text.isEmpty() && text.trimmed().isEmpty()) {
+        m_cwPendingSpace = true;
+        completion.finish();
+        return {};
+    }
+    const QString keyed = m_cwPendingSpace ? QStringLiteral(" ") + text : text;
+    const TciCwText cw = tciCwMacrosCommand(keyed);
     if (!cw.command) { return cw.rejection; }
-    const int chars = static_cast<int>(text.size());
+    m_cwPendingSpace = false;
+    const int chars = static_cast<int>(keyed.size());
     if (m_cwText && m_cwChars + chars > kX6200CwQueueMax) {
         return tr("the X6200's CW buffer is full; send more once it has keyed this");
     }
@@ -1087,6 +1098,7 @@ void X6200Backend::abortCwText(const AetherSDR::TxCoordinator::Operation& operat
     if (m_tci) { m_tci->requestCwStop(); }
     if (m_cwText) { qCInfo(lcX6200) << "CW text stopped (cw_macros_stop)"; }
     endCwText();
+    m_cwPendingSpace = false;
     completion.finish();
 }
 

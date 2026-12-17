@@ -1973,11 +1973,18 @@ private slots:
         QTRY_VERIFY(modeIs("CW"));
         QVERIFY(r.backend.sendCwText(QStringLiteral("DE K5PTB"), auth.operation).isEmpty());
         QTRY_COMPARE(cwLines().size(), 2);
+        // Live typing: a lone space keys nothing on the radio, so it goes with the next.
+        QVERIFY(r.backend.sendCwText(QStringLiteral(" "), auth.operation).isEmpty());
+        QTest::qWait(100);
+        QCOMPARE(cwLines().size(), 2);
+        QVERIFY(r.backend.sendCwText(QStringLiteral("K"), auth.operation).isEmpty());
+        QTRY_COMPARE(cwLines().size(), 3);
+        QCOMPARE(cwLines().last(), QStringLiteral("cw_macros:0, K;"));
         QVERIFY(sendInfoLine(r, QStringLiteral("ctl tci 0")));   // our CW borrows control
         r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
         QTRY_COMPARE(moxCount(txSpy), 1);
         // The radio's queue: beyond it the radio would drop the text with no answer.
-        int sent = 2 + 8;
+        int sent = 2 + 8 + 2;
         while (sent + kX6200CwTextMax <= kX6200CwQueueMax) {
             QVERIFY(r.backend.sendCwText(QString(kX6200CwTextMax, u'E'), auth.operation).isEmpty());
             sent += kX6200CwTextMax;
