@@ -345,12 +345,17 @@ struct PanelPaired {
 [[nodiscard]] int x6200ZoomForView(double viewHz, bool raw);
 // The narrowest view offered: a few dozen raw bins at zoom 4.
 inline constexpr double kX6200MinViewHz = 5000.0;
+// Where a view of viewHz may sit: the radio's span is centred on the dial, so the view's
+// centre is wantedHz kept within (radioSpanHz - viewHz) / 2 of the dial, and the dial
+// itself when the view is as wide as the span (no room) or an input is not finite.
+[[nodiscard]] double x6200ClampViewCentreHz(double wantedHz, double dialHz, double viewHz,
+                                            double radioSpanHz);
 // The part of a spectrum (bins evenly over spanHz centred on centreHz) that covers viewHz
-// centred on dialHz, at the source's bin width (nearest bin, no interpolation, so the
-// values stay the radio's). Where the view runs past the source, floorDbm. At least one
-// bin, at most 4096; empty for an empty or non-finite source.
+// centred on viewCentreHz, at the source's bin width (nearest bin, no interpolation, so
+// the values stay the radio's). Where the view runs past the source, floorDbm. At least
+// one bin, at most 4096; empty for an empty or non-finite source.
 [[nodiscard]] std::vector<float> cropSpectrumToView(const std::vector<float>& bins, double centreHz,
-                                                    double spanHz, double dialHz, double viewHz,
+                                                    double spanHz, double viewCentreHz, double viewHz,
                                                     float floorDbm);
 
 // The receive front end (P3, docs/x6200-panel-controls.md section 8). Each `set` the

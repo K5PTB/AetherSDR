@@ -46,7 +46,7 @@ const QByteArray kState =
 
 // A raw spectrum frame as the modified firmware sends it (0xFFFC, src/remote_psd.h there).
 QByteArray rawSpectrum(quint16 n, quint32 centre, quint32 span, quint8 kind, quint8 flags, qint16 tenths,
-                       quint32 sameSeqAs = 0)
+                       quint32 sameSeqAs = 0, int peakBin = -1, qint16 peakTenths = 0)
 {
     static quint32 seq = 0;                // every frame a new one, as the radio's are, unless asked
     QByteArray b(20 + 2 * n, '\0');
@@ -59,7 +59,7 @@ QByteArray rawSpectrum(quint16 n, quint32 centre, quint32 span, quint8 kind, qui
     p[16] = kind;
     p[17] = flags;
     p[18] = 4;
-    for (int i = 0; i < n; ++i) { qToLittleEndian<qint16>(tenths, p + 20 + 2 * i); }
+    for (int i = 0; i < n; ++i) { qToLittleEndian<qint16>(i == peakBin ? peakTenths : tenths, p + 20 + 2 * i); }
     return b;
 }
 
@@ -1182,6 +1182,13 @@ private slots:
         QCOMPARE(x6200ZoomForView(500000.0, false), 1);
         QCOMPARE(x6200ZoomForView(std::nan(""), false), 1);
 
+        // A view's centre stays within (span - view) / 2 of the dial; no room, the dial.
+        QCOMPARE(x6200ClampViewCentreHz(7079000.0, 7074000.0, 10000.0, 48000.0), 7079000.0);
+        QCOMPARE(x6200ClampViewCentreHz(7200000.0, 7074000.0, 10000.0, 48000.0), 7093000.0);
+        QCOMPARE(x6200ClampViewCentreHz(7000000.0, 7074000.0, 10000.0, 48000.0), 7055000.0);
+        QCOMPARE(x6200ClampViewCentreHz(7080000.0, 7074000.0, 48000.0, 48000.0), 7074000.0);
+        QCOMPARE(x6200ClampViewCentreHz(std::nan(""), 7074000.0, 10000.0, 48000.0), 7074000.0);
+
         // 10 bins of 1 kHz over 7.070..7.080 MHz, value = index.
         std::vector<float> bins(10);
         for (int i = 0; i < 10; ++i) { bins[std::size_t(i)] = float(i); }
@@ -1197,9 +1204,10 @@ private slots:
     }
 
     // Paired, stock spectrum (100 kHz / zoom, kState zoom 4 = 25 kHz over 1024 bins): a zoom
-    // asks for a view width, the pan takes the dial as its centre, the frames are cut to the
-    // view, the radio's zoom follows behind it, a retune keeps the view, a centre alone (a
-    // drag) is still refused, and a view wider than the radio's widest span is clamped.
+    // asks for a view width, the frames are cut to the view, the radio's zoom follows behind
+    // it, a retune keeps the view, a centre alone (a drag) never retunes, and a view wider
+    // than the radio's widest span is clamped. (Where a drag puts the view:
+    // zoomViewMovesInsideTheRadioSpan.)
     void zoomViewOverThePanel()
     {
         Session r(unlocked(), 5000);
@@ -1225,9 +1233,9 @@ private slots:
                                       reinterpret_cast<const float*>(b.constData()) + b.size() / sizeof(float));
         };
 
-        // Zoom in to 10 kHz, the widget's own centre off the dial: the dial stays the centre.
-        QCOMPARE(zoom(7.080, 0.010), ReceiveDispatch::Dispatched);
-        QVERIFY(!pan.isEmpty());
+        // Zoom in to 10 kHz around the dial.
+        QCOMPARE(zoom(7.074, 0.010), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(!pan.isEmpty());
         QVERIFY(std::abs(lastPan().first - 7.074) < 1e-9 && std::abs(lastPan().second - 0.010) < 1e-9);
         QTRY_COMPARE(r.panel.received.count(QStringLiteral("set zoom 8")), 1);   // 12.5 kHz holds it
         r.panel.socket->sendBinaryMessage(spectrumFrame(1024));
@@ -1239,16 +1247,18 @@ private slots:
         QTRY_VERIFY(std::abs(lastPan().first - 7.080) < 1e-9);
         QVERIFY(std::abs(lastPan().second - 0.010) < 1e-9);
 
-        // A centre alone (a drag) does not retune and is refused, as before.
+        // A centre alone (a drag) does not retune: nothing goes to the radio.
         const int sets = r.panel.received.size();
-        QCOMPARE(zoom(7.090, std::nullopt), ReceiveDispatch::Unsupported);
+        const int tunes = r.tciRequests().size();
+        QCOMPARE(zoom(7.082, std::nullopt), ReceiveDispatch::Dispatched);
         QTest::qWait(100);
         QCOMPARE(r.panel.received.size(), sets);
+        QCOMPARE(r.tciRequests().size(), tunes);
 
         // Wider than the radio's widest (100 kHz processed): clamped; the radio to zoom 1;
         // the frames at its current 25 kHz padded with the floor.
         QCOMPARE(zoom(7.080, 0.5), ReceiveDispatch::Dispatched);
-        QVERIFY(std::abs(lastPan().second - 0.100) < 1e-9);
+        QTRY_VERIFY(std::abs(lastPan().second - 0.100) < 1e-9);
         QTRY_COMPARE(r.panel.received.count(QStringLiteral("set zoom 1")), 1);
         r.panel.socket->sendBinaryMessage(spectrumFrame(1024));
         QTRY_COMPARE(spec.count(), 2);
@@ -1284,6 +1294,91 @@ private slots:
         QCOMPARE(spec.last().at(1).toByteArray().size(), qsizetype(533 * sizeof(float)));   // 50 kHz / 93.75 Hz
         QTest::qWait(100);
         for (const QString& t : r.panel.received) { QVERIFY2(!t.startsWith(QLatin1String("set zoom")), qPrintable(t)); }
+    }
+
+    // A drag (a centre alone) or a zoom anchored off the dial moves the view inside the
+    // radio's span, never retunes, and is always answered with where the view is, the same
+    // place included, so a widget that moved on its own is pulled to where the frames are
+    // cut. (Paul, 2026-12-17: after a drag the trace sat 3.5 kHz off the waterfall, because
+    // the frames were still cut around the dial.) Unzoomed there is no room: the dial.
+    void zoomViewMovesInsideTheRadioSpan()
+    {
+        Session r(unlocked(), 5000);                           // kState: 7.074 MHz
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        QTRY_COMPARE(r.panel.received.count(QStringLiteral("psd?")), 1);
+        QSignalSpy spec(&r.backend, &IRadioBackend::spectrumFrameReady);
+        QSignalSpy pan(&r.backend, &IRadioBackend::panCenterBandwidthChanged);
+        // Raw, 512 bins over 7.050..7.098 MHz (93.75 Hz each); a peak in bin 309, 7.079 MHz.
+        const auto frame = [] { return rawSpectrum(512, 7074000, 48000, 1, 0, -1000, 0, 309, -500); };
+        r.panel.socket->sendBinaryMessage(frame());
+        QTRY_COMPARE(spec.count(), 1);
+        const auto ask = [&r](std::optional<double> centreMhz, std::optional<double> widthMhz) {
+            PanGeometryRequest g;
+            g.centerMhz = centreMhz;
+            g.bandwidthMhz = widthMhz;
+            return r.backend.requestPanDisplay(QStringLiteral("0"), QString(),
+                                               PanDisplayRequest{PanDisplayField::Geometry, g});
+        };
+        const auto centreIs = [&pan](double mhz) {
+            return !pan.isEmpty() && std::abs(pan.last().at(1).toDouble() - mhz) < 1e-9;
+        };
+        const int tunes = r.tciRequests().size();
+
+        // Unzoomed (the radio's whole 48 kHz): no room, a drag is answered with the dial.
+        pan.clear();
+        QCOMPARE(ask(7.080, std::nullopt), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(centreIs(7.074));
+
+        // Zoomed to 10 kHz, then dragged 5 kHz up: the view's centre, not the dial.
+        QCOMPARE(ask(7.074, 0.010), ReceiveDispatch::Dispatched);
+        pan.clear();
+        QCOMPARE(ask(7.079, std::nullopt), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(centreIs(7.079));
+        QVERIFY(std::abs(pan.last().at(2).toDouble() - 0.010) < 1e-9);
+        // The frames are cut around it: the 7.079 MHz peak in the middle of the view.
+        r.panel.socket->sendBinaryMessage(frame());
+        QTRY_COMPARE(spec.count(), 2);
+        const QByteArray b = spec.last().at(1).toByteArray();
+        const std::vector<float> bins(reinterpret_cast<const float*>(b.constData()),
+                                      reinterpret_cast<const float*>(b.constData()) + b.size() / sizeof(float));
+        QCOMPARE(bins.size(), std::size_t(107));               // 10 kHz / 93.75 Hz
+        const auto peak = std::max_element(bins.cbegin(), bins.cend()) - bins.cbegin();
+        QVERIFY2(std::abs(peak - 53) <= 1, qPrintable(QString::number(peak)));
+
+        // Past the radio's span: kept inside it (48 kHz around the dial leaves 19 kHz).
+        pan.clear();
+        QCOMPARE(ask(7.200, std::nullopt), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(centreIs(7.093));
+        // The same place asked again is answered again: the widget's pull-back. Answered
+        // after the request returns, not inside it: on Dispatched, RadioModel writes the
+        // requested centre itself when the geometry did not move (as here, clamped to the
+        // same place), and the answer must land after that write to undo it.
+        pan.clear();
+        QCOMPARE(ask(7.300, std::nullopt), ReceiveDispatch::Dispatched);
+        QVERIFY(pan.isEmpty());
+        QTRY_VERIFY(centreIs(7.093));
+
+        // A zoom anchored off the dial takes its centre too, kept inside the span.
+        pan.clear();
+        QCOMPARE(ask(7.060, 0.020), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(centreIs(7.060));
+        QVERIFY(std::abs(pan.last().at(2).toDouble() - 0.020) < 1e-9);
+        QCOMPARE(ask(7.090, std::nullopt), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(centreIs(7.088));                          // (48 - 20) / 2 = 14 kHz of room
+
+        // A tune inside the view leaves it still; one outside it puts the view on the dial.
+        pan.clear();
+        r.sendState(QByteArray(unlocked()).replace("7074000", "7080000"));
+        QTRY_VERIFY(!pan.isEmpty());
+        QVERIFY(centreIs(7.088));
+        pan.clear();
+        r.sendState(QByteArray(unlocked()).replace("7074000", "7150000"));
+        QTRY_VERIFY(centreIs(7.150));
+
+        // None of it retuned the radio.
+        QCOMPARE(r.tciRequests().size(), tunes);
+        for (const QString& t : r.panel.received) { QVERIFY2(!t.startsWith(QLatin1String("set freq")), qPrintable(t)); }
     }
 
     // ---- Raw spectrum (modified firmware, "psd?") vs the stock Panel spectrum ----

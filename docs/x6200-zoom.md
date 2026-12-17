@@ -99,28 +99,45 @@ Facts settled from the firmware source, so no measurement was needed:
 The seam: the base `IRadioBackend::requestPanDisplay` refuses a Geometry request that
 carries a centre when Center is not declared, and AetherSDR's -/+ zoom always sends the
 centre with the width. So the X6200 overrides `requestPanDisplay` for Geometry: the width
-is taken (`setPanBandwidth`), the centre is ignored (it is the dial), and a centre alone
-(a drag) is still refused, as before, so a drag never retunes.
+is taken (`setPanBandwidth`), and a centre, with or without a width (a drag, a zoom
+anchored at the pointer), places the view inside the radio's span. Neither ever retunes.
+
+Fixed the same day (Paul's first look): at first the centre was ignored and a drag was
+refused, but the widget moves its view locally while dragging and nothing pulled it
+back, so the trace (stretched over the widget's axis) sat a drag's width off the
+waterfall (placed by the reported centre). Now the backend keeps the view's centre and
+always answers with it.
 
 Behaviour:
 - Declared: `PanDisplayField::Geometry` with `PanGeometryComponent::Bandwidth` only, plus
   `localSpan` as before. Zoom limits are published: 5 kHz up to the radio's widest span
   (192 kHz raw, 100 kHz processed), so the -/+ no longer zooms out past the radio's span
   into black edges.
-- A zoom stores the view width, publishes (dial, view) at once (so the model takes the
-  dial as the centre, not the zoom's own centre), and cuts every frame, raw or processed,
-  to the view around the dial at the radio's bin width (nearest bin, values unchanged;
-  floor where the view runs past the radio's span).
-- Every retune, zoom change and raw start/stop publishes the view width, not the radio's
-  span: **a retune no longer undoes the zoom.**
+- A zoom stores the view width; a centre stores where the view sits. The centre is kept
+  within (radio span - view) / 2 of the dial (`x6200ClampViewCentreHz`), since the
+  radio's span is centred on the dial; unzoomed there is no room and the view is the dial.
+- Every frame, raw or processed, is cut to the view around that centre at the radio's
+  bin width (nearest bin, values unchanged; floor where the view runs past the span).
+- The answer (view centre, view width) is published one turn of the event loop after the
+  request, the same values included: on Dispatched, RadioModel writes the requested
+  centre itself when the geometry did not move, and the backend's clamped centre has to
+  land after that write; RadioModel republishes an unchanged geometry for a non-Flex
+  backend, which pulls a widget that moved on its own back to the cut. While a drag is
+  in progress the widget holds these answers and applies the last one on release.
+- Every retune, zoom change and raw start/stop publishes the view, not the radio's span:
+  **a retune no longer undoes the zoom.** A tune that stays inside the view (a click on a
+  signal) leaves the view still; one that leaves it (a band change, a knob past the
+  edge) puts the view back on the dial.
 - Behind it, paired and not on the air, the backend asks the radio for the narrowest zoom
   whose span holds the view with a quarter again of room (`x6200ZoomForView`), only when
   that changes the radio's span. Unpaired, nothing is sent; the cut-out still works on
   whatever span the radio sends. A zoom changed at the radio is not fought: the view stays
   AetherSDR's.
 
-To check in the GUI and on the radio (Paul): the -/+ feel (dial-centred, no jump back),
-a drag after a zoom (local shift, refused as before), the radio's screen following,
-the zoom kept over a retune and a band change, raw vs stock firmware, and whether the
-quarter of drag room is right.
+Checked by Paul on the radio (2026-12-17): the radio's zoom follows, a drag does not
+retune, a zoom at the radio changes only the resolution; after the fix, a drag keeps
+trace and waterfall together, a click-tune inside the view leaves it still, knob tuning
+recentres only when the dial leaves the view, and a Cmd+wheel or pinch zoom anchors at
+the pointer. A band button tunes to its preset, as on every non-Flex radio (Paul's
+decision: kept as is for now).
 
