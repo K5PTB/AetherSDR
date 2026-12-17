@@ -173,6 +173,7 @@ private:
     void syncDisplayControls();
     void onRxGainMoved(int db);
     void noteTransmitted(const QString& message);
+    QToolButton* m_qsoClearChip{nullptr};   // the RX Frequency card's own Clear
     void showRxGain();
     void syncFilterChips();
     void updateBandOffList();
@@ -306,8 +307,8 @@ private:
     QSpinBox* m_labelFont{nullptr};
     MapDisplayWidget* m_map{nullptr};
     QLabel* m_mapSub{nullptr};
-    QToolButton* m_nearBtn{nullptr};
-    QToolButton* m_worldBtn{nullptr};
+    QToolButton* m_spanBtn{nullptr};   // the map's span: Near or World, one chip that alternates
+    bool m_mapNear = true;
     QToolButton* m_mapDisplayBtn{nullptr};
     QFrame* m_mapPanel{nullptr};
     QSpinBox* m_mapAge{nullptr};

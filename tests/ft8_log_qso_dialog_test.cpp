@@ -124,6 +124,34 @@ void cancelAndSatellite()
 
 } // namespace
 
+// Queue (Paul, 2026-12-12): the fields were so tall that the window had to be made too large to show their text.
+// At the default size (620 x 640) every field is at least its natural height, and none is as tall as before.
+void fieldsFitAtDefaultSize()
+{
+    Ft8LogQsoDialog* d = new Ft8LogQsoDialog(sample(), {}, QStringLiteral("/tmp/x/wsjtx_log.adi"));
+    d->resize(620, 640);
+    d->show();
+    QApplication::processEvents();
+    QStringList squeezed, tall;
+    int fields = 0;
+    for (QWidget* w : d->findChildren<QWidget*>()) {
+        if (!qobject_cast<QLineEdit*>(w) && !qobject_cast<QComboBox*>(w) && !qobject_cast<QDateTimeEdit*>(w)) continue;
+        if (qobject_cast<QLineEdit*>(w) && qobject_cast<QAbstractSpinBox*>(w->parentWidget())) continue;   // an editor inside
+        if (qobject_cast<QLineEdit*>(w) && qobject_cast<QComboBox*>(w->parentWidget())) continue;
+        ++fields;
+        if (w->height() < w->sizeHint().height()) squeezed << QStringLiteral("%1 %2<%3").arg(w->objectName()).arg(w->height()).arg(w->sizeHint().height());
+        // The Dialog scale's fields were 39 px (41 for a combo); compact ones are about 21-23, a date-time spin box up to
+        // 32 under some platforms' metrics (the offscreen one ctest uses).
+        if (w->height() > 34) tall << QStringLiteral("%1 %2").arg(w->objectName()).arg(w->height());
+    }
+    std::printf("      %d fields; squeezed: %s; too tall: %s; window %dx%d\n", fields, qPrintable(squeezed.join(QLatin1String(", "))),
+                qPrintable(tall.join(QLatin1String(", "))), d->width(), d->height());
+    check(fields >= 17 && squeezed.isEmpty(), "at 620 x 640 no field is squeezed below its natural height");
+    check(tall.isEmpty(), "no field is as tall as the Dialog scale made them (at most 34 px)");
+    d->close();
+    QApplication::processEvents();
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile("ft8-log-qso-dialog");
@@ -134,5 +162,6 @@ int main(int argc, char** argv)
     qRegisterMetaType<Ft8PocConfig::Logging::Remember>();
     fieldsAndOk();
     cancelAndSatellite();
+    fieldsFitAtDefaultSize();
     return g_failures ? 1 : 0;
 }
