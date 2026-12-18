@@ -65,10 +65,14 @@ public:
     // receive and a Panel ping answered within kLinkOkRttMs (asked every kLinkProbeMs).
     static constexpr int kLinkOkRttMs = 250;
     static constexpr int kLinkProbeMs = 1000;
-    // SWR watchdog (Paul, 2026-12-18): kSwrTripReadings readings in a row at kSwrTrip or
-    // more (the radio sends one every 100 ms while on the air) unkey our transmission.
-    static constexpr double kSwrTrip = 3.0;
-    static constexpr int kSwrTripReadings = 2;
+    // The radio's own SWR protection (Settings > SWR protection, 1.5:1 to 5.0:1 or off,
+    // 2.0:1 by default) ends any transmission whose SWR stays over its limit for 300 ms,
+    // and says so only on its screen. AetherSDR cannot read that limit; a transmission
+    // the radio ends after kSwrStopReadings readings in a row at kSwrStopMin or more (the
+    // lowest limit it offers; one reading every 100 ms) is told as most likely that stop
+    // (Paul, 2026-12-18: an explanation in place of a watchdog of our own).
+    static constexpr double kSwrStopMin = 1.5;
+    static constexpr int kSwrStopReadings = 3;
     // CW text: how long a trx:0,false before the radio keyed waits for its TX before it
     // reads as a refusal (the radio's back-to-receive for an earlier text can come then).
     static constexpr int kCwRefusalWaitMs = 500;
@@ -212,7 +216,7 @@ private:
     void onTxChrono(int samples);
     void onTrxReply(bool keyed);
     void onKeyConfirmTimeout();
-    // Slow link (kTxLinkLagMs) and SWR watchdog (kSwrTrip).
+    // Slow link (kTxLinkLagMs).
     void checkTxLag();
     void stopOwnTx(const QString& reason);
     void setLinkSlow(const QString& why);
@@ -337,7 +341,8 @@ private:
     bool m_linkSlow = false;                  // keying waits for the link to catch up
     int m_lastRttMs = -1;
     QTimer m_linkProbe;
-    int m_swrHigh = 0;                        // readings in a row at kSwrTrip or more
+    int m_swrRun = 0;                         // our TX: readings in a row at kSwrStopMin or more
+    double m_swrLast = 0.0;                   // the last of them
     // CW text (docs section 11): m_cwText from this client's first cw_macros until the
     // radio's cw_macros_empty (or a refusal, a stop, an unkey); m_cwKeyed once the radio
     // reported TX during it; m_cwChars the characters sent in it, kept under the radio's

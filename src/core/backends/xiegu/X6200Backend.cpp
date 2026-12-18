@@ -404,7 +404,7 @@ void X6200Backend::teardown(const QString& reason)
     m_lastRttMs = -1;
     m_linkProbe.stop();
     m_txLagCheck.stop();
-    m_swrHigh = 0;
+    m_swrRun = 0;
     m_ownTciSetMs = 0;
     // A closed TCI socket stops this client's CW text on the radio.
     endCwText();
@@ -1227,7 +1227,7 @@ void X6200Backend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation
     m_txIntent = true;
     m_txFirstChronoMs = 0;
     m_txChronoSamplesAfterFirst = 0;
-    m_swrHigh = 0;
+    m_swrRun = 0;
     m_txStats = TxStats{};
     m_txStats.startMs = QDateTime::currentMSecsSinceEpoch();
     m_keyConfirm.start();
@@ -2023,8 +2023,17 @@ void X6200Backend::onTxState(bool tx)
     // TX meter presentation ends with the transmission.
     emit meterUpdate(QStringLiteral("TX:FWDPWR"), 0.0);
     if (m_txIntent && m_txConfirmed) {
-        reportTxFailure(tr("The X6200 ended the transmission (no TX audio for 0.5 s, its "
-                           "3-minute limit, or a stop at the radio)."));
+        // The radio's SWR stop is said only on its own screen: told here when the SWR
+        // stayed high up to the end (kSwrStopMin).
+        if (m_swrRun >= kSwrStopReadings) {
+            qCWarning(lcX6200) << "the radio ended our TX with the SWR at" << m_swrLast;
+            reportTxFailure(tr("The X6200 stopped the transmission with the SWR at %1:1, most "
+                               "likely its SWR protection (set on the radio). Check the antenna "
+                               "and its cable.").arg(m_swrLast, 0, 'f', 1));
+        } else {
+            reportTxFailure(tr("The X6200 ended the transmission (no TX audio for 0.5 s, its "
+                               "3-minute limit, its SWR protection, or a stop at the radio)."));
+        }
         endTxIntent();
     }
 }
@@ -2039,23 +2048,20 @@ void X6200Backend::onTxMeters(double watts, double swr, double alc)
     }
     emit meterUpdate(QStringLiteral("TX:FWDPWR"), watts);
     if (swr >= 1.0) { emit meterUpdate(QStringLiteral("TX:SWR"), swr); }
-    // SWR watchdog: our own transmission only (voice/data, CW text), not the radio's
-    // TUNE or ATU cycle, whose SWR is high by nature and which the radio cuts itself.
-    const bool ours = (m_txIntent && m_txConfirmed) || (m_cwText && m_cwKeyed);
-    if (!ours) {
-        m_swrHigh = 0;
+    // The SWR run of our own voice/data transmission, which tells why the radio ended it
+    // (onTxState). Not the radio's TUNE or ATU cycle, whose SWR is high by nature; not CW
+    // text, which the radio's break-in takes off the air between words anyway.
+    if (!(m_txIntent && m_txConfirmed)) {
+        m_swrRun = 0;
         return;
     }
-    m_swrHigh = swr >= kSwrTrip ? m_swrHigh + 1 : 0;
-    if (m_swrHigh >= kSwrTripReadings) {
-        stopOwnTx(tr("Transmission stopped: SWR %1:1 (the limit is %2:1). Check the antenna "
-                     "and its cable.").arg(swr, 0, 'f', 1).arg(kSwrTrip, 0, 'f', 0));
-    }
+    m_swrRun = swr >= kSwrStopMin ? m_swrRun + 1 : 0;
+    m_swrLast = swr;
 }
 
 void X6200Backend::stopOwnTx(const QString& reason)
 {
-    m_swrHigh = 0;
+    m_swrRun = 0;
     if (m_txIntent) {
         reportTxFailure(reason);
         endTxIntent();
@@ -2170,7 +2176,7 @@ void X6200Backend::endTxIntent()
     m_txLagCheck.stop();
     m_txFirstChronoMs = 0;
     m_txChronoSamplesAfterFirst = 0;
-    m_swrHigh = 0;
+    m_swrRun = 0;
     m_micPeakWindow = 0.0f;
     m_micPeakChronos = 0;
     m_txIntent = false;
