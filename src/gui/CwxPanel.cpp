@@ -894,6 +894,16 @@ void CwxPanel::setSpeedOffered(bool offered, const QString& reason)
     AetherSDR::setCapabilityGrey(m_speedSpin, !offered, reason);
 }
 
+void CwxPanel::setTransmitLockedReason(const QString& sentence)
+{
+    const bool locked = !sentence.isEmpty();
+    const QString reason = locked ? sentence.arg(tr("CW text")) : QString();
+    for (QWidget* w : {static_cast<QWidget*>(m_textEdit), static_cast<QWidget*>(m_sendBtn),
+                       static_cast<QWidget*>(m_liveBtn)}) {
+        AetherSDR::setCapabilityGrey(w, locked, reason);
+    }
+}
+
 void CwxPanel::setShortcutsEnabled(bool enabled)
 {
     for (auto* sc : m_shortcuts) sc->setEnabled(enabled);

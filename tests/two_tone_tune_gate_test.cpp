@@ -302,6 +302,38 @@ static void clientTuneCases()
     check(tune->isEnabled() && tune->toolTip() == ownTip, "client tune: restored to its own state");
 }
 
+// A radio that transmits only once paired (the X6200): MOX and RF power greyed with
+// the lock's sentence, each naming itself, and restored as they were.
+static void transmitLockCases()
+{
+    const QString sentence = QStringLiteral("Pair with the radio to enable %1");
+    Fixture f(true, true);
+    TxApplet applet;
+    applet.setRadioModel(&f.radio);
+    applet.setTransmitModel(&f.radio.transmitModel());
+    QPushButton* mox = nullptr;
+    for (QPushButton* b : applet.findChildren<QPushButton*>()) {
+        if (b->accessibleName() == QLatin1String("MOX transmit")) mox = b;
+    }
+    QSlider* power = nullptr;
+    for (QSlider* s : applet.findChildren<QSlider*>()) {
+        if (s->accessibleName() == QLatin1String("RF power")) power = s;
+    }
+    check(mox && power, "transmit lock: MOX and RF power found");
+    if (!mox || !power) return;
+    const QString moxTip = mox->toolTip();
+    check(mox->isEnabled() && power->isEnabled(), "transmit lock: live by default");
+    applet.setTransmitLockedReason(sentence);
+    check(!mox->isEnabled() && mox->toolTip() == QStringLiteral("Pair with the radio to enable MOX")
+              && mox->accessibleDescription() == mox->toolTip(),
+          "transmit lock: MOX greyed with its reason on both channels");
+    check(!power->isEnabled() && power->toolTip() == QStringLiteral("Pair with the radio to enable RF power"),
+          "transmit lock: RF power greyed with its reason");
+    applet.setTransmitLockedReason(QString());
+    check(mox->isEnabled() && mox->toolTip() == moxTip && power->isEnabled(),
+          "transmit lock: restored when paired");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("two-tone-tune-gate-test"));
@@ -315,6 +347,7 @@ int main(int argc, char** argv)
     midiCases();
     registryKeyingCases();
     clientTuneCases();
+    transmitLockCases();
 
     std::printf("two_tone_tune_gate_test: %s\n", g_failures == 0 ? "PASS" : "FAIL");
     return g_failures == 0 ? 0 : 1;

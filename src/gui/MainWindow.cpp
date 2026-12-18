@@ -8520,6 +8520,7 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
             tx->setTunePowerOffered(!connected || caps.offers(RadioCapabilities::OptionalControl::TunePower),
                 tr("This radio's TUNE power is set on the radio itself"));
             tx->setTunerLockedReason(lockReason.isEmpty() ? QString() : lockReason.arg(tr("the ATU")));
+            tx->setTransmitLockedReason(lockReason);
             tx->setProfilesOffered(profilesOffered,
                 tr("This radio has no profiles AetherSDR can load"));
         }
@@ -8532,6 +8533,7 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
             m_cwxPanel->setSpeedOffered(
                 !connected || caps.offers(RadioCapabilities::OptionalControl::CwTransmit),
                 tr("Set the CW speed on the radio (KEY Speed); this shows the radio's speed"));
+            m_cwxPanel->setTransmitLockedReason(lockReason);
         }
         if (auto* band = m_appletPanel->bandApplet()) {
             band->setTransverterSetupOffered(!connected

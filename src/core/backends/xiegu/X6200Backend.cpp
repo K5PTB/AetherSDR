@@ -180,7 +180,10 @@ RadioCapabilities X6200Backend::capabilities() const
     c.tuningMaxHz = static_cast<double>(kVhfMaxHz);
     c.sliceFrequencyControl = {SliceFrequencyControl::Authority::Radio, kHfMinHz, kVhfMaxHz};
     // Transmit (M3): keyed over TCI, confirmed by the Panel's own `tx` readback, TX
-    // audio over the seam at 24 kHz, power as TCI `drive` (the radio stores it).
+    // audio over the seam at 24 kHz, power as the Panel's `set pwr` (the radio stores it).
+    // Paired only: unpaired, AetherSDR listens and tunes (frequency, mode, filter, AGC
+    // over TCI) but keys nothing, sends no CW text and sets no power or RIT; those are
+    // greyed with receiveControlsLockedReason (Paul, 2026-12-18).
     c.canTransmit = true;
     // CW text with the radio's own keyer (TCI cw_macros, docs section 11): the CWX
     // panel and macros. Its speed is the radio's KEY Speed; cwTextControl stays empty.
@@ -1194,6 +1197,13 @@ void X6200Backend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation
         completion.finish();   // already asked; one start per transmission
         return;
     }
+    if (!panelControlPath()) {
+        // Unpaired, AetherSDR only listens (Paul, 2026-12-18: a shortwave receiver that
+        // tunes, never transmits). TCI would key it: a tailnet client reaches it as
+        // local, past the radio's pairing and its Ask before TX.
+        emit transmitFailed(tr("Not keyed: pair with the X6200 to transmit."));
+        return;
+    }
     if (m_linkSlow) {
         // What a slow link left queued must reach the radio before a new start, or the
         // start comes late and outlives its unkey (the hotspot run, 2026-12-18).
@@ -1243,6 +1253,7 @@ QString X6200Backend::sendCwText(const QString& text,
         return tr("transmit operation is no longer admitted");
     }
     if (!m_connected || !m_last || !m_tci) { return tr("radio is not connected"); }
+    if (!panelControlPath()) { return tr("pair with the X6200 to send CW text"); }   // unpaired: listens only
     const std::optional<QString> mode = neutralModeForRadio(m_last->mode);
     if (!mode || (*mode != QLatin1String("CW") && *mode != QLatin1String("CWL"))) {
         return tr("the X6200 keys CW text only in CW or CW-R");
@@ -1447,6 +1458,11 @@ void X6200Backend::publishTune(bool on)
 ReceiveDispatch X6200Backend::requestRit(bool on, int hz)
 {
     if (!m_connected || !m_tci) { return ReceiveDispatch::Unsupported; }
+    if (!panelControlPath()) {
+        // Unpaired, AetherSDR only listens: RIT stays the radio's, shown again.
+        publishRit();
+        return ReceiveDispatch::Unsupported;
+    }
     hz = std::clamp(hz, -kX6200RitMaxHz, kX6200RitMaxHz);         // the radio's range
     // AetherSDR sends its on/off and its offset together; the radio has one value.
     int target = hz;                         // an offset: on at it, 0 is off
@@ -1679,14 +1695,9 @@ void X6200Backend::setTxPower(int percent)
         m_powerSettle.start(m_settleMs);
         return;
     }
-    if (!m_powerReq && driveForWatts(m_last->pwr) == want) { return; }
-    if (!m_tci->requestDrive(want)) {
-        republishPower();
-        return;
-    }
-    m_powerReq = want;
-    m_powerReqTenths.reset();
-    m_powerSettle.start(m_settleMs);
+    // Unpaired, AetherSDR only listens: the power stays the radio's, shown again (TCI's
+    // drive would set it past the radio's pairing).
+    republishPower();
 }
 
 ReceiveDispatch X6200Backend::requestSliceControl(int sliceId, const SliceControlRequest& request)

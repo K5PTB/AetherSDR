@@ -625,6 +625,13 @@ void TxApplet::setTunerLockedReason(const QString& reason)
     updateAtuAvailability();
 }
 
+void TxApplet::setTransmitLockedReason(const QString& sentence)
+{
+    const bool locked = !sentence.isEmpty();
+    setCapabilityGrey(m_moxBtn, locked, locked ? sentence.arg(tr("MOX")) : QString());
+    setCapabilityGrey(m_rfPowerSlider, locked, locked ? sentence.arg(tr("RF power")) : QString());
+}
+
 void TxApplet::setProfilesOffered(bool offered, const QString& reason)
 {
     setCapabilityGrey(m_profileCombo, !offered, reason);

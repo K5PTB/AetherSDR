@@ -107,6 +107,9 @@ public:
     // OptionalControl::CwTransmit not offered, the X6200): the Speed box is
     // greyed with the reason and still shows the radio's speed.
     void setSpeedOffered(bool offered, const QString& reason);
+    // Non-empty (a sentence with %1 for the control's name): the text input, Send and
+    // Live are greyed with it (a radio that transmits only once paired). Empty restores.
+    void setTransmitLockedReason(const QString& sentence);
 
     // Inspection accessors for the in-flight bubble — used by tests to
     // verify the macro-history + ESC-strikeout behavior wired in #3146

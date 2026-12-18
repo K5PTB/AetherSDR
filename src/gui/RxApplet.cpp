@@ -2283,7 +2283,10 @@ void RxApplet::setRadioModel(RadioModel* radioModel)
                         || (m_slice && caps.receiveDspControl->supports(
                             ReceiveDspControl::Feature::Rit, m_slice->mode()));
                 });
+            // Greyed while the backend locks its controls (X6200 unpaired: it only listens).
+            m_filterAvailability->registerReceiveLock(widget, tr("RIT"));
         }
+        m_filterAvailability->registerReceiveLock(m_lockBtn, tr("the VFO lock"));
         // Controls the radio does not offer to AetherSDR (X6200 controls sweep).
         for (QWidget* widget : {static_cast<QWidget*>(m_xitOnBtn), static_cast<QWidget*>(m_xitZero),
                                 static_cast<QWidget*>(m_xitMinus), static_cast<QWidget*>(m_xitLabel),
