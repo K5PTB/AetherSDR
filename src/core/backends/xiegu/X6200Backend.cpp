@@ -425,8 +425,10 @@ void X6200Backend::onHello(const QString& version, const QString& boot)
     sendAuthIfReady();
     // A modified firmware answers "psd?" with a raw frame; a stock one with "err unknown
     // command psd?", and nothing changes. One question until the first answer.
-    m_rawPoll.start(kRawRetryMs);
-    askRawSpectrum();
+    if (m_rawWanted) {
+        m_rawPoll.start(kRawRetryMs);
+        askRawSpectrum();
+    }
     if (m_phase == Phase::Connecting && m_pending) { completeConnect(); }
 }
 
@@ -751,7 +753,7 @@ bool X6200Backend::rawFresh() const
 
 void X6200Backend::askRawSpectrum()
 {
-    if (m_raw == RawSpectrum::Unsupported || !m_panel || m_phase == Phase::Idle) {
+    if (!m_rawWanted || m_raw == RawSpectrum::Unsupported || !m_panel || m_phase == Phase::Idle) {
         m_rawPoll.stop();
         return;
     }
@@ -768,6 +770,25 @@ void X6200Backend::askRawSpectrum()
     }
 }
 
+void X6200Backend::setRawWanted(bool wanted)
+{
+    if (wanted == m_rawWanted) { return; }
+    m_rawWanted = wanted;
+    qCInfo(lcX6200) << "raw spectrum" << (wanted ? "enabled" : "disabled") << "from the Display panel";
+    if (!wanted) {
+        m_rawPoll.stop();
+        // Not fresh from now: the next processed frame takes over (onSpectrum), span and all.
+        m_lastRawMs = 0;
+        return;
+    }
+    if (m_raw == RawSpectrum::Unsupported || !m_panel || m_phase == Phase::Idle || !m_helloSeen) { return; }
+    m_rawInFlight = 0;
+    m_rawHoldUntilMs = 0;
+    m_rawSeq = 0;                            // the radio's last frame is drawn again, not skipped
+    m_rawPoll.start(m_raw == RawSpectrum::On ? kRawAskEveryMs : kRawRetryMs);
+    askRawSpectrum();
+}
+
 void X6200Backend::onRawSpectrum(const RawSpectrumFrame& frame)
 {
     if (m_phase == Phase::Idle || m_raw == RawSpectrum::Unsupported) { return; }
@@ -776,10 +797,11 @@ void X6200Backend::onRawSpectrum(const RawSpectrumFrame& frame)
     if (m_raw == RawSpectrum::Unknown) {
         m_raw = RawSpectrum::On;
         qCInfo(lcX6200) << "the firmware answers psd?: using its raw spectrum";
-        m_rawPoll.start(kRawAskEveryMs);     // from now on, the question clock
+        if (m_rawWanted) { m_rawPoll.start(kRawAskEveryMs); }   // from now on, the question clock
     }
     m_rawInFlight = std::max(0, m_rawInFlight - 1);
     m_rawLastReplyMs = now;
+    if (!m_rawWanted) { return; }            // an answer still on its way when the box was cleared
     const bool repeat = frame.seq == m_rawSeq;
     if (!m_connected || !m_last || m_last->tx) { return; }
     if (repeat && m_rawSpanHz != 0) {
@@ -1971,6 +1993,11 @@ void X6200Backend::invokeExtension(const QString& ns, const QString& verb,
     };
     if (ns != QLatin1String("x6200")) {
         fail(QStringLiteral("x6200: no extension '%1.%2'").arg(ns, verb));
+        return;
+    }
+    if (verb == QLatin1String("raw.set")) {        // TEMPORARY: see m_rawWanted
+        setRawWanted(arg.toBool());
+        if (requestId != 0) { emit extensionResult(requestId, QVariantMap{{QStringLiteral("raw"), m_rawWanted}}); }
         return;
     }
     if (verb == QLatin1String("status")) {

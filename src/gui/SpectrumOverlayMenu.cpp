@@ -2028,6 +2028,26 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         ++row;
     }
 
+    // TEMPORARY (X6200 firmware PR demo): switch between the modified firmware's
+    // raw spectrum and the Panel's processed one, to show the difference. X6200
+    // only, like the Scope row above; no stylesheet, as m_autoRfGainCheck.
+    {
+        m_x6200RawCheck = new QCheckBox(tr("Enable X6200 raw spectrum"));
+        m_x6200RawCheck->setObjectName(QStringLiteral("displayX6200RawCheck"));
+        m_x6200RawCheck->setChecked(true);
+        m_x6200RawCheck->setToolTip(tr(
+            "Ticked: the radio's raw spectrum (modified OpenX6X00 firmware).\n"
+            "Cleared: the processed spectrum the radio draws on its own screen.\n"
+            "Has no effect on stock firmware, which has only the processed one."));
+        m_x6200RawCheck->setAccessibleName(tr("Enable X6200 raw spectrum"));
+        m_x6200RawCheck->setVisible(false);
+        connect(m_x6200RawCheck, &QCheckBox::toggled, this, [this](bool on) {
+            emit x6200RawSpectrumChanged(on);
+        });
+        grid->addWidget(m_x6200RawCheck, row, 0, 1, 4);
+        ++row;
+    }
+
     // ── Sliders ───────────────────────────────────────────────────────────
 
     // AVG
@@ -3592,6 +3612,15 @@ void SpectrumOverlayMenu::setRadioFamily(const QString& family)
     }
     m_radioFamily = family;
     refreshScopeModeButtons();
+    if (m_x6200RawCheck) {
+        m_x6200RawCheck->setVisible(m_radioFamily.compare(QLatin1String("x6200"),
+                                                          Qt::CaseInsensitive) == 0);
+    }
+}
+
+bool SpectrumOverlayMenu::x6200RawSpectrumEnabled() const
+{
+    return !m_x6200RawCheck || m_x6200RawCheck->isChecked();
 }
 
 void SpectrumOverlayMenu::rebuildScopeModeButtons()

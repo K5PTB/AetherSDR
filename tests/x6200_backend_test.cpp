@@ -1498,6 +1498,46 @@ private slots:
         QVERIFY(!pan.isEmpty() && std::abs(pan.last().at(2).toDouble() - 0.025) < 1e-9);
     }
 
+    // TEMPORARY (firmware PR demo): x6200 raw.set false stops the questions, drops answers
+    // still on their way, and the very next processed frame is drawn with its own span;
+    // raw.set true asks again at once and the raw frames are the spectrum again.
+    void rawSpectrumSwitchedOffAndOn()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QTRY_COMPARE(r.panel.received.count(QStringLiteral("psd?")), 1);
+        QSignalSpy spec(&r.backend, &IRadioBackend::spectrumFrameReady);
+        QSignalSpy pan(&r.backend, &IRadioBackend::panCenterBandwidthChanged);
+        auto asked = [&] { return r.panel.received.count(QStringLiteral("psd?")); };
+        auto lastSize = [&] { return spec.last().at(1).toByteArray().size() / qsizetype(sizeof(float)); };
+        r.panel.socket->sendBinaryMessage(rawSpectrum(512, 7074000, 48000, 1, 0, -1000));
+        QTRY_COMPARE(spec.count(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(asked(), 1 + X6200Backend::kRawMaxInFlight, 300);
+
+        r.backend.invokeExtension(QStringLiteral("x6200"), QStringLiteral("raw.set"), 0, false);
+        const qsizetype off = asked();
+        pan.clear();
+        r.panel.socket->sendBinaryMessage(rawSpectrum(512, 7074000, 48000, 1, 0, -900));   // in flight
+        r.panel.socket->sendBinaryMessage(spectrumFrame(1024));
+        QTRY_COMPARE(spec.count(), 2);
+        QCOMPARE(lastSize(), qsizetype(1024));
+        QVERIFY(!pan.isEmpty() && std::abs(pan.last().at(2).toDouble() - 0.025) < 1e-9);
+        QTest::qWait(700);                    // past the retry time: nothing asked
+        QCOMPARE(asked(), off);
+        QCOMPARE(spec.count(), 2);
+
+        r.backend.invokeExtension(QStringLiteral("x6200"), QStringLiteral("raw.set"), 0, true);
+        QTRY_VERIFY_WITH_TIMEOUT(asked() > off, 200);
+        pan.clear();
+        r.panel.socket->sendBinaryMessage(rawSpectrum(512, 7074000, 48000, 1, 0, -800));
+        QTRY_COMPARE(spec.count(), 3);
+        QCOMPARE(lastSize(), qsizetype(512));
+        QVERIFY(!pan.isEmpty() && std::abs(pan.last().at(2).toDouble() - 0.048) < 1e-9);
+        r.panel.socket->sendBinaryMessage(spectrumFrame(1024));         // processed: not drawn
+        QTest::qWait(100);
+        QCOMPARE(spec.count(), 3);
+    }
+
     // A request pending at disconnect never speaks afterwards.
     void pendingRequestIsSilentAfterDisconnect()
     {
