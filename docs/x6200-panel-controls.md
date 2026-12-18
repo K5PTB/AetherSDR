@@ -388,7 +388,7 @@ Open: the CWX panel's own Speed box still looks live and changes nothing on the 
 in a later pass. Live test (dummy load, Paul's go): CWX text in CW and CW-R, a
 refusal with "Ask before TX", a stop mid-text, the KEY Speed shown.
 
-## 12. Transmit guards: a slow link, and SWR (built 2026-12-18, tested on the fakes)
+## 12. Transmit guards: a slow link, and SWR (built 2026-12-18, tested on the fakes; SWR reworked the same day)
 
 Found by radiocert on 2026-12-18. Over Paul's iPhone hotspot (172.20.10.x) the TCI link
 queued seconds of traffic under transmit load: an unkey reached the radio 3.8 s late, a
@@ -411,10 +411,20 @@ chose: unkey and refuse until the link catches up, with the reason (option A).
   on receive and a pong (`pong N`, timed per ping) returns within `kLinkOkRttMs` (250 ms),
   so whatever was queued has reached the radio before a new start. An idle round trip
   alone cannot predict this: the hotspot pinged 37 ms at rest.
-- **SWR watchdog** (Paul: 3:1 for now). Two `t` readings in a row (~200 ms) at
-  `kSwrTrip` or more unkey our own transmission (voice/data, or CW text with
-  `cw_macros_stop`) and say the reading. Not the radio's TUNE or ATU cycle (high SWR by
-  nature, cut by the radio itself), and never someone else's transmission.
+- **SWR: the radio's protection, explained here.** The radio has its own SWR protection
+  (Settings > SWR protection: 1.5:1 to 5.0:1 in 0.5 steps or Off, 2.0:1 by default;
+  `cfg_swr_protect`, `radio.c`, `swr_guard.h`). Over the limit for 300 ms it ends every
+  transmission, TCI's included (the modem bit drops, `swr_trip_cb`), and says "TX
+  stopped: SWR x.x" on its own screen only: the Panel reports no trip and the limit is
+  not in `state`. AetherSDR therefore does not unkey for SWR (an own 3:1 watchdog built
+  earlier the same day was removed, Paul 2026-12-18: at the radio's default it never
+  acted first). When the radio ends our voice/data transmission after `kSwrStopReadings`
+  (3) `t` readings in a row at `kSwrStopMin` (1.5:1, the lowest limit offered) or more,
+  the failure says "stopped the transmission with the SWR at x:1, most likely its SWR
+  protection"; otherwise the general "ended the transmission" names it among the causes.
+  It can be wrong only when the SWR sat between 1.5:1 and the radio's limit and the
+  transmission ended for another reason. CW text is left out: the radio's break-in takes
+  it off the air between words. Not the TUNE or ATU cycle, nor anyone else's TX.
 
 Not a watt limit: Paul ruled one unnecessary for a QRP radio (the X6200 tops out at 8 W).
 Note that the power percentage does not cap a loud SSB tone: 5% read a 1.5 W peak with a

@@ -1638,56 +1638,65 @@ private slots:
         QCOMPARE(r.tci.received.count(QStringLiteral("trx:0,true,tci;")), 1);
     }
 
-    // SWR watchdog: kSwrTripReadings readings in a row at kSwrTrip or more unkey our own
-    // transmission (voice, CW text) with the reading; one high reading, or someone
-    // else's transmission, does not.
-    void swrWatchdogStopsOurTransmission()
+    // The radio's own SWR protection ends a transmission and says so only on its screen:
+    // our voice/data transmission ended after kSwrStopReadings readings in a row at
+    // kSwrStopMin or more is told as that stop, with the reading. AetherSDR itself never
+    // unkeys for SWR (Paul, 2026-12-18: the radio's protection, not a second watchdog).
+    void radioSwrStopIsExplained()
     {
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
         TxTestAuthority auth;
         QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
         const auto unkeys = [&r] { return r.tci.received.count(QStringLiteral("trx:0,false;")); };
+        const auto t = [&r](const char* swr) {
+            r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 %1 0.0").arg(QLatin1String(swr)));
+        };
 
-        // The radio on the air for someone else (its mic PTT): never ours to stop.
+        // The radio on the air for someone else (its mic PTT): nothing to say or stop.
         r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
-        r.panel.socket->sendTextMessage(QStringLiteral("t 2.0 5.00 0.0"));
-        r.panel.socket->sendTextMessage(QStringLiteral("t 2.0 5.00 0.0"));
-        r.panel.socket->sendTextMessage(QStringLiteral("t 2.0 5.00 0.0"));
+        t("5.00"); t("5.00"); t("5.00");
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
         QTest::qWait(150);
         QCOMPARE(failSpy.count(), 0);
         QCOMPARE(unkeys(), 0);
-        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
-        QTest::qWait(100);
 
+        // Ours at a high SWR: AetherSDR never unkeys for it (the radio's protection
+        // does); the radio's end is told with the last reading.
         r.backend.setKeying(true, auth.operation);
         r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
         QTest::qWait(100);
-        // One high reading between good ones: kept on the air.
-        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 1.20 0.0"));
-        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 3.50 0.0"));
-        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 2.90 0.0"));
-        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 3.50 0.0"));
+        t("4.00"); t("4.00"); t("4.00"); t("4.20");
         QTest::qWait(150);
         QCOMPARE(failSpy.count(), 0);
         QCOMPARE(unkeys(), 0);
-        // Two in a row at the limit: unkeyed, said with the reading.
-        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 3.00 0.0"));
-        QTRY_COMPARE(failSpy.count(), 1);
-        QVERIFY(failSpy.first().at(0).toString().contains(QLatin1String("SWR 3.0")));
-        QTRY_COMPARE(unkeys(), 1);
         r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        QTRY_COMPARE(failSpy.count(), 1);
+        QVERIFY(failSpy.last().at(0).toString().contains(QLatin1String("SWR at 4.2:1")));
+        QVERIFY(failSpy.last().at(0).toString().contains(QLatin1String("SWR protection")));
+        QCOMPARE(unkeys(), 0);
 
-        // CW text: the same watchdog stops it with cw_macros_stop.
+        // High, then a good reading, then only two high before the end: not an SWR stop
+        // (the run is broken, and two are fewer than the radio's 300 ms).
+        r.backend.setKeying(true, auth.operation);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTest::qWait(100);
+        t("3.00"); t("3.00"); t("1.20"); t("2.00"); t("2.00");
+        QTest::qWait(150);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        QTRY_COMPARE(failSpy.count(), 2);
+        QVERIFY(!failSpy.last().at(0).toString().contains(QLatin1String("SWR at")));
+        QVERIFY(failSpy.last().at(0).toString().contains(QLatin1String("ended the transmission")));
+
+        // CW text at a high SWR: left to the radio, nothing stopped from here.
         r.sendState(QByteArray(unlocked()).replace("\"mode\":3", "\"mode\":4"));   // CW
         QTRY_VERIFY(r.backend.sendCwText(QStringLiteral("CQ"), auth.operation).isEmpty());
         r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
         QTest::qWait(100);
-        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 4.00 0.0"));
-        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 4.00 0.0"));
-        QTRY_COMPARE(failSpy.count(), 2);
-        QVERIFY(failSpy.last().at(0).toString().contains(QLatin1String("SWR 4.0")));
-        QTRY_VERIFY(r.tci.received.contains(QStringLiteral("cw_macros_stop;")));
+        t("4.00"); t("4.00"); t("4.00");
+        QTest::qWait(150);
+        QCOMPARE(failSpy.count(), 2);
+        QVERIFY(!r.tci.received.contains(QStringLiteral("cw_macros_stop;")));
     }
 
     // A request pending at disconnect never speaks afterwards.
