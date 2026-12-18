@@ -7148,7 +7148,7 @@ QJsonObject AutomationServer::doConnect(const QString& action,
     }
 
     if (a == QLatin1String("ip")) {
-        // connect ip <host-or-ip> [flex|hl2|icom]
+        // connect ip <host-or-ip> [flex|hl2|anan|icom|x6200]
         // Without a family, discovery decides: an advertised address is probed with that
         // entry's family (#4912); an unadvertised one (e.g. off-subnet) falls back to the
         // connect dialog's radio-type selector. The reply's `familySource` says which
@@ -7163,15 +7163,19 @@ QJsonObject AutomationServer::doConnect(const QString& action,
         QString family;
         if (ipTokens.size() > 1) {
             family = ipTokens.at(1).toLower();
-            if (family != QLatin1String("flex") && family != QLatin1String("hl2")
-                && family != QLatin1String("icom")) {
+            // Every type the connect dialog's Radio type selector offers
+            // (ConnectionPanel::automationConnectByIp), so the bridge can reach each.
+            static const QStringList kTypes{QStringLiteral("flex"), QStringLiteral("hl2"),
+                                            QStringLiteral("anan"), QStringLiteral("icom"),
+                                            QStringLiteral("x6200")};
+            if (!kTypes.contains(family)) {
                 return err(QStringLiteral(
-                               "connect ip radio type must be flex, hl2 or icom, got '%1'")
+                               "connect ip radio type must be flex, hl2, anan, icom or x6200, got '%1'")
                                .arg(ipTokens.at(1)));
             }
         }
         if (ipTokens.size() > 2) {
-            return err(QStringLiteral("connect ip takes at most <host-or-ip> [flex|hl2|icom]"));
+            return err(QStringLiteral("connect ip takes at most <host-or-ip> [flex|hl2|anan|icom|x6200]"));
         }
 
         // Match on the textual address the list itself publishes, so a caller

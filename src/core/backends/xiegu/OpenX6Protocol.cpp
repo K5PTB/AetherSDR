@@ -671,6 +671,11 @@ std::optional<QString> panelSetAgcCommand(int radioAgc)
     return QStringLiteral("set agc %1").arg(radioAgc);
 }
 
+std::optional<QString> panelSetLockCommand(bool locked)
+{
+    return QStringLiteral("set lock %1").arg(locked ? 1 : 0);
+}
+
 int panelRxValue(PanelRxControl control, const PanelState& state)
 {
     switch (control) {

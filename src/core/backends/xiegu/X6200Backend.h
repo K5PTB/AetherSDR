@@ -125,6 +125,9 @@ public:
     void setPanAttenuator(const QString& panId, int step) override;
     ReceiveDispatch requestSliceDsp(int sliceId, const SliceDspRequest& request) override;
     ReceiveDispatch requestSliceSquelch(int sliceId, const SliceSquelchRequest& request) override;
+    // AetherSDR's VFO lock is the radio's own LOCK (`set lock`, `ulock`), both ways (Paul,
+    // 2026-12-18: "They should match each other").
+    ReceiveDispatch requestSliceLock(int sliceId, bool locked) override;
     // The model's typed routes. The power slider arrives here, not at setTxPower();
     // the X6200 has one receiver, so it is the active and the transmit slice.
     ReceiveDispatch requestSliceControl(int sliceId, const SliceControlRequest& request) override;
@@ -213,6 +216,9 @@ private:
     ReceiveDispatch requestRit(bool on, int hz);
     void flushRit();
     void expireRit();
+    void expireLock();
+    // A tune or mode change the radio's lock refuses: said once per hold, naming why.
+    void warnLockRefusal();
     void onRitOffset(int hz);
     // The radio's one RIT value as AetherSDR shows it: on when not 0, the offset as is.
     void adoptRit(int hz);
@@ -342,6 +348,14 @@ private:
     bool m_ritOn = false;
     int m_ritHz = 0;
     int m_ritLastHz = 0;
+    // Squelch: AetherSDR's last write was on at level 0, which the radio holds as its 0
+    // (open, no enable of its own). Only this tells that write's 0 from an off.
+    bool m_squelchOnAtZero = false;
+    // LOCK: asked, not yet shown by the radio (`ulock`); held until a state shows it or
+    // the settle time passes, then the radio's is shown again.
+    std::optional<bool> m_lockReq;
+    QTimer m_lockSettle;
+    bool m_lockRefusalSaid = false;           // this hold's refusal has been said
     std::optional<int> m_ritRadio;            // the radio's last rit_offset
     std::optional<int> m_ritReq;              // asked, not yet shown by the radio
     std::optional<int> m_ritQueued;           // waiting for its window
