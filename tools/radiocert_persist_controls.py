@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RX-only control-contract Persist scenario for radio-owned controls (Flex, HL2, Icom).
+"""RX-only control-contract Persist scenario for radio-owned controls (Flex, HL2, Icom, X6200).
 
 Three contracts, each the shape of an IC-7300MK2 defect a model test agreed with:
 
@@ -17,7 +17,8 @@ The preamp/ATT interlock and the SQL line's scale are in-session measurements
 in `radiocert meters` (front-end-interlock, squelch-scale), not here.
 
 An Icom connects by host. The runner never handles credentials: complete the
-sign-in in the client window at each launch.
+sign-in in the client window at each launch. An X6200 connects by host too and
+signs in by itself with the pairing token already saved in the OS keychain.
 """
 import argparse
 import hashlib
@@ -31,7 +32,7 @@ from pathlib import Path
 from radiocert_persist import Journal, StopRun, Supervisor, compare
 from radiocert_persist_applets import flatten, widgets, widget_value
 
-FAMILIES = ('flex', 'hl2', 'icom')
+FAMILIES = ('flex', 'hl2', 'icom', 'x6200')
 # Two IC-7300MK2 controls polls (3 s each) plus margin, at 0.5 s per sample.
 HOLD_SAMPLES = 15
 PROC_LEVEL = 'PhoneCwApplet/Processor level'
@@ -108,11 +109,13 @@ def sql_mode(tree):
 
 
 class ControlsRun:
-    def __init__(self, supervisor, journal, *, serial=None, icom_host=None, sign_in_seconds=300):
-        if bool(serial) == bool(icom_host):
-            raise ValueError('exactly one of serial or icom_host')
+    def __init__(self, supervisor, journal, *, serial=None, icom_host=None, x6200_host=None,
+                 sign_in_seconds=300):
+        if sum(bool(t) for t in (serial, icom_host, x6200_host)) != 1:
+            raise ValueError('exactly one of serial, icom_host or x6200_host')
         self.supervisor, self.journal = supervisor, journal
         self.serial, self.icom_host, self.sign_in_seconds = serial, icom_host, sign_in_seconds
+        self.x6200_host = x6200_host
         self.identity = {}
         self.baseline, self.expected = {}, {}
         self.sql_baseline = None
@@ -143,6 +146,12 @@ class ControlsRun:
                 print('Complete the Icom sign-in in the RadioCert Persist client window; '
                       'this runner never handles credentials.', flush=True)
                 deadline = time.monotonic() + self.sign_in_seconds
+            elif self.x6200_host:
+                # The saved pairing token signs in by itself; nothing to wait for.
+                self.journal.event('connect-pending', host=self.x6200_host, family='x6200')
+                self.supervisor.request({'cmd': 'connect', 'action': 'ip',
+                                         'value': f'{self.x6200_host} x6200'})
+                deadline = time.monotonic() + 30
             else:
                 radios = self.supervisor.request({'cmd': 'connect', 'action': 'list'}).get('radios', [])
                 matches = [r for r in radios if r.get('serial') == self.serial]
@@ -236,6 +245,13 @@ class ControlsRun:
         if type(maximum) is not int:
             self.journal.event('contract-gap', contract='range',
                                reason='snapshot publishes no speechProcLevelMaximum')
+            return
+        # A maximum is published whether or not the radio has a processor (the model's
+        # default): a control greyed because the radio does not offer it (the X6200) is
+        # a gap in this contract, not a reason to stop the others.
+        if self.reveal(PROC_ENABLE) == 'UI hidden or disabled; no bypass':
+            self.journal.event('contract-gap', contract='range',
+                               reason='speech processor control is greyed: not offered by this radio')
             return
         old = tx.get('speechProcLevel')
         seeds = range_seeds(maximum)
@@ -344,6 +360,7 @@ def main(argv=None):
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--serial', help='exact discovery serial (Flex, HL2)')
     target.add_argument('--icom-host', help='Icom network host; sign in through the client window')
+    target.add_argument('--x6200-host', help='X6200 network host; its saved pairing token signs in')
     parser.add_argument('--sign-in-seconds', type=int, default=300)
     args = parser.parse_args(argv)
     if args.command == 'plan':
@@ -351,8 +368,8 @@ def main(argv=None):
         return 0
     if sys.platform == 'win32':
         parser.error('process supervision currently supports macOS/Linux')
-    if not all((args.app, args.profile, args.output)) or not (args.serial or args.icom_host):
-        parser.error('run requires --app --profile --output and --serial or --icom-host')
+    if not all((args.app, args.profile, args.output)) or not (args.serial or args.icom_host or args.x6200_host):
+        parser.error('run requires --app --profile --output and --serial, --icom-host or --x6200-host')
     app = args.app.resolve()
     if app.suffix == '.app':
         app /= 'Contents/MacOS/AetherSDR'
@@ -366,7 +383,8 @@ def main(argv=None):
     output.mkdir(parents=True, mode=0o700)
     journal = Journal(output / 'persist.json', {'plan': plan(), 'app': str(app),
                       'sha256': hashlib.sha256(app.read_bytes()).hexdigest(),
-                      'target': {'serial': args.serial, 'icomHost': args.icom_host}})
+                      'target': {'serial': args.serial, 'icomHost': args.icom_host,
+                                 'x6200Host': args.x6200_host}})
     sources = {}
     for name in ('radiocert_persist_controls.py', 'radiocert_persist.py', 'radiocert_persist_applets.py'):
         source = Path(__file__).with_name(name).read_bytes()
@@ -379,7 +397,7 @@ def main(argv=None):
         supervisor.initialize_profile()
         supervisor.launch()
         ControlsRun(supervisor, journal, serial=args.serial, icom_host=args.icom_host,
-                    sign_in_seconds=args.sign_in_seconds).execute()
+                    x6200_host=args.x6200_host, sign_in_seconds=args.sign_in_seconds).execute()
         journal.event('client-left-open', pid=supervisor.process.pid)
         journal.data['status'] = 'completed'
     except (StopRun, OSError, ConnectionError, KeyError, ValueError, subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
