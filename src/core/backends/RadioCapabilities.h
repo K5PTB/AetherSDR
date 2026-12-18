@@ -1066,7 +1066,8 @@ struct RadioCapabilities {
     bool hasRadioSideDsp = false;
 
     // Non-empty: the receive front-end controls this backend offers (pan RF gain,
-    // preamp, attenuator; the slice's radio-side NB and NR; squelch) are shown with
+    // preamp, attenuator; the slice's radio-side NB and NR; squelch; RIT; the VFO lock),
+    // and the transmit ones (MOX, RF power, TUNE, the ATU, CW text), are shown with
     // the radio's values but cannot be changed now. The GUI greys them and shows this
     // sentence with %1 replaced by the control's name, e.g. "Pair with the radio to
     // enable %1" on an X6200 that is not paired. A backend announces a change with

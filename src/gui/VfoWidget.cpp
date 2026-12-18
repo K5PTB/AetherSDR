@@ -7258,6 +7258,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 }
             });
         for (QWidget* widget : m_ritControls) { registerSignalControl(widget, Feature::Rit); }
+        // Greyed while the backend locks its controls (X6200 unpaired: it only listens).
+        for (QWidget* widget : m_ritControls) { m_filterAvailability->registerReceiveLock(widget, tr("RIT")); }
+        m_filterAvailability->registerReceiveLock(m_lockVfoBtn.data(), tr("the VFO lock"));
 
         m_filterAvailability->registerWidget(m_autoAgcTButton,
             tr("Auto AGC-T requires a connected supported radio, an enabled license, and confirmed slice status"),

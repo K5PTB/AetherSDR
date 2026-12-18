@@ -92,6 +92,18 @@ panel, knob, touch), one Panel client, or one TCI client.
    (`set freq`, `set mode`, `set filter`, `set agc`, `set pwr`, ...) and TCI carries only
    audio and `trx` keying (which hands control back after the over). Unpaired, AetherSDR keeps
    working exactly as M3 does, over TCI.
+   Revised 2026-12-18 (Paul): paired, TCI carries only what the Panel has no command for
+   (audio both ways, `trx` keying with AetherSDR's audio, CW text, RIT); every setting
+   both can make goes over the Panel, so two APIs never race. Unpaired, AetherSDR is a
+   shortwave receiver: it watches, and tunes frequency, mode, filter and AGC over TCI (the
+   Panel refuses every `set` from an unpaired client). It keys nothing, sends no CW text
+   and sets no power or RIT: the backend refuses them with the reason (shortcuts, the
+   bridge, CAT and TCI servers included), and MOX, RF power, the CWX input/Send/Live, RIT
+   and the VFO lock are greyed with "Pair with the radio to enable ...", as TUNE, the ATU
+   and the receive front end already were. Keying over TCI unpaired would have leaned on
+   TCI trusting a tailnet client as local, past pairing and Ask before TX. Still true of
+   unpaired tuning: a TCI tune takes control from whoever holds it (the radio's rule), and
+   the radio's TCI trust setting (Operate / View) applies to it.
 2. **Settings from the radio still win** (Constitution II): the knob takes control; the
    `state` line is still the only truth path for every control.
 3. **Never on the whitelist:** `key POWER` (a hold powers the radio off), `key LOCK` (a hold

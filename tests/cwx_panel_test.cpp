@@ -618,6 +618,29 @@ void testSpeedGreyedWhenTheRadioOwnsIt()
     report("Speed box live again when offered", spin->isEnabled() && !spin->toolTip().contains(reason));
 }
 
+// A radio that transmits only once paired: the text input, Send and Live greyed with
+// the lock's sentence, and live again once paired.
+void testTransmitLockGreysTheSendControls()
+{
+    Fixture fixture;
+    QPushButton* send = nullptr;
+    QPushButton* live = nullptr;
+    for (QPushButton* b : fixture.panel.findChildren<QPushButton*>()) {
+        if (b->text() == QLatin1String("Send")) send = b;
+        if (b->text() == QLatin1String("Live")) live = b;
+    }
+    report("Send and Live are present", send && live);
+    if (!send || !live) { return; }
+    const bool sendWas = send->isEnabled();
+    fixture.panel.setTransmitLockedReason(QStringLiteral("Pair with the radio to enable %1"));
+    const QString reason = QStringLiteral("Pair with the radio to enable CW text");
+    report("Send greyed with the reason", !send->isEnabled() && send->toolTip() == reason);
+    report("Live greyed with the reason", !live->isEnabled() && live->toolTip() == reason);
+    fixture.panel.setTransmitLockedReason(QString());
+    report("Send restored when paired", send->isEnabled() == sendWas && send->toolTip() != reason);
+    report("Live restored when paired", live->toolTip() != reason);
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settingsProfile(QStringLiteral("aether-cwx-panel-test"));
@@ -643,6 +666,7 @@ int main(int argc, char** argv)
     reproduceIssue4945MinimizedHeight();
     testFireMacroFollowsFKeyRules();
     testSpeedGreyedWhenTheRadioOwnsIt();
+    testTransmitLockGreysTheSendControls();
 
     std::printf("\n%s\n",
                 g_failed == 0

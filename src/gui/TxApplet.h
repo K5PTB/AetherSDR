@@ -160,6 +160,9 @@ public:
     void setTunePowerOffered(bool offered, const QString& reason);
     // Non-empty: the ATU button is greyed with this reason (a radio locked until paired).
     void setTunerLockedReason(const QString& reason);
+    // Non-empty (a sentence with %1 for the control's name): MOX and RF power are
+    // greyed with it (a radio that transmits only once paired, the X6200). Empty restores.
+    void setTransmitLockedReason(const QString& sentence);
     void setProfilesOffered(bool offered, const QString& reason);
     void setRadioSideDspAvailable(bool v)
     {

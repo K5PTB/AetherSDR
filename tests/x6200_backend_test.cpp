@@ -849,6 +849,7 @@ private slots:
     {
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
+        QVERIFY(becomePaired(r));                              // only a paired client keys
         TxTestAuthority auth;
         QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
         QSignalSpy confirmSpy(&r.backend, &IRadioBackend::keyingStateConfirmed);
@@ -933,6 +934,7 @@ private slots:
     {
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
+        QVERIFY(becomePaired(r));                              // only a paired client keys
         TxTestAuthority auth;
         QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
         QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
@@ -958,6 +960,7 @@ private slots:
     {
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
+        QVERIFY(becomePaired(r));                              // only a paired client keys
         TxTestAuthority auth;
         QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
         r.backend.setKeying(true, auth.operation);
@@ -974,6 +977,7 @@ private slots:
     {
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
+        QVERIFY(becomePaired(r));                              // only a paired client keys
         TxTestAuthority auth;
         QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
         QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
@@ -1042,9 +1046,11 @@ private slots:
         QVERIFY(r.tci.received.filter(QStringLiteral("trx")).isEmpty());
     }
 
-    // Power: published from the Panel's `pwr` (as drive percent); a request is drive,
-    // confirmed by the state, or snapped back after the settle time.
-    void powerIsDriveConfirmedByState()
+    // Power: published from the Panel's `pwr` (as drive percent). Unpaired, a request
+    // sends nothing and the radio's power is shown again (AetherSDR only listens).
+    // Paired, it is the Panel's `set pwr` in tenths of a watt, confirmed by the state or
+    // snapped back after the settle time.
+    void powerIsPairedAndConfirmedByState()
     {
         Session r(unlocked(), 400);                            // kState: pwr 5.0 W
         QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
@@ -1052,25 +1058,36 @@ private slots:
         QTRY_VERIFY(lastPower(txSpy) == 62);                   // (5.0 - 0.1) * 100 / 7.9
         txSpy.clear();
         r.backend.setTxPower(50);
-        QTRY_COMPARE(r.tciRequests(), QStringList{QStringLiteral("drive:0,50;")});
+        QTRY_COMPARE(lastPower(txSpy).value_or(-1), 62);       // the radio's, again
+        QTest::qWait(100);
+        QVERIFY(r.tciRequests().isEmpty());
+        QVERIFY(panelCommands(r).isEmpty());
+
+        QVERIFY(becomePaired(r));
+        const int tenths = int(std::lround(wattsForDrive(50) * 10.0));
+        const double watts = tenths / 10.0;
+        txSpy.clear();
+        r.backend.setTxPower(50);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set pwr %1").arg(tenths)));
         QTest::qWait(100);
         QVERIFY(!lastPower(txSpy));                            // asked is not set
-        r.sendState(QByteArray(unlocked()).replace("\"pwr\":5.0", "\"pwr\":4.05"));
-        QTRY_COMPARE(lastPower(txSpy).value_or(-1), 50);
+        r.sendState(QByteArray(unlocked()).replace("\"pwr\":5.0", "\"pwr\":" + QByteArray::number(watts, 'f', 1)));
+        QTRY_COMPARE(lastPower(txSpy).value_or(-1), driveForWatts(watts));
         // Not confirmed (on battery the radio stops at 5 W): back to the radio's value.
         txSpy.clear();
         r.backend.setTxPower(100);
-        QTRY_VERIFY(r.tciRequests().contains(QStringLiteral("drive:0,100;")));
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set pwr 80")));
         QTest::qWait(200);
         QVERIFY(!lastPower(txSpy));
-        QTRY_COMPARE_WITH_TIMEOUT(lastPower(txSpy).value_or(-1), 50, 1500);
+        QTRY_COMPARE_WITH_TIMEOUT(lastPower(txSpy).value_or(-1), driveForWatts(watts), 1500);
         // Unchanged: nothing sent. Out of range: clamped.
-        const int before = r.tciRequests().size();
-        r.backend.setTxPower(50);
+        const int before = panelCommands(r).size();
+        r.backend.setTxPower(driveForWatts(watts));
         QTest::qWait(100);
-        QCOMPARE(r.tciRequests().size(), before);
+        QCOMPARE(panelCommands(r).size(), before);
         r.backend.setTxPower(250);
-        QTRY_VERIFY(r.tciRequests().count(QStringLiteral("drive:0,100;")) == 2);
+        QTRY_COMPARE(panelCommands(r).count(QStringLiteral("set pwr 80")), 2);
+        QVERIFY(r.tciRequests().isEmpty());                    // never TCI's drive
     }
 
     // The model's typed routes: the power slider reaches the backend through
@@ -1082,9 +1099,11 @@ private slots:
         using SField = SliceControlRequest::Field;
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
+        QVERIFY(becomePaired(r));                              // power is set only when paired
         QCOMPARE(r.backend.requestTransmitControl(TransmitControlRequest{TField::RfPower, 50}),
                  ReceiveDispatch::Dispatched);
-        QTRY_COMPARE(r.tciRequests(), QStringList{QStringLiteral("drive:0,50;")});
+        QTRY_VERIFY(panelCommands(r).contains(
+            QStringLiteral("set pwr %1").arg(int(std::lround(wattsForDrive(50) * 10.0)))));
         QCOMPARE(r.backend.requestTransmitControl(TransmitControlRequest{TField::TunePower, 10}),
                  ReceiveDispatch::Unsupported);
         QCOMPARE(r.backend.requestSliceControl(0, SliceControlRequest{SField::TxSlice, true}),
@@ -1095,7 +1114,7 @@ private slots:
                  ReceiveDispatch::Unsupported);
         QCOMPARE(r.backend.requestSliceControl(1, SliceControlRequest{SField::TxSlice, true}),
                  ReceiveDispatch::Unsupported);
-        QCOMPARE(r.tciRequests().size(), 1);                  // the slice answers sent nothing
+        QVERIFY(r.tciRequests().isEmpty());                    // the slice answers sent nothing
     }
 
     // Disconnect while keyed: the unkey goes out before audio_stop, and nothing is
@@ -1104,6 +1123,7 @@ private slots:
     {
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
+        QVERIFY(becomePaired(r));                              // only a paired client keys
         TxTestAuthority auth;
         r.backend.setKeying(true, auth.operation);
         r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
@@ -1126,6 +1146,7 @@ private slots:
     {
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
+        QVERIFY(becomePaired(r));                              // only a paired client keys
         TxTestAuthority auth;
         r.backend.setKeying(true, auth.operation);
         QByteArray ramp;                                        // sample i = i (as int16)
@@ -1550,6 +1571,7 @@ private slots:
     {
         Session r(unlocked(), 5000, {}, 300);
         QVERIFY(r.ready());
+        QVERIFY(becomePaired(r));                              // only a paired client keys
         TxTestAuthority auth;
         QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
         QSignalSpy warnSpy(&r.backend, &IRadioBackend::configurationWarning);
@@ -1629,6 +1651,7 @@ private slots:
     {
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
+        QVERIFY(becomePaired(r));                              // only a paired client keys
         TxTestAuthority auth;
         QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
         r.backend.setKeying(true, auth.operation);
@@ -1646,6 +1669,7 @@ private slots:
     {
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
+        QVERIFY(becomePaired(r));                              // only a paired client keys
         TxTestAuthority auth;
         QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
         const auto unkeys = [&r] { return r.tci.received.count(QStringLiteral("trx:0,false;")); };
@@ -2008,13 +2032,38 @@ private slots:
 
     // ---- Control path (P2) ----
 
+    // Unpaired, AetherSDR is a shortwave receiver (Paul, 2026-12-18): frequency, mode,
+    // filter and AGC over TCI; no keying, CW text, RIT or power (greyed with the lock's
+    // reason, which the capabilities carry).
     void unpairedControlStaysOnTci()
     {
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
+        QVERIFY(!r.backend.capabilities().receiveControlsLockedReason.isEmpty());
         r.backend.setSliceFrequency(0, 7.080e6);
         QTRY_COMPARE(r.tciRequests(), QStringList{QStringLiteral("vfo:0,0,7080000;")});
+        r.backend.setSliceMode(0, QStringLiteral("USB"));
+        QTRY_VERIFY(r.tciRequests().contains(QStringLiteral("modulation:0,usb;")));
+        r.backend.setSliceFilter(0, 300, 2700);
+        QTRY_VERIFY(r.tciRequests().filter(QStringLiteral("rx_filter_band:0,")).size() == 1);
+        r.backend.setSliceAgc(0, QStringLiteral("fast"), 50);
+        QTRY_VERIFY(r.tciRequests().filter(QStringLiteral("agc_mode:0,")).size() == 1);
+        const int tuned = r.tciRequests().size();
+
+        TxTestAuthority auth;
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        r.backend.setKeying(true, auth.operation);
+        QTRY_COMPARE(failSpy.count(), 1);
+        QVERIFY(failSpy.first().at(0).toString().contains(QLatin1String("pair")));
+        r.sendState(QByteArray(unlocked()).replace("\"mode\":3", "\"mode\":4"));   // CW
         QTest::qWait(100);
+        QVERIFY(r.backend.sendCwText(QStringLiteral("CQ"), auth.operation).contains(QLatin1String("pair")));
+        QCOMPARE(r.backend.requestSliceControl(0, SliceControlRequest{SliceControlRequest::Field::Rit,
+                                                                      IncrementalTuning{true, 500}}),
+                 ReceiveDispatch::Unsupported);
+        r.backend.setTxPower(50);
+        QTest::qWait(150);
+        QCOMPARE(r.tciRequests().size(), tuned);               // nothing more went out
         QVERIFY(panelCommands(r).isEmpty());
     }
 
