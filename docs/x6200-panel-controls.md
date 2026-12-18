@@ -387,3 +387,35 @@ Open: the CWX panel's own Speed box still looks live and changes nothing on the 
 (the text goes at the radio's KEY Speed). Grey it, or have it show the radio's speed,
 in a later pass. Live test (dummy load, Paul's go): CWX text in CW and CW-R, a
 refusal with "Ask before TX", a stop mid-text, the KEY Speed shown.
+
+## 12. Transmit guards: a slow link, and SWR (built 2026-12-18, tested on the fakes)
+
+Found by radiocert on 2026-12-18. Over Paul's iPhone hotspot (172.20.10.x) the TCI link
+queued seconds of traffic under transmit load: an unkey reached the radio 3.8 s late, a
+key came more than 2 s late and outlived its withdrawal, and the next key was refused
+because the radio was still on the air. On home Wi-Fi the same run keyed in 30-90 ms and
+unkeyed in 150-250 ms. The firmware drains its 100 ms TX stream at the unkey
+(`audio_play_wait`); its log showed no long drains, so the delay was the network. Paul
+chose: unkey and refuse until the link catches up, with the reason (option A).
+
+- **While keyed.** The radio asks for TX audio on its own clock (`TX_CHRONO`, 512 samples,
+  ~47 a second). From the first ask of a key, real time less the audio asked for since is
+  how far behind the asks reach us; checked every 100 ms, so asks that stop count too.
+  Past `kTxLinkLagMs` (500 ms) AetherSDR unkeys and says why. On the hotspot's numbers
+  (36 asks a second) that is about 2 s into a transmission.
+- **After the unkey.** The radio still on the air more than `kTxTailWarnMs` (1 s) after
+  our unkey is said once (`configurationWarning`).
+- **Until it catches up.** Either of those, or a key not confirmed in `kKeyConfirmMs`, sets
+  a slow-link latch: keys are refused with the reason. A Panel `ping N` goes out every
+  `kLinkProbeMs` (1 s) and on each refused key; the latch clears when the radio is back
+  on receive and a pong (`pong N`, timed per ping) returns within `kLinkOkRttMs` (250 ms),
+  so whatever was queued has reached the radio before a new start. An idle round trip
+  alone cannot predict this: the hotspot pinged 37 ms at rest.
+- **SWR watchdog** (Paul: 3:1 for now). Two `t` readings in a row (~200 ms) at
+  `kSwrTrip` or more unkey our own transmission (voice/data, or CW text with
+  `cw_macros_stop`) and say the reading. Not the radio's TUNE or ATU cycle (high SWR by
+  nature, cut by the radio itself), and never someone else's transmission.
+
+Not a watt limit: Paul ruled one unnecessary for a QRP radio (the X6200 tops out at 8 W).
+Note that the power percentage does not cap a loud SSB tone: 5% read a 1.5 W peak with a
+-6 dBFS tone, 0.5 W with -20 dBFS.

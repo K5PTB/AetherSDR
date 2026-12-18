@@ -296,6 +296,11 @@ private slots:
         QCOMPARE(classifyPanelLine("tx 2").kind, PanelLineKind::Other);
 
         QCOMPARE(classifyPanelLine("pong 7").kind, PanelLineKind::Pong);
+        // The ping's number comes back, for its round trip; none, or not a number, is 0.
+        QCOMPARE(classifyPanelLine("pong 7").pongSeq, quint64(7));
+        QCOMPARE(classifyPanelLine("pong 18446744073709551615").pongSeq, quint64(18446744073709551615ULL));
+        QCOMPARE(classifyPanelLine("pong").pongSeq, quint64(0));
+        QCOMPARE(classifyPanelLine("pong x").pongSeq, quint64(0));
         auto err = classifyPanelLine("err unknown setting foo");
         QCOMPARE(err.kind, PanelLineKind::Err);
         QCOMPARE(err.text, QStringLiteral("unknown setting foo"));

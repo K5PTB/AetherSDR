@@ -1,5 +1,6 @@
 #include "core/backends/xiegu/X6200PanelLink.h"
 
+#include <QDateTime>
 #include <QLoggingCategory>
 #include <QRegularExpression>
 #include <QWebSocket>
@@ -20,9 +21,7 @@ X6200PanelLink::X6200PanelLink(QObject* parent)
     : QObject(parent)
 {
     m_pingTimer.setInterval(kPingIntervalMs);
-    connect(&m_pingTimer, &QTimer::timeout, this, [this] {
-        send(QStringLiteral("ping %1").arg(++m_pingSeq));
-    });
+    connect(&m_pingTimer, &QTimer::timeout, this, &X6200PanelLink::pingNow);
     m_livenessTimer.setSingleShot(true);
     m_livenessTimer.setInterval(kLivenessMs);
     connect(&m_livenessTimer, &QTimer::timeout, this, [this] {
@@ -123,6 +122,16 @@ bool X6200PanelLink::request(const std::optional<QString>& text)
     return true;
 }
 
+void X6200PanelLink::pingNow()
+{
+    if (m_closing || !m_socket || !m_socket->isValid()) { return; }
+    const quint64 seq = ++m_pingSeq;
+    m_pingSentMs.insert(seq, QDateTime::currentMSecsSinceEpoch());
+    // Only the last few are kept: a pong that never comes frees its place.
+    while (m_pingSentMs.size() > 8) { m_pingSentMs.remove(*std::min_element(m_pingSentMs.keyBegin(), m_pingSentMs.keyEnd())); }
+    send(QStringLiteral("ping %1").arg(seq));
+}
+
 void X6200PanelLink::send(const QString& text)
 {
     if (!isAllowedText(text)) {
@@ -165,7 +174,15 @@ void X6200PanelLink::onText(const QString& text)
     case PanelLineKind::Err:
     case PanelLineKind::Paired:
     case PanelLineKind::PairingShown: emit info(line); break;
-    case PanelLineKind::Pong:
+    case PanelLineKind::Pong: {
+        const auto it = m_pingSentMs.constFind(line.pongSeq);
+        if (line.pongSeq != 0 && it != m_pingSentMs.constEnd()) {
+            const qint64 ms = QDateTime::currentMSecsSinceEpoch() - *it;
+            m_pingSentMs.erase(it);
+            emit roundTrip(static_cast<int>(std::clamp<qint64>(ms, 0, 600000)));
+        }
+        break;
+    }
     case PanelLineKind::Other: break;
     }
 }
