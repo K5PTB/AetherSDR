@@ -171,7 +171,10 @@ QByteArray unlocked() { return QByteArray(kState).replace("\"lock\":1", "\"lock\
 // One fake radio pair with a backend connected to it. The Panel greets with `state`.
 struct Session {
     // token: a pairing token saved for this fake radio BEFORE the backend connects.
-    explicit Session(const QByteArray& state, int settleMs = 1500, const QString& token = {})
+    // txLagLimitMs: the slow-link limit (X6200Backend::kTxLinkLagMs); generous here, as
+    // these fakes ask for TX audio at test pace, not the radio's 47 a second.
+    explicit Session(const QByteArray& state, int settleMs = 1500, const QString& token = {},
+                     int txLagLimitMs = 60000)
         : panel(QStringLiteral("fake-panel")), tci(QStringLiteral("fake-tci")), connectedSpy(&backend, &IRadioBackend::connected),
           sliceSpy(&backend, &IRadioBackend::sliceChanged), disconnectedSpy(&backend, &IRadioBackend::disconnected)
     {
@@ -184,6 +187,7 @@ struct Session {
         req.params.insert(QStringLiteral("x6200.panelPort"), panel.port());
         req.params.insert(QStringLiteral("x6200.tciPort"), tci.port());
         req.params.insert(QStringLiteral("x6200.settleMs"), settleMs);
+        req.params.insert(QStringLiteral("x6200.txLagLimitMs"), txLagLimitMs);
         credentialId = x6200CredentialId(req.host, panel.port());
         X6200Credentials::forget(credentialId);
         if (!token.isEmpty()) { X6200Credentials::setSession(credentialId, token); }
@@ -1536,6 +1540,154 @@ private slots:
         r.panel.socket->sendBinaryMessage(spectrumFrame(1024));         // processed: not drawn
         QTest::qWait(100);
         QCOMPARE(spec.count(), 3);
+    }
+
+    // A link too slow for TX audio (Paul's phone hotspot, 2026-12-18): the radio's asks for
+    // audio falling kTxLinkLagMs behind real time unkey us with the reason; the radio still
+    // on the air past kTxTailWarnMs after it is said; keying then waits, refused with the
+    // reason, until the radio is back on receive and a ping comes back within kLinkOkRttMs.
+    void slowLinkStopsTheTransmissionAndKeyingWaits()
+    {
+        Session r(unlocked(), 5000, {}, 300);
+        QVERIFY(r.ready());
+        TxTestAuthority auth;
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        QSignalSpy warnSpy(&r.backend, &IRadioBackend::configurationWarning);
+        const auto lastPing = [&r]() -> QString {
+            for (qsizetype i = r.panel.received.size() - 1; i >= 0; --i) {
+                if (r.panel.received.at(i).startsWith(QLatin1String("ping "))) {
+                    return r.panel.received.at(i).mid(5);
+                }
+            }
+            return {};
+        };
+        const auto keys = [&r] { return r.tci.received.count(QStringLiteral("trx:0,true,tci;")); };
+        const auto pings = [&r] {
+            return std::count_if(r.panel.received.cbegin(), r.panel.received.cend(),
+                                 [](const QString& t) { return t.startsWith(QLatin1String("ping ")); });
+        };
+
+        // On time: asks every 21 ms keep it on the air.
+        r.backend.setKeying(true, auth.operation);
+        QTRY_COMPARE(keys(), 1);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QElapsedTimer onTime;
+        onTime.start();
+        int sent = 0;
+        while (onTime.elapsed() < 600) {
+            // Paced by the clock, as the radio's are: never behind, however the waits fall.
+            while (sent * 512 * 1000 / 24000 <= onTime.elapsed()) {
+                r.tci.socket->sendBinaryMessage(chronoFrame(512));
+                ++sent;
+            }
+            QTest::qWait(10);
+        }
+        QCOMPARE(failSpy.count(), 0);
+        QCOMPARE(r.tci.received.count(QStringLiteral("trx:0,false;")), 0);
+        // Then the asks stop arriving: unkeyed, with the reason, within the limit and a tick.
+        QElapsedTimer late;
+        late.start();
+        QTRY_COMPARE_WITH_TIMEOUT(failSpy.count(), 1, 1500);
+        QVERIFY(late.elapsed() < 600);
+        QVERIFY(failSpy.first().at(0).toString().contains(QLatin1String("behind")));
+        QTRY_COMPARE(r.tci.received.count(QStringLiteral("trx:0,false;")), 1);
+        // The radio comes back to receive 1.2 s after the unkey: said once.
+        QTest::qWait(1200);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        QTRY_COMPARE(warnSpy.count(), 1);
+        QVERIFY(warnSpy.first().at(0).toString().contains(QLatin1String("stayed on the air")));
+
+        // Keying waits: refused with the reason, nothing sent.
+        r.backend.setKeying(true, auth.operation);
+        QCOMPARE(failSpy.count(), 2);
+        QVERIFY(failSpy.last().at(0).toString().contains(QLatin1String("catching up")));
+        QCOMPARE(keys(), 1);
+        // A ping answered late does not end it...
+        QTRY_VERIFY(!lastPing().isEmpty());
+        QString seq = lastPing();
+        QTest::qWait(X6200Backend::kLinkOkRttMs + 150);
+        r.panel.socket->sendTextMessage(QStringLiteral("pong ") + seq);
+        QTest::qWait(100);
+        r.backend.setKeying(true, auth.operation);
+        QCOMPARE(failSpy.count(), 3);
+        QCOMPARE(keys(), 1);
+        // ...one answered at once does: the ping the refused key just sent, once it is here.
+        const auto before = pings();
+        r.backend.setKeying(true, auth.operation);
+        QCOMPARE(failSpy.count(), 4);
+        QTRY_VERIFY(pings() > before);
+        seq = lastPing();
+        r.panel.socket->sendTextMessage(QStringLiteral("pong ") + seq);
+        QTest::qWait(100);
+        r.backend.setKeying(true, auth.operation);
+        QTRY_COMPARE(keys(), 2);
+        QCOMPARE(failSpy.count(), 4);
+    }
+
+    // A key the radio never confirms leaves the link to catch up as well (it may key late).
+    void unconfirmedKeyWaitsForTheLink()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        TxTestAuthority auth;
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        r.backend.setKeying(true, auth.operation);
+        QTRY_COMPARE_WITH_TIMEOUT(failSpy.count(), 1, X6200Backend::kKeyConfirmMs + 1000);
+        r.backend.setKeying(true, auth.operation);
+        QCOMPARE(failSpy.count(), 2);
+        QCOMPARE(r.tci.received.count(QStringLiteral("trx:0,true,tci;")), 1);
+    }
+
+    // SWR watchdog: kSwrTripReadings readings in a row at kSwrTrip or more unkey our own
+    // transmission (voice, CW text) with the reading; one high reading, or someone
+    // else's transmission, does not.
+    void swrWatchdogStopsOurTransmission()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        TxTestAuthority auth;
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        const auto unkeys = [&r] { return r.tci.received.count(QStringLiteral("trx:0,false;")); };
+
+        // The radio on the air for someone else (its mic PTT): never ours to stop.
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        r.panel.socket->sendTextMessage(QStringLiteral("t 2.0 5.00 0.0"));
+        r.panel.socket->sendTextMessage(QStringLiteral("t 2.0 5.00 0.0"));
+        r.panel.socket->sendTextMessage(QStringLiteral("t 2.0 5.00 0.0"));
+        QTest::qWait(150);
+        QCOMPARE(failSpy.count(), 0);
+        QCOMPARE(unkeys(), 0);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+        QTest::qWait(100);
+
+        r.backend.setKeying(true, auth.operation);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTest::qWait(100);
+        // One high reading between good ones: kept on the air.
+        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 1.20 0.0"));
+        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 3.50 0.0"));
+        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 2.90 0.0"));
+        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 3.50 0.0"));
+        QTest::qWait(150);
+        QCOMPARE(failSpy.count(), 0);
+        QCOMPARE(unkeys(), 0);
+        // Two in a row at the limit: unkeyed, said with the reading.
+        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 3.00 0.0"));
+        QTRY_COMPARE(failSpy.count(), 1);
+        QVERIFY(failSpy.first().at(0).toString().contains(QLatin1String("SWR 3.0")));
+        QTRY_COMPARE(unkeys(), 1);
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 0"));
+
+        // CW text: the same watchdog stops it with cw_macros_stop.
+        r.sendState(QByteArray(unlocked()).replace("\"mode\":3", "\"mode\":4"));   // CW
+        QTRY_VERIFY(r.backend.sendCwText(QStringLiteral("CQ"), auth.operation).isEmpty());
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTest::qWait(100);
+        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 4.00 0.0"));
+        r.panel.socket->sendTextMessage(QStringLiteral("t 0.5 4.00 0.0"));
+        QTRY_COMPARE(failSpy.count(), 2);
+        QVERIFY(failSpy.last().at(0).toString().contains(QLatin1String("SWR 4.0")));
+        QTRY_VERIFY(r.tci.received.contains(QStringLiteral("cw_macros_stop;")));
     }
 
     // A request pending at disconnect never speaks afterwards.

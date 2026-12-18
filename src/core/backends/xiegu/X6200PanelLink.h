@@ -2,6 +2,7 @@
 
 #include "core/backends/xiegu/OpenX6Protocol.h"
 
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -37,6 +38,8 @@ public:
     // Sends a text the backend built through OpenX6Protocol: false when it is absent,
     // off the whitelist, or the socket is not open.
     bool request(const std::optional<QString>& text);
+    // A ping now, besides the keep-alive's: its pong's round trip comes as roundTrip().
+    void pingNow();
 
 signals:
     void hello(const QString& version, const QString& boot);
@@ -52,6 +55,8 @@ signals:
     void rawSpectrum(const AetherSDR::xiegu::RawSpectrumFrame& frame);
     // The socket failed or closed under us, or nothing arrived for kLivenessMs.
     void linkLost(const QString& reason);
+    // A ping's answer, the round trip in ms: how far behind the link is.
+    void roundTrip(int ms);
 
 private:
     void send(const QString& text);
@@ -66,6 +71,7 @@ private:
     QTimer m_pingTimer;
     QTimer m_livenessTimer;
     quint64 m_pingSeq = 0;
+    QHash<quint64, qint64> m_pingSentMs;      // pings not yet answered (the last few)
     bool m_closing = false;
     bool m_lost = false;
 };

@@ -232,6 +232,9 @@ PanelLine classifyPanelLine(QByteArrayView line)
     }
     if (startsWith(line, "pong")) {
         out.kind = PanelLineKind::Pong;
+        bool ok = false;
+        const quint64 seq = QByteArray(line.sliced(std::min<qsizetype>(4, line.size()))).trimmed().toULongLong(&ok);
+        if (ok) { out.pongSeq = seq; }
         return out;
     }
     if (startsWith(line, "err")) {

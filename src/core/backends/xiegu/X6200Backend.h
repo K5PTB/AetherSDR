@@ -54,6 +54,21 @@ public:
     // How long a key request may wait for the radio's own `tx 1` before it is
     // reported and withdrawn. The Panel reports TX state within ~100 ms.
     static constexpr int kKeyConfirmMs = 2000;
+    // A link too slow for transmit (Paul's phone hotspot, 2026-12-18: the unkey reached
+    // the radio 3.8 s late behind the TX audio). The radio asks for TX audio on its own
+    // clock (TX_CHRONO); its asks arriving kTxLinkLagMs behind real time unkey us, with
+    // the reason. The connect param "x6200.txLagLimitMs" changes it for tests.
+    static constexpr int kTxLinkLagMs = 500;
+    // The radio still on the air this long after our unkey: said, and keying waits.
+    static constexpr int kTxTailWarnMs = 1000;
+    // After either, keying waits until the link has caught up: the radio back on
+    // receive and a Panel ping answered within kLinkOkRttMs (asked every kLinkProbeMs).
+    static constexpr int kLinkOkRttMs = 250;
+    static constexpr int kLinkProbeMs = 1000;
+    // SWR watchdog (Paul, 2026-12-18): kSwrTripReadings readings in a row at kSwrTrip or
+    // more (the radio sends one every 100 ms while on the air) unkey our transmission.
+    static constexpr double kSwrTrip = 3.0;
+    static constexpr int kSwrTripReadings = 2;
     // CW text: how long a trx:0,false before the radio keyed waits for its TX before it
     // reads as a refusal (the radio's back-to-receive for an earlier text can come then).
     static constexpr int kCwRefusalWaitMs = 500;
@@ -197,6 +212,12 @@ private:
     void onTxChrono(int samples);
     void onTrxReply(bool keyed);
     void onKeyConfirmTimeout();
+    // Slow link (kTxLinkLagMs) and SWR watchdog (kSwrTrip).
+    void checkTxLag();
+    void stopOwnTx(const QString& reason);
+    void setLinkSlow(const QString& why);
+    void onLinkProbe();
+    void onRoundTrip(int ms);
     // Ends this client's transmit request: no more TX audio, the buffer dropped.
     // Sends nothing; the caller decides whether an unkey goes out.
     void endTxIntent();
@@ -307,6 +328,16 @@ private:
     bool m_txFailReported = false;
     bool m_radioTx = false;
     QTimer m_keyConfirm;
+    // Slow link: see kTxLinkLagMs. The lag counts from the first TX_CHRONO of a key.
+    int m_txLagLimitMs = kTxLinkLagMs;
+    QTimer m_txLagCheck;                      // every 100 ms while our TX audio flows
+    qint64 m_txFirstChronoMs = 0;             // 0: none yet this key
+    qint64 m_txChronoSamplesAfterFirst = 0;
+    qint64 m_unkeyAtMs = 0;                   // our unkey while the radio was on the air
+    bool m_linkSlow = false;                  // keying waits for the link to catch up
+    int m_lastRttMs = -1;
+    QTimer m_linkProbe;
+    int m_swrHigh = 0;                        // readings in a row at kSwrTrip or more
     // CW text (docs section 11): m_cwText from this client's first cw_macros until the
     // radio's cw_macros_empty (or a refusal, a stop, an unkey); m_cwKeyed once the radio
     // reported TX during it; m_cwChars the characters sent in it, kept under the radio's

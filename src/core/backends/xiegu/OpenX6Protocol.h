@@ -87,6 +87,7 @@ struct PanelLine {
     double swr = 0.0;
     double alc = 0.0;
     bool tx = false;              // TxState
+    quint64 pongSeq = 0;          // Pong: the number its ping carried (0: none)
     std::optional<PanelState> state;  // State
 };
 

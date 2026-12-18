@@ -107,6 +107,10 @@ X6200Backend::X6200Backend(QObject* parent)
     initTimer(m_freqWindow, kCoalesceMs, &X6200Backend::flushFrequency);
     initTimer(m_filterWindow, kCoalesceMs, &X6200Backend::flushFilter);
     initTimer(m_keyConfirm, kKeyConfirmMs, &X6200Backend::onKeyConfirmTimeout);
+    initTimer(m_txLagCheck, 100, &X6200Backend::checkTxLag);
+    m_txLagCheck.setSingleShot(false);
+    initTimer(m_linkProbe, kLinkProbeMs, &X6200Backend::onLinkProbe);
+    m_linkProbe.setSingleShot(false);
     initTimer(m_powerSettle, kSettleMs, &X6200Backend::expirePower);
     initTimer(m_ritWindow, kCoalesceMs, &X6200Backend::flushRit);
     initTimer(m_ritSettle, kSettleMs, &X6200Backend::expireRit);
@@ -285,6 +289,9 @@ void X6200Backend::connectRadio(const RadioConnectRequest& request)
     bool settleOk = false;
     const int settle = request.params.value(QStringLiteral("x6200.settleMs")).toInt(&settleOk);
     m_settleMs = settleOk && settle > 0 ? settle : kSettleMs;
+    bool lagOk = false;
+    const int lag = request.params.value(QStringLiteral("x6200.txLagLimitMs")).toInt(&lagOk);
+    m_txLagLimitMs = lagOk && lag > 0 ? lag : kTxLinkLagMs;
 
     const quint16 panelPort = portParam(request.params, "x6200.panelPort", kDefaultPanelPort);
     const quint16 tciPort = portParam(request.params, "x6200.tciPort", kDefaultTciPort);
@@ -292,6 +299,7 @@ void X6200Backend::connectRadio(const RadioConnectRequest& request)
     m_panel = new X6200PanelLink(this);
     m_tci = new X6200TciLink(this);
     connect(m_panel, &X6200PanelLink::hello, this, &X6200Backend::onHello);
+    connect(m_panel, &X6200PanelLink::roundTrip, this, &X6200Backend::onRoundTrip);
     connect(m_panel, &X6200PanelLink::stateReceived, this, &X6200Backend::onState);
     connect(m_panel, &X6200PanelLink::sMeter, this, &X6200Backend::onSMeter);
     connect(m_panel, &X6200PanelLink::spectrum, this, &X6200Backend::onSpectrum);
@@ -391,6 +399,12 @@ void X6200Backend::teardown(const QString& reason)
     m_lockReq.reset();
     m_lockSettle.stop();
     m_lockRefusalSaid = false;
+    m_unkeyAtMs = 0;
+    m_linkSlow = false;
+    m_lastRttMs = -1;
+    m_linkProbe.stop();
+    m_txLagCheck.stop();
+    m_swrHigh = 0;
     m_ownTciSetMs = 0;
     // A closed TCI socket stops this client's CW text on the radio.
     endCwText();
@@ -1180,6 +1194,17 @@ void X6200Backend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation
         completion.finish();   // already asked; one start per transmission
         return;
     }
+    if (m_linkSlow) {
+        // What a slow link left queued must reach the radio before a new start, or the
+        // start comes late and outlives its unkey (the hotspot run, 2026-12-18).
+        emit transmitFailed(tr("Not keyed: the network to the X6200 is still catching up after a "
+                               "slow transmission%1. Key again in a moment; a phone hotspot is "
+                               "too slow for transmit audio.")
+                                .arg(m_lastRttMs >= 0 ? tr(" (last round trip %1 ms)").arg(m_lastRttMs)
+                                                      : QString()));
+        if (m_panel) { m_panel->pingNow(); }
+        return;
+    }
     // Backstops for what the radio cannot transmit. RadioModel refuses a
     // receive-only mode first and tells the operator, so that one only logs.
     if (const auto mode = neutralModeForRadio(m_last->mode);
@@ -1200,6 +1225,9 @@ void X6200Backend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation
         return;
     }
     m_txIntent = true;
+    m_txFirstChronoMs = 0;
+    m_txChronoSamplesAfterFirst = 0;
+    m_swrHigh = 0;
     m_txStats = TxStats{};
     m_txStats.startMs = QDateTime::currentMSecsSinceEpoch();
     m_keyConfirm.start();
@@ -1933,6 +1961,14 @@ void X6200Backend::onTxChrono(int samples)
         m_micPeakChronos = 0;
     }
     ++m_txStats.chronos;
+    // The radio asks on its own clock: the first ask is the reference, each later one
+    // is n samples more of real time (checkTxLag).
+    if (m_txFirstChronoMs == 0) {
+        m_txFirstChronoMs = QDateTime::currentMSecsSinceEpoch();
+        m_txLagCheck.start();
+    } else {
+        m_txChronoSamplesAfterFirst += static_cast<qint64>(n);
+    }
     m_txStats.samplesOut += static_cast<qint64>(n);
     m_txStats.silencePadded += static_cast<qint64>(n - take);
     m_tci->sendTxAudio(out);
@@ -1972,6 +2008,17 @@ void X6200Backend::onTxState(bool tx)
         return;
     }
     qCInfo(lcX6200) << "the radio reports RX (tx 0)";
+    if (m_unkeyAtMs != 0) {
+        const qint64 tail = QDateTime::currentMSecsSinceEpoch() - std::exchange(m_unkeyAtMs, 0);
+        if (tail > kTxTailWarnMs) {
+            qCWarning(lcX6200) << "the radio was on the air" << tail << "ms after our unkey";
+            emit configurationWarning(tr("The X6200 stayed on the air %1 s after AetherSDR unkeyed: the "
+                                         "network to it is slow (a phone hotspot?). Keying waits until "
+                                         "it has caught up.")
+                                          .arg(static_cast<double>(tail) / 1000.0, 0, 'f', 1));
+            setLinkSlow(QStringLiteral("on the air %1 ms after the unkey").arg(tail));
+        }
+    }
     if (m_cwText) { m_cwIdleEnd.start(m_settleMs * 2); }
     // TX meter presentation ends with the transmission.
     emit meterUpdate(QStringLiteral("TX:FWDPWR"), 0.0);
@@ -1992,6 +2039,80 @@ void X6200Backend::onTxMeters(double watts, double swr, double alc)
     }
     emit meterUpdate(QStringLiteral("TX:FWDPWR"), watts);
     if (swr >= 1.0) { emit meterUpdate(QStringLiteral("TX:SWR"), swr); }
+    // SWR watchdog: our own transmission only (voice/data, CW text), not the radio's
+    // TUNE or ATU cycle, whose SWR is high by nature and which the radio cuts itself.
+    const bool ours = (m_txIntent && m_txConfirmed) || (m_cwText && m_cwKeyed);
+    if (!ours) {
+        m_swrHigh = 0;
+        return;
+    }
+    m_swrHigh = swr >= kSwrTrip ? m_swrHigh + 1 : 0;
+    if (m_swrHigh >= kSwrTripReadings) {
+        stopOwnTx(tr("Transmission stopped: SWR %1:1 (the limit is %2:1). Check the antenna "
+                     "and its cable.").arg(swr, 0, 'f', 1).arg(kSwrTrip, 0, 'f', 0));
+    }
+}
+
+void X6200Backend::stopOwnTx(const QString& reason)
+{
+    m_swrHigh = 0;
+    if (m_txIntent) {
+        reportTxFailure(reason);
+        endTxIntent();
+        if (m_tci) { m_tci->requestUnkey(); }
+    }
+    if (m_cwText) {
+        qCWarning(lcX6200) << "CW text stopped:" << reason;
+        if (m_tci) { m_tci->requestCwStop(); }
+        endCwText();
+        emit transmitFailed(reason);
+    }
+}
+
+void X6200Backend::checkTxLag()
+{
+    if (!m_txIntent || m_txFirstChronoMs == 0) {
+        m_txLagCheck.stop();
+        return;
+    }
+    // Real time since the first ask, less the audio asked for since: how far behind the
+    // radio's asks reach us. Asks that stop altogether count too (this runs on a timer).
+    const qint64 elapsed = QDateTime::currentMSecsSinceEpoch() - m_txFirstChronoMs;
+    const qint64 asked = m_txChronoSamplesAfterFirst * 1000 / static_cast<qint64>(X6200TciLink::kSampleRateHz);
+    const qint64 lag = elapsed - asked;
+    if (lag <= m_txLagLimitMs) { return; }
+    qCWarning(lcX6200) << "TX audio asks" << lag << "ms behind real time: unkeying";
+    stopOwnTx(tr("Transmission stopped: the network to the X6200 is %1 ms behind with the transmit "
+                 "audio, so the radio would stay on the air after you let go. Transmit over home "
+                 "Wi-Fi or Ethernet; a phone hotspot is too slow.").arg(lag));
+    setLinkSlow(QStringLiteral("TX audio %1 ms behind").arg(lag));
+}
+
+void X6200Backend::setLinkSlow(const QString& why)
+{
+    if (!m_linkSlow) { qCInfo(lcX6200) << "link slow (" << why << "): keying waits until it catches up"; }
+    m_linkSlow = true;
+    m_linkProbe.start();
+    if (m_panel) { m_panel->pingNow(); }
+}
+
+void X6200Backend::onLinkProbe()
+{
+    if (!m_linkSlow || !m_panel || !m_connected) {
+        m_linkProbe.stop();
+        return;
+    }
+    m_panel->pingNow();
+}
+
+void X6200Backend::onRoundTrip(int ms)
+{
+    m_lastRttMs = ms;
+    if (m_linkSlow && ms <= kLinkOkRttMs && !m_radioTx) {
+        m_linkSlow = false;
+        m_linkProbe.stop();
+        qCInfo(lcX6200) << "link caught up (round trip" << ms << "ms): keying allowed again";
+    }
 }
 
 void X6200Backend::onTrxReply(bool keyed)
@@ -2028,6 +2149,8 @@ void X6200Backend::onKeyConfirmTimeout()
                        "was withdrawn.").arg(kKeyConfirmMs / 1000));
     endTxIntent();
     if (m_tci) { m_tci->requestUnkey(); }   // in case it keys late
+    // Late, or never: either way what is queued must drain before a new start.
+    setLinkSlow(QStringLiteral("key not confirmed in %1 ms").arg(kKeyConfirmMs));
 }
 
 void X6200Backend::endTxIntent()
@@ -2043,6 +2166,11 @@ void X6200Backend::endTxIntent()
         // The mic meter's presentation ends with this client's transmission.
         if (m_connected) { emit meterUpdate(QStringLiteral("TX:MICPEAK"), kMicPeakFloorDbfs); }
     }
+    if (m_txIntent && m_radioTx) { m_unkeyAtMs = QDateTime::currentMSecsSinceEpoch(); }
+    m_txLagCheck.stop();
+    m_txFirstChronoMs = 0;
+    m_txChronoSamplesAfterFirst = 0;
+    m_swrHigh = 0;
     m_micPeakWindow = 0.0f;
     m_micPeakChronos = 0;
     m_txIntent = false;
