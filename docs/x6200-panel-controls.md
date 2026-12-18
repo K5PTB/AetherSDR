@@ -34,7 +34,7 @@ are parsed with `strtol`: `set nr on` is **off**; only digits count.
 | `band` | `>0` up, anything else down | next band | — | `set band` with no value is **down** |
 | `vfo` | ignored | toggles A/B | `vfo` | skips the app VFO lock the front key honours |
 | `atu` | 0/1 | ATU in line | `atu` | above 1 W of tune power a TUNE switches it off |
-| `lock` | 0/1 | user LOCK | `ulock` (`lock` = effective) | |
+| `lock` | 0/1 | user LOCK | `ulock` (`lock` = effective) | AetherSDR's VFO lock, both ways (radiocert 2026-12-18, Paul: "They should match each other"); `set lock` is on the whitelist, `key LOCK` never |
 
 Not settable from the Panel: CW key tone (`kt`), TUNE time (`tune_s`, 5-30 s) and TUNE power
 (Settings > TX Cal).
@@ -203,7 +203,8 @@ flows into AetherSDR from `state` like any other.
 | Attenuator | pan attenuator button | `set att 0/1` | `att` | labels `{"0", "ATT"}`; per band; the X6200's is deep (calibrated per band, up to 70 dB) |
 | Radio NB | slice NB button | `set nb 0/1` | `nb` | the radio's blanker, global (not per band); on/off only, no level over the Panel |
 | Radio NR | slice NR button | `set nr 0/1` | `nr` | the radio's NR, global; AetherSDR's own NR modules stay separate and unchanged |
-| Squelch | slice SQL | `set sql 0-100` | `sql` | no enable of its own: off is 0, as Icom; no SQL line or Auto SQL (no measured dBm map) |
+| VFO lock | slice VFO lock (🔒) | `set lock 0/1` | `ulock` | the radio's own LOCK (`hasRadioDialLock`, `requestSliceLock`, `radioDialLockChanged`, as Icom); held until `ulock` shows it, else the radio's again after the settle time. An app's hold (`lock` without `ulock`: FT8, PSK, WSPR ...) is not the VFO lock: the tune or mode change it refuses is said once per hold, naming the app |
+| Squelch | slice SQL | `set sql 0-100` | `sql` | no enable of its own: off is 0, and on at 0 is 0 too (open), remembered so its echo reads back on, as Icom (CERTIFICATION.md 1.41; radiocert 2026-12-18 found it sent 1, which closes on a weak band); no SQL line or Auto SQL (no measured dBm map) |
 
 Seams (from the Icom and HL2 backends):
 

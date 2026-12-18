@@ -42,9 +42,11 @@ X6200PanelLink::~X6200PanelLink()
 bool X6200PanelLink::isAllowedText(const QString& text)
 {
     // \A..\z throughout: `$` would also accept a trailing newline. Only what
-    // OpenX6Protocol builds can match; never `knob`, `set band|vfo|lock|...`,
+    // OpenX6Protocol builds can match; never `knob`, `set band|vfo|...`,
     // `away`, `revoke` or `sessions`, and of the keys only ATU: never POWER (a hold
-    // powers the radio off) or LOCK (a hold resets the baseband). `tune` and
+    // powers the radio off) or LOCK (a hold resets the baseband). `set lock` is not the
+    // LOCK key: it sets the operator's frequency lock alone (remote_server.c P_LOCK,
+    // main_screen_user_lock_freq, as the browser panel's LOCK button), AetherSDR's VFO lock. `tune` and
     // `key ATU` key the transmitter; the backend sends them only behind the TX
     // fence (docs/x6200-panel-controls.md sections 4 and 9).
     static const QRegularExpression allowed(QStringLiteral(
@@ -57,7 +59,7 @@ bool X6200PanelLink::isAllowedText(const QString& text)
         "|set agc [0-3]"
         "|set pwr [0-9]{1,2}"
         "|set (?:rfg|sql) (?:100|[1-9]?[0-9])"
-        "|set (?:pre|att|nb|nr|atu) [01]"
+        "|set (?:pre|att|nb|nr|atu|lock) [01]"
         "|set zoom [1248]"
         "|tune 0|tune 1 [1-9][0-9]{0,9}"
         "|key ATU [01])\\z"));

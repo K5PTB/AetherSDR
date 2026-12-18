@@ -37,16 +37,21 @@ bool isSliceRxControl(PanelRxControl control)
         || control == PanelRxControl::Squelch;
 }
 
-// A slice control's value as the model reads it: squelch 0 is off (no level).
-void fillSliceRx(PanelRxControl control, int value, SliceDelta& d)
+// A slice control's value as the model reads it. Squelch: the radio's one number, no
+// enable of its own, 0 = open. A 0 is off unless it is the echo of AetherSDR's own
+// on-at-0 (squelchOnAtZero, as the Icom backend's m_squelchOnAtZero, CERTIFICATION.md
+// 1.41); a level above 0 from anywhere ends that, so a later 0 reads as off again. An
+// off carries no level, so the slice keeps the operator's last one.
+void fillSliceRx(PanelRxControl control, int value, bool& squelchOnAtZero, SliceDelta& d)
 {
     if (control == PanelRxControl::NoiseBlanker) {
         d.nb = value != 0;
     } else if (control == PanelRxControl::NoiseReduction) {
         d.nr = value != 0;
     } else if (control == PanelRxControl::Squelch) {
-        d.squelchOn = value > 0;
-        if (value > 0) { d.squelchLevel = value; }
+        if (value > 0) { squelchOnAtZero = false; }
+        d.squelchOn = value > 0 || squelchOnAtZero;
+        if (*d.squelchOn) { d.squelchLevel = value; }
     }
 }
 constexpr int kTxSwrIndex = 2;
@@ -98,6 +103,7 @@ X6200Backend::X6200Backend(QObject* parent)
     initTimer(m_modeSettle, kSettleMs, &X6200Backend::expireMode);
     initTimer(m_filterSettle, kSettleMs, &X6200Backend::expireFilter);
     initTimer(m_agcSettle, kSettleMs, &X6200Backend::expireAgc);
+    initTimer(m_lockSettle, kSettleMs, &X6200Backend::expireLock);
     initTimer(m_freqWindow, kCoalesceMs, &X6200Backend::flushFrequency);
     initTimer(m_filterWindow, kCoalesceMs, &X6200Backend::flushFilter);
     initTimer(m_keyConfirm, kKeyConfirmMs, &X6200Backend::onKeyConfirmTimeout);
@@ -182,6 +188,7 @@ RadioCapabilities X6200Backend::capabilities() const
     // The radio's own ATU, whose matching cycle the Panel's ATU key starts (stage 3).
     // No memories AetherSDR can reach.
     c.hasTuner = true;
+    c.hasRadioDialLock = true;               // LOCK, `set lock` / `ulock` (requestSliceLock)
     c.hasTunerMemories = false;
     c.hasSelectableMicInputs = false;
     c.receiveOnlyModes = neutralReceiveOnlyModes();
@@ -380,6 +387,10 @@ void X6200Backend::teardown(const QString& reason)
     m_ritOn = false;
     m_ritHz = 0;
     m_ritLastHz = 0;
+    m_squelchOnAtZero = false;
+    m_lockReq.reset();
+    m_lockSettle.stop();
+    m_lockRefusalSaid = false;
     m_ownTciSetMs = 0;
     // A closed TCI socket stops this client's CW text on the radio.
     endCwText();
@@ -558,6 +569,14 @@ void X6200Backend::publishChanges(const PanelState& state, bool full)
             any = true;
         }
     }
+    // LOCK: the operator's own (`ulock`), shown on every slice by RadioModel. A request
+    // in flight holds it until the radio shows what was asked.
+    if (!state.lock) { m_lockRefusalSaid = false; }
+    if ((refresh || prev->ulock != state.ulock) && (!m_lockReq || *m_lockReq == state.ulock)) {
+        m_lockReq.reset();
+        m_lockSettle.stop();
+        emit radioDialLockChanged(state.ulock);
+    }
     const bool powerMoved = refresh || prev->pwr != state.pwr;
     const bool freqMoved = refresh || prev->freq != state.freq;
     const bool tuneMoved = refresh || prev->tune != state.tune;
@@ -575,7 +594,7 @@ void X6200Backend::publishChanges(const PanelState& state, bool full)
     for (int i = 0; i < kPanelRxControlCount; ++i) {
         const auto control = static_cast<PanelRxControl>(i);
         if (rxMoved[i] && isSliceRxControl(control)) {
-            fillSliceRx(control, panelRxValue(control, state), s);
+            fillSliceRx(control, panelRxValue(control, state), m_squelchOnAtZero, s);
             any = true;
         }
     }
@@ -1053,6 +1072,7 @@ void X6200Backend::setSliceFrequency(int, double hz)
     // UI snaps back at once instead of waiting out the settle time.
     if (!m_connected || !m_last || !m_tci || !std::isfinite(hz) || hz < 0.0 || hz > 1.0e10
         || m_last->lock) {
+        if (m_connected && m_last && m_last->lock && !m_last->ulock) { warnLockRefusal(); }
         republishFrequency();
         return;
     }
@@ -1078,6 +1098,7 @@ void X6200Backend::setSliceMode(int, const QString& mode)
 {
     const auto idx = radioModeForNeutral(mode);
     if (!m_connected || !m_last || !m_tci || !idx || m_last->lock) {
+        if (m_connected && m_last && m_last->lock && !m_last->ulock) { warnLockRefusal(); }
         republishMode();
         return;
     }
@@ -1704,15 +1725,69 @@ ReceiveDispatch X6200Backend::requestSliceDsp(int sliceId, const SliceDspRequest
                                                         : ReceiveDispatch::Unsupported;
 }
 
+ReceiveDispatch X6200Backend::requestSliceLock(int sliceId, bool locked)
+{
+    if (sliceId != 0) { return ReceiveDispatch::Unsupported; }
+    if (!m_connected || !m_last || !panelControlPath()) {
+        // Unpaired, or not connected: the lock stays the radio's, shown again.
+        if (m_connected && m_last) { emit radioDialLockChanged(m_last->ulock); }
+        return ReceiveDispatch::Unsupported;
+    }
+    if (!m_lockReq && m_last->ulock == locked) {
+        emit radioDialLockChanged(locked);   // already so: no echo will come
+        return ReceiveDispatch::Dispatched;
+    }
+    if (!panelSet(panelSetLockCommand(locked))) {
+        emit radioDialLockChanged(m_last->ulock);
+        return ReceiveDispatch::Unsupported;
+    }
+    m_lockReq = locked;
+    m_lockSettle.start(m_settleMs);
+    return ReceiveDispatch::Dispatched;
+}
+
+void X6200Backend::expireLock()
+{
+    if (!m_lockReq) { return; }
+    qCInfo(lcX6200) << "X6200: lock request" << *m_lockReq << "not confirmed; showing the radio's"
+                    << (m_last ? int(m_last->ulock) : -1);
+    m_lockReq.reset();
+    if (m_connected && m_last) { emit radioDialLockChanged(m_last->ulock); }
+}
+
+void X6200Backend::warnLockRefusal()
+{
+    if (!m_last || m_lockRefusalSaid) { return; }
+    m_lockRefusalSaid = true;
+    // The operator's own LOCK shows on AetherSDR's VFO lock; this is the hold of a
+    // firmware app (FT8, PSK, WSPR ...), which only closing the app ends.
+    const QString who = m_last->app.isEmpty() ? tr("An app on the X6200") : tr("The X6200's %1 app").arg(m_last->app);
+    emit configurationWarning(tr("%1 holds the frequency: AetherSDR cannot tune or change mode until it is closed.")
+                                  .arg(who));
+}
+
 ReceiveDispatch X6200Backend::requestSliceSquelch(int sliceId, const SliceSquelchRequest& request)
 {
-    // One number on the radio, no enable of its own: off is 0 (as on the Icom).
+    // One number on the radio, no enable of its own: off is 0, and so is on at 0 (open,
+    // as the level says), remembered in m_squelchOnAtZero so its own 0 reads back on
+    // (fillSliceRx). Not 1: the radio's SQL 1 closes on a weak band (Paul, 2026-12-17).
     if (sliceId != 0 || request.kind != SliceSquelchRequest::Kind::Manual || !request.valid()) {
         return ReceiveDispatch::Unsupported;
     }
-    const int value = request.enabled ? std::clamp(request.level, 1, 100) : 0;
-    return requestRx(PanelRxControl::Squelch, value) ? ReceiveDispatch::Dispatched
-                                                     : ReceiveDispatch::Unsupported;
+    const int value = request.enabled ? std::clamp(request.level, 0, 100) : 0;
+    const bool wasOnAtZero = m_squelchOnAtZero;
+    m_squelchOnAtZero = request.enabled && value == 0;
+    if (!requestRx(PanelRxControl::Squelch, value)) {
+        m_squelchOnAtZero = wasOnAtZero;
+        return ReceiveDispatch::Unsupported;
+    }
+    // Off <-> on at 0 sends the radio nothing new (it is at 0 either way), so no echo
+    // will publish it: the enable is shown here.
+    constexpr int sq = static_cast<int>(PanelRxControl::Squelch);
+    if (!m_rxReq[sq] && m_last && panelRxValue(PanelRxControl::Squelch, *m_last) == 0) {
+        republishRx(PanelRxControl::Squelch);
+    }
+    return ReceiveDispatch::Dispatched;
 }
 
 bool X6200Backend::requestRx(PanelRxControl control, int value)
@@ -1779,7 +1854,7 @@ void X6200Backend::publishRx(PanelRxControl control, int value)
     case PanelRxControl::Squelch: break;
     }
     SliceDelta d;
-    fillSliceRx(control, value, d);
+    fillSliceRx(control, value, m_squelchOnAtZero, d);
     emit sliceChanged(sliceId(), d);
 }
 

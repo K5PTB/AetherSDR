@@ -314,6 +314,8 @@ struct PanelPaired {
 // set filter LO HI with 0 <= lo < hi <= 999 999: the radio itself checks no range.
 [[nodiscard]] std::optional<QString> panelSetFilterCommand(int loHz, int hiHz);
 [[nodiscard]] std::optional<QString> panelSetAgcCommand(int radioAgc);         // 0..3
+// set lock 0/1: the operator's own frequency lock (LOCK, `ulock`); an app's hold stays.
+[[nodiscard]] std::optional<QString> panelSetLockCommand(bool locked);
 // set pwr in TENTHS of a watt, 1..80 (0.1..8.0 W on the X6200).
 [[nodiscard]] std::optional<QString> panelSetPowerCommand(int tenths);
 

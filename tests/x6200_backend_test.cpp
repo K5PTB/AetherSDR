@@ -1626,6 +1626,7 @@ private slots:
                                   QStringLiteral("tune 1 5"), QStringLiteral("tune 1 4294967295"),
                                   QStringLiteral("key ATU 1"), QStringLiteral("key ATU 0"),
                                   QStringLiteral("set atu 0"), QStringLiteral("set atu 1"),
+                                  QStringLiteral("set lock 0"), QStringLiteral("set lock 1"),
                                   QStringLiteral("set zoom 1"), QStringLiteral("set zoom 2"),
                                   QStringLiteral("set zoom 4"), QStringLiteral("set zoom 8")}) {
             QVERIFY2(X6200PanelLink::isAllowedText(ok), qPrintable(ok));
@@ -1638,7 +1639,7 @@ private slots:
                                    QStringLiteral("tune 1"), QStringLiteral("tune 1 05"),
                                    QStringLiteral("tune 2 5"), QStringLiteral("tune 1 x"),
                                    QStringLiteral("set band 1"), QStringLiteral("set vfo 1"),
-                                   QStringLiteral("set lock 1"), QStringLiteral("set nr on"),
+                                   QStringLiteral("set lock 2"), QStringLiteral("set nr on"),
                                    QStringLiteral("set nr 2"), QStringLiteral("set att 01"),
                                    QStringLiteral("set rfg 101"), QStringLiteral("set rfg 007"),
                                    QStringLiteral("set sql -1"), QStringLiteral("set vol 50"),
@@ -2528,15 +2529,56 @@ private slots:
         }
         QVERIFY(nbOn && nrOn && sqlAt40);
 
-        // Squelch off is 0; on at level 0 is the lowest level the radio has, 1.
+        // Squelch off is 0, and so is on at level 0 (open; never the radio's SQL 1, which
+        // closes on a weak band). On at 0 reads back on at 0 (CERTIFICATION.md 1.41) until
+        // the radio shows a level; an off carries no level, so the slice keeps its own.
         sql.enabled = false;
         QCOMPARE(r.backend.requestSliceSquelch(0, sql), ReceiveDispatch::Dispatched);
         QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set sql 0")));
         r.sendState(s.replace("\"sql\":40", "\"sql\":0"));
+        auto lastSql = [&]() -> std::pair<std::optional<bool>, std::optional<int>> {
+            for (qsizetype i = r.sliceSpy.size() - 1; i >= 0; --i) {
+                const auto d = r.sliceSpy.at(i).at(1).value<SliceDelta>();
+                if (d.squelchOn) { return {d.squelchOn, d.squelchLevel}; }
+            }
+            return {};
+        };
+        QTRY_COMPARE(lastSql().first, std::optional<bool>(false));
+        // Off -> on at 0 with the radio already at 0: nothing to send, shown at once.
+        r.sliceSpy.clear();
+        qsizetype sent = panelCommands(r).size();
         sql.enabled = true;
         sql.level = 0;
         QCOMPARE(r.backend.requestSliceSquelch(0, sql), ReceiveDispatch::Dispatched);
-        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set sql 1")));
+        QTRY_COMPARE(lastSql().first, std::optional<bool>(true));
+        QCOMPARE(lastSql().second, std::optional<int>(0));
+        QTest::qWait(100);
+        QCOMPARE(panelCommands(r).size(), sent);
+        QVERIFY(!panelCommands(r).contains(QStringLiteral("set sql 1")));
+        // On at 0 -> off: nothing to send either, shown at once.
+        sql.enabled = false;
+        QCOMPARE(r.backend.requestSliceSquelch(0, sql), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(lastSql().first, std::optional<bool>(false));
+        QCOMPARE(panelCommands(r).size(), sent);
+        // From a level set at the radio (on at 5), on at 0 sends 0 and its echo reads on at 0.
+        r.sendState(QByteArray(s).replace("\"sql\":0", "\"sql\":5"));
+        QTRY_COMPARE(lastSql().second, std::optional<int>(5));
+        QCOMPARE(lastSql().first, std::optional<bool>(true));
+        sql.enabled = true;
+        QCOMPARE(r.backend.requestSliceSquelch(0, sql), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(panelCommands(r).size(), sent + 1);
+        QCOMPARE(panelCommands(r).last(), QStringLiteral("set sql 0"));
+        r.sliceSpy.clear();
+        r.sendState(s);
+        QTRY_COMPARE(lastSql().first, std::optional<bool>(true));
+        QCOMPARE(lastSql().second, std::optional<int>(0));
+        // A level from the radio ends on-at-0: its later 0 is the radio's off, level kept.
+        r.sendState(QByteArray(s).replace("\"sql\":0", "\"sql\":7"));
+        QTRY_COMPARE(lastSql().second, std::optional<int>(7));
+        r.sliceSpy.clear();
+        r.sendState(s);
+        QTRY_COMPARE(lastSql().first, std::optional<bool>(false));
+        QCOMPARE(lastSql().second, std::optional<int>());
 
         // A drag: the first value at once, then only the latest per window.
         const qsizetype before = panelCommands(r).size();
@@ -2565,6 +2607,81 @@ private slots:
         SliceSquelchRequest autoSql;
         autoSql.kind = SliceSquelchRequest::Kind::Automatic;
         QCOMPARE(r.backend.requestSliceSquelch(0, autoSql), ReceiveDispatch::Unsupported);
+    }
+
+    // LOCK is AetherSDR's VFO lock, both ways (`set lock`, `ulock`); unpaired it stays the
+    // radio's; a request not confirmed shows the radio's again; an app's hold (lock without
+    // ulock) is not the VFO lock, and the tune or mode change it refuses is said, once per hold.
+    void lockIsTheRadiosLock()
+    {
+        Session r(unlocked(), 400);
+        QVERIFY(r.ready());
+        QVERIFY(r.backend.capabilities().hasRadioDialLock);
+        QSignalSpy lockSpy(&r.backend, &IRadioBackend::radioDialLockChanged);
+        const QByteArray userLocked = QByteArray(unlocked()).replace("\"lock\":0", "\"lock\":1")
+                                                            .replace("\"ulock\":0", "\"ulock\":1");
+        const QByteArray appHold = QByteArray(unlocked()).replace("\"lock\":0", "\"lock\":1");
+
+        // Unpaired: refused, nothing sent, the radio's lock shown again.
+        QCOMPARE(r.backend.requestSliceLock(0, true), ReceiveDispatch::Unsupported);
+        QCOMPARE(lockSpy.count(), 1);
+        QCOMPARE(lockSpy.last().at(0).toBool(), false);
+        QVERIFY(!panelCommands(r).contains(QStringLiteral("set lock 1")));
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+
+        // Set at the radio: shown.
+        lockSpy.clear();
+        r.sendState(userLocked);
+        QTRY_COMPARE(lockSpy.count(), 1);
+        QCOMPARE(lockSpy.last().at(0).toBool(), true);
+        // Off from AetherSDR: `set lock 0`, held until the radio shows it.
+        lockSpy.clear();
+        QCOMPARE(r.backend.requestSliceLock(0, false), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set lock 0")));
+        QTest::qWait(100);
+        QCOMPARE(lockSpy.count(), 0);
+        r.sendState(unlocked());
+        QTRY_COMPARE(lockSpy.count(), 1);
+        QCOMPARE(lockSpy.last().at(0).toBool(), false);
+        // On, never confirmed: the radio's (off) again after the settle time.
+        lockSpy.clear();
+        QCOMPARE(r.backend.requestSliceLock(0, true), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set lock 1")));
+        QTRY_COMPARE_WITH_TIMEOUT(lockSpy.count(), 1, 1500);
+        QCOMPARE(lockSpy.last().at(0).toBool(), false);
+        // Already so: shown at once, nothing sent.
+        lockSpy.clear();
+        const qsizetype sent = panelCommands(r).size();
+        QCOMPARE(r.backend.requestSliceLock(0, false), ReceiveDispatch::Dispatched);
+        QCOMPARE(lockSpy.count(), 1);
+        QCOMPARE(panelCommands(r).size(), sent);
+
+        // An app's hold: the VFO lock stays off; a refused tune or mode change is said once,
+        // naming the app; a new hold is said again.
+        QSignalSpy warn(&r.backend, &IRadioBackend::configurationWarning);
+        lockSpy.clear();
+        r.sendState(appHold);
+        QTest::qWait(100);
+        QCOMPARE(lockSpy.count(), 0);
+        r.backend.setSliceFrequency(0, 7.080e6);
+        r.backend.setSliceFrequency(0, 7.081e6);
+        r.backend.setSliceMode(0, QStringLiteral("LSB"));
+        QTRY_COMPARE(warn.count(), 1);
+        QVERIFY(warn.first().at(0).toString().contains(QStringLiteral("FT8")));
+        QTest::qWait(100);
+        QCOMPARE(warn.count(), 1);
+        r.sendState(unlocked());
+        QTest::qWait(100);
+        r.sendState(appHold);
+        QTest::qWait(100);
+        r.backend.setSliceFrequency(0, 7.082e6);
+        QTRY_COMPARE(warn.count(), 2);
+        // The operator's own LOCK is shown on the VFO lock, not said.
+        r.sendState(userLocked);
+        QTRY_VERIFY(!lockSpy.isEmpty() && lockSpy.last().at(0).toBool());
+        r.backend.setSliceFrequency(0, 7.083e6);
+        QTest::qWait(100);
+        QCOMPARE(warn.count(), 2);
     }
 
     void controlHeldByUsNeedsNoTake()
