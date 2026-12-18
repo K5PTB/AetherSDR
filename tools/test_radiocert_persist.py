@@ -643,6 +643,7 @@ class ControlContractPolicyTest(unittest.TestCase):
         data['transmit'].update(speechProc=False, speechProcLevel=3)
         with tempfile.TemporaryDirectory() as directory:
             run = self.run_with(directory, [])
+            run.reveal = Mock(return_value=None)        # the processor is offered
             run.set_widget = Mock()
             run.observe = Mock(return_value={'outcome': 'ESTABLISHED'})
             run.seed_range(data)
@@ -679,6 +680,42 @@ class ControlContractPolicyTest(unittest.TestCase):
                 ControlsRun(Mock(), journal)
             with self.assertRaises(ValueError):
                 ControlsRun(Mock(), journal, serial='x', icom_host='192.0.2.1')
+            with self.assertRaises(ValueError):
+                ControlsRun(Mock(), journal, icom_host='192.0.2.1', x6200_host='192.0.2.2')
+
+    def test_x6200_connects_by_host_and_signs_in_by_itself(self):
+        # The pairing token is the client's, from the OS keychain: no sign-in prompt,
+        # and the family names the X6200 so the bridge builds that backend.
+        with tempfile.TemporaryDirectory() as directory:
+            supervisor = Mock()
+            run = ControlsRun(supervisor, Journal(Path(directory) / 'j.json', {}), x6200_host='192.0.2.2')
+            run.snapshot = Mock(side_effect=[{'radio': {'connected': False}}, {'radio': {'connected': True}}])
+            run.wait_ready = Mock(return_value='ready')
+            with patch('builtins.print') as printed, patch('radiocert_persist_controls.time.sleep'):
+                self.assertEqual(run.connect(), 'ready')
+            supervisor.request.assert_called_once_with({'cmd': 'connect', 'action': 'ip',
+                                                        'value': '192.0.2.2 x6200'})
+            printed.assert_not_called()
+
+    def test_range_is_a_gap_when_the_processor_is_not_offered(self):
+        # The X6200 publishes the model's default maximum but greys the processor.
+        with tempfile.TemporaryDirectory() as directory:
+            run = ControlsRun(Mock(), Journal(Path(directory) / 'j.json', {}), x6200_host='192.0.2.2')
+            run.reveal = Mock(return_value='UI hidden or disabled; no bypass')
+            run.set_widget = Mock()
+            data = self.icom()
+            run.seed_range(data)
+            run.set_widget.assert_not_called()
+            self.assertEqual(run.expected, {})
+            gaps = [e for e in run.journal.data['events'] if e.get('kind') == 'contract-gap']
+            self.assertEqual(len(gaps), 1)
+
+    def test_x6200_family_has_control_contracts(self):
+        data = self.icom()
+        data['family'] = 'x6200'
+        data['radio'].update(model='X6200')
+        self.assertEqual(ready_controls(data, {'family': 'x6200', 'model': 'X6200'})['sliceId'],
+                         data['slices'][0]['sliceId'])
 
 
 if __name__ == "__main__":
