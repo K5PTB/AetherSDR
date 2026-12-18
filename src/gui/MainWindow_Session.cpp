@@ -2865,6 +2865,18 @@ void MainWindow::wirePanLifecycle()
                 this, [this, panId = pan->panId()](int index) {
             m_radioModel.setPanScopeModeFor(panId, index);
         });
+        // TEMPORARY (X6200 firmware PR demo): the Display panel's raw-spectrum box,
+        // sent when ticked and again with each new pan so a reconnect keeps it.
+        connect(applet->spectrumWidget()->overlayMenu(),
+                &SpectrumOverlayMenu::x6200RawSpectrumChanged,
+                this, [this](bool on) {
+            m_radioModel.invokeBackendExtension(QStringLiteral("x6200"), QStringLiteral("raw.set"), 0, on);
+        });
+        if (m_radioModel.backendDeclaresExtension(QStringLiteral("x6200"))) {
+            m_radioModel.invokeBackendExtension(
+                QStringLiteral("x6200"), QStringLiteral("raw.set"), 0,
+                applet->spectrumWidget()->overlayMenu()->x6200RawSpectrumEnabled());
+        }
         // Seed from whatever the model already holds: this wiring can run after
         // the backend has published, and a control built empty would stay empty
         // until the operator moved something on the radio.

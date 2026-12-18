@@ -200,6 +200,9 @@ public:
     // The connected radio's family. The Scope row is shown for "icom" only, a
     // deliberate family exception to dim-never-hide (maintainer ruling).
     void setRadioFamily(const QString& family);
+    // TEMPORARY (X6200 firmware PR demo): the Display panel's "Enable X6200 raw
+    // spectrum" box, shown for the "x6200" family only. On by default.
+    [[nodiscard]] bool x6200RawSpectrumEnabled() const;
     void setLoopState(bool loopA, bool loopB);
     void syncNoiseFloorPosition(int pos);
     void syncDssFloorDepth(int dB);
@@ -315,6 +318,8 @@ signals:
     // Index into the scope-mode label list. A REQUEST: the buttons repaint
     // from what the radio reports, not from the click.
     void scopeModeChanged(int index);
+    // TEMPORARY: the operator ticked or cleared "Enable X6200 raw spectrum".
+    void x6200RawSpectrumChanged(bool enabled);
     // customLowMhz/customHighMhz bound the sweep when the operator has ticked
     // "Limit range" (else both 0 = sweep the full band). The values are clamped
     // to the in-region band edges receiver-side, so they can only ever narrow
@@ -519,6 +524,7 @@ private:
     QStringList         m_scopeModeLabels;
     int                 m_scopeModeIndex{-1};
     QString             m_radioFamily;
+    QCheckBox*          m_x6200RawCheck{nullptr};   // TEMPORARY, see x6200RawSpectrumEnabled
     void rebuildScopeModeButtons();
     void refreshScopeModeButtons();
     QPushButton* m_showGridBtn{nullptr};

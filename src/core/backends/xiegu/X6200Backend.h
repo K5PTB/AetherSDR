@@ -169,6 +169,8 @@ private:
     [[nodiscard]] bool rawFresh() const;
     // One tick of the question clock: asks "psd?" when a place is free (see kRawAskEveryMs).
     void askRawSpectrum();
+    // raw.set: start or stop using the raw spectrum (see m_rawWanted).
+    void setRawWanted(bool wanted);
     void onRxAudio(const std::vector<float>& mono);
     void onLinkLost(const QString& reason);
     // Pairing and control (v2, docs/x6200-panel-controls.md section 7).
@@ -382,6 +384,10 @@ private:
     // and the 0xFFFF frames stay in use.
     enum class RawSpectrum { Unknown, On, Unsupported };
     RawSpectrum m_raw = RawSpectrum::Unknown;
+    // TEMPORARY (firmware PR demo): the Display panel's "Enable X6200 raw spectrum"
+    // box (extension x6200 raw.set). Off: no "psd?", the Panel's processed spectrum.
+    // Kept across reconnects; the box resends it with each new pan.
+    bool m_rawWanted = true;
     int m_rawInFlight = 0;                 // questions not yet answered
     qint64 m_rawLastAskMs = 0;             // when the last question went out
     qint64 m_rawLastReplyMs = 0;           // when the last answer (frame or err) came
