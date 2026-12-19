@@ -229,7 +229,6 @@ private:
     void applyColumnWidths(QTableWidget* t);
     void fitMessageColumn(QTableWidget* t);
     void saveColumnWidths();
-    void refreshDecodeRows(QTableWidget* table);
     void presentHeader(int slotUtc);
     void onEraseClicked(bool rightClick);
     void eraseActivityTable();
@@ -252,18 +251,17 @@ private:
     // The alert a decode earns is held until its stage ends (Ft8AlertGate), then played.
     void playAlert(const QString& category);
     void applyHighlight(QTableWidget* table, int row, const Ft8Highlight& hl);
-    void recolorRows();
+    void recolorCall(const QString& call, bool lastOnly, qint64 slotStartMs);
     void trimActivity();
     // The Filters page: a hidden decode stays out of Band activity, the map and
-    // the waterfall labels (not the Rx Frequency pane). The last ~30 minutes of
-    // decodes are kept so a change of filters redraws all three.
+    // the waterfall labels (not the Rx Frequency pane). As in WSJT-X, filters, colours and the log apply to
+    // decodes as they arrive: a row already shown is never drawn again for a change of them.
     bool filteredOut(const Ft8PocDecode& d) const;
     bool listDropped(const Ft8PocDecode& d) const;
     bool filteredForPicks(const Ft8PocDecode& d) const;
     Ft8FilterContext filterContext(const Ft8PocDecode& d) const;
     Ft8SeqDecode sequencerDecode(const Ft8PocDecode& d) const;
     void noteDecode(const Ft8PocDecode& d, const Ft8Message& msg, const Ft8Highlight& hl, bool toMe);
-    void rerenderFromKept();
 
     Ft8Jt9PocModel* m_model{nullptr};
     DxccColorProvider* m_dxcc{nullptr};   // the cty.dat parser and the worked-before indexes

@@ -102,7 +102,7 @@ namespace {
 
 constexpr int kMaxActivityRows = 3000;
 constexpr int kMaxQsoRows = 500;
-constexpr qint64 kKeptMs = 30 * 60 * 1000;      // decodes kept to redraw from when the filters change
+constexpr qint64 kKeptMs = 30 * 60 * 1000;      // decodes kept for Reply, the snapshot and the UDP period
 constexpr double kNearSpanDeg = 40.0;
 constexpr double kWorldSpanDeg = 120.0;           // MapView's widest
 
@@ -118,12 +118,15 @@ constexpr int kColPad = 16;           // the cell's margins and the section's ow
 const char kActivityColsKey[] = "Ft8PocDialogColsActivity";
 const char kRxColsKey[] = "Ft8PocDialogColsRx";
 
-// A decode row keeps its decode here, so a settings change can redraw its cells.
+// A decode row keeps its decode here (Reply, the snapshot, a UDP highlight's call and period).
 constexpr int kDecodeRole = Qt::UserRole;
 // A slot separator row in the Rx Frequency pane keeps its base text here.
 constexpr int kHeaderRole = Qt::UserRole + 1;
 // A message sent, shown in the Rx Frequency pane (Tx messages to Rx frequency window), is marked here.
 constexpr int kTxRowRole = Qt::UserRole + 2;
+// A row a UDP highlight recoloured keeps the colour and weight it was drawn with here, {foreground, bold}, to go
+// back to when the highlight is cleared (WSJT-X's reset_selection restores the line's own format).
+constexpr int kDrawnRole = Qt::UserRole + 3;
 constexpr double kMilesPerKm = 0.621371;
 
 QColor token(const char* name)
@@ -486,8 +489,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         if (m_syncing) return;
         Ft8PocConfig cfg = m_model->config();
         cfg.filters.cqOnly = on;
-        applyWaterfallConfig(cfg);
-        rerenderFromKept();
+        applyWaterfallConfig(cfg);   // from the next decode on, as WSJT-X's cbCQonly (no redraw)
     });
     // Bypass (WSJT-X's BP check box, cbBypass, mainwindow.ui:726): the Filters page stops hiding decodes. CQ only still does.
     m_bpChip = new QToolButton(bodyWidget());
@@ -501,8 +503,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         if (m_syncing) return;
         Ft8PocConfig cfg = m_model->config();
         cfg.filters.bypass = on;
-        applyWaterfallConfig(cfg);
-        rerenderFromKept();
+        applyWaterfallConfig(cfg);   // from the next decode on, as WSJT-X's cbBypass (no redraw)
     });
     syncFilterChips();
     // In Fox mode the list of Hounds calling takes the place of Band activity (WSJT-X's left window, 11023-11026).
@@ -559,12 +560,10 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         }
     });
 
-    // Highlighting: the LoTW users list (cached, refreshed weekly) and the log
-    // both colour rows again when they change.
+    // Highlighting: the LoTW users list (cached, refreshed weekly) and the log colour the decodes that arrive
+    // after they change. As in WSJT-X (its Rescan only rereads the log), rows already shown keep their colours:
+    // redrawing a few thousand rows held the event loop for 9-14 s on Paul's Mac (2026-12-19).
     m_lotw = new Ft8LotwUsers(this);
-    connect(m_lotw, &Ft8LotwUsers::loaded, this, [this] { recolorRows(); });
-    if (m_dxcc)
-        connect(m_dxcc, &DxccColorProvider::importFinished, this, [this](int, int) { recolorRows(); });
     m_lotw->load(m_model->config().highlight.lotwUrl);
 
     auto* top = new QSplitter(Qt::Horizontal, bodyWidget());
@@ -1355,7 +1354,7 @@ void Ft8PocDialog::openSettings()
     applyDisplayConfig();                    // the Decode Lists and Display settings
     syncFilterChips();                       // CQ/73 follows Highlight 73
     m_clock->setStages(m_model->stageSeconds());   // the decoder's stages
-    rerenderFromKept();                      // the Filters
+    // Colours, Filters and the Decode Lists apply from the next decode on, as in WSJT-X: no row is drawn again.
     m_saveTimer->stop();                     // the whole config is on disk now
     m_myCall = Ft8Message::baseCall(m_model->myCall());   // 5
     if (m_heardByClient && m_heardByClient->isRunning()
@@ -2474,7 +2473,6 @@ void Ft8PocDialog::applyDisplayConfig()
         t->setColumnHidden(ColAz, !dp.showAzimuth);
         --m_columnsBusy;
         fitMessageColumn(t);
-        refreshDecodeRows(t);
     }
     for (auto it = m_headers.cbegin(); it != m_headers.cend(); ++it) presentHeader(it.key());
     presentQsoHeaders();
@@ -2571,23 +2569,6 @@ void Ft8PocDialog::saveColumnWidths()
         any = true;
     }
     if (any) AppSettings::instance().save();
-}
-
-// Redraws the decode rows from their stored decodes, for a changed setting.
-void Ft8PocDialog::refreshDecodeRows(QTableWidget* table)
-{
-    for (int r = 0; r < table->rowCount(); ++r) {
-        QTableWidgetItem* first = table->item(r, 0);
-        if (!first) continue;
-        const QVariant v = first->data(kDecodeRole);
-        if (!v.isValid()) continue;
-        const Ft8PocDecode d = v.value<Ft8PocDecode>();
-        const QStringList cells = decodeCells(d, Ft8Message::parse(d.message));
-        for (int c = 0; c < cells.size(); ++c)
-            if (QTableWidgetItem* item = table->item(r, c)) item->setText(cells[c]);
-        applyHighlight(table, r, highlightFor(d));
-        tagSimulated(table, r, d);
-    }
 }
 
 // The one place a decode is classified (Ft8Highlighter), for the tables, the
@@ -2700,58 +2681,6 @@ Ft8SeqDecode Ft8PocDialog::sequencerDecode(const Ft8PocDecode& d) const
     return sd;
 }
 
-// Band activity, the waterfall labels and the map again from the kept decodes,
-// for changed filters (or a changed log): hidden decodes leave, shown ones come
-// back. The slot separators stay; the Rx Frequency pane is only recoloured.
-void Ft8PocDialog::rerenderFromKept()
-{
-    struct Slot {
-        int slotUtc;
-        SlotHeader header;
-    };
-    QList<Slot> ordered;
-    for (auto it = m_headers.cbegin(); it != m_headers.cend(); ++it) ordered.append({it.key(), it.value()});
-    std::sort(ordered.begin(), ordered.end(), [](const Slot& a, const Slot& b) { return a.header.row < b.header.row; });
-
-    m_activity->setRowCount(0);
-    m_headers.clear();
-    m_topSlot = -1;
-    m_stations.clear();
-    m_waterfall->clearLabels();
-    const bool fromTop = m_model->config().display.decodesFromTop;
-    for (const Slot& s : ordered) {
-        SlotHeader h = s.header;
-        h.decodes = 0;
-        h.row = addRow(m_activity, m_activity->rowCount(), {h.base}, token("color.accent.warning"), true, false);
-        m_headers.insert(s.slotUtc, h);
-        m_topSlot = s.slotUtc;
-        for (const Ft8PocDecode& d : m_kept) {
-            if (d.slotUtc != s.slotUtc || filteredOut(d)) continue;
-            const Ft8Message msg = Ft8Message::parse(d.message);
-            const Ft8Highlight hl = highlightFor(d);
-            const int row = addRow(m_activity, endOfSlot(d.slotUtc), decodeCells(d, msg), QColor(), false, false);
-            applyHighlight(m_activity, row, hl);
-            m_activity->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
-            tagSimulated(m_activity, row, d);
-            ++m_headers[s.slotUtc].decodes;
-        }
-        presentHeader(s.slotUtc);
-    }
-    // Waterfall labels and map stations, oldest first (a station keeps its best rule per slot).
-    for (const Ft8PocDecode& d : m_kept) {
-        if (filteredOut(d)) continue;
-        const Ft8Message msg = Ft8Message::parse(d.message);
-        const bool toMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.to) == m_myCall;
-        noteDecode(d, msg, highlightFor(d), toMe);
-    }
-    const auto sub = m_headers.constFind(m_subSlot);
-    if (sub != m_headers.constEnd()) m_activitySub->setText(tr("%1 in the last slot").arg(sub->decodes));
-    if (!fromTop) m_activity->scrollToBottom();
-    keepTopSlotInView();
-    refreshDecodeRows(m_qso);
-    refreshMap();
-}
-
 // A row's text in the rule's colour, made readable on the table's surface; no
 // background fill (the waterfall and the map can show one colour only). "My Call
 // in message" is also bold.
@@ -2769,12 +2698,6 @@ void Ft8PocDialog::applyHighlight(QTableWidget* table, int row, const Ft8Highlig
             f.setBold(bold);
             item->setFont(f);
         }
-}
-
-// The log or the LoTW list changed: colour the shown decodes again.
-void Ft8PocDialog::recolorRows()
-{
-    rerenderFromKept();   // the log also decides "worked before" hiding
 }
 
 // "Start new period decodes at top": the newest period's separator (or its
@@ -2886,14 +2809,52 @@ void Ft8PocDialog::onUdpClear(int window)
     if (window == 1 || window == 2) eraseQso();
 }
 
-// A HighlightCallsign request is a rule above all others (Ft8Highlighter); every view is drawn again.
+// A HighlightCallsign request is a rule above all others (Ft8Highlighter) for the decodes that arrive, and the
+// shown rows carrying the call are recoloured, as WSJT-X's highlight_callsign (displaytext.cpp:822) does.
 void Ft8PocDialog::onUdpHighlight(const QString& call, const QColor& background, const QColor& foreground,
                                   bool lastOnly)
 {
     // "The last period" is the newest one with decodes.
     const qint64 slot = m_kept.isEmpty() ? 0 : m_kept.last().slotStartMs;
     Ft8Highlighter::applyExternal(m_external, call, background, foreground, lastOnly, slot);
-    rerenderFromKept();
+    recolorCall(call, lastOnly, slot);
+}
+
+// The rows of both tables whose message has the call as a word (or <call>, a hashed one), as WSJT-X finds it
+// (FindWholeWords) and as Ft8Highlighter::classify matches it for new decodes; with lastOnly only the last
+// period's. Every other row keeps its colours.
+void Ft8PocDialog::recolorCall(const QString& call, bool lastOnly, qint64 slotStartMs)
+{
+    if (call.trimmed().isEmpty()) return;
+    for (QTableWidget* table : {m_activity, m_qso}) {
+        for (int r = 0; r < table->rowCount(); ++r) {
+            QTableWidgetItem* lead = table->item(r, 0);
+            const QVariant v = lead ? lead->data(kDecodeRole) : QVariant();
+            if (!v.isValid()) continue;
+            const Ft8PocDecode d = v.value<Ft8PocDecode>();
+            if (lastOnly && d.slotStartMs != slotStartMs) continue;
+            bool has = false;
+            for (const QString& w : d.message.split(QLatin1Char(' '), Qt::SkipEmptyParts))
+                has = has || w == call || Ft8Message::bareCall(w) == call;
+            if (!has) continue;
+            if (!lead->data(kDrawnRole).isValid())
+                lead->setData(kDrawnRole, QVariantList{lead->data(Qt::ForegroundRole), lead->font().bold()});
+            const Ft8Highlight hl = highlightFor(d);
+            if (hl.external) {
+                applyHighlight(table, r, hl);
+                continue;
+            }
+            // Cleared: the row as it was drawn, not as today's rules would draw it.
+            const QVariantList drawn = lead->data(kDrawnRole).toList();
+            for (int c = 0; c < table->columnCount(); ++c)
+                if (QTableWidgetItem* item = table->item(r, c)) {
+                    item->setData(Qt::ForegroundRole, drawn.value(0));
+                    QFont f = item->font();
+                    f.setBold(drawn.value(1).toBool());
+                    item->setFont(f);
+                }
+        }
+    }
 }
 
 // WSJT-X MainWindow::locationChange: the grid for this session, over the configured one.

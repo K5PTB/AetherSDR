@@ -11,6 +11,8 @@
 #include "gui/Ft8QrzCard.h"
 #include "gui/Ft8QsoPanel.h"
 #include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8LotwUsers.h"
+#include "models/Ft8UdpServer.h"
 #include "models/RadioModel.h"
 
 #include "core/AppSettings.h"
@@ -1184,9 +1186,11 @@ int main(int argc, char** argv)
             model.setConfig(bc);
             live("CQ DL2XYZ JO62", 20);
             check(rowsWith(QStringLiteral("CQ DL2XYZ JO62")) == 0, "(control) the hide list keeps the decode off the screen");
+            // WSJT-X has no handler for cbBypass or cbCQonly: both apply to decodes as they arrive, and a row already
+            // hidden or shown stays so (Paul's ruling 2026-12-19, after a redraw held the event loop 12 s).
             bp->setChecked(true);
             settle(250);
-            check(rowsWith(QStringLiteral("CQ DL2XYZ JO62")) == 1, "BP on: the decode the hide list hid is shown");
+            check(rowsWith(QStringLiteral("CQ DL2XYZ JO62")) == 0, "BP on: the decode the hide list hid stays hidden (no redraw)");
             check(model.config().filters.bypass, "...and BP is in the config");
             Ft8PocConfig rt = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument(QJsonObject(), model.config()));
             check(rt.filters.bypass, "...and it survives a config round trip");
@@ -1194,14 +1198,14 @@ int main(int argc, char** argv)
             check(rowsWith(QStringLiteral("DL2XYZ W9XYZ -10")) == 1, "BP on: a new decode on the hide list is shown");
             cq->setChecked(true);
             settle(250);
-            check(rowsWith(QStringLiteral("DL2XYZ W9XYZ -10")) == 0 && rowsWith(QStringLiteral("CQ DL2XYZ JO62")) == 1,
-                  "CQ only with BP on: the non-CQ decode is hidden, the CQ stays (BP does not bypass CQ only)");
+            check(rowsWith(QStringLiteral("DL2XYZ W9XYZ -10")) == 1, "CQ only on: the non-CQ row already shown stays (no redraw)");
             live("DL2XYZ K6XX -11", 22);
-            check(rowsWith(QStringLiteral("DL2XYZ K6XX -11")) == 0, "...also for a new non-CQ decode");
+            check(rowsWith(QStringLiteral("DL2XYZ K6XX -11")) == 0,
+                  "CQ only with BP on: a new non-CQ decode is hidden (BP does not bypass CQ only)");
             cq->setChecked(false);
             bp->setChecked(false);
             settle(250);
-            check(rowsWith(QStringLiteral("CQ DL2XYZ JO62")) == 0, "BP off again: the hide list hides it again");
+            check(rowsWith(QStringLiteral("DL2XYZ W9XYZ -10")) == 1, "BP off again: the row already shown stays");
             // WSJT-X drops a list hit outright (mainwindow.cpp:6522 `return`): a station on the hide list calling me
             // is not in the RX Frequency pane either, unless Bypass is on (E2E T1 filter comparison, Paul 2026-12-11).
             QTableWidget* rxPane = nullptr;
@@ -1253,6 +1257,66 @@ int main(int argc, char** argv)
             bc = model.config();
             bc.filters.hideListOn = false;
             model.setConfig(bc);
+
+            // A log reload or a LoTW list load colours the decodes that arrive, not the rows shown: the same items,
+            // untouched (WSJT-X's Rescan only rereads the log). Each redraw of a few thousand rows held the event
+            // loop for 9-14 s on Paul's Mac, twice per logged QSO (2026-12-19).
+            const int lastRow = activity->rowCount() - 1;
+            QTableWidgetItem* lastItem = lastRow >= 0 ? activity->item(lastRow, 4) : nullptr;
+            emit dxcc.importFinished(1, 1);
+            auto* lotw = dialog.findChild<Ft8LotwUsers*>();
+            check(lotw != nullptr, "(the LoTW users list found)");
+            if (lotw) emit lotw->loaded(1);
+            settle(100);
+            check(lastItem && activity->rowCount() == lastRow + 1 && activity->item(lastRow, 4) == lastItem,
+                  "a log reload and a LoTW list load leave the shown rows as they were (the same items)");
+
+            // A UDP HighlightCallsign recolours the shown rows carrying the call as a word, and only those
+            // (displaytext.cpp:822 highlight_callsign, FindWholeWords); "last period only" looks in the newest one.
+            auto* udp = dialog.findChild<Ft8UdpServer*>();
+            check(udp != nullptr, "(the UDP server found)");
+            const auto rowOf = [&](const QString& text) -> QTableWidgetItem* {
+                for (int r = 0; r < activity->rowCount(); ++r)
+                    if (activity->item(r, 4) && activity->item(r, 4)->text().contains(text)) return activity->item(r, 4);
+                return nullptr;
+            };
+            QTableWidgetItem* abc = rowOf(QStringLiteral("W9XYZ DL7ABC RR73"));
+            QTableWidgetItem* abd = rowOf(QStringLiteral("W9XYZ DL7ABD RR73"));
+            QTableWidgetItem* xyz = rowOf(QStringLiteral("DL2XYZ W9XYZ -10"));
+            check(abc && abd && xyz, "(the three rows found)");
+            if (udp && abc && abd && xyz) {
+                const QVariant abcFg = abc->data(Qt::ForegroundRole);
+                const QVariant abdFg = abd->data(Qt::ForegroundRole);
+                const QVariant xyzFg = xyz->data(Qt::ForegroundRole);
+                const QColor magenta(QStringLiteral("#ff00ff"));
+                // Last period only: the newest period (DL7ABD's row) is looked in, an older one (DL2XYZ's) is not,
+                // so an older row keeps what an earlier request gave it.
+                emit udp->highlightRequested(QStringLiteral("DL2XYZ"), QColor(QStringLiteral("#00c0ff")), QColor(), false);
+                settle(50);
+                const QVariant xyzLit = xyz->data(Qt::ForegroundRole);
+                check(xyzLit != xyzFg, "(control) a highlight for every period recolours DL2XYZ's older row");
+                emit udp->highlightRequested(QStringLiteral("DL7ABD"), magenta, QColor(), true);
+                emit udp->highlightRequested(QStringLiteral("DL2XYZ"), magenta, QColor(), true);
+                settle(50);
+                check(abd->data(Qt::ForegroundRole) != abdFg && xyz->data(Qt::ForegroundRole) == xyzLit,
+                      "UDP highlight, last period only: the newest period's row is recoloured, an older one is left as it is");
+                emit udp->highlightRequested(QStringLiteral("DL7ABD"), QColor(), QColor(), true);
+                emit udp->highlightRequested(QStringLiteral("DL2XYZ"), QColor(), QColor(), false);
+                settle(50);
+                check(abd->data(Qt::ForegroundRole) == abdFg && xyz->data(Qt::ForegroundRole) == xyzFg,
+                      "...and cleared, both are back as they were drawn");
+                emit udp->highlightRequested(QStringLiteral("DL7ABC"), magenta, QColor(), false);
+                settle(50);
+                check(rowOf(QStringLiteral("W9XYZ DL7ABC RR73")) == abc && abc->data(Qt::ForegroundRole) != abcFg,
+                      "UDP highlight: the row with the call is recoloured in place");
+                check(abd->data(Qt::ForegroundRole) == abdFg && xyz->data(Qt::ForegroundRole) == xyzFg,
+                      "...and rows without it as a word (DL7ABD) keep their colours");
+                // Drawn while Highlight also 73 was on, which is off now: a clear restores the row as drawn
+                // (reset_selection), not as today's rules would colour it.
+                emit udp->highlightRequested(QStringLiteral("DL7ABC"), QColor(), QColor(), false);
+                settle(50);
+                check(abc->data(Qt::ForegroundRole) == abcFg, "UDP highlight cleared: the row is back as it was drawn");
+            }
         }
         // The CQ chip follows Settings, Highlight also 73 (WSJT-X: "CQ/73", "CQ or 73 messages only.").
         if (cq) {
