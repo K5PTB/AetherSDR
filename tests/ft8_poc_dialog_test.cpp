@@ -208,6 +208,20 @@ int main(int argc, char** argv)
               && dialog.automationSnapshot(QStringLiteral("slots"), 5).keys() == QStringList{QStringLiteral("slots")},
           "a selector returns only its part");
 
+    // A station no rule matched is drawn on the map in the decode tables' text colour (readable on the dark basemap),
+    // not the theme's blue, which read as New Call for a station already worked (Paul, 2026-12-19).
+    {
+        const QColor ink = ThemeManager::instance().color(QStringLiteral("color.canon.ink"));
+        const QColor mapBg = ThemeManager::instance().color(QStringLiteral("color.map.darkBackground"));
+        check(Ft8PocDialog::mapMarkerColor(QColor()) == Ft8Highlighter::readable(ink, mapBg)
+                  && Ft8PocDialog::mapMarkerColor(QColor())
+                         != ThemeManager::instance().color(QStringLiteral("color.canon.category.blue")),
+              "map: a station no rule matched is in the tables' text colour, not blue");
+        check(Ft8PocDialog::mapMarkerColor(QColor(QStringLiteral("#ff00ff")))
+                  == Ft8Highlighter::readable(QColor(QStringLiteral("#ff00ff")), mapBg),
+              "map: a rule's colour still wins");
+    }
+
     // A simulated decode: shown, tagged, and nowhere else.
     QTableWidget* activity = nullptr;
     for (QTableWidget* t : dialog.findChildren<QTableWidget*>())

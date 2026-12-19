@@ -80,6 +80,11 @@ public:
     Ft8PocDialog(Ft8Jt9PocModel* model, DxccColorProvider* dxcc, QWidget* parent = nullptr);
     ~Ft8PocDialog() override;
 
+    // A map marker's and path's colour: the rule's, made readable on the dark basemap; with no rule, the decode
+    // tables' text colour (color.canon.ink), as on the waterfall. It was the theme's blue, which read as the default
+    // New Call colour for a station already worked (Paul, 2026-12-19).
+    static QColor mapMarkerColor(const QColor& ruleColor);
+
     void refreshSlice();
     // The header chip's whole text (empty: nothing to warn of).
     QString warningText() const;

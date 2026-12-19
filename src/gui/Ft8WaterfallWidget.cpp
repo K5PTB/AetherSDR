@@ -312,6 +312,13 @@ void Ft8WaterfallWidget::pushRow(const QVector<float>* db, double binHz)
     }
 }
 
+QColor Ft8WaterfallWidget::labelColor(const QColor& ruleColor)
+{
+    // On the label's box, which is the theme's ground.
+    return ruleColor.isValid() ? Ft8Highlighter::readable(ruleColor, token("color.canon.ground"))
+                               : token("color.canon.ink");
+}
+
 void Ft8WaterfallWidget::addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind,
                                   const QColor& color)
 {
@@ -467,12 +474,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     const QFontMetrics fm(callFont);
     const int rowH = fm.height() + 1;
     const QColor back = [] { QColor c = token("color.canon.ground"); c.setAlpha(190); return c; }();
-    const QColor plain = token("color.canon.cyan");
-    // The rule's colour, made readable on the label's box (the theme's ground).
-    const QColor ground = token("color.canon.ground");
-    const auto colorFor = [&plain, &ground](const Label& l) {
-        return l.color.isValid() ? Ft8Highlighter::readable(l.color, ground) : plain;
-    };
+    const auto colorFor = [](const Label& l) { return labelColor(l.color); };
 
     std::map<qint64, std::vector<const Label*>> bySlot;
     for (const Label& l : m_labels)

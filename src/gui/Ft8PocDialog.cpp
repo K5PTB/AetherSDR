@@ -2082,8 +2082,7 @@ void Ft8PocDialog::refreshMap()
     QVector<QPair<QString, QColor>> legend;
     QStringList seen;
     bool anyOther = false;
-    const QColor plain = token("color.canon.category.blue");
-    const QColor mapBackground = token("color.map.darkBackground");   // the map's (dark basemap) surface
+    const QColor plain = mapMarkerColor(QColor());
     // Live (0): only the last slot decoded to the end; stations are kept 30 min, as the longest setting would.
     const bool live = mapCfg.ageMinutes == 0;
     const QString band = currentMapBand();
@@ -2104,7 +2103,7 @@ void Ft8PocDialog::refreshMap()
         mk.lon = it->lon;
         mk.label = mapCfg.labels ? it.key() : QString();   // the tooltip still names it
         mk.tooltip = QStringLiteral("%1  %2 dB\n%3").arg(it.key()).arg(it->snr).arg(it->lastMessage);
-        mk.color = it->color.isValid() ? Ft8Highlighter::readable(it->color, mapBackground) : plain;
+        mk.color = mapMarkerColor(it->color);
         if (it->priority == Station::kNoRule) {
             anyOther = true;
         } else if (!seen.contains(it->rule)) {
@@ -2130,6 +2129,12 @@ void Ft8PocDialog::refreshMap()
         m_map->setLegend(legend);
     }
     setMapSubtitle(int(markers.size()), live, mapCfg.ageMinutes);
+}
+
+QColor Ft8PocDialog::mapMarkerColor(const QColor& ruleColor)
+{
+    const QColor mapBackground = token("color.map.darkBackground");   // the map's (dark basemap) surface
+    return Ft8Highlighter::readable(ruleColor.isValid() ? ruleColor : token("color.canon.ink"), mapBackground);
 }
 
 void Ft8PocDialog::onRunningChanged(bool running)

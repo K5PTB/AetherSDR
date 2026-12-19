@@ -41,6 +41,10 @@ public:
     // in `color` (the highlight classifier's), or in the plain colour if invalid.
     void addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind,
                   const QColor& color = QColor());
+    // A label's colour: the rule's, made readable on the label's box; with no rule, the decode tables' text colour
+    // (color.canon.ink), so a decode no rule matched reads alike in Band activity and here. It was cyan, which
+    // read as the default New Call colour (#00ffff) for a station already worked (Paul, 2026-12-19).
+    static QColor labelColor(const QColor& ruleColor);
     void clear();
     void clearLabels();   // the callsign labels only, the image stays
     // Range, time span, palette, levels and label options. A change of range
