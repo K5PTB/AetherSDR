@@ -374,7 +374,9 @@ QLabel#ft8QrzName, QLabel#ft8QrzLocation, QLabel#ft8QrzGrid, QLabel#ft8QrzClass 
 QLabel#ft8QrzCall { color: {{color.canon.ink}}; font-size: 14px; font-weight: 700; }
 QLabel#ft8QrzCall:disabled { color: {{color.canon.muted}}; }
 QLabel#ft8QrzNote { color: {{color.canon.muted}}; font-size: 12px; }
-QFrame#ft8DisplayPanel {
+/* The Display popups (waterfall and map) and the menus are windows of their own, so the canon sheet's transparent
+   descendants would let the window behind show through: each gets the raised panel back. */
+QFrame#ft8DisplayPanel, QFrame#ft8MapPanel {
     background: {{color.canon.raised}};
     border: 1px solid {{color.canon.lineHi}};
     border-radius: 8px;
@@ -387,7 +389,16 @@ QFrame#ft8DisplayPanel QGroupBox {
     font-weight: 700;
 }
 QFrame#ft8DisplayPanel QGroupBox::title { subcontrol-origin: margin; left: 8px; }
-QFrame#ft8DisplayPanel QCheckBox:disabled { color: {{color.control.unavailable}}; }
+QFrame#ft8DisplayPanel QCheckBox:disabled, QFrame#ft8MapPanel QCheckBox:disabled { color: {{color.control.unavailable}}; }
+/* Selection is left to the platform highlight, never the accent (favorites_picker_selection_test). */
+QMenu {
+    color: {{color.canon.inkSoft}};
+    background: {{color.canon.raised}};
+    border: 1px solid {{color.canon.lineHi}};
+}
+QMenu::item { padding: 4px 18px; }
+QMenu::item:disabled { color: {{color.control.unavailable}}; }
+QMenu::separator { height: 1px; margin: 4px 8px; background: {{color.canon.line}}; }
 /* Drop-down lists of the combos (the Display panel's palette, levels and
    labels): the panel's colours, not the platform's white. Selection is left to
    the platform highlight, never the accent. */

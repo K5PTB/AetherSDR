@@ -606,6 +606,30 @@ int main(int argc, char** argv)
                       && Ft8Saver::allTxtDir(model.config().saving) == cfg.saving.allTxtDir,
                   "the File menu has Open log directory, naming the folder of ALL.TXT and the log");
         }
+        // Queue (Paul, 2026-12-19): the File menu and the map's Display popup drew without a background (the canon
+        // sheet clears descendants to transparent, and both are windows of their own). Rendered, an empty corner of
+        // each is the raised panel colour, fully opaque.
+        {
+            const QColor raised = ThemeManager::instance().color(QStringLiteral("color.canon.raised"));
+            const auto cornerOf = [](QWidget* w) {
+                w->ensurePolished();
+                w->adjustSize();
+                const QImage img = w->grab().toImage();
+                // Inside the border and the rounded corner, outside any content margin's widget.
+                return img.isNull() ? QColor() : img.pixelColor(QPoint(img.width() - 6, 6));
+            };
+            QMenu* fileMenu = fileBtn ? fileBtn->menu() : nullptr;
+            const QColor menuCorner = fileMenu ? cornerOf(fileMenu) : QColor();
+            check(menuCorner.alpha() == 255 && menuCorner.rgb() == raised.rgb(),
+                  "the File menu has an opaque background, the raised panel colour");
+            auto* mapPanel = dialog.findChild<QFrame*>(QStringLiteral("ft8MapPanel"));
+            const QColor mapCorner = mapPanel ? cornerOf(mapPanel) : QColor();
+            check(mapPanel && mapCorner.alpha() == 255 && mapCorner.rgb() == raised.rgb(),
+                  "the map's Display popup has an opaque background, the raised panel colour");
+            if (!(menuCorner.alpha() == 255 && menuCorner.rgb() == raised.rgb()) || mapCorner.rgb() != raised.rgb())
+                std::printf("      corners: menu %s a%d, map %s a%d, raised %s\n", qPrintable(menuCorner.name()),
+                            menuCorner.alpha(), qPrintable(mapCorner.name()), mapCorner.alpha(), qPrintable(raised.name()));
+        }
         // Item 14: the contest log is reached from the File menu, not from new buttons.
         QStringList fileItems;
         for (QAction* a : fileBtn ? fileBtn->menu()->actions() : QList<QAction*>{}) fileItems << a->text();
