@@ -8802,6 +8802,15 @@ target_include_directories(atu_pretune_centers_test PRIVATE src)
 target_link_libraries(atu_pretune_centers_test PRIVATE Qt6::Core)
 add_test(NAME atu_pretune_centers_test COMMAND atu_pretune_centers_test)
 
+# The client TX test tone: one tone, and the two-tone splatter/IMD stimulus (each
+# tone at the level); setFrequencyHz() returns it to one tone.
+add_executable(client_tx_test_tone_test
+    tests/client_tx_test_tone_test.cpp
+    src/core/ClientTxTestTone.cpp
+)
+target_include_directories(client_tx_test_tone_test PRIVATE src)
+add_test(NAME client_tx_test_tone_test COMMAND client_tx_test_tone_test)
+
 add_executable(cw_sidetone_test
     tests/cw_sidetone_test.cpp
     src/core/CwSidetoneGenerator.cpp

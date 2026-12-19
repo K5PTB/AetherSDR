@@ -3742,7 +3742,7 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
                 return s.doRecord(a.action, a.value);
             });
 
-        add("testtone", {}, "testtone <on|off> [freqHz levelDb]",
+        add("testtone", {}, "testtone <on|off> [freqHz levelDb [freq2Hz]] (a second frequency: two tones, each at levelDb)",
             parseActionRest,
             [](AutomationServer& s, A& a, QLocalSocket*) {
                 return s.doTestTone(a.action, a.value);
@@ -7426,18 +7426,31 @@ QJsonObject AutomationServer::doTestTone(const QString& action, const QString& v
     }
     if (a == QLatin1String("on")) {
         const QStringList parts = value.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-        bool okF = false, okL = false;
+        bool okF = false, okL = false, okF2 = false;
         const float hz = parts.value(0).toFloat(&okF);
         const float db = parts.value(1).toFloat(&okL);
-        if (okF) tone->setFrequencyHz(hz);
+        const float hz2 = parts.value(2).toFloat(&okF2);
+        // toFloat() takes "nan" and "inf": refused, as anything that is not a number is.
+        if ((okF && !std::isfinite(hz)) || (okL && !std::isfinite(db)) || (okF2 && !std::isfinite(hz2))
+            || (parts.size() > 0 && !okF) || (parts.size() > 1 && !okL) || (parts.size() > 2 && !okF2)
+            || parts.size() > 3)
+            return err(QStringLiteral("testtone: expected on [freqHz [levelDb [freq2Hz]]], got '%1'")
+                           .arg(value));
+        // Without a second frequency the tone is single, whatever an earlier call set:
+        // setFrequencyHz() clears a second tone.
+        if (okF2)
+            tone->setTwoTone(hz, hz2);
+        else
+            tone->setFrequencyHz(okF ? hz : tone->frequencyHz());
         if (okL) tone->setLevelDb(db);
         tone->setEnabled(true);
         return QJsonObject{{QStringLiteral("ok"), true},
                            {QStringLiteral("testtone"), QStringLiteral("on")},
-                           {QStringLiteral("freqHz"), okF ? hz : 0.0},
-                           {QStringLiteral("levelDb"), okL ? db : 0.0}};
+                           {QStringLiteral("freqHz"), double(tone->frequencyHz())},
+                           {QStringLiteral("freq2Hz"), double(tone->secondFrequencyHz())},
+                           {QStringLiteral("levelDb"), double(tone->levelDb())}};
     }
-    return err(QStringLiteral("testtone: unknown action '%1' (on [freqHz] [levelDb] | off)")
+    return err(QStringLiteral("testtone: unknown action '%1' (on [freqHz [levelDb [freq2Hz]]] | off)")
                    .arg(action));
 }
 
