@@ -430,7 +430,7 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 | | [`cwx send <text> \| speed <wpm> \| stop`](#cwx) | Drive the CWX CW keyer. |
 | | [`txtest twotone\|off`](#txtest) | Two-tone test signal. |
 | | [`atu bypass\|start`](#atu) | ATU bypass (no TX) / tune cycle (keys TX). |
-| | [`testtone on [hz] [db] \| off`](#testtone) | Client TX test tone into the mic path. |
+| | [`testtone on [hz] [db] [hz2] \| off`](#testtone) | Client TX test tone into the mic path; a second frequency makes it two-tone. |
 | | [`transmit rfpower\|tunepower <0..100>`](#transmit) | Set RF / tune drive (clamped by `AETHER_AUTOMATION_TX_MAX_POWER`). |
 
 > **Two request forms, always interchangeable.** Bare line (`get slice active mode`)
@@ -5171,9 +5171,18 @@ level dB). It does not key by itself — it only reaches the air if you also key
 (which is gated) — so the verb itself is ungated, but it stages a TX signal and
 belongs with the transmit group.
 
+A third number adds a second tone: two tones, **each** at the level, so the sum
+peaks 6 dB above it. That is the transmit splatter/IMD stimulus: intermodulation
+products show beside the tones at 2f1−f2, 2f2−f1 and beyond. Without a third number
+the tone is single, whatever an earlier call set. Anything that is not a number
+(`nan`, `inf`, a word) is refused.
+
 ```json
 → {"cmd":"testtone","action":"on","value":"1000 -10"}
-← {"ok":true,"testtone":"on","freqHz":1000,"levelDb":-10}
+← {"ok":true,"testtone":"on","freqHz":1000,"freq2Hz":0,"levelDb":-10}
+
+→ {"cmd":"testtone","action":"on","value":"700 -12 1900"}
+← {"ok":true,"testtone":"on","freqHz":700,"freq2Hz":1900,"levelDb":-12}
 
 → {"cmd":"testtone","action":"off"}
 ← {"ok":true,"testtone":"off"}
@@ -5489,7 +5498,7 @@ audio devices require separate hardware validation.
 | `cwx` | — | cwx <send\|speed\|stop> [args] — CWX keyer (send is TX-gated) |
 | `sim` | — | sim <swr\|dropslice\|stallscope\|disconnect\|malformed\|clear> [arg] — demo fault injection (RFC #4288; only valid when the demo is connected) |
 | `record` | — | record <start\|stop\|status\|path\|dir> [args] |
-| `testtone` | — | testtone <on\|off> [freqHz levelDb] |
+| `testtone` | — | testtone <on\|off> [freqHz levelDb [freq2Hz]] (a second frequency: two tones, each at levelDb, the splatter/IMD stimulus) |
 | `pan` | — | pan <create\|add\|remove\|close\|center\|range\|rfgain\|autorfgain\|float\|dock> [value] — float/dock drive PanadapterStack's real reparent path (#4864); autorfgain takes on\|off, 'mode <bandscope\|ramp\|probe\|binary>' for which control law, or 'floor <dB>' for how far below the operator's own RF gain an automatic control may go |
 | `workspace` | — | workspace <status\|enable\|disable\|edit\|place\|list\|switch\|create\|bind\|import-floats\|pan-layout\|palette\|window\|move\|add> — the canvas, its workspaces and its extra windows as data; arg shapes in docs/automation-bridge.md (#4887 ph4/ph6/ph7) |
 | `layout` | — | layout <rearrange <id>\|get> — splitter layout exerciser |
