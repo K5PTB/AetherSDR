@@ -30,7 +30,7 @@ describes; this file is the X6200's record of it.
 | 7. TX safety envelope | Established; one authorization exceeded (see below) |
 | 8. `radiocert tx` | Keying, lifecycle, SWR, carrier suppression **pass** on home Wi-Fi. Self-check sideband cannot run on this radio |
 | Manual: sideband on an unrelated receiver | **Pass**: RTL-SDR, 50.200 MHz, USB and LSB on the correct side, 54 dB+ suppression |
-| 9. `radiocert meters`, keyed | **Not run.** Open |
+| 9. `radiocert meters`, keyed | **Pass**: tone read on the mic meter (-22.4 dBFS for -20), SWR 1.0 on the dummy load, mic gain 100 to 50 measured -6.01 dB (expected -6.02); RF gain's effect inconclusive on a dummy load |
 
 Six defects were found and fixed in the run (23b22832c, 94ebfffbc), listed under
 [Fixes](#fixes-made-from-this-run).
@@ -228,11 +228,100 @@ correct. Comparing the two bursts cancels the RTL's own frequency error (+38 Hz 
 0.8 ppm), which on 6 m is otherwise as large as the offsets being measured. The 54 dB
 figures are the RTL's noise floor, so the radio's suppression may be better.
 
-## Step 9 and the remaining manual checks
+## Step 9: `radiocert meters`, keyed
 
-Not run: `radiocert meters` keyed (the meter-scale stage), and the manual checks for
-audio quality, occupied bandwidth, harmonics and spurs, ALC on speech and long-
-transmission heating. What the transmit runs did show of the meters:
+Run 2026-12-18 on Paul's go: 14.074 MHz USB, 0.5 W at most, dummy load on ANT1, home
+Wi-Fi (18 ms). Drive 3% (the radio's 0.3 W setting) under an automation ceiling of 3%,
+chosen because 5% had peaked at 0.5 W with the same tone. Three keys, a 1 kHz tone at
+-20 dBFS; peak forward power 0.2 W, no key refused. Paired, as keying now requires.
+
+| Stage | Result |
+|---|---|
+| Meter scale | Key confirmed; `TX:MICPEAK` -22.4 dBFS for the -20 dBFS tone (-2.4 dB, inside the stage's tolerance); `TX:SWR` 1.0 on the dummy load |
+| Control effect: mic gain | 100 to 50 measured -6.01 dB against the arithmetic -6.02 dB |
+| Control effect: RF gain | 45 to 53 reached the radio and was echoed; the S-level moved -3.8 dB, which the stage marks inconclusive (receiving into a dummy load is all noise). Restored to 45 |
+| Control effect: AGC threshold | not exercised (no AGC threshold on this radio) |
+| Control domain (squelch) | 0, 1, 25, 50, 75, 99 and 100 each written, landed and held |
+| Front-end interlock | preamp and attenuator: no coupled change, restored |
+| Meter inventory | `TX:FWDPWR`, `TX:SWR`, `TX:MICPEAK`, `SLC:LEVEL` defined and fed; no ALC, reflected power, PA temperature or supply meter on this radio. The stage's expectation table is Hermes-Lite 2 only, so it applied none for the X6200 |
+
+Drive was put back to 5% and AetherSDR relaunched with transmit locked off.
+
+## The remaining manual checks
+
+**Audio quality: pass** (2026-12-18, Paul's go: 50.200 MHz USB, up to 0.5 W, dummy load on
+ANT1). Paul keyed MOX in AetherSDR and spoke for 21 s into his headset microphone; drive
+0% (the radio's 0.1 W setting), peak 0.1 W, SWR 1.0, voice peak about -13 dBFS. The
+RTL-SDR on the Pi recorded the dummy load's leakage (USB about 20 dB over the receiver
+noise, LSB at the noise), demodulated as USB into a WAV. Paul, listening on his headset:
+"It sounds like any reasonably high quality SSB transmission I've heard", with the hiss
+expected of so weak a pickup.
+
+**Occupied bandwidth from that speech: not measurable.** Speech spread over 2.5 kHz at
+0.1 W peaked only 17 dB over the receiver noise, short of the 26 dB a splatter judgement
+needs.
+
+**Occupied bandwidth with two tones: pass** (2026-12-18, Paul's go: 50.200 MHz USB, up to
+0.5 W, dummy load on ANT1, keyed from the bridge for 10 s). AetherSDR's test tone was
+extended for this run to two tones (`testtone on "700 -18 1900"`: 700 and 1900 Hz, each at
+-18 dBFS). Drive 0%; the radio's meter read 0.0 W (under 0.05 W). RTL-SDR on the Pi, 2 Hz
+bins over 9.4 s keyed, frequencies from the dial with the RTL's +38 Hz corrected:
+
+| Product | Low side | High side |
+|---|---|---|
+| The tones (700 / 1900 Hz) | 0 dB | -0.3 dB |
+| 3rd order (-500 / +3100 Hz) | -40.0 dB | -39.9 dB |
+| 5th order (-1700 / +4300 Hz) | -43.2 dB | -45.6 dB (at the noise) |
+| 7th order (-2900 / +5500 Hz) | -42.2 dB | -46.1 dB (at the noise) |
+| Receiver noise, empty frequencies | -45 to -49 dB | |
+
+All in dB below one tone. The width 26 dB down is 1218 Hz: the two tones and nothing
+else. Caveat: at this drive the power amplifier is far below compression; splatter at
+full power is not shown by this run.
+
+**Carrier at low drive: -32.6 dB below one tone**, present only while keyed (-48.8 dB,
+the noise, unkeyed). In the sideband check at 5% drive the carrier was at least 54 dB
+below a single tone. A carrier leak of fixed size reads worse against a weaker signal,
+which fits both; a two-tone run at 5% would show it directly.
+
+**Harmonics: inconclusive** (2026-12-18, Paul's go: 50.200 MHz USB, up to 0.5 W, dummy
+load on ANT1). A 1 kHz tone at -20 dBFS, drive 3%, peak 0.2 W; the RTL-SDR recorded 8 s
+each at the fundamental, 2nd and 3rd harmonic with the same gain. The bridge's 20 s key
+limit (`AETHER_AUTOMATION_TX_MAX_MS`) ended the key 1.5 s into the 3rd-harmonic recording,
+so that one measured nothing. The 2nd harmonic read -14 dB below the fundamental, at
+exactly twice its frequency: implausibly strong for the radio's output, and this method
+cannot tell it from the RTL making the harmonic itself, or from the radio's own
+radiation (its amplifier before the output filter) reaching the RTL's antenna differently
+at 100 MHz. A conducted measurement through an attenuator or a sample port, or at least a
+test with the RTL's gain changed, is needed before any number is recorded.
+
+Follow-up the same evening (same go, keys under 20 s, 0.2 W peak): with the RTL 3 ft from
+the dummy load, the 2nd harmonic read -16.0 dB at RTL gain 20 and -14.1 dB at gain 9. An
+11 dB gain change that leaves the ratio alone rules out a harmonic made after the RTL's
+input amplifier, but not one made at its very input, nor the radio's own radiation. With
+the RTL moved about 20 ft away the fundamental fell 30 dB, to 30 dB over the noise, and the
+100 MHz recording clipped (1%, likely FM broadcast at that spot), so neither harmonic stood
+clear of the noise there (2nd: 5.6 dB over it; 3rd: 2.9 dB). **Still inconclusive; open
+until a conducted measurement (attenuator or sample port) is possible.**
+
+**ALC on speech: the radio's ALC does not move** (2026-12-18, Paul's go: 14.200 MHz USB, up
+to 0.5 W, dummy load on ANT1, drive 0%). Paul keyed MOX and spoke for 26 s: about 10 s at
+a normal level, then louder with the microphone closer. A read-only Panel listener
+(`panel 1` only, no pairing or control) logged the radio's `t W SWR ALC` line every 100 ms:
+255 readings, ALC 0.0 throughout, power never above 0.1 W (the meter's step), SWR 1.0.
+AetherSDR's mic meter peaked at -1.1 dBFS in the loud half, so the louder audio did reach
+the radio. This agrees with the earlier finding that the X6200's ALC reads about 0
+whatever it is given (tx_level.c): an ALC gauge fed from it would show nothing, so
+AetherSDR not publishing `TX:ALC` for this radio is right. The mic meter is the operator's
+level guide; -1.1 dBFS means loud speech close to the microphone at mic gain 100 nearly
+clips.
+
+**Long-transmission heating: not run; planned outdoors.** The radio reports no temperature;
+at the fractions of a watt used today it would not warm. Paul's experience: an hour of FT8
+at 5 W (15 s on, 15 s off) makes the radio "pretty hot". That duty cycle, not one long key,
+is the test: an hour of 15 s overs at 5 W from AetherSDR, comparing each over's peak power
+(AetherSDR's per-transmission TX summary) from first to last for any sag, and the radio's
+heat by hand or an IR thermometer. What the transmit runs showed of the meters:
 
 | Meter | Status |
 |---|---|
@@ -287,5 +376,5 @@ raw-spectrum change), and an upstream report is Paul's call.
 1. `radiocert rx` on a copyable WWV, with the panadapter-versus-demodulator check by eye.
 2. The squelch 0-100 → dBm map, with a stepped carrier from the FLEX-6500.
 3. The slow-link guard, live over the phone hotspot.
-4. `radiocert meters` keyed, and the remaining manual checks above.
+4. The remaining manual checks above.
 5. The radio's power-off during transmit run 1, if it recurs.
