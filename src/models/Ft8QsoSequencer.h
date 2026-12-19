@@ -335,7 +335,14 @@ private:
     void autoSequence(const Ft8SeqDecode& d, int startTol, int stopTol, Ft8SeqUpdate& u);
     void captureReport(const Parsed& p);
     void setNtx(int n);                    // m_ntx = n, plus the radio button's toggled() effects
-    void setProgress(Ft8QsoProgress p) { m_progress = p; }
+    // Replying (we call them) and Report (we answer their call) start a QSO: its completion is reported afresh.
+    // Without this only a session's first QSO was ever reported (no prompt, no auto log, no UDP log) unless the DX
+    // Call was cleared between QSOs (Paul's FT4 QSOs after an FT8 one, 2026-12-19).
+    void setProgress(Ft8QsoProgress p)
+    {
+        if (p == Ft8QsoProgress::Replying || p == Ft8QsoProgress::Report) m_qsoLogged = false;
+        m_progress = p;
+    }
     void setDateTimeQso(int n);            // set_dateTimeQSO, 8627-8647
     void setTxEnabledInternal(bool on, Ft8SeqUpdate& u);    // auto_tx_mode(on): on_autoButton_clicked
     void resetPoints();
@@ -388,7 +395,7 @@ private:
     QDateTime m_sentTx3;            // FT4: when an over last began (m_dateTimeSentTx3, 12673), and when RR73 came in
     QDateTime m_rcvdRr73;           // (m_dateTimeRcvdRR73, 9176); invalid: never
     bool m_doubleClicking = false;  // processMessage is acting on a double-click (m_bDoubleClicked)
-    bool m_qsoLogged = false;       // qsoComplete already emitted for this QSO
+    bool m_qsoLogged = false;       // qsoComplete already emitted for this QSO (cleared as the next one starts)
     qint64 m_selectedSlot = -1;     // the slot a Call 1st pick was made in
 
     // Wait & Reply / Wait & Call / pounce (mainwindow.cpp:249-250, 263-268; the timers are deadlines on the clock).

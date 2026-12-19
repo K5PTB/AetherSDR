@@ -81,6 +81,59 @@ struct Rig {
     }
 };
 
+// Paul's FT4 QSOs (KE2UK and WA4MAE, 2026-12-19): each answered a CQ and sent 73 after their RR73, and neither was
+// reported (no Log QSO prompt) because an FT8 QSO earlier in the session already had been: the once-per-QSO guard
+// was cleared only by clearing the DX Call. Here a QSO where we called CQ, then two where we answered one, in FT4
+// on one sequencer: each is reported once.
+void testEveryQsoOfASessionIsReported()
+{
+    Rig r(true, true);   // Auto Seq and Call 1st, as when calling CQ
+    Ft8SeqSettings s = r.seq.settings();
+    s.ft4 = true;
+    r.seq.setSettings(s);
+    r.seq.regenerate();
+    r.clock = QDateTime(QDate(2026, 12, 19), QTime(18, 41, 15, 500), QTimeZone::utc());
+    const auto over = [&r] {
+        r.clock = r.clock.addMSecs(500);
+        auto started = r.seq.onTxStarted();
+        r.clock = r.clock.addMSecs(5000);
+        r.seq.onTxFinished();
+        r.clock = r.clock.addMSecs(2000);
+        return started;
+    };
+    int slot = 18 * 3600 + 41 * 60 + 15;
+
+    // 1: we call CQ; K0LLT answers; their 73 to our RR73 completes it (9218).
+    r.seq.onSelectTx(6, true);
+    r.seq.onEnableTx(true);
+    over();
+    auto u = r.seq.onDecode(dec(QStringLiteral("K5PTB K0LLT EN34"), 8, 2204, slot += 15));
+    CHECK(u.ntx == 2 && u.progress == P::Report, "1: their call to our CQ: Tx2");
+    over();
+    u = r.seq.onDecode(dec(QStringLiteral("K5PTB K0LLT R+12"), 6, 2203, slot += 15));
+    CHECK(u.ntx == 4, "1: their R+report: Tx4 (RR73)");
+    u = over();
+    CHECK(u.qsoComplete.has_value(), "1: RR73 sent: reported");
+    u = r.seq.onDecode(dec(QStringLiteral("K5PTB K0LLT 73"), 4, 2204, slot += 15));
+    CHECK(!u.qsoComplete, "1: their 73 after it: not reported twice");
+
+    // 2 and 3: we answer a CQ; their RR73; our 73 completes it (8108).
+    for (const char* call : {"KE2UK", "WA4MAE"}) {
+        u = r.seq.onDoubleClick(dec(QStringLiteral("CQ %1 FN20").arg(QLatin1String(call)), 0, 1669, slot += 15));
+        CHECK(u.processed && u.enableTx && u.ntx == 1, "double-click on a CQ: Tx1");
+        over();
+        u = r.seq.onDecode(dec(QStringLiteral("K5PTB %1 -11").arg(QLatin1String(call)), 0, 1669, slot += 15));
+        CHECK(u.ntx == 3, "their report: Tx3");
+        over();
+        u = r.seq.onDecode(dec(QStringLiteral("K5PTB %1 RR73").arg(QLatin1String(call)), -6, 1670, slot += 15));
+        CHECK(u.ntx == 5, "their RR73: Tx5");
+        u = over();
+        CHECK(u.qsoComplete.has_value(), "our 73 starts: this QSO is reported too");
+        CHECK_TEXT(u.qsoComplete->dxCall, call);
+    }
+}
+
+// WSJT-X 9098-9102 (grid -> Tx2), 9164 ff (report, R+report, RR73), 8106-8143
 // WSJT-X 9098-9102 (grid -> Tx2), 9164 ff (report, R+report, RR73), 8106-8143
 // (73 sent: log, disable, back to CQ), quick call 9450.
 void testAnswerCq()
@@ -340,6 +393,7 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     testAnswerCq();
+    testEveryQsoOfASessionIsReported();
     testCallCq();
     testNoCall1stDoesNotPick();
     testSkippedStepRPlusReport();
