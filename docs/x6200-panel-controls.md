@@ -104,6 +104,11 @@ panel, knob, touch), one Panel client, or one TCI client.
    TCI trusting a tailnet client as local, past pairing and Ask before TX. Still true of
    unpaired tuning: a TCI tune takes control from whoever holds it (the radio's rule), and
    the radio's TCI trust setting (Operate / View) applies to it.
+   Checked on the radio 2026-12-18 over the automation bridge, connected unpaired (by the
+   radio's LAN address, which had no saved pairing): MOX, RF power, TUNE, ATU, the CWX text
+   box, Send and Live, RIT (VFO flag and RX applet), both VFO lock buttons, squelch, NB,
+   NR, RF gain, preamp and attenuator all greyed with "Pair with the radio to enable ...";
+   tuning 14.074 to 14.075 and back followed on the radio.
 2. **Settings from the radio still win** (Constitution II): the knob takes control; the
    `state` line is still the only truth path for every control.
 3. **Never on the whitelist:** `key POWER` (a hold powers the radio off), `key LOCK` (a hold
