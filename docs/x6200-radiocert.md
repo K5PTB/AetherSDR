@@ -376,5 +376,12 @@ raw-spectrum change), and an upstream report is Paul's call.
 1. `radiocert rx` on a copyable WWV, with the panadapter-versus-demodulator check by eye.
 2. The squelch 0-100 → dBm map, with a stepped carrier from the FLEX-6500.
 3. The slow-link guard, live over the phone hotspot.
-4. The remaining manual checks above.
+4. The remaining manual checks above: harmonics (a conducted measurement through about
+   40 dB of attenuators), heating (outdoors, an hour of 5 W FT8-style overs), and
+   optionally a two-tone run at 5% drive for the carrier at normal power.
 5. The radio's power-off during transmit run 1, if it recurs.
+6. AetherSDR's Local voice keyer on the X6200: a recording played into the dummy load
+   (expected to work: it sends transmit audio over TCI like the microphone, and its gates
+   ask only for transmit and a voice mode). The radio's own voice keyer has no remote
+   API; controlling it like a Flex's DVK is a later, lower-priority idea (firmware
+   candidates doc).
