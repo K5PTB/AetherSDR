@@ -816,9 +816,12 @@ void feedDropsAreCountedByReason()
           && feed().value("last_drop").toString() == QLatin1String("packet_not_permitted"),
           "a built packet refused at the final stream permit is counted as packet_not_permitted");
     // The built-in FT8/FT4 transmitter owns the stream for its over, like the WSPR beacon above.
+    // TCI audio, because bridge audio this soon after the TCI frame above yields as tci_active
+    // first; a TCI client's frames during an FT8 over are the external audio that must not
+    // interleave with it.
     const int wsprBeforeFt8 = dropped("wspr_active");
     f.audio.ft8TxGenerator()->startTune(1500.0, -20.0f, 0);
-    f.audio.feedDaxTxAudio(pcm, context);
+    f.audio.feedTciTxAudio(pcm, context);
     f.audio.ft8TxGenerator()->stop();
     show("FT8 transmitter active");
     check(dropped("ft8_active") == 1 && dropped("wspr_active") == wsprBeforeFt8
