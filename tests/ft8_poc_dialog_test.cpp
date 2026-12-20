@@ -1302,15 +1302,22 @@ int main(int argc, char** argv)
                 std::printf("      %s geometry %dx%d+%d+%d hint %dx%d min %dx%d\n", names[i], g[i]->width(), g[i]->height(), g[i]->x(), g[i]->y(),
                             g[i]->sizeHint().width(), g[i]->sizeHint().height(), g[i]->minimumSizeHint().width(), g[i]->minimumSizeHint().height());
             check(ordered, "TX even/1st, Hold TX Freq, TX, RX, Report: one column, top to bottom");
-            // Each on the line of a Tx row, Tx1 to Tx5 (Paul, 2026-12-20).
+            // Each on the line of a Tx row (Paul, 2026-12-20): TX even/1st and Hold TX Freq on Tx1 and Tx2; TX, RX and
+            // Report on Tx4 to Tx6, so Report ends where the band and mode do; the Tx3 line is left empty.
             bool level = true;
+            const int lineOf[5] = {1, 2, 4, 5, 6};
             for (int i = 0; i < 5; ++i) {
-                QWidget* box = dialog.findChild<QWidget*>(i == 4 ? QStringLiteral("ft8Tx5") : QStringLiteral("ft8Tx%1Text").arg(i + 1));
+                const int n = lineOf[i];
+                QWidget* box = dialog.findChild<QWidget*>(n == 5 ? QStringLiteral("ft8Tx5") : QStringLiteral("ft8Tx%1Text").arg(n));
                 const int a = yIn(g[i]) + g[i]->height() / 2, b = box ? yIn(box) + box->height() / 2 : -100;
-                std::printf("      %s center %d, Tx%d center %d\n", names[i], a, i + 1, b);
+                std::printf("      %s center %d, Tx%d center %d\n", names[i], a, n, b);
                 level = level && std::abs(a - b) <= 1;
             }
-            check(level, "...each level with its Tx row, Tx1 to Tx5");
+            check(level, "...TX even/1st and Hold on the Tx1 and Tx2 lines, TX, RX and Report on Tx4 to Tx6");
+            QWidget* bandBox = dialog.findChild<QWidget*>(QStringLiteral("ft8BandCombo"));
+            const int reportFoot = yIn(g[4]) + g[4]->height(), bandFoot = bandBox ? yIn(bandBox) + bandBox->height() : -100;
+            std::printf("      Report foot %d, band foot %d\n", reportFoot, bandFoot);
+            check(std::abs(reportFoot - bandFoot) <= 1, "...so Report ends where the band and mode boxes do");
             // Auto Seq above them, level with Generate Std Msgs (Paul, 2026-12-20).
             QWidget* autoSeq = dialog.findChild<QWidget*>(QStringLiteral("ft8AutoSeq"));
             const int a = autoSeq ? yIn(autoSeq) + autoSeq->height() / 2 : -100, b = gen ? yIn(gen) + gen->height() / 2 : -200;

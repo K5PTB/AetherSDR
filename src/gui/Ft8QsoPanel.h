@@ -43,6 +43,7 @@ class QLineEdit;
 class QPushButton;
 class QRadioButton;
 class QSlider;
+class QSpacerItem;
 class QSpinBox;
 class QStackedWidget;
 class QTableWidget;
@@ -397,7 +398,9 @@ private:
     QSpinBox* m_txOffset{nullptr};
     QSpinBox* m_rxOffset{nullptr};
     QGridLayout* m_leftGrid{nullptr};
-    QVBoxLayout* m_groupBox{nullptr};    // TX even/1st .. Report, level with Tx1..Tx5
+    QVBoxLayout* m_groupBox{nullptr};    // Auto Seq .. Report, level with Generate Std Msgs and the Tx rows
+    QWidget* m_groupGap{nullptr};        // the Tx3 line, empty: TX, RX and Report end with Tx6
+    QList<QSpacerItem*> m_groupSpacers;  // between the group's lines: each the Tx column's own gap there
     QGridLayout* m_txGrid{nullptr};      // Generate Std Msgs and Tx1..Tx6
     int m_columnWidth = 0;               // the left column's rows all end here (refitToFonts)
     QWidget* m_pwrBox{nullptr};          // Pwr label + slider + value

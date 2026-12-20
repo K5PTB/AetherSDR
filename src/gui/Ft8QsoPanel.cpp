@@ -374,11 +374,22 @@ void Ft8QsoPanel::build()
     addLeftRow(4, {m_rxAll, m_serial});
     lg->setRowStretch(5, 1);
     // The group at the right of the panel (Paul, 2026-12-11), top to bottom as WSJT-X's main window has them; each
-    // on the line of a Tx row, Tx1 to Tx5 (Paul, 2026-12-20). alignToTxRows sets its top margin and the heights.
+    // on the line of a Tx row (Paul, 2026-12-20). alignToTxRows sets its top margin and the heights.
     m_groupBox = new QVBoxLayout;
     m_groupBox->setContentsMargins(0, 0, 0, 0);
-    m_groupBox->setSpacing(kTxRowSpacing);
-    for (QWidget* w : std::initializer_list<QWidget*>{m_autoSeq, m_txFirst, m_hold, m_txOffset, m_rxOffset, m_report}) {
+    m_groupBox->setSpacing(0);   // the gaps are spacers, each sized from the Tx column (alignToTxRows)
+    // TX, RX and Report sit on the Tx4..Tx6 lines, so Report ends where the band and mode do (Paul, 2026-12-20); the
+    // Tx3 line beside them is left empty.
+    m_groupGap = new QWidget(left);
+    m_groupGap->setObjectName(QStringLiteral("ft8GroupGap"));
+    m_groupGap->setAttribute(Qt::WA_TransparentForMouseEvents);
+    for (QWidget* w : std::initializer_list<QWidget*>{m_autoSeq, m_txFirst, m_hold, m_groupGap, m_txOffset, m_rxOffset,
+                                                       m_report}) {
+        if (w != m_autoSeq) {
+            auto* gap = new QSpacerItem(0, kTxRowSpacing, QSizePolicy::Minimum, QSizePolicy::Fixed);
+            m_groupSpacers.append(gap);
+            m_groupBox->addSpacerItem(gap);
+        }
         m_groupBox->addWidget(w, 0, Qt::AlignLeft);
     }
     m_groupBox->addStretch(1);
@@ -1486,7 +1497,7 @@ void Ft8QsoPanel::fitWaitRow()
     }
 }
 
-// Auto Seq level with Generate Std Msgs, and the group (TX even/1st .. Report) on the lines of Tx1..Tx5, and the QRZ card down to the foot of Tx6 (Paul,
+// Auto Seq level with Generate Std Msgs, TX even/1st and Hold TX Freq on the Tx1 and Tx2 lines, TX, RX and Report on Tx4..Tx6, and the QRZ card down to the foot of Tx6 (Paul,
 // 2026-12-20). Read from where the Tx column's grid has put its rows, each time it does: the rows' height comes from
 // the style (the Mac's adds layout margins), so it is measured, never assumed.
 void Ft8QsoPanel::alignToTxRows()
@@ -1495,30 +1506,35 @@ void Ft8QsoPanel::alignToTxRows()
     if (!m_txGrid || !m_groupBox || !m_qrz) return;   // not built yet
     QWidget* column = m_txGrid->parentWidget();
     QWidget* left = m_leftGrid->parentWidget();
-    const QRect gen = m_txGrid->cellRect(0, 1);
-    const QRect first = m_txGrid->cellRect(1, 1);
-    if (!gen.isValid() || !first.isValid() || !m_txEdit[5]->isVisibleTo(column)) return;   // not laid out yet
+    // The group's lines and the Tx column's rows: Auto Seq on row 0 (Generate Std Msgs), then rows 1, 2, the empty
+    // Tx3 line, 4, 5 and 6. Each line takes its own row's height and each gap its own spacing, measured, since the rows
+    // differ by a pixel (the Tx5 combo).
+    const QList<QWidget*> lines{m_autoSeq, m_txFirst, m_hold, m_groupGap, m_txOffset, m_rxOffset, m_report};
+    QList<QRect> cells;
+    for (int r = 0; r <= 6; ++r) cells.append(m_txGrid->cellRect(r, 1));
+    for (const QRect& c : cells)
+        if (!c.isValid()) return;                                                   // not laid out yet
+    if (!m_txEdit[5]->isVisibleTo(column) || m_groupSpacers.size() != lines.size() - 1) return;
     // The group's top where Generate Std Msgs' row is, in the left panel (both columns start at the panel's top).
-    const int top = std::max(column->mapTo(this, gen.topLeft()).y() - left->mapTo(this, QPoint(0, 0)).y(), 0);
-    const int rowHeight = first.height();
-    const int spacing = std::max(first.top() - gen.bottom() - 1, 0);
+    const int top = std::max(column->mapTo(this, cells[0].topLeft()).y() - left->mapTo(this, QPoint(0, 0)).y(), 0);
     bool changed = false;
     if (m_groupBox->contentsMargins().top() != top) {
         m_groupBox->setContentsMargins(0, top, 0, 0);
         changed = true;
     }
-    if (m_groupBox->spacing() != spacing) {
-        m_groupBox->setSpacing(spacing);
-        changed = true;
-    }
-    if (m_autoSeq->minimumHeight() != gen.height() || m_autoSeq->maximumHeight() != gen.height()) {
-        m_autoSeq->setFixedHeight(gen.height());
-        changed = true;
-    }
-    for (QWidget* w : std::initializer_list<QWidget*>{m_txFirst, m_hold, m_txOffset, m_rxOffset, m_report}) {
-        if (w->minimumHeight() != rowHeight || w->maximumHeight() != rowHeight) {
-            w->setFixedHeight(rowHeight);
+    for (int i = 0; i < lines.size(); ++i) {
+        const int h = cells[i].height();
+        if (lines[i]->minimumHeight() != h || lines[i]->maximumHeight() != h) {
+            lines[i]->setFixedHeight(h);
             changed = true;
+        }
+        if (i > 0) {
+            const int gap = std::max(cells[i].top() - cells[i - 1].bottom() - 1, 0);
+            QSpacerItem* s = m_groupSpacers[i - 1];
+            if (s->sizeHint().height() != gap) {
+                s->changeSize(0, gap, QSizePolicy::Minimum, QSizePolicy::Fixed);
+                changed = true;
+            }
         }
     }
     // The card ends where Tx6's text box does; its top is the Tx column's.
