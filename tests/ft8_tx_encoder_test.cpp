@@ -494,10 +494,13 @@ int main()
 #endif
     }
 
-    // Live run of the real tools.
+    // Live run of the real tools. Without ft8code, and nothing failed, the test exits 77 (ctest: skipped; RFC #8044).
+    // (ft4code is not part of a WSJT-X install, so its absence alone is not a skip.)
+    bool skippedWsjtx = false;
     const QString dir = QDir::homePath() + "/wsjtx/build-jt9";
     if (!QFileInfo(dir + "/ft8code").isExecutable()) {
         std::printf("SKIP: ft8code not in %s; live run not checked\n", qPrintable(dir));
+        skippedWsjtx = true;
     } else {
         e = E::encode("FT8", "CQ K5PTB EM13", dir);
         same = e.ok && e.tones.size() == 79;
@@ -535,5 +538,5 @@ int main()
     }
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");
-    return failures ? 1 : 0;
+    return failures ? 1 : (skippedWsjtx ? 77 : 0);
 }

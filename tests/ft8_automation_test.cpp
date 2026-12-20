@@ -53,6 +53,9 @@ using namespace AetherSDR;
 namespace {
 
 int failures = 0;
+// A part needing an installed WSJT-X (jt9, ft8code) skipped and nothing failed: exit 77, which ctest reports as skipped
+// (RFC #8044); a failure anywhere still exits 1.
+bool g_skippedWsjtx = false;
 
 void check(bool ok, const char* what)
 {
@@ -448,6 +451,7 @@ void replayThroughTheModel(const QString& jt9)
           "replay: refused while the model is not running (Start first)");
     if (!rig.model.start()) {
         std::printf("SKIP: the model did not start (shared memory or jt9 unavailable): %s\n", qPrintable(why));
+        g_skippedWsjtx = true;
         return;
     }
     QSignalSpy changed(&rig.model, &Ft8Jt9PocModel::replayChanged);
@@ -791,6 +795,7 @@ void offAirParity(const QString& jt9)
     rig.model.setConfig(rig.cfg);
     if (!rig.model.start()) {
         std::printf("SKIP: the model did not start for the parity check\n");
+        g_skippedWsjtx = true;
         return;
     }
     QSignalSpy finished(&rig.model, &Ft8Jt9PocModel::replayFinished);
@@ -856,7 +861,8 @@ int main(int argc, char** argv)
     } else {
         std::printf("SKIP: no WSJT-X 3.0.2 jt9 in %s or an install location: the replay half did not run\n",
                     qPrintable(toolDir));
+        g_skippedWsjtx = true;
     }
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
-    return failures ? 1 : 0;
+    return failures ? 1 : (g_skippedWsjtx ? 77 : 0);
 }

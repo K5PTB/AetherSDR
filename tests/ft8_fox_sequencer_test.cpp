@@ -359,11 +359,16 @@ void testFoxLog()
 }
 
 // Every message a Fox makes packs as WSJT-X's own ft8code reads it (the dual message is i3 0, n3 1).
+// A part needing an installed WSJT-X (jt9, ft8code) skipped and nothing failed: exit 77, which ctest reports as skipped
+// (RFC #8044); a failure anywhere still exits 1.
+bool g_skippedWsjtx = false;
+
 void testPacking()
 {
     const QString dir = QDir::homePath() + "/wsjtx/build-jt9";
     if (!QFileInfo(dir + "/ft8code").isExecutable()) {
         std::printf("SKIP: ft8code not in %s; the Fox messages were not packed\n", qPrintable(dir));
+        g_skippedWsjtx = true;
         return;
     }
     for (const QString& msg : {QStringLiteral("N5J RR73; G4DEF <KH1/KH7Z> -04"), QStringLiteral("W9XYZ KH7Z RR73"),
@@ -402,6 +407,6 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "ft8_fox_sequencer_test: %d failed\n", g_failed);
         return 1;
     }
-    std::puts("ft8_fox_sequencer_test: ok");
-    return 0;
+    std::puts(g_skippedWsjtx ? "ft8_fox_sequencer_test: ok, WSJT-X part skipped" : "ft8_fox_sequencer_test: ok");
+    return g_skippedWsjtx ? 77 : 0;
 }

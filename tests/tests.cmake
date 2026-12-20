@@ -6648,7 +6648,7 @@ add_executable(ft8_fox_sequencer_test tests/ft8_fox_sequencer_test.cpp)
 target_include_directories(ft8_fox_sequencer_test PRIVATE src tests)
 target_link_libraries(ft8_fox_sequencer_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_fox_sequencer_test COMMAND ft8_fox_sequencer_test)
-set_tests_properties(ft8_fox_sequencer_test PROPERTIES TIMEOUT 120)
+set_tests_properties(ft8_fox_sequencer_test PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
 # FT8 PoC settings window (Ft8ConfigDialog) on CanonWindow: OK and Cancel,
 # validation, the unbuilt controls, and the radio's suggestions.
@@ -6705,6 +6705,8 @@ add_executable(ft8_tx_encoder_test tests/ft8_tx_encoder_test.cpp)
 target_include_directories(ft8_tx_encoder_test PRIVATE src)
 target_link_libraries(ft8_tx_encoder_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_tx_encoder_test COMMAND ft8_tx_encoder_test)
+# Exit 77 (skipped) when WSJT-X's tools are not installed and nothing failed (RFC #8044).
+set_tests_properties(ft8_tx_encoder_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # FT8 PoC item 19: the in-process 77-bit packer (Ft8Pack77, a port of packjt77's pack77/unpack77 and genft8) against a golden
 # corpus made once with WSJT-X 3.0.2's ft8code (tests/data/ft8_pack77_golden.tsv): bit for bit.
@@ -6722,10 +6724,14 @@ add_executable(ft8_tx_roundtrip_test tests/ft8_tx_roundtrip_test.cpp)
 target_include_directories(ft8_tx_roundtrip_test PRIVATE src)
 target_link_libraries(ft8_tx_roundtrip_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_tx_roundtrip_test COMMAND ft8_tx_roundtrip_test)
+# Exit 77 (skipped) when WSJT-X's tools are not installed and nothing failed (RFC #8044).
+set_tests_properties(ft8_tx_roundtrip_test PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(ft8_std_messages_test tests/ft8_std_messages_test.cpp)
 target_include_directories(ft8_std_messages_test PRIVATE src)
 target_link_libraries(ft8_std_messages_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_std_messages_test COMMAND ft8_std_messages_test)
+# Exit 77 (skipped) when WSJT-X's tools are not installed and nothing failed (RFC #8044).
+set_tests_properties(ft8_std_messages_test PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(ft8_qso_sequencer_test tests/ft8_qso_sequencer_test.cpp)
 target_include_directories(ft8_qso_sequencer_test PRIVATE src)
 target_link_libraries(ft8_qso_sequencer_test PRIVATE aethercore Qt6::Core)
@@ -6816,7 +6822,7 @@ target_link_libraries(ft8_automation_test PRIVATE aethercore Qt6::Core Qt6::Gui 
 set_target_properties(ft8_automation_test PROPERTIES AUTOMOC ON)
 target_compile_definitions(ft8_automation_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME ft8_automation_test COMMAND ft8_automation_test)
-set_tests_properties(ft8_automation_test PROPERTIES
+set_tests_properties(ft8_automation_test PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 300)
 

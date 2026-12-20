@@ -3,7 +3,7 @@
 // jt9 decoder in file mode. Each message must come back unchanged, within 3 Hz
 // of the tone-0 frequency. Never touches a radio or an audio device.
 //
-// The decoder half SKIPs (exit 0 with a message) when ~/wsjtx/build-jt9 has no
+// The decoder half SKIPs (exit 77, ctest: skipped, unless a check before it failed) when ~/wsjtx/build-jt9 has no
 // jt9 / ft8code. LDPC repairs a single wrong tone and a decoder
 // tolerates BT 1 against 2, so the golden-sample check is what pins the shape
 // of the waveform; the decode proves the whole chain interoperates.
@@ -178,7 +178,7 @@ int main()
     for (const char* tool : {"jt9", "ft8code"}) {
         if (!QFileInfo(dir + "/" + tool).isExecutable()) {
             std::printf("SKIP: %s not in %s\n", tool, qPrintable(dir));
-            return 0;
+            return failures ? 1 : 77;   // the golden-sample checks above still count
         }
     }
 

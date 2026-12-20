@@ -110,6 +110,9 @@ int main()
 
     const QString tools = toolDir();
     if (tools.isEmpty()) std::printf("SKIP: ft8code not found; packability not checked\n");
+    // A part needing an installed WSJT-X (ft8code) skipped and nothing failed: exit 77, which ctest reports as skipped
+    // (RFC #8044); a failure anywhere still exits 1.
+    const bool skippedWsjtx = tools.isEmpty();
 
     for (const Row& r : rows) {
         const Ft8StdMsgs g = ft8GenStdMsgs(r.in);
@@ -171,5 +174,5 @@ int main()
     check(ft8CqTypeFromText("CQ SOTAX K5PTB EM13") == "CQ", "CQ type: 5 letters is not a modifier");
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");
-    return failures ? 1 : 0;
+    return failures ? 1 : (skippedWsjtx ? 77 : 0);
 }
