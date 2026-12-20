@@ -387,7 +387,7 @@ int main(int argc, char** argv)
                 }
                 check(box && box->isVisible() && shown && versions,
                       "About shows WSJT-X's notice word for word, and the supported WSJT-X releases");
-                check(ack, "...and the other acknowledgments: the UI inspired by OpenX6X00, no code used");
+                check(ack, "...and the other acknowledgments: the UI inspired by OpenX6X00");
                 if (box) box->close();
                 settle(50);
             }

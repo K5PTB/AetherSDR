@@ -206,8 +206,7 @@ QTableWidget* makeTable(QWidget* parent)
 // 2026-12-20).
 static QString ft8Acknowledgments()
 {
-    return QObject::tr("User interface inspired by the FT8 page of the OpenX6X00 configurator; no OpenX6X00 code is "
-                       "used.\n"
+    return QObject::tr("User interface inspired by the FT8 page of the OpenX6X00 configurator.\n"
                        "Country data: cty.dat by Jim Reisert, AD1C (country-files.com).\n"
                        "Reception reports and spotting: PSK Reporter (pskreporter.info), by Philip Gladstone, N1DQ.\n"
                        "LoTW user list: ARRL Logbook of The World.\n"
