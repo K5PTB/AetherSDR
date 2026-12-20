@@ -838,6 +838,9 @@ void MapView::setLightMarkerLabels(bool light)
     if (m_markerBatch != nullptr) {
         m_markerBatch->setLabelColors(markerLabelHalo(), markerLabelText());
     }
+    for (MapMarkerItem* marker : std::as_const(m_homeMarkers)) {   // the station's own label too
+        marker->setLightLabel(light);
+    }
 }
 
 void MapView::setBasemapDarkEnabled(bool enabled)
@@ -1204,6 +1207,7 @@ void MapView::rebuildHomeMarkers()
     for (int relativeCopy = -m_worldCopyRange;
          relativeCopy <= m_worldCopyRange; ++relativeCopy) {
         auto* marker = new MapMarkerItem(home, relativeCopy);
+        marker->setLightLabel(m_lightMarkerLabels);
         marker->setZValue(10);
         m_homeMarkers.append(marker);
         m_markerLayer->addItem(marker);

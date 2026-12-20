@@ -53,6 +53,15 @@ void MapMarkerItem::setMarker(const MapView::Marker& marker)
     refresh();
 }
 
+void MapMarkerItem::setLightLabel(bool light)
+{
+    if (light == m_lightLabel) {
+        return;
+    }
+    m_lightLabel = light;
+    repaint();
+}
+
 void MapMarkerItem::setPulsePhase(double phase)
 {
     if (qFuzzyCompare(m_pulsePhase, phase)) {
@@ -172,14 +181,15 @@ void MapMarkerItem::projPaint(QPainter* painter)
     if (!m_marker.label.isEmpty()) {
         const QRectF lbl = labelRect();
         painter->setFont(markerFont());
-        // Halo for readability on any tile background.
-        painter->setPen(QColor(255, 255, 255, 220));
+        // Halo for readability on any tile background: light around dark text, or dark around light text on a
+        // dark basemap.
+        painter->setPen(m_lightLabel ? QColor(20, 20, 20, 220) : QColor(255, 255, 255, 220));
         for (const QPointF d : { QPointF{1, 0}, QPointF{-1, 0},
                                  QPointF{0, 1}, QPointF{0, -1} }) {
             painter->drawText(lbl.translated(d), Qt::TextSingleLine,
                               m_marker.label);
         }
-        painter->setPen(QColor(20, 20, 20));
+        painter->setPen(m_lightLabel ? QColor(Qt::white) : QColor(20, 20, 20));
         painter->drawText(lbl, Qt::TextSingleLine, m_marker.label);
     }
 }

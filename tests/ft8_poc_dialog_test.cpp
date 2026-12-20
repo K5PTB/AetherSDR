@@ -23,6 +23,7 @@
 #include "core/PskReporterClient.h"
 #include "gui/map/MapDisplayWidget.h"
 #include "gui/map/MapMarkerBatchItem.h"
+#include "gui/map/MapMarkerItem.h"
 #include <QGeoView/QGVMap.h>
 #include "gui/map/MapView.h"
 #include <QTest>
@@ -95,6 +96,19 @@ public:
             return nullptr;
         };
         return walk(map->rootItem());
+    }
+    // The station's own marker labels (one per world copy).
+    static QList<MapMarkerItem*> homeMarkersOf(QWidget* view)
+    {
+        QList<MapMarkerItem*> out;
+        auto* map = view ? view->findChild<QGVMap*>() : nullptr;
+        if (!map) return out;
+        std::function<void(QGVItem*)> walk = [&](QGVItem* item) {
+            if (auto* m = dynamic_cast<MapMarkerItem*>(item); m && m->marker().isHome) out << m;
+            for (int i = 0; item && i < item->countItems(); ++i) walk(item->getItem(i));
+        };
+        walk(map->rootItem());
+        return out;
     }
 };
 } // namespace AetherSDR
@@ -1949,6 +1963,21 @@ int main(int argc, char** argv)
                 check(batch && MapBatchItemTestAccess::labelText(*batch) == QColor(Qt::white)
                           && MapBatchItemTestAccess::labelHalo(*batch).lightness() < 128,
                       "...drawn white, with a dark outline");
+                // The station's own callsign too (Paul, 2026-12-20: it stayed dark).
+                flat->setHomePosition(30.2, -97.7, QStringLiteral("K5PTB"));
+                const QList<MapMarkerItem*> homes = MapBatchItemTestAccess::homeMarkersOf(flat);
+                bool light = !homes.isEmpty();
+                for (MapMarkerItem* h : homes) light = light && h->lightLabel();
+                check(light, "...and the station's own callsign is white too");
+                {   // ...and a home marker made after the option is set (a fresh map: the create path)
+                    MapView fresh;
+                    fresh.setLightMarkerLabels(true);
+                    fresh.setHomePosition(30.2, -97.7, QStringLiteral("K5PTB"));
+                    const QList<MapMarkerItem*> made = MapBatchItemTestAccess::homeMarkersOf(&fresh);
+                    bool all = !made.isEmpty();
+                    for (MapMarkerItem* h : made) all = all && h->lightLabel();
+                    check(all, "...also when the station's marker is made after Dark map is on");
+                }
             }
             bright->setValue(55);
             check(model.config().map.brightness == 55, "Brightness is saved");
@@ -1960,6 +1989,9 @@ int main(int argc, char** argv)
                 auto* batch = MapBatchItemTestAccess::batchOf(flat);
                 check(!flat->lightMarkerLabels() && batch && MapBatchItemTestAccess::labelText(*batch).lightness() < 128,
                       "Dark map off: the labels are dark again, as the other maps draw them");
+                bool dark = true;
+                for (MapMarkerItem* h : MapBatchItemTestAccess::homeMarkersOf(flat)) dark = dark && !h->lightLabel();
+                check(dark && !MapBatchItemTestAccess::homeMarkersOf(flat).isEmpty(), "...the station's own callsign too");
                 flat->setMarkers({});
             }
             bright->setValue(100);
