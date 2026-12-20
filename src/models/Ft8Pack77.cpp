@@ -441,32 +441,56 @@ bool isGrid4(const Str& g)   // statement function in pack77_06 / pack77_1, g is
 
 const Str kTextSet = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?";
 
+// The 71-bit number free text packs into, as three 32-bit limbs (least
+// significant first): MSVC has no 128-bit integer. Only the two operations
+// packtext77 and unpacktext77 need, by a small factor.
+struct Text71 {
+    uint32_t w[3] = {0, 0, 0};
+    void mulAdd(uint32_t m, uint32_t a)
+    {
+        uint64_t carry = a;
+        for (uint32_t& limb : w) {
+            const uint64_t t = uint64_t(limb) * m + carry;
+            limb = uint32_t(t);
+            carry = t >> 32;
+        }
+    }
+    uint32_t divMod(uint32_t d)   // this /= d, returns this % d
+    {
+        uint64_t rem = 0;
+        for (int i = 2; i >= 0; --i) {
+            const uint64_t t = (rem << 32) | w[i];
+            w[i] = uint32_t(t / d);
+            rem = t % d;
+        }
+        return uint32_t(rem);
+    }
+    bool bit(int k) const { return (w[k / 32] >> (k % 32)) & 1u; }
+};
+
 // packtext77: 13 characters as a base-42 number in 71 bits.
 Str packtext77(const Str& c13)
 {
     const Str w = adjustr(pad(c13, 13));
-    unsigned __int128 n = 0;
+    Text71 n;
     for (int i = 1; i <= 13; ++i) {
         int j = idx(kTextSet, at(w, i)) - 1;
         if (j < 0) j = 0;
-        n = n * 42 + unsigned(j);
+        n.mulAdd(42, uint32_t(j));
     }
     Str r(71, '0');
     for (int i = 0; i < 71; ++i)
-        if ((n >> (70 - i)) & 1) r[size_t(i)] = '1';
+        if (n.bit(70 - i)) r[size_t(i)] = '1';
     return r;
 }
 
 // unpacktext77
 Str unpacktext77(const Str& c71)
 {
-    unsigned __int128 n = 0;
-    for (int i = 0; i < 71; ++i) n = n * 2 + (c71[size_t(i)] == '1');
+    Text71 n;
+    for (int i = 0; i < 71; ++i) n.mulAdd(2, c71[size_t(i)] == '1' ? 1u : 0u);
     Str c13(13, ' ');
-    for (int i = 13; i >= 1; --i) {
-        c13[size_t(i - 1)] = kTextSet[size_t(n % 42)];
-        n /= 42;
-    }
+    for (int i = 13; i >= 1; --i) c13[size_t(i - 1)] = kTextSet[size_t(n.divMod(42))];
     return c13;
 }
 
