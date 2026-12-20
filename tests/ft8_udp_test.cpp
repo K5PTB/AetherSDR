@@ -17,6 +17,7 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <QTimeZone>
+#include <QNetworkInterface>
 #include <QUdpSocket>
 
 #include <cstdio>
@@ -748,6 +749,66 @@ void replayDoesNotRespot()
 
 } // namespace
 
+// RFC #8044 condition 3: whom a request is taken from. Loop-back server: this machine only; another single host: only
+// that host; a multicast group: this machine and its own subnets, never a host routed in from beyond.
+void senderRules()
+{
+    QNetworkAddressEntry lan;
+    lan.setIp(QHostAddress(QStringLiteral("192.168.1.10")));
+    lan.setPrefixLength(24);
+    QNetworkAddressEntry lo;
+    lo.setIp(QHostAddress(QStringLiteral("127.0.0.1")));
+    lo.setPrefixLength(8);
+    const QList<QNetworkAddressEntry> local{lo, lan};
+    const auto ok = [&](const char* server, const char* sender) {
+        return Ft8UdpServer::senderAllowed(QHostAddress(QString::fromLatin1(server)), QHostAddress(QString::fromLatin1(sender)), local);
+    };
+    check(ok("127.0.0.1", "127.0.0.1") && ok("127.0.0.1", "::1"), "senders: a loop-back server takes this machine");
+    check(!ok("127.0.0.1", "192.168.1.20") && !ok("127.0.0.1", "192.168.1.10"),
+          "senders: ...and nothing from the network, not even this machine's LAN address");
+    check(ok("192.168.1.50", "192.168.1.50") && ok("192.168.1.50", "::ffff:192.168.1.50"), "senders: a single host is taken");
+    check(!ok("192.168.1.50", "192.168.1.51") && !ok("192.168.1.50", "127.0.0.1") && !ok("192.168.1.50", "10.0.0.5"),
+          "senders: ...and no other host");
+    check(ok("239.255.0.1", "127.0.0.1") && ok("239.255.0.1", "192.168.1.10") && ok("239.255.0.1", "192.168.1.77")
+              && ok("239.255.0.1", "::ffff:192.168.1.77"),
+          "senders: a multicast group takes this machine and its subnet");
+    check(!ok("239.255.0.1", "10.0.0.5") && !ok("239.255.0.1", "8.8.8.8") && !ok("239.255.0.1", "192.168.2.77"),
+          "senders: ...and no host beyond them");
+    check(!Ft8UdpServer::senderAllowed(QHostAddress(QStringLiteral("239.255.0.1")), QHostAddress(), local),
+          "senders: no address, nothing taken");
+}
+
+// ...and with a loop-back server the socket listens on the loop-back address only.
+void bindsLoopback()
+{
+    Peer peer;
+    Ft8UdpServer udp;
+    udp.setConfig(configFor(peer, true));
+    check(udp.start(), "bind: starts");
+    auto* socket = udp.findChild<QUdpSocket*>();
+    check(socket && socket->localAddress() == QHostAddress(QHostAddress::LocalHost),
+          "bind: a loop-back server: the socket is on 127.0.0.1, not every interface");
+    udp.stop();
+}
+
+// ...and the socket's path applies them: with the loop-back server, a request from a LAN address is not taken, the same
+// from 127.0.0.1 is. (receive() is what the socket calls; nothing here leaves the loop-back address.)
+void receivePathFilters()
+{
+    Peer peer;
+    Ft8UdpServer server;
+    server.setConfig(configFor(peer, true));
+    int clears = 0;
+    QObject::connect(&server, &Ft8UdpServer::clearRequested, [&](int) { ++clears; });
+    check(server.start(), "receive: starts");
+    const QByteArray clear = request(3, "AetherSDR-FT8", [](Raw& x) { x.u8(0); });
+    server.receive(clear, QHostAddress(QStringLiteral("192.168.1.20")));
+    check(clears == 0, "receive: a request from a LAN address is not taken by a loop-back server");
+    server.receive(clear, QHostAddress(QHostAddress::LocalHost));
+    check(clears == 1, "receive: ...the same from this machine is");
+    server.stop();
+}
+
 int main(int argc, char** argv)
 {
     QStandardPaths::setTestModeEnabled(true);   // WsjtxClient writes a log under the config location
@@ -764,5 +825,8 @@ int main(int argc, char** argv)
     replay();
     wsjtxClientReadsUs();
     replayDoesNotRespot();
+    senderRules();
+    bindsLoopback();
+    receivePathFilters();
     return g_failures ? 1 : 0;
 }

@@ -21,6 +21,7 @@
 
 #include <QColor>
 #include <QHostAddress>
+#include <QNetworkAddressEntry>
 #include <QList>
 #include <QObject>
 #include <QQueue>
@@ -47,6 +48,15 @@ public:
     void setId(const QString& id) { m_id = id; }
     QString id() const { return m_id; }
     void setVersion(const QString& version, const QString& revision);
+
+    // Whom a datagram is taken from (RFC #8044 condition 3), given the server address and this machine's interface
+    // addresses: with a loop-back server, only this machine; with another single host, only that host; with a
+    // multicast group, this machine and hosts on its own subnets (LAN click-to-call), never one routed in from beyond.
+    static bool senderAllowed(const QHostAddress& server, const QHostAddress& sender,
+                              const QList<QNetworkAddressEntry>& local);
+    // A datagram as the socket received it: taken only from a sender senderAllowed() accepts. (The socket's path;
+    // tests call it with a sender of their choosing.)
+    void receive(const QByteArray& datagram, const QHostAddress& sender);
 
     // Takes effect at once while the tool runs, as WSJT-X's MessageClient does: a new port is used from the next
     // datagram on; a new server is looked up and greeted with a Heartbeat; no server or port 0 stops sending; a

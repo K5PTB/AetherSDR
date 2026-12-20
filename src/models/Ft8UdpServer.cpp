@@ -111,10 +111,13 @@ void Ft8UdpServer::open()
         m_socket = new QUdpSocket(this);
         connect(m_socket, &QUdpSocket::readyRead, this, &Ft8UdpServer::onReadyRead);
     }
-    // An ephemeral port on any interface: replies come back to it from the server we send to.
-    const QHostAddress any = m_server.protocol() == QAbstractSocket::IPv6Protocol ? QHostAddress::AnyIPv6
-                                                                                  : QHostAddress::AnyIPv4;
-    if (!m_socket->bind(any)) {
+    // An ephemeral port: replies come back to it from the server we send to. On the loop-back address when the
+    // server is there, so the tool listens beyond this machine only when the operator chose a host or a multicast
+    // group (RFC #8044 condition 3); else on any interface, as WSJT-X's MessageClient does.
+    const bool v6 = m_server.protocol() == QAbstractSocket::IPv6Protocol;
+    const QHostAddress at = m_server.isLoopback() ? (v6 ? QHostAddress::LocalHostIPv6 : QHostAddress::LocalHost)
+                                                  : (v6 ? QHostAddress::AnyIPv6 : QHostAddress::AnyIPv4);
+    if (!m_socket->bind(at)) {
         emit error(tr("UDP server socket: %1").arg(m_socket->errorString()));
         m_pending.clear();
         m_running = false;
@@ -303,12 +306,48 @@ void Ft8UdpServer::replay()
     if (m_haveStatus) setStatus(m_status);
 }
 
+bool Ft8UdpServer::senderAllowed(const QHostAddress& server, const QHostAddress& sender,
+                                 const QList<QNetworkAddressEntry>& local)
+{
+    if (sender.isNull()) return false;
+    const auto same = [](const QHostAddress& a, const QHostAddress& b) {
+        return a.isEqual(b, QHostAddress::ConvertV4MappedToIPv4);
+    };
+    if (server.isLoopback()) return sender.isLoopback();
+    if (!server.isMulticast()) return same(sender, server);
+    if (sender.isLoopback()) return true;
+    // The sender as IPv4 when it came as an IPv4-mapped IPv6 address, so it matches the subnets.
+    bool v4 = false;
+    const quint32 ip4 = sender.toIPv4Address(&v4);
+    const QHostAddress plain = v4 ? QHostAddress(ip4) : sender;
+    for (const QNetworkAddressEntry& e : local) {
+        if (e.ip().isNull()) continue;
+        if (same(plain, e.ip())) return true;                                   // this machine
+        if (e.prefixLength() > 0 && plain.isInSubnet(e.ip(), e.prefixLength())) return true;   // its subnets
+    }
+    return false;
+}
+
 void Ft8UdpServer::onReadyRead()
 {
     while (m_socket && m_socket->hasPendingDatagrams()) {
         const QNetworkDatagram dg = m_socket->receiveDatagram();
-        handle(dg.data());
+        receive(dg.data(), dg.senderAddress());
     }
+}
+
+void Ft8UdpServer::receive(const QByteArray& datagram, const QHostAddress& sender)
+{
+    QList<QNetworkAddressEntry> local;
+    if (m_server.isMulticast()) {   // this machine's addresses and subnets, as they are now
+        for (const QNetworkInterface& i : QNetworkInterface::allInterfaces()) local += i.addressEntries();
+    }
+    if (!senderAllowed(m_server, sender, local)) {
+        qCInfo(lcFt8Poc).noquote() << "UDP datagram from" << sender.toString()
+                                   << "ignored: not this machine, the server or this network";
+        return;
+    }
+    handle(datagram);
 }
 
 void Ft8UdpServer::handle(const QByteArray& datagram)

@@ -2639,7 +2639,9 @@ QWidget* Ft8ConfigDialog::buildNetworkPage()
     m_acceptUdp->setToolTip(tr("Accept requests back from a UDP server that receives decodes: Replay, Clear, "
                                "Highlight Callsign, Location, Reply, Halt Tx, Free Text and Configure. A Reply "
                                "or Free Text can arm and send a transmission, through the same controls a click "
-                               "uses. Close and Switch Configuration are refused."));
+                               "uses. Close and Switch Configuration are refused. Requests are taken only from this "
+                               "computer (a loop-back server), from the server host, or, with a multicast group, from "
+                               "this computer's own network."));
     uv->addWidget(m_acceptUdp);
     m_notifyUdp = new QCheckBox(tr("Notify on accepted UDP request"));
     m_notifyUdp->setObjectName(QStringLiteral("ft8CfgUdpNotify"));
