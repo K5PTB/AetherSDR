@@ -530,7 +530,7 @@ struct Words {
 class Packer {
 public:
     HashTable h;
-    Str c77 = Str(77, ' ');   // genft8's local c77 is uninitialised; blanks make a bad message of it
+    Str c77 = Str(77, ' ');   // genft8's local c77 is uninitialized; blanks make a bad message of it
     int i3 = -1;
     int n3 = -1;
     // An unset Fortran variable was used by the routine now running. It only matters when pack77 keeps that
@@ -968,7 +968,7 @@ void Packer::pack77_3(const Words& ww)
     if (!ok1 || !ok2) return;
     const Str crpt = sub(w[size_t(nwords - 1)], 1, 3);
     if (idx(crpt, '-') >= 1 || idx(crpt, '+') >= 1) return;
-    int nserial = 0;    // uninitialised in the Fortran unless the exchange looks like 5x9
+    int nserial = 0;    // uninitialized in the Fortran unless the exchange looks like 5x9
     const bool nserialSet = crpt[0] == '5' && crpt[1] >= '2' && crpt[1] <= '9' && crpt[2] == '9';
     if (crpt[0] == '5' && crpt[1] >= '2' && crpt[1] <= '9' && crpt[2] == '9') {
         nserial = 0;

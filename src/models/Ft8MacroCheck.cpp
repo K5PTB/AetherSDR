@@ -13,7 +13,7 @@ QList<Ft8MacroVerdict> ft8CheckMacros(const QStringList& macros, const QString& 
     QList<Ft8MacroVerdict> out;
     for (const QString& macro : macros) {
         Ft8MacroVerdict v;
-        const QString text = Ft8TxEncoder::normalise(macro);
+        const QString text = Ft8TxEncoder::normalize(macro);
         if (text.isEmpty()) {
             v.reason = QObject::tr("empty");
         } else if (!encoder) {

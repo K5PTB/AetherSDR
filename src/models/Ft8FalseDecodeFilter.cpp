@@ -106,7 +106,7 @@ bool plausibleCall(const QString& call)
 }
 
 // WSJT-X's ALLCALL7 stage, for SNR < -20: a call that is in neither the
-// database nor a recognisable shape is not believed.
+// database nor a recognizable shape is not believed.
 bool callsignCheck(const QString& line, const QString& allCall)
 {
     // mid(24): the message part of "HHMMSS snr dt hz ~  text" (FT4: "+").

@@ -94,7 +94,7 @@ void Ft8TxController::setSettings(const Settings& settings)
     // next over in a mode, or as a station, the operator armed nothing for.
     if ((m_enabled || m_tuning || m_overActive) && (modeChanged || callChanged)) {
         stopSession(modeChanged ? tr("Halted: mode changed") : tr("Halted: callsign changed"),
-                    StopKind::Halt, Outcome::Cancelled);
+                    StopKind::Halt, Outcome::Canceled);
     }
 }
 
@@ -301,7 +301,7 @@ bool Ft8TxController::tune(bool on, const std::shared_ptr<TxController>& control
     noteOperatorAction();
     if (!on) {
         if (m_tuning) {
-            stopSession(tr("Tune stopped"), StopKind::Halt, Outcome::Cancelled);
+            stopSession(tr("Tune stopped"), StopKind::Halt, Outcome::Canceled);
         }
         return false;
     }
@@ -313,7 +313,7 @@ bool Ft8TxController::tune(bool on, const std::shared_ptr<TxController>& control
     // again: the second press then goes through.
     const bool hadSession = m_enabled || m_overActive;
     if (hadSession) {
-        stopSession(tr("Enable Tx off for Tune"), StopKind::Halt, Outcome::Cancelled);
+        stopSession(tr("Enable Tx off for Tune"), StopKind::Halt, Outcome::Canceled);
     }
     const bool armed = arm(controller, std::move(program), true);
     if (!armed && hadSession) {
@@ -328,7 +328,7 @@ void Ft8TxController::halt(const QString& reason)
     if (!m_enabled && !m_tuning && !m_overActive && !m_program.valid()) {
         return;
     }
-    stopSession(reason.isEmpty() ? tr("Halt Tx") : reason, StopKind::Halt, Outcome::Cancelled);
+    stopSession(reason.isEmpty() ? tr("Halt Tx") : reason, StopKind::Halt, Outcome::Canceled);
 }
 
 void Ft8TxController::shutdown()
@@ -337,7 +337,7 @@ void Ft8TxController::shutdown()
         m_timer.stop();
         return;
     }
-    stopSession(tr("Transmit stopped: the FT8 window closed"), StopKind::Shutdown, Outcome::Cancelled);
+    stopSession(tr("Transmit stopped: the FT8 window closed"), StopKind::Shutdown, Outcome::Canceled);
 }
 
 void Ft8TxController::disableTx()
@@ -352,7 +352,7 @@ void Ft8TxController::disableTx()
         setStatus(tr("Tx disabled · finishing this over"), Level::Transmitting);
         return;
     }
-    stopSession(tr("Tx disabled"), StopKind::Halt, Outcome::Cancelled);
+    stopSession(tr("Tx disabled"), StopKind::Halt, Outcome::Canceled);
 }
 
 // beacon: scheduleBeacon(controller, request) (:2055-2148)
@@ -906,7 +906,7 @@ void Ft8TxController::endOver(const QString& status, Outcome outcome)
     if (!m_enabled && !m_tuning) {
         // Enable Tx was turned off during this over (disableTx()): release the route now.
         m_transition = wasTransitioning;
-        stopSession(tr("Tx disabled"), StopKind::Halt, Outcome::Cancelled);
+        stopSession(tr("Tx disabled"), StopKind::Halt, Outcome::Canceled);
         return;
     }
     setStatus(status, Level::Armed);
@@ -955,8 +955,8 @@ Ft8TxEncoding Ft8TxController::encodeFox(const QString& joined, int freqHz,
 bool Ft8TxController::encodeMessage(QString* text, Ft8TxEncoding* encoding, QString* error)
 {
     const QString requested = m_provider ? m_provider() : QString();
-    const QString normalised = Ft8TxEncoder::normalise(requested);
-    if (normalised.isEmpty()) {
+    const QString normalized = Ft8TxEncoder::normalize(requested);
+    if (normalized.isEmpty()) {
         *error = tr("No message to send");
         return false;
     }
@@ -964,7 +964,7 @@ bool Ft8TxController::encodeMessage(QString* text, Ft8TxEncoding* encoding, QStr
     // the Tx offset. Outside Fox mode a '|' is not special: the encoder refuses it.
     const bool fox = m_settings.fox;
     const int foxFreq = int(std::lround(m_settings.txFreqHz));
-    if (!(m_cached.ok && m_cachedText == normalised && m_cachedMode == m_settings.mode
+    if (!(m_cached.ok && m_cachedText == normalized && m_cachedMode == m_settings.mode
           && m_cached.foxWave.empty() != fox && (!fox || m_cached.foxFreq == foxFreq))) {
         const QString modeName = Ft8ModeInfo::name(m_settings.mode);
         const auto encodeOne = [&](const QString& msg) {
@@ -973,9 +973,9 @@ bool Ft8TxController::encodeMessage(QString* text, Ft8TxEncoding* encoding, QStr
         };
         Ft8TxEncoding fresh;
         if (fox) {
-            fresh = encodeFox(normalised, foxFreq, encodeOne);
+            fresh = encodeFox(normalized, foxFreq, encodeOne);
         } else {
-            fresh = encodeOne(normalised);
+            fresh = encodeOne(normalized);
         }
         if (!fresh.ok) {
             m_cachedText.clear();
@@ -984,10 +984,10 @@ bool Ft8TxController::encodeMessage(QString* text, Ft8TxEncoding* encoding, QStr
             return false;
         }
         m_cached = std::move(fresh);
-        m_cachedText = normalised;
+        m_cachedText = normalized;
         m_cachedMode = m_settings.mode;
     }
-    *text = normalised;
+    *text = normalized;
     *encoding = m_cached;
     return true;
 }
@@ -1001,15 +1001,15 @@ void Ft8TxController::preEncode(qint64 nowMs)
     }
     // A message the encoder refused is not tried again every 50 ms (a hung tool would block each
     // try for its 5 s time-out); the key tries once more, and reports it.
-    const QString normalised = Ft8TxEncoder::normalise(m_provider ? m_provider() : QString());
-    if (normalised.isEmpty() || normalised == m_preEncodeFailedText) {
+    const QString normalized = Ft8TxEncoder::normalize(m_provider ? m_provider() : QString());
+    if (normalized.isEmpty() || normalized == m_preEncodeFailedText) {
         return;
     }
     QString text;
     Ft8TxEncoding encoding;
     QString error;
     if (!encodeMessage(&text, &encoding, &error)) {
-        m_preEncodeFailedText = normalised;
+        m_preEncodeFailedText = normalized;
     }
 }
 

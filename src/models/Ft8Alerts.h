@@ -12,7 +12,7 @@
 // AudioAlerts(), widgets/mainwindow.cpp ~7140-7240):
 //  - the new-DXCC / grid / continent / zone categories use exactly the worked-before
 //    facts of the highlight rules (Ft8Highlighter::matchedKeys), independent of whether
-//    a colour rule for them is switched on; as in WSJT-X they exist only for CQ messages
+//    a color rule for them is switched on; as in WSJT-X they exist only for CQ messages
 //    (and 73 / RR73 when highlighted) and only while "Show DXCC entity and worked before
 //    status" is on;
 //  - "CQ in message" is a message with a CQ word; "My Call" is a message to my call;

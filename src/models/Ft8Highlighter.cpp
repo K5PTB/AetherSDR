@@ -58,9 +58,9 @@ void Ft8Highlighter::applyExternal(QList<Ft8ExternalHighlight>& list, const QStr
     list.removeIf([&](const Ft8ExternalHighlight& h) {
         return h.word == word || (h.lastPeriodOnly && h.slotStartMs < slotStartMs);
     });
-    const QColor colour = background.isValid() ? background : foreground;
-    if (!colour.isValid()) return;   // an invalid colour cancels
-    list.append({word, colour.name(QColor::HexRgb), lastPeriodOnly, slotStartMs});
+    const QColor color = background.isValid() ? background : foreground;
+    if (!color.isValid()) return;   // an invalid color cancels
+    list.append({word, color.name(QColor::HexRgb), lastPeriodOnly, slotStartMs});
     while (list.size() > kMaxExternal) list.removeFirst();
 }
 

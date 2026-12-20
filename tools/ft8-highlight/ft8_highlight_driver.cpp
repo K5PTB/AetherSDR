@@ -1,7 +1,7 @@
 // FT8 highlight interoperability driver (E2E-TEST-PLAN row "Highlight rules"). Builds an offscreen Ft8PocDialog, as
 // tests/ft8_poc_dialog_test.cpp does, gives it the rules, My Call / Grid, cty.dat, ADIF log and LoTW list of the input,
 // injects the decode lines through `ft8 inject` (Ft8Jt9PocModel::injectDecode) and prints each Band activity row's text,
-// country cell and colour, with the rule the window chose, as JSON lines for tools/ft8-highlight/compare.py. The same
+// country cell and color, with the rule the window chose, as JSON lines for tools/ft8-highlight/compare.py. The same
 // input file drives WSJT-X's DisplayText in ~/ft8-jt9-probe/wsjtx-oracle (wsjtx_logbook_oracle highlight).
 //   ft8_highlight_driver <input.json>
 // Nothing leaves the process: the LoTW list is read from the cache file this tool writes first (so the window does not
@@ -117,7 +117,7 @@ int main(int argc, char** argv)
         cfg.display.dxccAllMessages = sw.value("countryNames").toBool();
         cfg.display.principalPrefix = sw.value("ppfx").toBool();
         if (rules.isArray()) {
-            // The rule list: the given rules in the given order, colour = the background (else the foreground), and
+            // The rule list: the given rules in the given order, color = the background (else the foreground), and
             // every other key of ours (the Filters menu's) off.
             QList<Ft8PocConfig::Highlight::Rule> list;
             QStringList used;

@@ -105,7 +105,7 @@ Ft8PocConfig::Alerts alerts(const QStringList& keys, const QStringList& wanted =
     return a;
 }
 
-// Every colour rule off: the alerts must not depend on the Colors page's switches.
+// Every color rule off: the alerts must not depend on the Colors page's switches.
 Ft8PocConfig::Highlight noRules()
 {
     Ft8PocConfig::Highlight h;

@@ -21,7 +21,7 @@ KEYS = {"CQ in message": "cq", "My Call in message": "myCall", "Transmitted mess
         "New Call on Band": "callBand", "New Continent": "continent", "New Continent on Band": "continentBand",
         "New CQ Zone": "cqZone", "New CQ Zone on Band": "cqZoneBand", "New ITU Zone": "ituZone",
         "New ITU Zone on Band": "ituZoneBand", "LoTW User": "lotw"}
-DEFAULT_COLOUR = {   # DecodeHighlightingModel.cpp:26-43: what a rule has when WSJT-X's value has no colour at all
+DEFAULT_COLOR = {   # DecodeHighlightingModel.cpp:26-43: what a rule has when WSJT-X's value has no color at all
 }
 THIS_TOOL = ("FT8", "FT4", "All")
 WITHOUT = []
@@ -83,9 +83,9 @@ def compare_one(label, ini, args, diffs, counts):
                 note(None, "rule enabled", cfg, {"rule": t[0], "WSJT-X": t[1], "ours": m[1]})
             if t[2]:
                 if m[2].lower() != t[2].lower():
-                    note(None, "rule colour", cfg, {"rule": t[0], "WSJT-X bg/fg": [t[3], t[4]], "ours": m[2]})
+                    note(None, "rule color", cfg, {"rule": t[0], "WSJT-X bg/fg": [t[3], t[4]], "ours": m[2]})
                 elif t[3] and t[4]:
-                    note("I1 a rule with both a background and a foreground keeps only the background", "rule colour pair", cfg,
+                    note("I1 a rule with both a background and a foreground keeps only the background", "rule color pair", cfg,
                          {"rule": t[0], "WSJT-X bg/fg": [t[3], t[4]], "ours": m[2]})
         # --- frequencies: the FT8 / FT4 / All rows (the rows this tool takes), as a set
         tf = sorted(freq_key(i) for i in wo["frequencies"]["items"] if i["mode"] in THIS_TOOL)
@@ -159,8 +159,8 @@ def compare_all(args, ini):
         for cfg, det in items[:3]:
             print("   %s %s" % (cfg, json.dumps(det, ensure_ascii=False)))
     print("\nCandidate variances (the lead decides):")
-    print(" - I1: WSJT-X's rule has a foreground and a background (scheme 2); ours keeps one colour per rule, the background, "
-          "else the foreground (models/Ft8PocConfig.h:108-114; models/Ft8WsjtxImport.cpp highlightColour). "
+    print(" - I1: WSJT-X's rule has a foreground and a background (scheme 2); ours keeps one color per rule, the background, "
+          "else the foreground (models/Ft8PocConfig.h:108-114; models/Ft8WsjtxImport.cpp highlightColor). "
           "WSJT-X draws both (models/DecodeHighlightingModel.cpp:44-61, widgets/displaytext.cpp:118-145).")
     print(" - I2: when a configuration stores no frequency list WSJT-X uses its built-in one, which has two 'All'-mode rows, QO-100 "
           "Uplink 2400.040 MHz and Downlink 10489.540 MHz (models/FrequencyList.cpp:367, :382); ours does not have them "

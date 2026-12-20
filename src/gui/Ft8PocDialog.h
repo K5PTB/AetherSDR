@@ -83,9 +83,9 @@ public:
     Ft8PocDialog(Ft8Jt9PocModel* model, DxccColorProvider* dxcc, QWidget* parent = nullptr);
     ~Ft8PocDialog() override;
 
-    // A map marker's and path's colour: the rule's, made readable on the dark basemap; with no rule, the decode
-    // tables' text colour (color.canon.ink), as on the waterfall. It was the theme's blue, which read as the default
-    // New Call colour for a station already worked (Paul, 2026-12-19).
+    // A map marker's and path's color: the rule's, made readable on the dark basemap; with no rule, the decode
+    // tables' text color (color.canon.ink), as on the waterfall. It was the theme's blue, which read as the default
+    // New Call color for a station already worked (Paul, 2026-12-19).
     static QColor mapMarkerColor(const QColor& ruleColor);
 
     void refreshSlice();
@@ -262,7 +262,7 @@ private:
     void recolorCall(const QString& call, bool lastOnly, qint64 slotStartMs);
     void trimActivity();
     // The Filters page: a hidden decode stays out of Band activity, the map and
-    // the waterfall labels (not the Rx Frequency pane). As in WSJT-X, filters, colours and the log apply to
+    // the waterfall labels (not the Rx Frequency pane). As in WSJT-X, filters, colors and the log apply to
     // decodes as they arrive: a row already shown is never drawn again for a change of them.
     bool filteredOut(const Ft8PocDecode& d) const;
     bool listDropped(const Ft8PocDecode& d) const;
@@ -385,7 +385,7 @@ private:
         static constexpr int kNoRule = std::numeric_limits<int>::max();
         int priority = kNoRule;   // the best highlight rule's index in the list; kNoRule: none applies
         QString rule;          // its key
-        QColor color;          // its marker colour (invalid: the plain marker)
+        QColor color;          // its marker color (invalid: the plain marker)
         QString lastMessage;
         bool cq = false;       // its last message was a CQ
         int snr = 0;
@@ -424,7 +424,7 @@ private:
     QPointer<PskReporterClient> m_heardByClient;
     struct HeardByReport {
         QString call;          // the receiver
-        double lat = 0, lon = 0;   // its locator's centre
+        double lat = 0, lon = 0;   // its locator's center
         QString mode;
         qint64 freqHz = 0;
         int snr = -999;

@@ -6,7 +6,7 @@ MY_CALL, MY_GRID = "K5PTB", "EM10"
 TYPES = ["CQ", "MyCall", "Tx", "DXCC", "DXCCBand", "Grid", "GridBand", "Call", "CallBand", "Continent", "ContinentBand",
          "CQZone", "CQZoneBand", "ITUZone", "ITUZoneBand", "LotW"]
 
-# Reordered rules (highest priority first), each with its own background AND foreground, so the colours say which rule
+# Reordered rules (highest priority first), each with its own background AND foreground, so the colors say which rule
 # decided; several disabled.
 REORDERED = [("Tx", True), ("CallBand", True), ("LotW", True), ("MyCall", True), ("CQZoneBand", True), ("DXCC", True),
              ("ContinentBand", True), ("Grid", True), ("ITUZone", False), ("Continent", False), ("CQZone", True),
@@ -22,8 +22,8 @@ def reordered_rules():
 
 
 def scheme1_lotw_on():
-    """WSJT-X's default rules (DecodeHighlightingModel.cpp:26-43) with LoTW enabled: its foreground-only colour is drawn over
-    whichever background rule applies, which a one-colour rule cannot do."""
+    """WSJT-X's default rules (DecodeHighlightingModel.cpp:26-43) with LoTW enabled: its foreground-only color is drawn over
+    whichever background rule applies, which a one-color rule cannot do."""
     d = [("MyCall", True, None, "#ff6666"), ("Continent", True, None, "#ff0063"), ("ContinentBand", True, None, "#ff99c2"),
          ("CQZone", True, None, "#ffbf00"), ("CQZoneBand", True, None, "#ffe499"), ("ITUZone", False, None, "#a6ff00"),
          ("ITUZoneBand", False, None, "#ddff99"), ("DXCC", True, None, "#ff00ff"), ("DXCCBand", True, None, "#ffaaff"),

@@ -1066,7 +1066,7 @@ QTreeWidgetItem* Ft8ConfigDialog::addPage(QTreeWidgetItem* category, const QStri
                                           const QString& keywords, QWidget* content, bool notYet)
 {
     const int index = m_pages->addWidget(content);
-    // A page with nothing working is greyed and says so after its name.
+    // A page with nothing working is grayed and says so after its name.
     auto* item = new QTreeWidgetItem(category, {notYet ? tr("%1 (not yet)").arg(name) : name});
     item->setData(0, Qt::UserRole, index);
     item->setData(0, Qt::UserRole + 1, keywords);
@@ -1143,8 +1143,8 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     m_rxOffset->setRange(m_result.waterfall.startHz, m_result.waterfall.endHz);
     m_rxOffset->setSuffix(tr(" Hz"));
     m_rxOffset->setValue(m_result.decoder.rxOffsetHz);
-    m_rxOffset->setToolTip(tr("The Rx audio offset: the RX Frequency pane's centre, and the frequency "
-                              "jt9 favours. A click on the waterfall sets it."));
+    m_rxOffset->setToolTip(tr("The Rx audio offset: the RX Frequency pane's center, and the frequency "
+                              "jt9 favors. A click on the waterfall sets it."));
     auto* rxRow = new QHBoxLayout;
     rxRow->addWidget(new QLabel(tr("Rx offset")));
     rxRow->addWidget(m_rxOffset);
@@ -1306,7 +1306,7 @@ QWidget* Ft8ConfigDialog::buildDecodeListsPage()
                        static_cast<QWidget*>(m_detailedBlank), static_cast<QWidget*>(m_fromTop)})
         v->addWidget(w);
     m_txToRxPane = check("ft8CfgTxToRxPane", tr("Tx messages to Rx frequency window"), d.txToRxPane,
-                         tr("Each message sent is shown in the Rx Frequency pane, in the Transmitted message colour."));
+                         tr("Each message sent is shown in the Rx Frequency pane, in the Transmitted message color."));
     v->addWidget(m_txToRxPane);
     v->addWidget(notYetControl({'c', "Highlight DX Call in message", "1"}));
     v->addWidget(notYetControl({'c', "Highlight DX Grid in message", "1"}));
@@ -1383,15 +1383,15 @@ namespace {
 
 enum RuleColumn { ColRule, ColColor, ColRuleCount };
 
-// A rule's name drawn in its colour, made readable on the table's surface (the
-// colour itself is stored as chosen).
+// A rule's name drawn in its color, made readable on the table's surface (the
+// color itself is stored as chosen).
 void paintRuleName(QTableWidgetItem* item, const QString& color)
 {
     const QColor surface = ThemeManager::instance().color(QStringLiteral("color.canon.nested"));
     item->setForeground(Ft8Highlighter::readable(QColor(color), surface));
 }
 
-// A rule's colour as a small rounded swatch with a thin border, drawn as the item's icon.
+// A rule's color as a small rounded swatch with a thin border, drawn as the item's icon.
 QIcon swatchIcon(const QColor& color)
 {
     const qreal dpr = qApp->devicePixelRatio();
@@ -1415,8 +1415,8 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
 
     QVBoxLayout* v = nullptr;
     QGroupBox* box = makeGroup(tr("Highlighting"), &v);
-    v->addWidget(hint(tr("The first enabled rule that applies to a message sets its colour "
-                         "(WSJT-X's order). The same colour colours the text in the decode lists, the "
+    v->addWidget(hint(tr("The first enabled rule that applies to a message sets its color "
+                         "(WSJT-X's order). The same color colors the text in the decode lists, the "
                          "markers on the map and the waterfall labels, adjusted where needed to read on each.")));
 
     m_ruleTable = new QTableWidget(0, ColRuleCount);
@@ -1493,7 +1493,7 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
     resets->addStretch(1);
     v->addLayout(resets);
 
-    // The log the "New ..." rules read is the one the DX Cluster window's spot colouring uses.
+    // The log the "New ..." rules read is the one the DX Cluster window's spot coloring uses.
     QVBoxLayout* lv = nullptr;
     QGroupBox* log = makeGroup(tr("Log"), &lv);
     auto* adifPath = new QLineEdit(AppSettings::instance().value(QStringLiteral("DxccAdifFilePath"), QString()).toString());
@@ -1502,12 +1502,12 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
     adifPath->setMinimumWidth(320);
     adifPath->setPlaceholderText(tr("No ADIF log chosen: every New rule reads as new"));
     lv->addWidget(formRow(tr("ADIF log:"), adifPath));
-    lv->addWidget(hint(tr("Chosen in Settings > SpotHub... > Display (the log the spot colours use).")));
+    lv->addWidget(hint(tr("Chosen in Settings > SpotHub... > Display (the log the spot colors use).")));
     m_addToAppLog = new QCheckBox(tr("Add QSOs logged here to this ADIF log"));
     m_addToAppLog->setObjectName(QStringLiteral("ft8CfgAddToAppLog"));
     m_addToAppLog->setChecked(m_result.logging.addToAppLog);
     m_addToAppLog->setToolTip(tr("Not in WSJT-X. Each QSO logged in this window is also appended to the ADIF log "
-                                 "above, so the highlights and the spot colours stay current without exporting your "
+                                 "above, so the highlights and the spot colors stay current without exporting your "
                                  "log again. It is always written to this window's own log (wsjtx_log.adi) too."));
     lv->addWidget(m_addToAppLog);
     auto* logRow = new QHBoxLayout;
@@ -1580,7 +1580,7 @@ void Ft8ConfigDialog::refreshRuleTable(int select)
         auto* name = new QTableWidgetItem(Ft8PocConfig::Highlight::ruleName(rule.key));
         name->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
         name->setCheckState(rule.enabled ? Qt::Checked : Qt::Unchecked);
-        paintRuleName(name, rule.color);   // the name in its (readable) colour
+        paintRuleName(name, rule.color);   // the name in its (readable) color
         m_ruleTable->setItem(r, ColRule, name);
         auto* swatch = new QTableWidgetItem;
         swatch->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
@@ -1607,7 +1607,7 @@ void Ft8ConfigDialog::chooseRuleColor()
 {
     const int row = m_ruleTable->currentRow();
     if (row < 0 || row >= m_rules.size()) return;
-    const QColor c = QColorDialog::getColor(QColor(m_rules[row].color), this, tr("Rule colour"));
+    const QColor c = QColorDialog::getColor(QColor(m_rules[row].color), this, tr("Rule color"));
     if (!c.isValid()) return;
     m_rules[row].color = c.name(QColor::HexRgb);
     refreshRuleTable(row);
@@ -1791,7 +1791,7 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
 
     QVBoxLayout* hlv = nullptr;
     QGroupBox* highlight = makeGroup(tr("Highlight stations"), &hlv);
-    hlv->addWidget(hint(tr("Each is a rule on the Colors page, which sets its colour and place in the order.")));
+    hlv->addWidget(hint(tr("Each is a rule on the Colors page, which sets its color and place in the order.")));
     const struct { const char* key; const char* text; } hl[] = {
         {"workedBand", "callsigns worked before on band"},
         {"workedToday", "callsigns worked today or yesterday"},
@@ -2292,9 +2292,9 @@ QWidget* Ft8ConfigDialog::buildTransmitPage()
     v->addWidget(hint(tr("These three act when a QSO is logged (Log QSO); the logging dialog is item 12f.")));
     for (QCheckBox* c : {m_rxToTx, m_clearDxCall, m_clearDxGrid}) v->addWidget(c);
     m_waitFeatures = check(tr("Enable Wait features"), "ft8CfgWaitFeatures", t.waitFeatures,
-                           tr("Wait and Reply, Wait and Call and pounce. Wait and Reply answers the DX station "
-                              "when it calls you while Enable Tx is off, and turns it on for up to 8 periods; "
-                              "after Halt Tx, a time-out or the Tx watchdog it waits until you act again."));
+                           tr("The Reply, Pounce and DX Call (Wait & Call) buttons. Each waits only once you press "
+                              "it: Reply answers the DX Call station when it calls you while Enable Tx is off, once, "
+                              "and lapses after the Tx watchdog's minutes. Nothing else turns Enable Tx on from a decode."));
     v->addWidget(m_waitFeatures);
     m_singleDecode = check(tr("Single decode"), "ft8CfgSingleDecode", t.singleDecode,
                            tr("Sent to jt9 as WSJT-X does. In FT8 and FT4 it changes nothing: only the FST4 decoder reads it."));

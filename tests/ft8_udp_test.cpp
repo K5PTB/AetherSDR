@@ -252,7 +252,7 @@ void requestParsing()
                             x.str("K1ABC").invalidColor().invalidColor().b(false);
                         }), &r)
               && !r.background.isValid() && !r.foreground.isValid(),
-          "invalid colours read as invalid (a cancel)");
+          "invalid colors read as invalid (a cancel)");
     check(!Ft8Udp::parse(QByteArray("not a message at all"), &r), "garbage is not a message");
     check(!Ft8Udp::parse(Raw(4, 7, "x").bytes, &r), "a schema newer than ours is refused, as WSJT-X does");
     check(!Ft8Udp::parse(Raw(3, 7, "x").bytes.left(10), &r), "a datagram cut off in the header is not a message");

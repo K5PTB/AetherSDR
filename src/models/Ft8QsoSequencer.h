@@ -71,7 +71,7 @@
 //    My Call, activity or Wait features clear it. WSJT-X answers whenever a DX Call is set and Enable Tx is off.
 //  - A pick, Wait & Reply or Wait & Call arms Enable Tx only when processMessage acted on the message; WSJT-X's
 //    auto_tx_mode(true) follows processMessage whatever it did.
-//  - "CQ: Max Dist" scores the haversine distance between the grid centres (MaidenheadLocator), in km; WSJT-X's
+//  - "CQ: Max Dist" scores the haversine distance between the grid centers (MaidenheadLocator), in km; WSJT-X's
 //    azdist_ does the same on 6-character grids padded with blanks. A caller in our own square scores 0 and is never
 //    picked (as there); with no grid of ours every caller with a grid scores 1.
 //  - `txLog.contains(deCall)` (7041, 7078, 7110) is "the call is in the ADIF log, on any band" (the caller sets

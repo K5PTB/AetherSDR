@@ -73,16 +73,16 @@ private slots:
         QVERIFY2(!middle.isAccepted(), "other buttons are left to the window");
     }
 
-    // A label no rule matched is drawn in the decode tables' text colour, not cyan: cyan read as the New Call
-    // colour for a station already worked, white in Band activity (Paul, 2026-12-19).
-    void unmatchedLabelUsesTheTableTextColour()
+    // A label no rule matched is drawn in the decode tables' text color, not cyan: cyan read as the New Call
+    // color for a station already worked, white in Band activity (Paul, 2026-12-19).
+    void unmatchedLabelUsesTheTableTextColor()
     {
         const QColor ink = AetherSDR::ThemeManager::instance().color(QStringLiteral("color.canon.ink"));
         QVERIFY(ink.isValid());
         QCOMPARE(AetherSDR::Ft8WaterfallWidget::labelColor(QColor()), ink);
         QVERIFY(AetherSDR::Ft8WaterfallWidget::labelColor(QColor())
                 != AetherSDR::ThemeManager::instance().color(QStringLiteral("color.canon.cyan")));
-        // A rule's colour still wins (made readable on the label's box).
+        // A rule's color still wins (made readable on the label's box).
         QVERIFY(AetherSDR::Ft8WaterfallWidget::labelColor(QColor(QStringLiteral("#66ff66"))) != ink);
     }
 

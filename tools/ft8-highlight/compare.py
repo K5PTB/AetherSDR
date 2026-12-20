@@ -2,7 +2,7 @@
 """Highlight comparison (E2E-TEST-PLAN "Highlight rules"). Runs WSJT-X's own DisplayText (the oracle, built from
 ~/wsjtx unchanged) and our FT8 window (ft8_highlight_driver) on the same decode lines, rules, My Call/Grid, cty.dat, ADIF
 log and LoTW list, for three rule sets (WSJT-X's default scheme 1, scheme 1 with LoTW enabled, and a reordered set with
-several rules disabled), and compares per decode: the message text, the rule that decided the colour, and the appended
+several rules disabled), and compares per decode: the message text, the rule that decided the color, and the appended
 country / zone / continent text.
 
 Any difference fails, unless it is listed in VARIANCES below as a candidate variance with its WSJT-X and our file:line;
@@ -48,8 +48,8 @@ def run(cmd, sandbox=False):
     return p.returncode, rows, p.stderr
 
 
-def colour_maps(rules):
-    """background colour -> type and foreground colour -> type, for the rule list the oracle was given."""
+def color_maps(rules):
+    """background color -> type and foreground color -> type, for the rule list the oracle was given."""
     items = DEFAULT_SCHEME1 if rules == "scheme1" else [(r["type"], r["bg"], r["fg"]) for r in rules]
     return {b: t for t, b, f in items if b}, {f: t for t, b, f in items if f}
 
@@ -82,8 +82,8 @@ def cty_zone_overrides(path):
         r"=%s(?:\(\d+\)|\[\d+\])" % re.escape(m.group(1)), text))
 
 
-def analyse(setname, rules, orows, drows, cases, cty_overrides):
-    bgmap, fgmap = colour_maps(rules)
+def analyze(setname, rules, orows, drows, cases, cty_overrides):
+    bgmap, fgmap = color_maps(rules)
     odict = {(r["case"], r["i"]): r for r in orows if "case" in r}
     ddict = {(r["case"], r["i"]): r for r in drows if "case" in r}
     sw = {c["name"]: c.get("switches", {}) for c in cases}
@@ -100,7 +100,7 @@ def analyse(setname, rules, orows, drows, cases, cty_overrides):
             diffs.append(mk("text", {"oracle": o["text"][24:].strip(), "ours": d["text"]}))
         obg, ofg = bgmap.get(o["bg"]) if o["bg"] else None, fgmap.get(o["fg"]) if o["fg"] else None
         if (o["bg"] and obg is None) or (o["fg"] and ofg is None):
-            diffs.append(mk("colour", {"oracle bg": o["bg"], "oracle fg": o["fg"], "note": "not a colour of any rule"}))
+            diffs.append(mk("color", {"oracle bg": o["bg"], "oracle fg": o["fg"], "note": "not a color of any rule"}))
         cands = {KEY[x] for x in (obg, ofg) if x}
         ours = d["key"] or None
         info = {"oracle bg rule": obg, "oracle fg rule": ofg, "ours rule": ours, "line": o["line"][24:].strip()}
@@ -140,14 +140,14 @@ def is73(d):
 
 LOG_HAS_KG4 = [False]
 VARIANCES = [
-    ("V1 My Call / Tx colours beat every other rule", "rule",
+    ("V1 My Call / Tx colors beat every other rule", "rule",
      lambda d: d.detail.get("oracle rule") in ("myCall", "tx"),
-     "WSJT-X sets the My Call / Transmitted-message colours AFTER the worked-before and CQ colours, whatever the rule order "
+     "WSJT-X sets the My Call / Transmitted-message colors AFTER the worked-before and CQ colors, whatever the rule order "
      "(widgets/displaytext.cpp:620-648 after :496-562). Ours judges them like every other rule, by list order (Paul 2026-12-09: "
      "models/Ft8Highlighter.cpp matchedKeys, 'My call' block; pick() at :17)."),
     ("V2 foreground and background of two rules composed", "composed", lambda d: True,
      "WSJT-X draws the background of the highest rule that has one and the foreground of the highest that has one "
-     "(widgets/displaytext.cpp:118-145 set_colours, rules with only a foreground such as LoTW in scheme 1). Ours has one colour per "
+     "(widgets/displaytext.cpp:118-145 set_colours, rules with only a foreground such as LoTW in scheme 1). Ours has one color per "
      "rule and the first match decides alone (models/Ft8Highlighter.h: 'no composition')."),
     ("V6 the appended text of a continent / zone rule is the continent / zone", "appended",
      lambda d: ZONE_TEXT.match(d.detail["oracle"]) is not None,
@@ -212,7 +212,7 @@ def main():
                 if r.get("case") == "base" and r.get("i") == 0:
                     r["key"] = "dxcc" if r["key"] != "dxcc" else "cq"
                     print("TAMPER: %s base #0: our rule changed to %s" % (setname, r["key"]))
-        n, diffs = analyse(setname, doc["rules"], ro[1], rd[1], doc["cases"], overrides)
+        n, diffs = analyze(setname, doc["rules"], ro[1], rd[1], doc["cases"], overrides)
         counts[setname] = (n, ver)
         for d in diffs:
             groups.setdefault((classify(d), d.kind), []).append(d)

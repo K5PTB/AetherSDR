@@ -119,8 +119,8 @@ struct Highlight {
     QColor fg, bg;   // invalid: no brush set
 };
 
-// DecodeHighlightingModel.cpp:34-50 ("Default 1") with changes: CQ first, MyCall in the two-colour style of "Default 2",
-// Continent off, LotW with no colour at all.
+// DecodeHighlightingModel.cpp:34-50 ("Default 1") with changes: CQ first, MyCall in the two-color style of "Default 2",
+// Continent off, LotW with no color at all.
 inline QList<Highlight> editedHighlights()
 {
     return {

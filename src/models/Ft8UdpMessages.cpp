@@ -12,7 +12,7 @@ namespace AetherSDR::Ft8Udp {
 
 namespace {
 
-// A string field. An empty QString would serialise as a *null* byte array (length 0xffffffff),
+// A string field. An empty QString would serialize as a *null* byte array (length 0xffffffff),
 // which every WSJT-X reader accepts but a hand-written one may not; an empty field is sent as
 // length 0 instead.
 QByteArray utf8(const QString& s)

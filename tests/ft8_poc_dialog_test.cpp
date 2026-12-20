@@ -78,7 +78,7 @@
 #include <vector>
 
 namespace AetherSDR {
-// The marker batch's label colours (the class names this friend; map_live_update_test has its own).
+// The marker batch's label colors (the class names this friend; map_live_update_test has its own).
 class MapBatchItemTestAccess {
 public:
     static QColor labelText(const MapMarkerBatchItem& item) { return item.m_labelText; }
@@ -238,7 +238,7 @@ int main(int argc, char** argv)
               && dialog.automationSnapshot(QStringLiteral("slots"), 5).keys() == QStringList{QStringLiteral("slots")},
           "a selector returns only its part");
 
-    // A station no rule matched is drawn on the map in the decode tables' text colour (readable on the dark basemap),
+    // A station no rule matched is drawn on the map in the decode tables' text color (readable on the dark basemap),
     // not the theme's blue, which read as New Call for a station already worked (Paul, 2026-12-19).
     {
         const QColor ink = ThemeManager::instance().color(QStringLiteral("color.canon.ink"));
@@ -246,10 +246,10 @@ int main(int argc, char** argv)
         check(Ft8PocDialog::mapMarkerColor(QColor()) == Ft8Highlighter::readable(ink, mapBg)
                   && Ft8PocDialog::mapMarkerColor(QColor())
                          != ThemeManager::instance().color(QStringLiteral("color.canon.category.blue")),
-              "map: a station no rule matched is in the tables' text colour, not blue");
+              "map: a station no rule matched is in the tables' text color, not blue");
         check(Ft8PocDialog::mapMarkerColor(QColor(QStringLiteral("#ff00ff")))
                   == Ft8Highlighter::readable(QColor(QStringLiteral("#ff00ff")), mapBg),
-              "map: a rule's colour still wins");
+              "map: a rule's color still wins");
     }
 
     // A simulated decode: shown, tagged, and nowhere else.
@@ -740,7 +740,7 @@ int main(int argc, char** argv)
         }
         // Queue (Paul, 2026-12-19): the File menu and the map's Display popup drew without a background (the canon
         // sheet clears descendants to transparent, and both are windows of their own). Rendered, an empty corner of
-        // each is the raised panel colour, fully opaque.
+        // each is the raised panel color, fully opaque.
         {
             const QColor raised = ThemeManager::instance().color(QStringLiteral("color.canon.raised"));
             const auto cornerOf = [](QWidget* w) {
@@ -753,11 +753,11 @@ int main(int argc, char** argv)
             QMenu* fileMenu = fileBtn ? fileBtn->menu() : nullptr;
             const QColor menuCorner = fileMenu ? cornerOf(fileMenu) : QColor();
             check(menuCorner.alpha() == 255 && menuCorner.rgb() == raised.rgb(),
-                  "the File menu has an opaque background, the raised panel colour");
+                  "the File menu has an opaque background, the raised panel color");
             auto* mapPanel = dialog.findChild<QFrame*>(QStringLiteral("ft8MapPanel"));
             const QColor mapCorner = mapPanel ? cornerOf(mapPanel) : QColor();
             check(mapPanel && mapCorner.alpha() == 255 && mapCorner.rgb() == raised.rgb(),
-                  "the map's Display popup has an opaque background, the raised panel colour");
+                  "the map's Display popup has an opaque background, the raised panel color");
             if (!(menuCorner.alpha() == 255 && menuCorner.rgb() == raised.rgb()) || mapCorner.rgb() != raised.rgb())
                 std::printf("      corners: menu %s a%d, map %s a%d, raised %s\n", qPrintable(menuCorner.name()),
                             menuCorner.alpha(), qPrintable(mapCorner.name()), mapCorner.alpha(), qPrintable(raised.name()));
@@ -854,14 +854,14 @@ int main(int argc, char** argv)
         const QColor warning = ThemeManager::instance().color(QStringLiteral("color.accent.warning"));
         const QColor success = ThemeManager::instance().color(QStringLiteral("color.accent.success"));
         meter.setLevel(60.0f, 86.0f);
-        check(meter.state() == Ft8InputMeter::Level::Clipping && meter.barColor() == danger, "meter: a peak above 85 dB is the danger colour");
+        check(meter.state() == Ft8InputMeter::Level::Clipping && meter.barColor() == danger, "meter: a peak above 85 dB is the danger color");
         meter.setLevel(60.0f, 85.0f);
         check(meter.state() == Ft8InputMeter::Level::Good && meter.barColor() == success, "meter: 85 dB exactly is not clipping; a good level is success");
         Ft8InputMeter low;
         for (int i = 0; i < 10; ++i) low.setLevel(10.0f, 20.0f);
-        check(low.state() == Ft8InputMeter::Level::TooLow && low.barColor() == warning, "meter: a 10-reading peak under 15 dB is the warning colour");
+        check(low.state() == Ft8InputMeter::Level::TooLow && low.barColor() == warning, "meter: a 10-reading peak under 15 dB is the warning color");
         low.setLevel(40.0f, 45.0f);
-        check(low.peakHold() == 40.0f && low.state() == Ft8InputMeter::Level::Good, "meter: one good reading lifts the peak hold and the colour");
+        check(low.peakHold() == 40.0f && low.state() == Ft8InputMeter::Level::Good, "meter: one good reading lifts the peak hold and the color");
         for (int i = 0; i < 9; ++i) low.setLevel(10.0f, 20.0f);
         check(low.peakHold() == 40.0f, "meter: the peak is held for 10 readings");
         low.setLevel(10.0f, 20.0f);
@@ -1233,7 +1233,7 @@ int main(int argc, char** argv)
             check(band->currentText() == QLatin1String("Other") && band->property("offList").toBool(), "the band selector reads Other off the list");
             band->ensurePolished();
             check(band->font().bold() && band->palette().color(QPalette::ButtonText) == danger,
-                  "...in bold, in the danger colour");
+                  "...in bold, in the danger color");
             check(band->toolTip().contains(QLatin1String("The dial is not on a frequency in the list (Settings, Frequencies)")),
                   "...and its tooltip says why");
             int listed = -1;
@@ -1243,13 +1243,13 @@ int main(int argc, char** argv)
             // Checked at once: with no slice the window's tick puts "Other" back within a second (as it should).
             band->setCurrentIndex(listed);
             band->ensurePolished();
-            std::printf("      listed: offList %d bold %d weight %d colour %s tip %d\n", band->property("offList").toBool(), band->font().bold(),
+            std::printf("      listed: offList %d bold %d weight %d color %s tip %d\n", band->property("offList").toBool(), band->font().bold(),
                         int(band->font().weight()), qPrintable(band->palette().color(QPalette::ButtonText).name()),
                         band->toolTip().contains(QLatin1String("not on a frequency")));
             // (bold either way now: the band and mode are large, like the four big buttons; red marks "Other")
             check(!band->property("offList").toBool() && band->palette().color(QPalette::ButtonText) != danger
                       && !band->toolTip().contains(QLatin1String("not on a frequency")),
-                  "on a listed frequency it is the ordinary colour, with the ordinary tooltip");
+                  "on a listed frequency it is the ordinary color, with the ordinary tooltip");
             band->setCurrentIndex(0);
             settle(150);
             check(band->font().bold(), "...and back to Other it is bold again");
@@ -1293,14 +1293,14 @@ int main(int argc, char** argv)
             for (int i = 0; i < 5; ++i) {
                 QWidget* box = dialog.findChild<QWidget*>(i == 4 ? QStringLiteral("ft8Tx5") : QStringLiteral("ft8Tx%1Text").arg(i + 1));
                 const int a = yIn(g[i]) + g[i]->height() / 2, b = box ? yIn(box) + box->height() / 2 : -100;
-                std::printf("      %s centre %d, Tx%d centre %d\n", names[i], a, i + 1, b);
+                std::printf("      %s center %d, Tx%d center %d\n", names[i], a, i + 1, b);
                 level = level && std::abs(a - b) <= 1;
             }
             check(level, "...each level with its Tx row, Tx1 to Tx5");
             // Auto Seq above them, level with Generate Std Msgs (Paul, 2026-12-20).
             QWidget* autoSeq = dialog.findChild<QWidget*>(QStringLiteral("ft8AutoSeq"));
             const int a = autoSeq ? yIn(autoSeq) + autoSeq->height() / 2 : -100, b = gen ? yIn(gen) + gen->height() / 2 : -200;
-            std::printf("      ft8AutoSeq centre %d, Generate Std Msgs centre %d\n", a, b);
+            std::printf("      ft8AutoSeq center %d, Generate Std Msgs center %d\n", a, b);
             check(autoSeq && left->isAncestorOf(autoSeq) && std::abs(a - b) <= 1 && xIn(autoSeq) == xIn(g[0]),
                   "Auto Seq heads the group, level with Generate Std Msgs");
             check(static_cast<QCheckBox*>(g[0])->text() == QLatin1String("TX even/1st")
@@ -1486,7 +1486,7 @@ int main(int argc, char** argv)
             bc.filters.hideListOn = false;
             model.setConfig(bc);
 
-            // A log reload or a LoTW list load colours the decodes that arrive, not the rows shown: the same items,
+            // A log reload or a LoTW list load colors the decodes that arrive, not the rows shown: the same items,
             // untouched (WSJT-X's Rescan only rereads the log). Each redraw of a few thousand rows held the event
             // loop for 9-14 s on Paul's Mac, twice per logged QSO (2026-12-19).
             const int lastRow = activity->rowCount() - 1;
@@ -1499,7 +1499,7 @@ int main(int argc, char** argv)
             check(lastItem && activity->rowCount() == lastRow + 1 && activity->item(lastRow, 4) == lastItem,
                   "a log reload and a LoTW list load leave the shown rows as they were (the same items)");
 
-            // A UDP HighlightCallsign recolours the shown rows carrying the call as a word, and only those
+            // A UDP HighlightCallsign recolors the shown rows carrying the call as a word, and only those
             // (displaytext.cpp:822 highlight_callsign, FindWholeWords); "last period only" looks in the newest one.
             auto* udp = dialog.findChild<Ft8UdpServer*>();
             check(udp != nullptr, "(the UDP server found)");
@@ -1522,12 +1522,12 @@ int main(int argc, char** argv)
                 emit udp->highlightRequested(QStringLiteral("DL2XYZ"), QColor(QStringLiteral("#00c0ff")), QColor(), false);
                 settle(50);
                 const QVariant xyzLit = xyz->data(Qt::ForegroundRole);
-                check(xyzLit != xyzFg, "(control) a highlight for every period recolours DL2XYZ's older row");
+                check(xyzLit != xyzFg, "(control) a highlight for every period recolors DL2XYZ's older row");
                 emit udp->highlightRequested(QStringLiteral("DL7ABD"), magenta, QColor(), true);
                 emit udp->highlightRequested(QStringLiteral("DL2XYZ"), magenta, QColor(), true);
                 settle(50);
                 check(abd->data(Qt::ForegroundRole) != abdFg && xyz->data(Qt::ForegroundRole) == xyzLit,
-                      "UDP highlight, last period only: the newest period's row is recoloured, an older one is left as it is");
+                      "UDP highlight, last period only: the newest period's row is recolored, an older one is left as it is");
                 emit udp->highlightRequested(QStringLiteral("DL7ABD"), QColor(), QColor(), true);
                 emit udp->highlightRequested(QStringLiteral("DL2XYZ"), QColor(), QColor(), false);
                 settle(50);
@@ -1536,11 +1536,11 @@ int main(int argc, char** argv)
                 emit udp->highlightRequested(QStringLiteral("DL7ABC"), magenta, QColor(), false);
                 settle(50);
                 check(rowOf(QStringLiteral("W9XYZ DL7ABC RR73")) == abc && abc->data(Qt::ForegroundRole) != abcFg,
-                      "UDP highlight: the row with the call is recoloured in place");
+                      "UDP highlight: the row with the call is recolored in place");
                 check(abd->data(Qt::ForegroundRole) == abdFg && xyz->data(Qt::ForegroundRole) == xyzFg,
-                      "...and rows without it as a word (DL7ABD) keep their colours");
+                      "...and rows without it as a word (DL7ABD) keep their colors");
                 // Drawn while Highlight also 73 was on, which is off now: a clear restores the row as drawn
-                // (reset_selection), not as today's rules would colour it.
+                // (reset_selection), not as today's rules would color it.
                 emit udp->highlightRequested(QStringLiteral("DL7ABC"), QColor(), QColor(), false);
                 settle(50);
                 check(abc->data(Qt::ForegroundRole) == abcFg, "UDP highlight cleared: the row is back as it was drawn");
@@ -1904,7 +1904,7 @@ int main(int argc, char** argv)
             dialog.onHeardBySpots(spots);   // back to the earlier set
         }
 
-        // The SNR token of a report drives its colour (the function is tested in ft8_map_selection_test); the double
+        // The SNR token of a report drives its color (the function is tested in ft8_map_selection_test); the double
         // click does nothing here, and the Heard view comes back with its stations.
         auto* map = dialog.findChild<QWidget*>(QStringLiteral("ft8Map"));
         check(map != nullptr, "(the map)");
@@ -2022,7 +2022,7 @@ int main(int argc, char** argv)
                   && cell(3).toInt() > 0 && cell(0).size() == 6,
               "a message sent is a row of the Rx Frequency pane: time, Tx, the Tx frequency, the message");
         check(!txColor.isEmpty() && rxPane && r >= 0 && rxPane->item(r, 4)->data(Qt::ForegroundRole).isValid(),
-              "... in the Transmitted message colour (the rule is on by default)");
+              "... in the Transmitted message color (the rule is on by default)");
         const QStringList txLines = readAll(allPath).split(QLatin1Char('\n')).filter(QStringLiteral(" Tx FT8 "));
         check(!txLines.isEmpty() && txLines.last().endsWith(QLatin1String(" K1ABC K5PTB -10"))
                   && txLines.last().contains(QLatin1String(" Tx FT8      0  0.0 ")),

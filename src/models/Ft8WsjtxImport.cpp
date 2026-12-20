@@ -268,9 +268,9 @@ bool sameHighlight(const WsjtxHighlight& h, const DefaultHighlight& d)
         && (!dFg || h.fg == QColor(QLatin1String(d.fg))) && (!dBg || h.bg == QColor(QLatin1String(d.bg)));
 }
 
-// Our rules have ONE colour: the WSJT-X background, or its foreground where there is no background
+// Our rules have ONE color: the WSJT-X background, or its foreground where there is no background
 // (Ft8PocConfig.h, Highlight; scheme2()).
-QString highlightColour(const WsjtxHighlight& h, QString* from)
+QString highlightColor(const WsjtxHighlight& h, QString* from)
 {
     if (h.hasBg) { *from = tr("background"); return h.bg.name(); }
     if (h.hasFg) { *from = tr("foreground"); return h.fg.name(); }
@@ -676,7 +676,7 @@ private:
         const QString path = QStringLiteral("Configuration/DecodeHighlighting");
         use(path);
         if (!m_src.has(path)) return;
-        const QString page = QStringLiteral("Colors"), name = QStringLiteral("Decode highlighting (the colour rules)");
+        const QString page = QStringLiteral("Colors"), name = QStringLiteral("Decode highlighting (the color rules)");
         const QString source = QStringLiteral("Configuration.cpp:2571");
         const QString current = tr("%1 rules, %2 on").arg(m_cur.highlight.rules.size())
             .arg(std::count_if(m_cur.highlight.rules.cbegin(), m_cur.highlight.rules.cend(),
@@ -698,14 +698,14 @@ private:
             const QString key = ruleKeyOf(h.type);
             if (key.isEmpty()) continue;
             QString from;
-            const QString colour = highlightColour(h, &from);
-            details.append(tr("%1: %2, colour %3 (WSJT-X %4)")
+            const QString color = highlightColor(h, &from);
+            details.append(tr("%1: %2, color %3 (WSJT-X %4)")
                                .arg(Ft8PocConfig::Highlight::ruleName(key), onOff(h.enabled),
-                                    colour.isEmpty() ? tr("unchanged") : colour, from));
+                                    color.isEmpty() ? tr("unchanged") : color, from));
             Ft8PocConfig::Highlight::Rule r;
             r.key = key;
             r.enabled = h.enabled;
-            r.color = colour;
+            r.color = color;
             imported.append(r);
         }
         Item i = item(path, page, name, source, tr("%1 rules, %2 on").arg(imported.size())

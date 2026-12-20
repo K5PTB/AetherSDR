@@ -41,7 +41,7 @@ struct Ft8PocConfig {
         bool hideAp = false;     // strip a1..a9 and '?' from the displayed messages
         bool reduceFalseDecodes = false;   // WSJT-X's FDR rules (Ft8FalseDecodeFilter)
         // The Rx audio offset (WSJT-X's "RxFreq", default 1500): the Rx Frequency pane's
-        // centre and jt9's nfqso. Clamped inside the waterfall's Start..End (WSJT-X: 200..5000).
+        // center and jt9's nfqso. Clamped inside the waterfall's Start..End (WSJT-X: 200..5000).
         int rxOffsetHz = 1500;
         // Ours (Paul, 2026-12-12): the receive audio's gain in dB, the window's "Rx" slider. WSJT-X has none: it
         // decodes whatever level the sound card gives, set outside it (for a Flex, the DAX slider). Here the audio
@@ -83,7 +83,7 @@ struct Ft8PocConfig {
     // The map's live look controls (its Display panel).
     struct Map {
         int ageMinutes = 2;                 // a station leaves this long after its last decode, 1-30; 0 = Live: the last slot only
-        QString show = QStringLiteral("all");   // "all", "highlighted" (a colour rule matched), "cq" (last message a CQ)
+        QString show = QStringLiteral("all");   // "all", "highlighted" (a color rule matched), "cq" (last message a CQ)
         bool labels = true;                 // callsign labels on the markers
         QString view = QStringLiteral("hear");   // "hear" (stations I decode) or "heardBy" (PSK Reporter reports of me)
         // As AetherMap's: Globe off, Paths off, Day/night on, Dark map off, Brightness 100.
@@ -118,7 +118,7 @@ struct Ft8PocConfig {
 
     // The Colors page (WSJT-X's Settings > Colors): the 16 highlight rules in
     // priority order, the options that change what a rule means, and the
-    // Logbook of the World users list. Each rule has ONE colour (WSJT-X's
+    // Logbook of the World users list. Each rule has ONE color (WSJT-X's
     // foreground/background pair cannot show on the waterfall or the map): the
     // WSJT-X background, or its foreground where a scheme has no background.
     // Stored defaults are WSJT-X v3.0.2's (models/DecodeHighlightingModel.cpp
@@ -127,7 +127,7 @@ struct Ft8PocConfig {
         struct Rule {
             QString key;          // stable id, one of ruleKeys()
             bool enabled = false;
-            QString color;        // "#rrggbb": the one colour of the rule, in all three views
+            QString color;        // "#rrggbb": the one color of the rule, in all three views
             bool operator==(const Rule&) const = default;
         };
         QList<Rule> rules = scheme1();   // first enabled match wins, in this order
@@ -155,7 +155,7 @@ struct Ft8PocConfig {
         // One of the Filters menu's highlight rules (worked before, ignore list,
         // territories, whitelist), which outrank WSJT-X's decode highlighting.
         static bool isFilterRule(const QString& key);
-        // A rule's "Default 1" colour; empty for an unknown key.
+        // A rule's "Default 1" color; empty for an unknown key.
         static QString defaultColor(const QString& key);
     } highlight;
 
@@ -286,7 +286,7 @@ struct Ft8PocConfig {
         int udpTtl = 1;                    // "UDPTTL": multicast hop count
         bool acceptRequests = false;       // "AcceptUDPRequests"
         bool notify = false;               // "udpWindowToFront": an accepted request brings the window forward
-        bool restoreWindow = false;        // "udpWindowRestore": ... and restores it when minimised
+        bool restoreWindow = false;        // "udpWindowRestore": ... and restores it when minimized
         bool operator==(const Network&) const = default;
     } network;
 
@@ -305,7 +305,7 @@ struct Ft8PocConfig {
         bool zz00 = false;                 // "ZZ00" (:2611): log ZZ00 for a missing grid
         bool specOpInComments = false;     // "specOptoComments" (:2587): the activity's name goes in the comments
         // Not in WSJT-X (Paul, 2026-12-11): a logged QSO is also appended to the app's ADIF log, the file chosen in
-        // SpotHub > Display that the spot colours and these highlights read, so it is current without a re-export.
+        // SpotHub > Display that the spot colors and these highlights read, so it is current without a re-export.
         bool addToAppLog = true;
         bool cloudlog = false;             // "CloudLog" (:2653)
         QString cloudlogUrl;               // "CloudLogApiUrl" (:2654)

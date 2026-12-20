@@ -92,7 +92,7 @@ public:
 signals:
     // Each accepted request, after it has been acted on if the server does it (Replay), else for
     // the owner to do: Clear (window 0 Band Activity, 1 Rx Frequency, 2 both), HighlightCallsign
-    // (as sent: both colours invalid cancels, "CLEARALL!" clears the list) and Location (a valid grid).
+    // (as sent: both colors invalid cancels, "CLEARALL!" clears the list) and Location (a valid grid).
     void clearRequested(int window);
     void highlightRequested(const QString& call, const QColor& background, const QColor& foreground,
                             bool lastPeriodOnly);

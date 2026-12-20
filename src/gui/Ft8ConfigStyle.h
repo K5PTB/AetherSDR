@@ -3,7 +3,7 @@
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9): the style sheet roles shared by the FT8 settings window and the
-// Log QSO dialog, so the two look alike. All colours are theme tokens.
+// Log QSO dialog, so the two look alike. All colors are theme tokens.
 
 #include <QString>
 
@@ -48,7 +48,7 @@ QTableWidget, QListWidget {
 }
 QTableWidget#ft8CfgRules::item:selected { background: {{color.canon.control}}; color: {{color.canon.ink}}; }
 QHeaderView::section { color: {{color.canon.muted}}; background: {{color.canon.control}}; border: none; padding: 3px 6px; }
-/* Combo drop-down lists in the window's colours, not the platform's white;
+/* Combo drop-down lists in the window's colors, not the platform's white;
    selection stays the platform highlight, never the accent. */
 QComboBox QAbstractItemView {
     color: {{color.canon.ink}};

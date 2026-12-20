@@ -72,7 +72,7 @@ int testHighlight()
     constexpr int F = 24 - H::kWsjtxRules;   // 8
     for (int i = 0; i < F; ++i)
         if (!H::isFilterRule(h.rules[i].key) || h.rules[i].enabled || h.rules[i].color.isEmpty())
-            return fail("the Filters menu highlight rules come first, off, with a colour");
+            return fail("the Filters menu highlight rules come first, off, with a color");
     for (int i = F; i < 24; ++i)
         if (H::isFilterRule(h.rules[i].key)) return fail("WSJT-X's 16 follow the Filters menu rules");
     if (h.byMode || h.includeWae || h.onlyFields || !h.also73 || h.allFromStation || h.lotwDays != 365
@@ -105,8 +105,8 @@ int testHighlight()
     c.highlight.lotwDays = 30;
     if (!(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c)) == c)) return fail("highlight round trip");
 
-    // Repair: unknown ids and repeats dropped, missing rules added at Default 1 (Filters menu rules at the front), a bad colour
-    // replaced by the rule's Default 1 colour.
+    // Repair: unknown ids and repeats dropped, missing rules added at Default 1 (Filters menu rules at the front), a bad color
+    // replaced by the rule's Default 1 color.
     Ft8PocConfig r = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"highlight":{
         "rules":[{"key":"cq","enabled":true,"color":"#ABCDEF"},
                  {"key":"cq","enabled":false},{"key":"nonsense","enabled":true},
@@ -120,7 +120,7 @@ int testHighlight()
         || r.highlight.rules[10].key != "continent")
         return fail("rule list repair");
 
-    // Migration from the two-colour format (sprint item 2): the background, else the
+    // Migration from the two-color format (sprint item 2): the background, else the
     // foreground, else the default; "color" wins when present; fg/bg are not written back.
     const QJsonObject old = parse(R"({"sets":{"Default":{"highlight":{"rules":[
         {"key":"myCall","enabled":true,"foreground":"#010203","background":"#aabbcc"},
@@ -134,7 +134,7 @@ int testHighlight()
     };
     if (colorOf("myCall") != "#aabbcc" || colorOf("lotw") != "#112233" || colorOf("dxcc") != "#ff00ff"
         || colorOf("cq") != "#445566")
-        return fail("migration from foreground/background to one colour");
+        return fail("migration from foreground/background to one color");
     const QJsonArray written = Ft8PocConfig::toDocument(old, m).value("sets").toObject().value("Default").toObject()
                                    .value("highlight").toObject().value("rules").toArray();
     for (const QJsonValue& v : written) {

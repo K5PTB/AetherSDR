@@ -111,7 +111,7 @@ qemu-arm-static ./aether-ft8-armv7 selftest
 
 The ARM binary decodes the reference recording to **exactly the same 20 spots, with the
 same callsigns, grids and frequencies** as the x86 build, so the cross-compile is
-behaviourally correct and not merely syntactically valid.
+behaviorally correct and not merely syntactically valid.
 
 ⛔ **The 445 ms is NOT the radio's speed.** It is qemu-arm emulation on an i5-6402P, where
 the same source runs natively in 27-42 ms. A Cortex-A8 at 700 MHz-1 GHz is far slower than

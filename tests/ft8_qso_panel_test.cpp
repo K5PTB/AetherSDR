@@ -1386,7 +1386,7 @@ void replyButton()
         r.panel.onDecode(call);
         check(r.port.enableCalls == 1 && r.enable()->isChecked() && !reply->isChecked(),
               "armed: the DX station's call turns Enable Tx on, once, and the arm is used up");
-        check(!reply->isEnabled(), "...and Reply is greyed out while Enable Tx is on");
+        check(!reply->isEnabled(), "...and Reply is grayed out while Enable Tx is on");
     }
     {
         Rig r;

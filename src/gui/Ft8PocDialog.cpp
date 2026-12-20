@@ -130,7 +130,7 @@ constexpr int kDecodeRole = Qt::UserRole;
 constexpr int kHeaderRole = Qt::UserRole + 1;
 // A message sent, shown in the Rx Frequency pane (Tx messages to Rx frequency window), is marked here.
 constexpr int kTxRowRole = Qt::UserRole + 2;
-// A row a UDP highlight recoloured keeps the colour and weight it was drawn with here, {foreground, bold}, to go
+// A row a UDP highlight recolored keeps the color and weight it was drawn with here, {foreground, bold}, to go
 // back to when the highlight is cleared (WSJT-X's reset_selection restores the line's own format).
 constexpr int kDrawnRole = Qt::UserRole + 3;
 constexpr double kMilesPerKm = 0.621371;
@@ -313,7 +313,7 @@ public:
     void setMode(Ft8Mode mode) { m_mode = mode; update(); }
     // Saved files are being decoded: the clock says so instead of the live slot.
     void setReplay(const QString& text) { m_replay = text; update(); }
-    // "Turn progress bar red while transmitting": the fill is the Tx colour while this is on.
+    // "Turn progress bar red while transmitting": the fill is the Tx color while this is on.
     void setTransmitting(bool on) { if (on != m_transmitting) { m_transmitting = on; update(); } }
     QSize sizeHint() const override { return {255, 24}; }
 
@@ -465,7 +465,7 @@ QMenu::item { padding: 4px 18px; }
 QMenu::item:disabled { color: {{color.control.unavailable}}; }
 QMenu::separator { height: 1px; margin: 4px 8px; background: {{color.canon.line}}; }
 /* Drop-down lists of the combos (the Display panel's palette, levels and
-   labels): the panel's colours, not the platform's white. Selection is left to
+   labels): the panel's colors, not the platform's white. Selection is left to
    the platform highlight, never the accent. */
 QComboBox QAbstractItemView {
     color: {{color.canon.ink}};
@@ -608,7 +608,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         });
     }
     // Ours (Paul, 2026-12-12): a Clear chip of the pane's own, at its top right as Band activity's is. It erases
-    // this pane only; WSJT-X reaches it through the one Erase button (right-click, or the alternate behaviour).
+    // this pane only; WSJT-X reaches it through the one Erase button (right-click, or the alternate behavior).
     m_qsoClearChip = new QToolButton(bodyWidget());
     m_qsoClearChip->setObjectName(QStringLiteral("ft8RxClearChip"));
     m_qsoClearChip->setText(tr("Clear"));
@@ -637,8 +637,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         }
     });
 
-    // Highlighting: the LoTW users list (cached, refreshed weekly) and the log colour the decodes that arrive
-    // after they change. As in WSJT-X (its Rescan only rereads the log), rows already shown keep their colours:
+    // Highlighting: the LoTW users list (cached, refreshed weekly) and the log color the decodes that arrive
+    // after they change. As in WSJT-X (its Rescan only rereads the log), rows already shown keep their colors:
     // redrawing a few thousand rows held the event loop for 9-14 s on Paul's Mac (2026-12-19).
     m_lotw = new Ft8LotwUsers(this);
     m_lotw->load(m_model->config().highlight.lotwUrl);
@@ -888,7 +888,7 @@ void Ft8PocDialog::setTxController(Ft8TxController* ctl)
 // A message keyed (MainWindow::guiUpdate at PTT on, mainwindow.cpp:8185-8200): to ALL.TXT always (a Fox's plan
 // "m1|m2|..." one line per message, as writeFoxTxMsgs writes them, :15063-15070), and to the Rx Frequency pane
 // with "Tx messages to Rx frequency window", except for a Fox (displayTransmittedText, displaytext.cpp:699-739:
-// "hhmmss  Tx      1554 ~  message" in the Transmitted message colour). Tune is not a message (keyTune emits no
+// "hhmmss  Tx      1554 ~  message" in the Transmitted message color). Tune is not a message (keyTune emits no
 // overStarted).
 void Ft8PocDialog::noteTransmitted(const QString& message)
 {
@@ -903,7 +903,7 @@ void Ft8PocDialog::noteTransmitted(const QString& message)
     const int row = addRow(m_qso, m_qso->rowCount(),
                            {now, tr("Tx"), QString(), QString::number(txHz), message.trimmed(), QString(), QString(), QString()},
                            QColor(), false);
-    // set_colours with the one type Highlight::Tx: the "Transmitted message" rule's colour when it is enabled.
+    // set_colours with the one type Highlight::Tx: the "Transmitted message" rule's color when it is enabled.
     Ft8Highlight hl;
     for (const auto& rule : m_model->config().highlight.rules)
         if (rule.key == QLatin1String("tx") && rule.enabled) {
@@ -1355,7 +1355,7 @@ void Ft8PocDialog::hideEvent(QHideEvent* event)
     if (m_colTimer && m_colTimer->isActive()) saveColumnWidths();
     flushSave();
     // Closing the window (close button, Escape, Cmd/Ctrl+W) stops decoding, so
-    // no jt9 runs unseen; minimising does not.
+    // no jt9 runs unseen; minimizing does not.
     if (!event->spontaneous()) {
         stopHeardBy();
         // Closing the window halts and disables transmit, before anything else, and clears a Reply arm.
@@ -1436,7 +1436,7 @@ void Ft8PocDialog::openSettings()
     applyDisplayConfig();                    // the Decode Lists and Display settings
     syncFilterChips();                       // CQ/73 follows Highlight 73
     m_clock->setStages(m_model->stageSeconds());   // the decoder's stages
-    // Colours, Filters and the Decode Lists apply from the next decode on, as in WSJT-X: no row is drawn again.
+    // Colors, Filters and the Decode Lists apply from the next decode on, as in WSJT-X: no row is drawn again.
     m_saveTimer->stop();                     // the whole config is on disk now
     m_myCall = Ft8Message::baseCall(m_model->myCall());   // 5
     if (m_heardByClient && m_heardByClient->isRunning()
@@ -1876,7 +1876,7 @@ QFrame* Ft8PocDialog::buildMapPanel()
     m_mapShow->addItem(tr("All stations"), QStringLiteral("all"));
     m_mapShow->addItem(tr("Highlighted only"), QStringLiteral("highlighted"));
     m_mapShow->addItem(tr("CQs only"), QStringLiteral("cq"));
-    m_mapShow->setToolTip(tr("Highlighted: some colour rule applies. CQs: its last message was a CQ."));
+    m_mapShow->setToolTip(tr("Highlighted: some color rule applies. CQs: its last message was a CQ."));
     m_mapLabels = new QCheckBox(tr("Callsign labels"), panel);
     m_mapLabels->setObjectName(QStringLiteral("ft8MapLabels"));
 
@@ -2068,7 +2068,7 @@ void Ft8PocDialog::noteMyOver(qint64 slotStartMs)
     if (heardByView()) refreshMap();
 }
 
-// "Sent" (stations that heard me): one marker per receiver (its latest report) on the slice's band and in the window's mode, coloured
+// "Sent" (stations that heard me): one marker per receiver (its latest report) on the slice's band and in the window's mode, colored
 // by the report's SNR.
 void Ft8PocDialog::refreshHeardByMap()
 {
@@ -2161,7 +2161,7 @@ void Ft8PocDialog::refreshMap()
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const Ft8PocConfig::Map& mapCfg = m_model->config().map;
     QVector<MapDisplayWidget::Marker> markers;
-    // The legend lists the rules in use: each marker colour with its rule's name.
+    // The legend lists the rules in use: each marker color with its rule's name.
     QVector<QPair<QString, QColor>> legend;
     QStringList seen;
     bool anyOther = false;
@@ -2195,7 +2195,7 @@ void Ft8PocDialog::refreshMap()
                                                                     : Ft8PocConfig::Highlight::ruleName(it->rule),
                            mk.color});
         }
-        mk.pathEnabled = mapCfg.paths && m_haveHome;   // in the highlight colour: the marker's
+        mk.pathEnabled = mapCfg.paths && m_haveHome;   // in the highlight color: the marker's
         if (mk.pathEnabled) {
             mk.hasPathOrigin = true;
             mk.pathFromLat = m_homeLat;
@@ -2769,8 +2769,8 @@ Ft8SeqDecode Ft8PocDialog::sequencerDecode(const Ft8PocDecode& d) const
     return sd;
 }
 
-// A row's text in the rule's colour, made readable on the table's surface; no
-// background fill (the waterfall and the map can show one colour only). "My Call
+// A row's text in the rule's color, made readable on the table's surface; no
+// background fill (the waterfall and the map can show one color only). "My Call
 // in message" is also bold.
 void Ft8PocDialog::applyHighlight(QTableWidget* table, int row, const Ft8Highlight& hl)
 {
@@ -2832,7 +2832,7 @@ void Ft8PocDialog::eraseQso()
 }
 
 // WSJT-X's Erase button (mainwindow.cpp on_EraseButton_clicked): Band activity
-// is its left window, the Rx Frequency pane its right. Alternate behaviour (the
+// is its left window, the Rx Frequency pane its right. Alternate behavior (the
 // default): click erases Band activity, right-click the QSO pane, a second
 // click within half a second both. Otherwise a click erases the QSO pane and a
 // double-click both.
@@ -2898,7 +2898,7 @@ void Ft8PocDialog::onUdpClear(int window)
 }
 
 // A HighlightCallsign request is a rule above all others (Ft8Highlighter) for the decodes that arrive, and the
-// shown rows carrying the call are recoloured, as WSJT-X's highlight_callsign (displaytext.cpp:822) does.
+// shown rows carrying the call are recolored, as WSJT-X's highlight_callsign (displaytext.cpp:822) does.
 void Ft8PocDialog::onUdpHighlight(const QString& call, const QColor& background, const QColor& foreground,
                                   bool lastOnly)
 {
@@ -2910,7 +2910,7 @@ void Ft8PocDialog::onUdpHighlight(const QString& call, const QColor& background,
 
 // The rows of both tables whose message has the call as a word (or <call>, a hashed one), as WSJT-X finds it
 // (FindWholeWords) and as Ft8Highlighter::classify matches it for new decodes; with lastOnly only the last
-// period's. Every other row keeps its colours.
+// period's. Every other row keeps its colors.
 void Ft8PocDialog::recolorCall(const QString& call, bool lastOnly, qint64 slotStartMs)
 {
     if (call.trimmed().isEmpty()) return;

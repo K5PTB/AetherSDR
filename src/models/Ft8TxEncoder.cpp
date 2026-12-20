@@ -37,7 +37,7 @@ Ft8TxEncoding refuse(const QString& why)
 
 } // namespace
 
-QString Ft8TxEncoder::normalise(const QString& message)
+QString Ft8TxEncoder::normalize(const QString& message)
 {
     return message.toUpper().simplified();
 }
@@ -47,7 +47,7 @@ Ft8TxEncoding Ft8TxEncoder::parseToolOutput(const QString& mode, const QString& 
 {
     const bool ft8 = mode == "FT8";
     if (!ft8 && mode != "FT4") return refuse(QStringLiteral("unknown mode %1").arg(mode));
-    const QString want = normalise(requested);
+    const QString want = normalize(requested);
     const QStringList lines = output.split('\n');
 
     // The result row follows the dashed rule under the table header.
@@ -60,7 +60,7 @@ Ft8TxEncoding Ft8TxEncoder::parseToolOutput(const QString& mode, const QString& 
     if (line.size() < kDecodedColumn)
         return refuse(QStringLiteral("cannot read the %1 encoder output").arg(mode));
     const QString decoded =
-        normalise(line.mid(kDecodedColumn, kDecodedWidth));
+        normalize(line.mid(kDecodedColumn, kDecodedWidth));
     const QString rest = line.mid(kDecodedColumn + kDecodedWidth);
     static const QRegularExpression typeRe(R"(^\s*\*?\s*(\d+)\.(\d*)\s+(.*)$)");
     const QRegularExpressionMatch m = typeRe.match(rest);
@@ -146,7 +146,7 @@ namespace {
 QString precheck(const QString& mode, const QString& message, QString* msg)
 {
     if (mode != "FT8" && mode != "FT4") return QStringLiteral("unknown mode %1").arg(mode);
-    *msg = Ft8TxEncoder::normalise(message);
+    *msg = Ft8TxEncoder::normalize(message);
     if (msg->isEmpty()) return QStringLiteral("empty message");
     if (msg->size() > kMaxMessageChars) return QStringLiteral("message too long");
     for (const QChar c : *msg)
@@ -180,7 +180,7 @@ Ft8TxEncoding runFt8code(const QString& mode, const QString& msg, const QString&
 }
 
 // The in-process backend on a message that has passed precheck(). The refusals are ft8code's own: the echo must be
-// the request after normalisation.
+// the request after normalization.
 Ft8TxEncoding runInternal(const QString& mode, const QString& msg)
 {
     const bool ft8 = mode == "FT8";
@@ -188,7 +188,7 @@ Ft8TxEncoding runInternal(const QString& mode, const QString& msg)
     if (r.undefined) {
         return refuse(QStringLiteral("cannot pack \"%1\": WSJT-X's packer is not well defined for it").arg(msg));
     }
-    const QString decoded = Ft8TxEncoder::normalise(QString::fromStdString(r.echo));
+    const QString decoded = Ft8TxEncoder::normalize(QString::fromStdString(r.echo));
     if (decoded != msg) {
         return refuse(QStringLiteral("cannot send \"%1\" as written: %2 would send \"%3\"")
                           .arg(msg, mode, decoded));

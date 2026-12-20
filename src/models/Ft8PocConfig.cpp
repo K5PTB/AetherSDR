@@ -107,7 +107,7 @@ QStringList cleanList(const QStringList& raw)
 }
 
 // "#rrggbb" in lower case, or empty for anything else.
-QString colourOrEmpty(const QString& raw)
+QString colorOrEmpty(const QString& raw)
 {
     static const QRegularExpression re(QStringLiteral("^#[0-9a-fA-F]{6}$"));
     const QString t = raw.trimmed();
@@ -166,7 +166,7 @@ QJsonArray rulesToJson(const QList<Rule>& rules)
 }
 
 // The stored list as it is, in its order; normalize() repairs it. A rule from
-// the two-colour format (no "color") takes its background, else its foreground.
+// the two-color format (no "color") takes its background, else its foreground.
 QList<Rule> rulesFromJson(const QJsonArray& a, const QList<Rule>& fallback)
 {
     if (a.isEmpty()) return fallback;
@@ -176,9 +176,9 @@ QList<Rule> rulesFromJson(const QJsonArray& a, const QList<Rule>& fallback)
         Rule r;
         r.key = stringOr(o, "key", QString());
         r.enabled = boolOr(o, "enabled", false);
-        r.color = colourOrEmpty(stringOr(o, "color", QString()));
-        if (r.color.isEmpty()) r.color = colourOrEmpty(stringOr(o, "background", QString()));
-        if (r.color.isEmpty()) r.color = colourOrEmpty(stringOr(o, "foreground", QString()));
+        r.color = colorOrEmpty(stringOr(o, "color", QString()));
+        if (r.color.isEmpty()) r.color = colorOrEmpty(stringOr(o, "background", QString()));
+        if (r.color.isEmpty()) r.color = colorOrEmpty(stringOr(o, "foreground", QString()));
         out.append(r);
     }
     return out;
@@ -192,7 +192,7 @@ QString activeName(const QJsonObject& doc)
 
 } // namespace
 
-// Each colour is the WSJT-X background, or its foreground where there is none.
+// Each color is the WSJT-X background, or its foreground where there is none.
 QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme1()
 {
     return {
@@ -373,7 +373,7 @@ void Ft8PocConfig::normalize()
         for (Rule r : highlight.rules) {
             if (!Highlight::ruleKeys().contains(r.key) || seen.contains(r.key)) continue;
             seen.append(r.key);
-            r.color = colourOrEmpty(r.color);
+            r.color = colorOrEmpty(r.color);
             if (r.color.isEmpty()) r.color = Highlight::defaultColor(r.key);
             fixed.append(r);
         }

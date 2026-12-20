@@ -155,7 +155,7 @@ public:
     bool isTuning() const { return m_tuning; }
     QString statusText() const { return m_status; }
     int watchdogMinutesLeft() const { return m_watchdog.minutesLeft(); }
-    // The message of the over in progress (what was sent, normalised).
+    // The message of the over in progress (what was sent, normalized).
     QString currentMessage() const { return m_overMessage; }
 
     // The 50 ms timer; public so a test steps time itself.
@@ -175,7 +175,7 @@ signals:
     void stopped(const QString& reason, Ft8TxController::StopKind kind);
 
 private:
-    enum class Outcome { Completed, Cancelled, Interrupted };
+    enum class Outcome { Completed, Canceled, Interrupted };
 
     // beacon: scheduleBeacon
     bool arm(const std::shared_ptr<TxController>& controller, TxCoordinator::Request program,

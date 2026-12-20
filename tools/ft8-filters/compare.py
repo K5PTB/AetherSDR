@@ -150,7 +150,7 @@ def main():
     print('qsos in the window log: %s' % (qsos[0]['qsos'] if qsos else '?'))
     print('port sha256 %s' % port_sha)
     print('cases %d, lines per case %d, verdicts compared %d' % (cases, len(lines), total))
-    print('lines where WSJT-X is undefined behaviour (notes): %d' % undefined)
+    print('lines where WSJT-X is undefined behavior (notes): %d' % undefined)
     print('\nexplained by a candidate variance:')
     for v in variances.ALL:
         print('  %-5s %6d  %s  [%s]' % (v.id, used[v.id], v.title, v.ref))

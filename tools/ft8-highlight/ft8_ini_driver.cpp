@@ -1,7 +1,7 @@
 // FT8 WSJT-X.ini import driver (E2E-TEST-PLAN row "Import from WSJT-X"): runs Ft8WsjtxImport::scan on a scratch COPY of a
 // WSJT-X.ini for every configuration, accepts the rows of the three binary values (DecodeHighlighting, the frequency list,
 // stations), applies them to a default config and prints the resulting rules, frequency list and stations as JSON lines, for
-// tools/ft8-highlight/compare_ini.py. Prints nothing else of the file. The configurations are labelled "current", "alt1", ...
+// tools/ft8-highlight/compare_ini.py. Prints nothing else of the file. The configurations are labeled "current", "alt1", ...
 // (alternatives in name order), never by name.
 //   ft8_ini_driver <copy-of-WSJT-X.ini>
 #include "models/Ft8PocConfig.h"

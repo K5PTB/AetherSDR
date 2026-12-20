@@ -861,7 +861,7 @@ void Ft8Jt9PocModel::startStage(int stage, double triggerS)
     pr.ndiskdat = replay;   // a replayed file is disk data (WSJT-X File > Open): jt9 runs the FT8 passes itself
     pr.ntrperiod = Ft8ModeInfo::trPeriod(mode);
     pr.nQSOProgress = 0;
-    pr.nfqso = d.config.decoder.rxOffsetHz;   // the Rx offset: jt9 favours decodes near it
+    pr.nfqso = d.config.decoder.rxOffsetHz;   // the Rx offset: jt9 favors decodes near it
     pr.nftx = 1500;
     pr.newdat = true;
     pr.npts8 = stage * Ft8ModeInfo::nsps(mode) / 16;
@@ -1128,7 +1128,7 @@ void Ft8Jt9PocModel::cancelReplay()
     Impl& d = *m;
     if (!d.replay.active()) return;
     d.pending.clear();
-    finishReplay(tr("cancelled"));
+    finishReplay(tr("canceled"));
 }
 
 // Waits for jt9 to be free, then feeds the next file; at the end of the list finishes.

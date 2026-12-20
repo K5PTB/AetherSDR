@@ -4,7 +4,7 @@
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9): which of the heard stations the map shows. A station leaves
 // the map `ageMinutes` after its last decode; the Display panel's "Show" then narrows what is left
-// to the stations a colour rule matched, or to those whose last message was a CQ. Pure, so the
+// to the stations a color rule matched, or to those whose last message was a CQ. Pure, so the
 // rule is testable without the window.
 
 #include <QString>

@@ -1,6 +1,6 @@
 """Candidate variances between WSJT-X 3.0.2 and our FT8 window's decode filters.
 
-Each one cites the WSJT-X file:line that makes the behaviour what it is, and is a predicate over (case, WSJT-X settings,
+Each one cites the WSJT-X file:line that makes the behavior what it is, and is a predicate over (case, WSJT-X settings,
 line, port verdict, window verdict, field).  The comparison fails on any difference no variance explains, and on a variance
 that explains nothing.  CTX is filled in by compare.py: the frozen port module, cty and the worked-before log.
 """

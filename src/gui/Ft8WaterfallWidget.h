@@ -41,17 +41,17 @@ public:
     // A decoded sender, drawn on its signal: the slot it was sent in and its
     // audio offset (the lowest tone; an FT8 signal is 50 Hz wide). `kind` only
     // decides which labels the filter keeps and their order; the label is drawn
-    // in `color` (the highlight classifier's), or in the plain colour if invalid.
+    // in `color` (the highlight classifier's), or in the plain color if invalid.
     void addLabel(qint64 slotStartMs, int hz, int snr, const QString& call, LabelKind kind,
                   const QColor& color = QColor());
-    // A label's colour: the rule's, made readable on the label's box; with no rule, the decode tables' text colour
+    // A label's color: the rule's, made readable on the label's box; with no rule, the decode tables' text color
     // (color.canon.ink), so a decode no rule matched reads alike in Band activity and here. It was cyan, which
-    // read as the default New Call colour (#00ffff) for a station already worked (Paul, 2026-12-19).
+    // read as the default New Call color (#00ffff) for a station already worked (Paul, 2026-12-19).
     static QColor labelColor(const QColor& ruleColor);
     void clear();
     void clearLabels();   // the callsign labels only, the image stays
     // Range, time span, palette, levels and label options. A change of range
-    // or span clears the image (the labels stay). A palette recolours the whole
+    // or span clears the image (the labels stay). A palette recolors the whole
     // history at once (the image holds colormap indices); a levels change
     // applies to new rows only, as in WSJT-X.
     void setConfig(const Ft8PocConfig::Waterfall& config);

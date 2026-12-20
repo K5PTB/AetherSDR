@@ -115,7 +115,7 @@ bool Ft8QsoLogger::accept(const Ft8LogQso& q, QString* error)
     return ok;
 }
 
-// Not in WSJT-X (Paul, 2026-12-11): the same record goes to the app's ADIF log, so the spot colours and these
+// Not in WSJT-X (Paul, 2026-12-11): the same record goes to the app's ADIF log, so the spot colors and these
 // highlights have it after a restart too, before the station log is exported again. Only to a file that is
 // there (never one created where the operator did not choose) and is not our own log (it would count twice).
 // The provider's file watcher reloads it; a QSO the provider already learnt is not counted again.

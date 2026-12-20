@@ -13,7 +13,7 @@
 //
 // The strings are exactly what WSJT-X puts in its Tx boxes (upper case, and a
 // trailing space where WSJT-X leaves one, e.g. Tx1 with an empty grid). The
-// encoder normalises whitespace before packing.
+// encoder normalizes whitespace before packing.
 //
 // Not carried over:
 //  - the "type 2 compound callsign" choices (Settings > General). genStdMsgs

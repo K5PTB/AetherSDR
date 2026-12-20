@@ -4,7 +4,7 @@
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9): the one classifier behind the Colors
 // page. A decoded message, the band and the worked-before indexes go in; the
-// colours of its highlight come out, to be used by the decode tables, the map
+// colors of its highlight come out, to be used by the decode tables, the map
 // markers and the waterfall labels alike.
 //
 // It follows WSJT-X v3.0.2 (widgets/displaytext.cpp appendWorkedB4(),
@@ -18,7 +18,7 @@
 //    still need a grid in the message and "CQ in message" stays CQ-only (Ft8Alerts reuses
 //    matchedKeys, so alerts follow the same eligibility);
 //  - unlike WSJT-X there is no composition of a foreground and a background:
-//    each rule has ONE colour and the first enabled matching rule, in priority
+//    each rule has ONE color and the first enabled matching rule, in priority
 //    order, decides alone (a waterfall label and a map marker can show only one);
 //  - the Filters page's highlight items (worked before on band, worked today,
 //    the Ignore List, Territory 1-4, Whitelist entries) are rules BEFORE those
@@ -26,9 +26,9 @@
 //    (Ft8DecodeFilter::highlightKeys); WSJT-X applies its menu highlights after
 //    decode highlighting, so they win;
 //  - a HighlightCallsign request from a UDP server (Ft8UdpServer) is a rule of its own, above all
-//    the others, as in WSJT-X (displaytext.cpp highlight_callsign: it recolours the text after
-//    the decode's own colours): a callsign or grid among the message's words gets the request's
-//    colour, the background if it sent one, else the foreground (one colour, no pair), the latest
+//    the others, as in WSJT-X (displaytext.cpp highlight_callsign: it recolors the text after
+//    the decode's own colors): a callsign or grid among the message's words gets the request's
+//    color, the background if it sent one, else the foreground (one color, no pair), the latest
 //    request for a word winning; a "last period only" request applies to that period's decodes;
 //  - a message to my call matches the "My Call" rule, one that mentions my call
 //    elsewhere the "Transmitted message" rule, judged by the rule order like
@@ -48,7 +48,7 @@ class CtyDatParser;
 class DxccWorkedStatus;
 class Ft8LotwUsers;
 
-// One HighlightCallsign request, reduced to the one colour this tool draws.
+// One HighlightCallsign request, reduced to the one color this tool draws.
 struct Ft8ExternalHighlight {
     QString word;             // a callsign or grid, as sent
     QString color;            // "#rrggbb"
@@ -89,8 +89,8 @@ public:
     static constexpr int kMaxExternal = 200;   // WSJT-X suggests no more than about a hundred
 
     // Applies one HighlightCallsign request to the list (DisplayText::highlight_callsign): an
-    // empty word, " " or "0" is ignored; "CLEARALL!" empties the list; both colours invalid
-    // removes the word's entry; otherwise the word's entry is replaced (the background colour if
+    // empty word, " " or "0" is ignored; "CLEARALL!" empties the list; both colors invalid
+    // removes the word's entry; otherwise the word's entry is replaced (the background color if
     // valid, else the foreground). `slotStartMs` is the latest period, for a last-period-only
     // request; such entries of older periods are dropped as they can never match again.
     static void applyExternal(QList<Ft8ExternalHighlight>& list, const QString& word,
@@ -108,9 +108,9 @@ public:
 
     // WSJT-X's "Include extra WAE entities" off: those entities show under the
     // DXCC entity they belong to (displaytext.cpp, the countryName.replace calls).
-    // The colour as drawn on `background`: when its WCAG contrast ratio is below
+    // The color as drawn on `background`: when its WCAG contrast ratio is below
     // kMinContrast the HSL lightness moves away from the background (keeping hue
-    // and saturation) until it reaches it, or as far as it can go. A colour that
+    // and saturation) until it reaches it, or as far as it can go. A color that
     // already reads is returned unchanged.
     static constexpr double kMinContrast = 3.0;
     static QColor readable(const QColor& color, const QColor& background);

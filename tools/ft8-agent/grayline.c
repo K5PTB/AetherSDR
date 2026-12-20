@@ -9,7 +9,7 @@
 #include <math.h>
 
 /* Degrees west longitude and north latitude of a grid, as grid2deg: a
- * 4-character grid is the centre of its square ("mm"). */
+ * 4-character grid is the center of its square ("mm"). */
 static void grid2deg(const char *grid0, float *dlong, float *dlat)
 {
     char g[7] = "      ";

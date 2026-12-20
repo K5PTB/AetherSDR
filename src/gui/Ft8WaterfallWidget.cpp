@@ -70,7 +70,7 @@ void Ft8WaterfallWidget::rebuildLut()
                                 int(a.color.green() + f * (b.color.green() - a.color.green())),
                                 int(a.color.blue() + f * (b.color.blue() - a.color.blue())));
     }
-    // The image holds colormap indices, so this recolours the whole history.
+    // The image holds colormap indices, so this recolors the whole history.
     m_image.setColorTable(QList<QRgb>(m_lut.begin(), m_lut.end()));
 }
 
@@ -426,15 +426,15 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     // each keeps the bracket readable against the tick labels.
     const auto bracket = [&](int hz, const char* tokenName, int top) {
         if (hz < m_lowHz || hz > m_highHz) return;
-        QColor colour = token(tokenName);
+        QColor color = token(tokenName);
         const int x0 = int(std::lround(xForHz(hz)));
         const int x1 = int(std::lround(xForHz(hz + Ft8ModeInfo::bracketHz(m_mode))));
         p.save();
         p.setClipRect(QRect(0, 0, width(), kAxisH));
-        QColor band = colour;
+        QColor band = color;
         band.setAlpha(70);
         p.fillRect(QRect(x0, top, x1 - x0 + 1, kBracketH), band);
-        p.setPen(QPen(colour, 2));
+        p.setPen(QPen(color, 2));
         p.drawLine(x0, top, x1, top);
         p.drawLine(x0, top, x0, top + kBracketH - 1);
         p.drawLine(x1, top, x1, top + kBracketH - 1);
@@ -468,7 +468,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
 
     // Callsigns on their signals. Each slot's labels stack in rows down its
     // traces, from the newest edge (13.1 s; FT4 5.5 s) towards the start (0.5 s): the
-    // most important first, each in the first row where it fits centred on
+    // most important first, each in the first row where it fits centerd on
     // its signal or slid to either side (still over its own trace).
     QFont callFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     callFont.setPixelSize(m_cfg.labelFontPx);
@@ -498,8 +498,8 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
             const int w = fm.horizontalAdvance(l->call) + 6;
             const int x0 = int(std::lround(xForHz(l->hz)));
             const int x1 = int(std::lround(xForHz(l->hz + signalHz)));
-            const int centred = (x0 + x1) / 2 - w / 2;
-            const int candidates[] = {centred, x0 - w + (x1 - x0) / 2 + 2, x1 - (x1 - x0) / 2 - 2};
+            const int centerd = (x0 + x1) / 2 - w / 2;
+            const int candidates[] = {centerd, x0 - w + (x1 - x0) / 2 + 2, x1 - (x1 - x0) / 2 - 2};
             int row = -1, x = 0;
             for (int r = 0; r < rows && row < 0; ++r) {
                 for (int c : candidates) {
@@ -526,7 +526,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
 bool Ft8WaterfallWidget::event(QEvent* event)
 {
     if (event->type() != QEvent::ToolTip || m_newestMs == 0) return QWidget::event(event);
-    // Every call decoded on the signal under the pointer, labelled or not.
+    // Every call decoded on the signal under the pointer, labeled or not.
     const auto* help = static_cast<QHelpEvent*>(event);
     const QRect plot = plotRect();
     if (!plot.contains(help->pos())) {

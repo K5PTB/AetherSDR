@@ -522,7 +522,7 @@ void simulatedQso()
 }
 
 // Not in WSJT-X (Paul, 2026-12-11): a QSO logged here is also appended to the app's ADIF log (the file chosen in
-// SpotHub > Display), which the provider watches, so the highlights and spot colours are current without a
+// SpotHub > Display), which the provider watches, so the highlights and spot colors are current without a
 // re-export; the reload counts it once. Never for a simulated QSO, with the option off, twice into our own log,
 // or into a file that is not there.
 void appLog()

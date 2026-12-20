@@ -43,7 +43,7 @@ public:
 
 signals:
     void status(const QString& text);   // for the Colors page's status line
-    void loaded(int count);             // the list changed: rows should be coloured again
+    void loaded(int count);             // the list changed: rows should be colored again
 
 private:
     bool readCache();

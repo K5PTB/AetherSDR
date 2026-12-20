@@ -645,7 +645,7 @@ void workedFromOwnLog()
               "the call and grid are worked on that band and not another");
         check(p.loadOwnLog(log) == 0 && p.qsoCount() == 2, "reading the file again counts nothing twice");
     }
-    // Recreated (the program restarted): the log still colours.
+    // Recreated (the program restarted): the log still colors.
     DxccColorProvider p2;
     p2.loadCtyDat(cty.fileName());
     check(p2.loadOwnLog(log) == 2 && p2.workedStatus().callWorked(QStringLiteral("K5XYZ"), QString(), QString()),

@@ -293,7 +293,7 @@ void testDisableTxAfter73()
         r.seq.onDoubleClick(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000));
         r.seq.onSelectTx(5, true);
         auto u = r.seq.onTxStarted();
-        CHECK(u.disableTx == disable, "Disable Tx after sending 73 is honoured");
+        CHECK(u.disableTx == disable, "Disable Tx after sending 73 is honored");
         CHECK(u.qsoComplete.has_value(), "the QSO is complete either way");
         CHECK(u.ntx == 5, "without Auto Seq the selection stays on Tx5");
     }

@@ -159,7 +159,7 @@ void binaryValues()
     check(hl && hl->readable && hl->details.size() == 16, "the highlight list is parsed: 16 rules, shown as details");
     if (hl) {
         check(hl->details.value(1).contains(QLatin1String("#00ffff")) && hl->details.value(1).contains(QLatin1String("background")),
-              "a rule with both colours shows the colour it takes (the background) and which it is");
+              "a rule with both colors shows the color it takes (the background) and which it is");
         check(hl->details.value(0).contains(QLatin1String("#123456")) && hl->details.value(0).contains(QLatin1String("foreground")),
               "a rule with a foreground only takes the foreground");
         Ft8PocConfig c;
@@ -177,8 +177,8 @@ void binaryValues()
             if (r.key == QLatin1String("continent")) { continent = r.color; continentOn = r.enabled; }
         }
         check(myCall == QLatin1String("#00ffff") && cq == QLatin1String("#123456") && !continentOn,
-              "applied: colours (background, else foreground) and enabled flags");
-        check(lotw == lotwBefore, "a rule with no colour in WSJT-X keeps ours");
+              "applied: colors (background, else foreground) and enabled flags");
+        check(lotw == lotwBefore, "a rule with no color in WSJT-X keeps ours");
         const int firstDecode = int(order.indexOf(QLatin1String("cq")));
         check(firstDecode == 8 && order.value(9) == QLatin1String("myCall") && order.size() == Ft8PocConfig::Highlight::ruleKeys().size(),
               "applied: WSJT-X's order, after the eight Filters rules, none lost");
@@ -309,7 +309,7 @@ void applyingRows()
     check(workedBandOn && all.alerts.enabled && all.alerts.categories.contains(QStringLiteral("cq"))
               && all.alerts.categories.contains(QStringLiteral("dxcc")) && all.alerts.wanted.contains(QStringLiteral("K1FOO"))
               && all.alerts.wanted.contains(QStringLiteral("W2BAR")),
-          "the Filters menu's highlight is a colour rule's flag; alerts and the Wanted list are applied");
+          "the Filters menu's highlight is a color rule's flag; alerts and the Wanted list are applied");
     check(all.waterfall.startHz == 200 && all.display.fontFamily == QLatin1String("Courier New") && all.display.fontPt == 12
               && all.network.udpInterfaces == QStringList({QStringLiteral("en0"), QStringLiteral("lo0")}),
           "waterfall start, font and the UDP interfaces are applied");

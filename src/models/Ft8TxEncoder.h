@@ -17,7 +17,7 @@
 // missing or fails or times out (5 s), its output cannot be parsed, the tone
 // or bit count is wrong, the 77 bits disagree with the printed message type, or
 // ft8code's "Decoded" text differs from the request after
-// WSJT-X's normalisation (upper case, single spaces). Packing that changes a
+// WSJT-X's normalization (upper case, single spaces). Packing that changes a
 // message (a free text cut at 13 characters, "/QRP" dropped, an unpackable
 // word) therefore never reaches the air.
 //
@@ -43,7 +43,7 @@ struct Ft8TxEncoding {
     bool ok = false;
     std::vector<int> tones;   // 79 (FT8) or 103 (FT4)
     std::vector<int> bits;    // the 77 source bits; empty when the tool printed none (an old capture)
-    QString message;          // normalised (what WSJT-X would transmit and decode)
+    QString message;          // normalized (what WSJT-X would transmit and decode)
     int i3 = -1;              // message type
     int n3 = -1;              // subtype, -1 when the tool prints none (i3 1 and 2)
     QString typeName;         // "Standard msg", "Free text", ...
@@ -82,7 +82,7 @@ public:
                                          const QString& output);
 
     // Upper case, runs of whitespace collapsed to one space, trimmed.
-    static QString normalise(const QString& message);
+    static QString normalize(const QString& message);
 };
 
 } // namespace AetherSDR

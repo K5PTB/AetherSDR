@@ -877,8 +877,8 @@ void testBestSpEndsAtTxAndTimeout()
     CHECK(!t.seq.onDecode(d).processed, "and inert");
 }
 
-// Best S+P honours filters and Ignore too.
-void testBestSpHonoursFilters()
+// Best S+P honors filters and Ignore too.
+void testBestSpHonorsFilters()
 {
     Rig r(Ft8Respond::None, true);
     r.seq.onBestSp();
@@ -938,7 +938,7 @@ int main(int argc, char** argv)
     testBestSpNewDxcc();
     testBestSpIsFt4Only();
     testBestSpEndsAtTxAndTimeout();
-    testBestSpHonoursFilters();
+    testBestSpHonorsFilters();
     if (g_failed) return 1;
     std::printf("ft8_qso_respond_test: ok\n");
     return 0;

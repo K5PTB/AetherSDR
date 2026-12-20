@@ -295,9 +295,9 @@ int main()
     check(e.tones[0] == 3 && e.tones[6] == 2 && e.tones[36] == 3 && e.tones[72] == 3 && e.tones[78] == 2,
           "FT8 Costas 3140652 at 0, 36, 72");
 
-    // Normalisation of the request: case and spacing.
+    // Normalization of the request: case and spacing.
     e = E::parseToolOutput("FT8", "  k1abc   k5ptb rr73 ", s(kFt8Rr73));
-    check(e.ok && e.message == "K1ABC K5PTB RR73", "request normalised (case, spaces) before comparing");
+    check(e.ok && e.message == "K1ABC K5PTB RR73", "request normalized (case, spaces) before comparing");
 
     // Free text and the type name.
     e = E::parseToolOutput("FT8", "TNX BOB 73 GL", s(kFt8Free));
@@ -509,7 +509,7 @@ int main()
         e = E::encode("FT4", "CQ K5PTB EM13", dir);
         check(e.ok && e.tones.size() == 103 && e.i3 == 1, "live ft8code, FT4: 103 tones, i3 1");
         e = E::encode("FT8", "k1abc  k5ptb -12", dir);
-        check(e.ok && e.message == "K1ABC K5PTB -12", "live ft8code: normalised message");
+        check(e.ok && e.message == "K1ABC K5PTB -12", "live ft8code: normalized message");
         e = E::encode("FT8", "K1ABC/QRP K5PTB -12", dir);
         check(!e.ok, "live ft8code: /QRP refused");
         e = E::encode("FT4", "K1ABC/QRP K5PTB -12", dir);

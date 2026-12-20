@@ -207,7 +207,7 @@ void macroCheck()
     check(!v[1].ok && v[1].reason.contains(QLatin1String("THANKS FOR TH")), "a macro the packer would cut says what would go out");
     check(!v[2].ok && v[2].reason == QLatin1String("cannot be packed"), "a macro the packer refuses says why");
     check(!v[3].ok, "an empty macro has nothing to send");
-    check(v[4].ok, "whitespace is normalised before the check");
+    check(v[4].ok, "whitespace is normalized before the check");
     check(calls == 4, "the encoder is not asked about an empty macro");
     check(!ft8CheckMacros({QStringLiteral("73")}, QStringLiteral("FT8"), {}).first().ok, "no encoder: not ok, with a reason");
 }

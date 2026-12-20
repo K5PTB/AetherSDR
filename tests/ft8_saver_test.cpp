@@ -110,7 +110,7 @@ void wavNames()
           "an FT4 slot at 15:00:22.5 is named 150023");
     check(Ft8Saver::wavFileName(utcMs(2026, 12, 8, 15, 0, 15)) == QLatin1String("261208_150015.wav"),
           "an FT4 slot on a whole second keeps its second");
-    check(Ft8Saver::isWavFileName(QStringLiteral("261208_152530.wav")), "our name is recognised");
+    check(Ft8Saver::isWavFileName(QStringLiteral("261208_152530.wav")), "our name is recognized");
     for (const char* other : {"ALL.TXT", "2026-ALL.TXT", "261208_152530.WAV", "261208_1525.wav", "x261208_152530.wav",
                               "261208_152530.wav.bak", "261208_152530.c2", "notes.txt", "my_recording.wav", ""})
         check(!Ft8Saver::isWavFileName(QString::fromLatin1(other)), other);

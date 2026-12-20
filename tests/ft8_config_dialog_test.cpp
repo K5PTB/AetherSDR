@@ -833,7 +833,7 @@ void savingPageRoundTrip()
 
 void colorsPageRoundTrip()
 {
-    // Two rules start with a colour of their own; "Default" restores only the selected one.
+    // Two rules start with a color of their own; "Default" restores only the selected one.
     Ft8PocConfig start = configured();
     start.highlight.rules[15].color = QStringLiteral("#123456");   // New DXCC
     start.highlight.rules[16].color = QStringLiteral("#654321");   // New DXCC on Band
@@ -860,7 +860,7 @@ void colorsPageRoundTrip()
         return img.pixelColor(img.width() / 2, img.height() / 2);
     };
     check(table->columnCount() == 2 && swatchAt(15) == QColor(0x12, 0x34, 0x56),
-          "each rule row has one colour swatch (its icon)");
+          "each rule row has one color swatch (its icon)");
     table->selectRow(15);
     check(swatchAt(15) == QColor(0x12, 0x34, 0x56) && table->item(15, 1)->background().style() == Qt::NoBrush,
           "the swatch survives selecting its row");
@@ -868,7 +868,7 @@ void colorsPageRoundTrip()
     check(find<QPushButton>(d, "ft8CfgRuleColor")->isEnabled() && find<QPushButton>(d, "ft8CfgRuleDefault")->isEnabled(),
           "the Color and Default buttons are enabled");
 
-    // Disable the first rule, move the third up, restore a colour, set an option.
+    // Disable the first rule, move the third up, restore a color, set an option.
     table->item(8, 0)->setCheckState(Qt::Unchecked);
     table->selectRow(10);   // "New Continent on Band"
     find<QPushButton>(d, "ft8CfgRuleUp")->click();
@@ -887,9 +887,9 @@ void colorsPageRoundTrip()
     check(h.rules[9].key == QLatin1String("continentBand") && h.rules[10].key == QLatin1String("continent"),
           "OK returns the moved rule order");
     check(h.rules[15].key == QLatin1String("dxcc") && h.rules[15].color == QLatin1String("#ff00ff"),
-          "OK returns the rule's Default 1 colour after Default");
+          "OK returns the rule's Default 1 color after Default");
     check(h.rules[16].key == QLatin1String("dxccBand") && h.rules[16].color == QLatin1String("#654321"),
-          "Default leaves the other rules' colours alone");
+          "Default leaves the other rules' colors alone");
     check(h.byMode && h.onlyFields && !h.also73 && h.allFromStation && h.lotwUrl == QLatin1String("http://example.invalid/lotw.csv")
               && h.lotwDays == 30,
           "OK returns the options, the LoTW URL and the age");
@@ -1249,7 +1249,7 @@ void loggingPageRoundTrip()
         find<QCheckBox>(d, "ft8CfgLogPrompt")->click();
         check(find<QCheckBox>(d, "ft8CfgLogPrompt")->isChecked() && !find<QCheckBox>(d, "ft8CfgLogAuto")->isChecked()
                   && !find<QCheckBox>(d, "ft8CfgLogContestingOnly")->isEnabled(),
-              "Prompt me to log turns Log automatically off and greys Contesting only");
+              "Prompt me to log turns Log automatically off and grays Contesting only");
         find<QCheckBox>(d, "ft8CfgLogAuto")->click();
         check(find<QCheckBox>(d, "ft8CfgLogAuto")->isChecked() && !find<QCheckBox>(d, "ft8CfgLogPrompt")->isChecked()
                   && find<QCheckBox>(d, "ft8CfgLogContestingOnly")->isEnabled(),
@@ -1408,7 +1408,7 @@ void wsjtxImportThroughTheWindow()
               "\"Show what was not imported\" is a disclosure, closed at first, with a reason for each key");
         skippedButton->setChecked(true);
         check(skippedList->isVisibleTo(imp), "...and it opens");
-        QTreeWidgetItem* highlights = importRow(list, QStringLiteral("Decode highlighting (the colour rules)"));
+        QTreeWidgetItem* highlights = importRow(list, QStringLiteral("Decode highlighting (the color rules)"));
         check(highlights && highlights->childCount() == 16, "a list is one row with its entries as children (the details)");
 
         // Skip My Grid, accept the Cloudlog API key.
@@ -1470,7 +1470,7 @@ void wsjtxImportThroughTheWindow()
                   && c.frequencies.stations.size() == 2 && c.station.iaruRegion == 2,
               "...the frequency list and Station Information");
         check(c.highlight.rules.size() == Ft8PocConfig::Highlight::ruleKeys().size() && c.highlight.rules.value(8).key == QLatin1String("cq"),
-              "...and the colour rules in WSJT-X's order");
+              "...and the color rules in WSJT-X's order");
         Ft8Fake::waitFor([&] { return store->values.value(QString::fromLatin1(Ft8LogSecrets::kEqslKey)) == QLatin1String("FAKE-EQSL-PASSWORD"); });
         check(store->values.value(QString::fromLatin1(Ft8LogSecrets::kCloudlogKey)) == QLatin1String("FAKE-API-KEY-0000")
                   && store->values.value(QString::fromLatin1(Ft8LogSecrets::kEqslKey)) == QLatin1String("FAKE-EQSL-PASSWORD"),
@@ -1490,7 +1490,7 @@ void wsjtxImportThroughTheWindow()
         config->setCurrentIndex(1);
         QMetaObject::invokeMethod(config, "activated", Q_ARG(int, 1));
         QTreeWidgetItem* myCall = importRow(list, QStringLiteral("My Call"));
-        QTreeWidgetItem* bad = importRow(list, QStringLiteral("Decode highlighting (the colour rules)"));
+        QTreeWidgetItem* bad = importRow(list, QStringLiteral("Decode highlighting (the color rules)"));
         check(myCall && myCall->text(1) == QLatin1String("K1ABC") && importRow(list, QStringLiteral("AutoGrid")) == nullptr,
               "choosing the second configuration lists its values");
         check(bad && bad->checkState(0) == Qt::Unchecked && !(bad->flags() & Qt::ItemIsUserCheckable) && bad->text(1).contains(QLatin1String("could not be read")),
