@@ -106,6 +106,8 @@ public:
     void setConfig(const Ft8PocConfig& cfg, const QString& myCall, const QString& myGrid);
     // Whether the transmit controls may be used at all (My Call set, an engine, a TX slice).
     void setTxAvailable(bool available, const QString& whyNot);
+    // Clears the Reply button's arm (Wait & Reply): the window closing does, as a disconnect does (RFC #8044 cond. 2).
+    void dropReplyArm();
 
     // The sequencer's next message: the engine asks for it when an over is planned and at the key. In Fox mode it is
     // the plan of the next over, "m1|m2|...", which stays what it was once it is frozen (a moment before the slot).
@@ -292,9 +294,13 @@ private:
     void onSequencingToggled();
     void onRespondChanged();
     void onPounceClicked(bool on);
+    void onReplyClicked(bool on);
     void onWaitCallClicked(bool on);
     void onBestSpClicked(bool on);
     void setPounce(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge);
+    void setReply(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge);
+    void refreshReplyButton(const Ft8SeqUpdate& u);
+    void fitWaitRow();
     void setWaitCall(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge);
     void setBestSp(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge);
     void setProgramController(const std::shared_ptr<TxController>& controller, bool receiveOnly);
@@ -381,6 +387,7 @@ private:
     QPushButton* m_tune{nullptr};
     QCheckBox* m_autoSeq{nullptr};
     QComboBox* m_respond{nullptr};       // the respond box: CQ: None, First, Max Dist, Max dB, Min dB
+    QPushButton* m_reply{nullptr};       // Wait & Reply, armed only by this button (RFC #8044 condition 2)
     QPushButton* m_pounce{nullptr};      // WSJT-X's right-click on Enable Tx, as a button (and the right-click too)
     QPushButton* m_waitCall{nullptr};    // WSJT-X's DX Call button: Wait & Call
     QPushButton* m_bestSp{nullptr};      // FT4 only
@@ -392,6 +399,7 @@ private:
     QGridLayout* m_leftGrid{nullptr};
     QVBoxLayout* m_groupBox{nullptr};    // TX even/1st .. Report, level with Tx1..Tx5
     QGridLayout* m_txGrid{nullptr};      // Generate Std Msgs and Tx1..Tx6
+    int m_columnWidth = 0;               // the left column's rows all end here (refitToFonts)
     QWidget* m_pwrBox{nullptr};          // Pwr label + slider + value
     QSlider* m_pwr{nullptr};
     QLabel* m_pwrValue{nullptr};

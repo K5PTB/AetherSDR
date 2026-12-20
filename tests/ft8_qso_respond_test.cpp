@@ -6,6 +6,9 @@
 #include <QTimeZone>
 
 #include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
 
 // The respond combo's picks, Wait & Reply, Wait & Call, pounce and Best S+P (item 12h), pure: callers heard
 // in one slot, and who the sequencer picks. WSJT-X 3.0.2 widgets/mainwindow.cpp 7018-7125 (picks), 6426-6463
@@ -405,6 +408,7 @@ void testSimulatedNeverArms()
 
     Rig w(Ft8Respond::None);
     w.seq.setDxCall(QStringLiteral("W1AW"));
+    w.seq.onReplyButton(true);
     d = dec(QStringLiteral("K5PTB W1AW -10"), -9);
     d.simulated = true;
     u = w.seq.onDecode(d);
@@ -473,6 +477,7 @@ void testListDroppedStopsAfterWaitFeatures()
     {
         Rig wr(Ft8Respond::None);
         wr.seq.setDxCall(QStringLiteral("W1AW"));
+        wr.seq.onReplyButton(true);
         Ft8SeqDecode w = dec(QStringLiteral("K5PTB W1AW FN31"), -9, 1300);
         w.listFiltered = w.listDropped = true;
         const auto u = wr.seq.onDecode(w);
@@ -495,14 +500,25 @@ void testListDroppedKeepsPounceScores()
 }
 
 // ---- Wait & Reply -----------------------------------------------------------------------------------
+// 6438-6447, only while the Reply button's arm is in force (RFC #8044 condition 2): WSJT-X answers whenever a DX Call
+// is set and Enable Tx is off.
 
-// 6438-6447: DX Call is set, Enable Tx is off, the DX station calls us: reply, Enable Tx on, off after 8 periods.
+// W1AW in DX Call and the Reply button pressed. (A Rig is never copied: its clock captures it.)
+void arm(Rig& r)
+{
+    r.seq.setDxCall(QStringLiteral("W1AW"));
+    const auto u = r.seq.onReplyButton(true);
+    CHECK(u.reply && r.seq.replyArmed(), "(the Reply button arms)");
+}
+
+// Armed: the DX station calls us, Enable Tx off: reply, Enable Tx on, off after 8 periods. The arm is used up.
 void testWaitAndReply()
 {
     Rig r(Ft8Respond::None);
-    r.seq.setDxCall(QStringLiteral("W1AW"));
+    arm(r);
     auto u = r.seq.onDecode(dec(QStringLiteral("K5PTB W1AW FN31"), -9, 1300));
     CHECK(u.processed && u.enableTx && u.txEnabled, "the reply arms Tx");
+    CHECK(!u.reply && !r.seq.replyArmed(), "...and uses the arm up");
     CHECK(u.ntx == 2 && u.progress == P::Report, "Tx2: send the report");
     CHECK_TEXT(u.txMessage, "W1AW K5PTB -09");
     r.seq.onTxStarted();
@@ -513,12 +529,14 @@ void testWaitAndReply()
     r.advance(2000);
     u = r.seq.onTick();
     CHECK(u.disableTx && !r.seq.txEnabled(), "off after 8 periods");
+    u = r.seq.onDecode(dec(QStringLiteral("K5PTB W1AW FN31"), -9, 1300));
+    CHECK(!u.processed && !u.enableTx, "one reply per arm: the next message is not answered");
 }
 
 void testWaitAndReplyFt4Period()
 {
     Rig r(Ft8Respond::None, true);
-    r.seq.setDxCall(QStringLiteral("W1AW"));
+    arm(r);
     r.seq.onDecode(dec(QStringLiteral("K5PTB W1AW FN31"), -9));
     r.advance(59000);
     CHECK(!r.seq.onTick().disableTx, "FT4: 8 x 7.5 s = 60 s");
@@ -526,11 +544,11 @@ void testWaitAndReplyFt4Period()
     CHECK(r.seq.onTick().disableTx, "off after 60 s");
 }
 
-// ...only for a message to us from the DX call, never for a 73 (6437), never while Tx is on.
+// ...only for a message to us from the DX call, never for a 73 (6437); a message it leaves keeps the arm.
 void testWaitAndReplyConditions()
 {
     Rig r(Ft8Respond::None);
-    r.seq.setDxCall(QStringLiteral("W1AW"));
+    arm(r);
     auto u = r.seq.onDecode(dec(QStringLiteral("K5PTB W1AW RR73"), -9));
     CHECK(!u.processed && !u.enableTx, "no reply to a sign-off");
     u = r.seq.onDecode(dec(QStringLiteral("K5PTB W1AW 73"), -9));
@@ -539,37 +557,142 @@ void testWaitAndReplyConditions()
     CHECK(!u.processed, "no reply to another station");
     u = r.seq.onDecode(dec(QStringLiteral("CQ W1AW FN31"), -9));
     CHECK(!u.processed, "a CQ from the DX call is not a call to us");
+    CHECK(r.seq.replyArmed(), "the arm waits on");
     r.set([](Ft8SeqSettings& s) { s.waitFeatures = false; });
     u = r.seq.onDecode(dec(QStringLiteral("K5PTB W1AW -09"), -9));
-    CHECK(!u.processed && !u.enableTx, "Wait features off: nothing");
+    CHECK(!u.processed && !u.enableTx && !r.seq.replyArmed(), "Wait features off: the arm goes, nothing");
 }
 
-// The stops are final until the operator acts again: Halt, the time-out, and the Tx watchdog (which is a Halt).
-// WSJT-X re-arms on the next message; this is a deliberate difference.
-void testWaitAndReplyHeldAfterAStop()
+// Without the arm a decode never turns Enable Tx on (condition 2): not after a typed DX Call, a double-click, Alt+
+// double-click, or Enable Tx turned on and off again, whatever "Enable Wait features" says. WSJT-X answers in all
+// of them.
+void testWaitAndReplyNeedsTheArm()
 {
-    Rig r(Ft8Respond::None);
-    r.seq.setDxCall(QStringLiteral("W1AW"));
-    r.seq.onDecode(dec(QStringLiteral("K5PTB W1AW FN31"), -9));
-    r.seq.onHalt();
-    auto u = r.seq.onDecode(dec(QStringLiteral("K5PTB W1AW FN31"), -9));
-    CHECK(!u.processed && !u.enableTx, "after Halt the next message does not re-arm");
-    r.seq.onEnableTx(true);
-    r.seq.onEnableTx(false);
-    u = r.seq.onDecode(dec(QStringLiteral("K5PTB W1AW FN31"), -9));
-    CHECK(u.enableTx, "the operator's own Enable Tx releases the hold");
+    const Ft8SeqDecode call = dec(QStringLiteral("K5PTB W1AW FN31"), -9, 1300);
+    {
+        Rig r(Ft8Respond::None);
+        r.seq.setDxCall(QStringLiteral("W1AW"));   // typed
+        const auto u = r.seq.onDecode(call);
+        CHECK(!u.enableTx && !r.seq.txEnabled(), "a typed DX Call, heard later without an arm: no transmit");
+    }
+    {
+        Rig r(Ft8Respond::None);
+        Ft8SeqModifiers alt;
+        alt.alt = true;
+        r.seq.onDoubleClick(dec(QStringLiteral("CQ W1AW FN31"), -9, 1300), alt);
+        r.seq.onEnableTx(false);
+        const auto u = r.seq.onDecode(call);
+        CHECK(r.seq.dxCall() == QLatin1String("W1AW") && !u.enableTx && !r.seq.txEnabled(),
+              "Alt+double-click: DX Call set, no arm, no transmit");
+    }
+    {
+        Rig r(Ft8Respond::None);
+        r.seq.onDoubleClick(dec(QStringLiteral("CQ W1AW FN31"), -9, 1300), {});
+        r.seq.onEnableTx(false);
+        const auto u = r.seq.onDecode(call);
+        CHECK(!u.enableTx && !r.seq.txEnabled(), "a double-click, then Enable Tx off: no transmit");
+    }
+    {
+        Rig r(Ft8Respond::None);
+        r.seq.setDxCall(QStringLiteral("W1AW"));
+        r.seq.onEnableTx(true);
+        r.seq.onEnableTx(false);
+        const auto u = r.seq.onDecode(call);
+        CHECK(!u.enableTx && !r.seq.txEnabled(), "Enable Tx on and off again: no transmit");
+    }
+    {
+        // (control) the same message with the arm is answered
+        Rig r(Ft8Respond::None);
+        arm(r);
+        CHECK(r.seq.onDecode(call).enableTx, "(control) armed, the same message is answered");
+    }
+}
 
-    Rig t(Ft8Respond::None);
-    t.seq.setDxCall(QStringLiteral("W1AW"));
-    t.seq.onDecode(dec(QStringLiteral("K5PTB W1AW FN31"), -9));
-    t.advance(121000);
-    CHECK(t.seq.onTick().disableTx, "timed out");
-    u = t.seq.onDecode(dec(QStringLiteral("K5PTB W1AW FN31"), -9));
-    CHECK(!u.processed && !u.enableTx, "after its own time-out the next message does not re-arm");
-    t.seq.setDxCall(QStringLiteral("K6XX"));
-    t.seq.setDxCall(QStringLiteral("W1AW"));
-    u = t.seq.onDecode(dec(QStringLiteral("K5PTB W1AW FN31"), -9));
-    CHECK(u.enableTx, "a DX Call typed again releases it");
+// The button is refused when the arm could not wait (Enable Tx on), or has nothing to wait for.
+void testReplyButtonRefused()
+{
+    {
+        Rig r(Ft8Respond::None);
+        CHECK(!r.seq.state().replyArmable && !r.seq.onReplyButton(true).reply, "no DX Call: refused");
+    }
+    {
+        Rig r(Ft8Respond::None);
+        r.seq.setDxCall(QStringLiteral("W1AW"));
+        CHECK(r.seq.state().replyArmable, "(control) a DX Call, Enable Tx off: armable");
+        r.seq.onEnableTx(true);
+        CHECK(!r.seq.state().replyArmable && !r.seq.onReplyButton(true).reply, "Enable Tx on: refused");
+    }
+    {
+        Rig r(Ft8Respond::None);
+        r.seq.setDxCall(QStringLiteral("W1AW"));
+        r.set([](Ft8SeqSettings& s) { s.waitFeatures = false; });
+        CHECK(!r.seq.onReplyButton(true).reply, "Wait features off: refused");
+    }
+    {
+        Rig r(Ft8Respond::None);
+        r.seq.setDxCall(QStringLiteral("W1AW"));
+        r.set([](Ft8SeqSettings& s) { s.specOp = Ft8SpecOp::Fox; });
+        CHECK(!r.seq.onReplyButton(true).reply, "a Fox: refused");
+    }
+    {
+        Rig r(Ft8Respond::None);
+        r.seq.setDxCall(QStringLiteral("W1AW"));
+        r.set([](Ft8SeqSettings& s) { s.myCall.clear(); });
+        CHECK(!r.seq.onReplyButton(true).reply, "no My Call: refused");
+    }
+}
+
+// Every disarm (condition 2): after each, the DX station's call is not answered.
+void testReplyDisarms()
+{
+    const Ft8SeqDecode call = dec(QStringLiteral("K5PTB W1AW FN31"), -9, 1300);
+    struct Case {
+        const char* what;
+        std::function<void(Rig&)> act;
+    };
+    const std::vector<Case> cases = {
+        {"the button off", [](Rig& r) { r.seq.onReplyButton(false); }},
+        {"Halt", [](Rig& r) { r.seq.onHalt(); }},
+        {"Enable Tx turned on", [](Rig& r) { r.seq.onEnableTx(true); r.seq.onEnableTx(false); }},
+        {"a new DX Call", [](Rig& r) { r.seq.setDxCall(QStringLiteral("K6XX")); r.seq.setDxCall(QStringLiteral("W1AW")); }},
+        {"a mode change", [](Rig& r) { r.set([](Ft8SeqSettings& s) { s.ft4 = true; }); }},
+        {"a My Call change", [](Rig& r) { r.set([](Ft8SeqSettings& s) { s.myCall = QStringLiteral("K5PTC"); });
+                                          r.set([](Ft8SeqSettings& s) { s.myCall = QStringLiteral("K5PTB"); }); }},
+        {"an activity change", [](Rig& r) { r.set([](Ft8SeqSettings& s) { s.specOp = Ft8SpecOp::FieldDay; });
+                                            r.set([](Ft8SeqSettings& s) { s.specOp = Ft8SpecOp::None; }); }},
+        {"Wait features off", [](Rig& r) { r.set([](Ft8SeqSettings& s) { s.waitFeatures = false; });
+                                           r.set([](Ft8SeqSettings& s) { s.waitFeatures = true; }); }},
+        {"the wait lapsing (6 min)", [](Rig& r) { r.advance(6 * 60000 + 1000); r.seq.onTick(); }},
+    };
+    for (const Case& c : cases) {
+        Rig r(Ft8Respond::None);
+        arm(r);
+        c.act(r);
+        const auto u = r.seq.onDecode(call);
+        CHECK(!r.seq.replyArmed() && !u.enableTx && !r.seq.txEnabled(), (std::string("disarmed by ") + c.what).c_str());
+    }
+    {
+        Rig r(Ft8Respond::None);
+        arm(r);
+        r.advance(6 * 60000 - 1000);
+        r.seq.onTick();
+        CHECK(r.seq.replyArmed() && r.seq.onDecode(call).enableTx, "(control) still armed a second before 6 minutes");
+    }
+    {
+        Rig r(Ft8Respond::None);
+        r.set([](Ft8SeqSettings& s) { s.replyWaitMinutes = 2; });
+        r.seq.setDxCall(QStringLiteral("W1AW"));
+        r.seq.onReplyButton(true);
+        r.advance(2 * 60000 + 1000);
+        r.seq.onTick();
+        CHECK(!r.seq.replyArmed(), "the wait is the Tx watchdog's minutes (2 here)");
+    }
+    {
+        Rig r(Ft8Respond::None);
+        arm(r);
+        r.seq.setDxCall(QStringLiteral("W1AW"));   // the same call again (a UDP Configure) changes nothing
+        CHECK(r.seq.replyArmed(), "the same DX Call again leaves the arm");
+    }
 }
 
 // ---- Wait & Call --------------------------------------------------------------------------------------
@@ -801,7 +924,9 @@ int main(int argc, char** argv)
     testWaitAndReply();
     testWaitAndReplyFt4Period();
     testWaitAndReplyConditions();
-    testWaitAndReplyHeldAfterAStop();
+    testWaitAndReplyNeedsTheArm();
+    testReplyButtonRefused();
+    testReplyDisarms();
     testWaitCallButton();
     testWaitAndCall();
     testWaitAndCallOnSignOff();

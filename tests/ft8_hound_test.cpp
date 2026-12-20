@@ -247,6 +247,19 @@ void testNoRearm()
     d.simulated = true;
     u = s.seq.onDecode(d);
     CHECK(!u.enableTx && !s.seq.txEnabled(), "a simulated report never arms Enable Tx");
+
+    // RFC #8044 condition 2: a Fox answering after the Hound stopped calling is answered only with the Reply arm.
+    Rig off;
+    off.seq.onDoubleClick(dec(QStringLiteral("CQ KH1/KH7Z AJ10"), -4, 412, 30));
+    off.seq.onEnableTx(false);
+    u = off.seq.onDecode(dec(QStringLiteral("K5PTB KH7Z -12"), -9, 416, 0));
+    CHECK(u.ntx == 3 && !u.enableTx && !off.seq.txEnabled(), "Enable Tx turned off: the Fox's answer does not arm");
+    Rig armed;
+    armed.seq.onDoubleClick(dec(QStringLiteral("CQ KH1/KH7Z AJ10"), -4, 412, 30));
+    armed.seq.onEnableTx(false);
+    CHECK(armed.seq.onReplyButton(true).reply, "(a Hound may arm Reply)");
+    u = armed.seq.onDecode(dec(QStringLiteral("K5PTB KH7Z -12"), -9, 416, 0));
+    CHECK(u.enableTx && armed.seq.txEnabled() && !armed.seq.replyArmed(), "armed: the Fox's answer is answered, once");
 }
 
 // Fox / Hound are not contests: nothing of the contest machinery applies.

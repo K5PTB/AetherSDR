@@ -399,6 +399,8 @@ QToolButton[chip="true"]:checked { color: {{color.canon.onAccent}}; background: 
 /* The six Tx rows are compact (Ft8QsoPanel): less padding than the window's controls. */
 QLineEdit[compact="true"] { padding: 1px 6px; }
 QComboBox[compact="true"] { padding: 1px 6px; min-height: 0px; }
+/* The respond box: its padding trimmed so the DX Call row ends where the big buttons do (Paul, 2026-12-20). */
+QComboBox[tight="true"] { padding: 1px 2px; }
 QSpinBox[compact="true"] { padding: 1px 16px 1px 6px; min-height: 0px; }   /* the right padding is the steppers' */
 QPushButton[compact="true"] { padding: 1px 6px; }
 /* The four buttons used most (Enable TX, Halt TX, Tune, Log QSO): larger, bold. */
@@ -1335,10 +1337,11 @@ void Ft8PocDialog::hideEvent(QHideEvent* event)
     // no jt9 runs unseen; minimising does not.
     if (!event->spontaneous()) {
         stopHeardBy();
-        // Closing the window halts and disables transmit, before anything else.
+        // Closing the window halts and disables transmit, before anything else, and clears a Reply arm.
         if (m_txCtl) {
             m_txCtl->shutdown();
         }
+        m_qsoPanel->dropReplyArm();
         m_model->stop();
     }
 }

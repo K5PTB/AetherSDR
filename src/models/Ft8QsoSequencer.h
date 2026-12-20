@@ -65,8 +65,10 @@
 //  - with an empty DX call, "<dxcall>/R" and "/P" are not appended (8983-8990).
 //  - Wait & Reply, pounce, Wait & Call and Best S+P never act on a decode the automation bridge injected
 //    (Ft8SeqDecode::simulated): an injected message can never arm Enable Tx from nothing.
-//  - Wait & Reply is held at the start and after Halt Tx, the Tx watchdog and its own time-out, until the operator
-//    enables Tx, double-clicks or types a DX Call (m_replyHeld); WSJT-X re-arms on the very next message.
+//  - Wait & Reply answers only while the operator has armed it with its own button (onReplyButton; RFC #8044,
+//    condition 2): never from a typed DX Call, a double-click or "Enable Wait features" alone. The arm is one-shot
+//    and lapses after the Tx watchdog's minutes; Enable Tx changing either way, Halt, a new DX Call, a change of mode,
+//    My Call, activity or Wait features clear it. WSJT-X answers whenever a DX Call is set and Enable Tx is off.
 //  - A pick, Wait & Reply or Wait & Call arms Enable Tx only when processMessage acted on the message; WSJT-X's
 //    auto_tx_mode(true) follows processMessage whatever it did.
 //  - "CQ: Max Dist" scores the haversine distance between the grid centres (MaidenheadLocator), in km; WSJT-X's
@@ -158,6 +160,7 @@ struct Ft8SeqSettings {
     Ft8Respond respond = Ft8Respond::None;
     bool call1st = false;
     bool waitFeatures = true;       // "Enable Wait features" (WaitFeaturesEnabled)
+    int replyWaitMinutes = 6;       // how long a Reply arm waits: the Tx watchdog's minutes (6 when it is off)
     QString myGrid;                 // for "CQ: Max Dist"; empty or invalid: every distance counts 1
     bool forceCall1st = false;      // "Calling CQ forces Call 1st" (8542)
     bool holdTxFreq = false;        // "Hold Tx Freq"
@@ -212,6 +215,8 @@ struct Ft8SeqUpdate {
     bool pounce = false;            // pounce is on (right-click on Enable Tx)
     bool waitCall = false;          // Wait & Call is on (the DX Call button)
     bool bestSp = false;            // Best S+P is armed (FT4)
+    bool reply = false;             // Wait & Reply is armed (the Reply button)
+    bool replyArmable = false;      // the Reply button may be pressed now (Enable Tx off, a DX Call, Wait features)
     std::optional<bool> txFirst;    // set "Tx even/1st" (true: transmit in the first half of the minute)
     std::optional<int> txFreq;      // new Tx audio offset
     std::optional<int> rxFreq;      // new Rx audio offset
@@ -268,12 +273,15 @@ public:
     // arms by itself, only a CQ picked afterwards does.
     Ft8SeqUpdate onPounceToggle();
     Ft8SeqUpdate onBestSp();                       // the Best S+P button / Alt+B (15332); FT4 only
+    // The Reply button (ours; RFC #8044 condition 2): arm Wait & Reply, or clear the arm. Arming needs Enable Tx off,
+    // Wait features, My Call and a DX Call (a Hound answers its Fox without one); otherwise it is refused (reply
+    // false in the update). The arm answers one message, and lapses after replyWaitMinutes.
+    Ft8SeqUpdate onReplyButton(bool armed);
+    bool replyArmed() const { return m_replyArmed; }
     // The clock: the Wait & Reply / Wait & Call time-outs, the 3 s pounce window after a pick, Best S+P's 120 s.
     Ft8SeqUpdate onTick();
     // The state as the buttons show it, with no event.
     Ft8SeqUpdate state() const { return snapshot(Ft8SeqUpdate{}); }
-    // A DX Call set by the network (UDP Configure) or a test is not the operator's act: Wait & Reply stays held.
-    void holdReply() { m_replyHeld = true; }
     // Tune is on (m_tune): hound_reply does nothing then (14262).
     void setTuning(bool on) { m_tuning = on; }
     // The random Tx offset a Hound picks (QRandomGenerator::bounded(1000, 2999), 7823-7826): [lo, hi). A test
@@ -351,6 +359,8 @@ private:
     void resetPoints();
     bool pounceActive() const;
     void stopWaitTimers();
+    bool replyArmable() const;
+    void disarmReply();
     void waitFeaturesFor(const Ft8SeqDecode& d, const Parsed& p, Ft8SeqUpdate& u);
     void houndDecode(const Ft8SeqDecode& d, const Parsed& p, Ft8SeqUpdate& u);
     void houndReply(const Ft8SeqDecode& d, int report, Ft8SeqUpdate& u);
@@ -406,10 +416,10 @@ private:
     QDateTime m_pounceEnds;         // set when a pick arms Enable Tx: pounce drops 3 s later (3789); 2 s after a log (10608)
     bool m_waitCall = false;        // wait_and_call (the DX Call button)
     bool m_noWaitAndCall = false;
-    // Wait & Reply is held at the start, and after Halt Tx, the Tx watchdog and its own time-out, until the
-    // operator enables Tx, double-clicks or types a DX Call. WSJT-X re-arms on the very next message from the DX
-    // station, which would walk round Halt and the watchdog. (A deliberate difference.)
-    bool m_replyHeld = true;
+    // Wait & Reply answers only while the Reply button's arm is in force (RFC #8044 condition 2). WSJT-X answers
+    // whenever a DX Call is set and Enable Tx is off, after Halt and the watchdog too. (A deliberate difference.)
+    bool m_replyArmed = false;
+    QDateTime m_replyArmEnds;       // when the arm lapses unused
     // Hound
     bool m_tuning = false;
     int m_nFoxFreq = 0;             // the audio offset the Fox's report came in on (m_nFoxFreq)

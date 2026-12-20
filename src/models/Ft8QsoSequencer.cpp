@@ -202,6 +202,11 @@ Ft8QsoSequencer::Parsed Ft8QsoSequencer::parse(const Ft8SeqDecode& d) const
 
 void Ft8QsoSequencer::setSettings(const Ft8SeqSettings& settings)
 {
+    // A change of mode, My Call or activity, or Wait features turned off, clears the Reply arm (condition 2).
+    if (settings.ft4 != m_s.ft4 || settings.myCall.trimmed().toUpper() != m_s.myCall.trimmed().toUpper()
+        || settings.specOp != m_s.specOp || !settings.waitFeatures) {
+        disarmReply();
+    }
     m_s = settings;
     // "Call 1st" and the respond combo are one setting.
     if (m_s.respond == Ft8Respond::None && m_s.call1st) m_s.respond = Ft8Respond::First;
@@ -212,7 +217,7 @@ void Ft8QsoSequencer::setSettings(const Ft8SeqSettings& settings)
 void Ft8QsoSequencer::setDxCall(const QString& call)
 {
     const QString c = call.trimmed().toUpper();
-    if (c != m_dxCall) m_replyHeld = false;                // a new DX Call is the operator's own act
+    if (c != m_dxCall) disarmReply();                      // the arm was for the station that was there
     m_dxCall = c;
 }
 
@@ -253,6 +258,8 @@ Ft8SeqUpdate Ft8QsoSequencer::snapshot(Ft8SeqUpdate u) const
     u.pounce = pounceActive();
     u.waitCall = m_waitCall;
     u.bestSp = m_bestSpArmed;
+    u.reply = m_replyArmed;
+    u.replyArmable = replyArmable();
     return u;
 }
 
@@ -345,6 +352,7 @@ void Ft8QsoSequencer::setDateTimeQso(int n)
 // auto_tx_mode(state) / on_autoButton_clicked, 3827-3830 and 3775-3812.
 void Ft8QsoSequencer::setTxEnabledInternal(bool on, Ft8SeqUpdate& u)
 {
+    if (on != m_txEnabled) disarmReply();               // the arm is used up, or the session it waited after ended
     m_replyEnds = QDateTime();                          // stopWRTimer.stop() (3779)
     m_autoOn = now();                                   // m_tAutoOn (3817), on or off
     if (on) {
@@ -379,7 +387,7 @@ void Ft8QsoSequencer::halt(Ft8SeqUpdate& u)
     m_txEnabled = false;
     m_callingCq = false;
     m_autoReply = false;
-    m_replyHeld = true;
+    disarmReply();
     // 12295-12315: Wait & Call off, the time-outs stopped, the points and the pounce reset.
     stopWaitTimers();
     m_waitCall = false;
@@ -812,7 +820,6 @@ void Ft8QsoSequencer::captureReport(const Parsed& p)
 Ft8SeqUpdate Ft8QsoSequencer::onDoubleClick(const Ft8SeqDecode& decode, Ft8SeqModifiers mod)
 {
     Ft8SeqUpdate u;
-    m_replyHeld = false;
     // 8898-8909
     processMessage(decode, mod, true, u);
     if (mod.alt) {                          // Alt: only the call goes in DX Call, Tx stops
@@ -851,10 +858,10 @@ void Ft8QsoSequencer::waitFeaturesFor(const Ft8SeqDecode& d, const Parsed& p, Ft
     // A decode the automation bridge injected can never arm Enable Tx from nothing.
     if (d.simulated || !m_s.waitFeatures) return;
 
-    // Wait & Reply (6438-6447). Not after a stop: see m_replyHeld. A Hound ignores a station calling in the other
-    // slot (6438; processMessage says the same, 8848).
+    // Wait & Reply (6438-6447), only while the Reply button's arm is in force (m_replyArmed). A Hound ignores a
+    // station calling in the other slot (6438; processMessage says the same, 8848).
     if (m_s.specOp == Ft8SpecOp::Hound && houndWrongSlot(d)) return;
-    if (toHim && !(p.msg + QLatin1Char(' ')).contains(QStringLiteral("73 ")) && !m_txEnabled && !m_replyHeld) {
+    if (toHim && !(p.msg + QLatin1Char(' ')).contains(QStringLiteral("73 ")) && !m_txEnabled && m_replyArmed) {
         if (processMessage(d, {}, true, u)) {
             setTxEnabledInternal(true, u);
             m_replyEnds = now().addMSecs(qint64(8000.0 * trPeriod()));   // Wait & Reply Tx max 8 * TRperiod
@@ -1057,6 +1064,31 @@ Ft8SeqUpdate Ft8QsoSequencer::onBestSp()
     return snapshot(u);
 }
 
+bool Ft8QsoSequencer::replyArmable() const
+{
+    const bool hound = m_s.specOp == Ft8SpecOp::Hound;
+    return !m_txEnabled && m_s.waitFeatures && !m_s.myCall.isEmpty() && m_s.specOp != Ft8SpecOp::Fox
+        && (!m_dxCall.isEmpty() || hound);
+}
+
+void Ft8QsoSequencer::disarmReply()
+{
+    m_replyArmed = false;
+    m_replyArmEnds = QDateTime();
+}
+
+Ft8SeqUpdate Ft8QsoSequencer::onReplyButton(bool armed)
+{
+    Ft8SeqUpdate u;
+    if (armed && replyArmable()) {
+        m_replyArmed = true;
+        m_replyArmEnds = now().addSecs(60 * qMax(1, m_s.replyWaitMinutes));
+    } else {
+        disarmReply();
+    }
+    return snapshot(u);
+}
+
 Ft8SeqUpdate Ft8QsoSequencer::onTick()
 {
     Ft8SeqUpdate u;
@@ -1065,9 +1097,9 @@ Ft8SeqUpdate Ft8QsoSequencer::onTick()
         m_pounce = false;
         m_pounceEnds = QDateTime();
     }
+    if (m_replyArmed && m_replyArmEnds.isValid() && t >= m_replyArmEnds) disarmReply();   // the arm lapsed unused
     if (m_replyEnds.isValid() && t >= m_replyEnds) {               // stopWRTimeout (4569)
         m_replyEnds = QDateTime();
-        m_replyHeld = true;
         setTxEnabledInternal(false, u);
     }
     if (m_callEnds.isValid() && t >= m_callEnds) {                 // stopWCTimeout (4574)
@@ -1125,7 +1157,6 @@ Ft8SeqUpdate Ft8QsoSequencer::onSelectTx(int n, bool now_)
 Ft8SeqUpdate Ft8QsoSequencer::onEnableTx(bool on)
 {
     Ft8SeqUpdate u;
-    if (on) m_replyHeld = false;
     setTxEnabledInternal(on, u);
     return snapshot(u);
 }
@@ -1246,8 +1277,8 @@ void Ft8QsoSequencer::houndTxFreq(Ft8SeqUpdate& u)
 }
 
 // hound_reply (14261): the Fox answered with a report. Tx3 (R + our report of the Fox) goes out next, on the Fox's
-// frequency, and Enable Tx comes on. A Fox's answer cannot re-arm Tx that the operator stopped (Halt, a watchdog or
-// the Tx3 time-out left m_replyHeld set), nor from a simulated decode; WSJT-X would.
+// frequency, and Enable Tx comes on only if it is on already or the Reply button's arm is in force (RFC #8044
+// condition 2), and never from a simulated decode; WSJT-X's auto_tx_mode(true) is unconditional.
 void Ft8QsoSequencer::houndReply(const Ft8SeqDecode& d, int report, Ft8SeqUpdate& u)
 {
     if (m_tuning) return;
@@ -1257,7 +1288,7 @@ void Ft8QsoSequencer::houndReply(const Ft8SeqDecode& d, int report, Ft8SeqUpdate
     regenerate();
     u.messagesChanged = true;
     u.processed = true;
-    if (!m_txEnabled && !m_replyHeld && !d.simulated) setTxEnabledInternal(true, u);   // auto_tx_mode(true)
+    if (!m_txEnabled && m_replyArmed && !d.simulated) setTxEnabledInternal(true, u);   // auto_tx_mode(true)
     setTxFreqOut(m_nFoxFreq, u);
     m_replyEnds = now().addMSecs(qint64(11000.0 * trPeriod()));    // Tx3 time-out (14270)
 }

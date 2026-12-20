@@ -280,6 +280,11 @@ void Ft8QsoPanel::build()
     m_respond->setToolTip(tr("What to do with CQs and callers, with Auto Seq (Alt+C steps it). While you call CQ: "
                              "First answers the first caller, Max Dist the farthest, Max dB the strongest, Min dB "
                              "the weakest. With Pounce on, the same picks choose among the CQs you hear."));
+    // Wait & Reply (WSJT-X answers a DX Call that calls us while Enable Tx is off, 6438-6447): here only while this
+    // button is armed (RFC #8044 condition 2). Never saved; it starts off.
+    m_reply = plainButton(tr("Reply"), "ft8Reply", this);
+    m_reply->setCheckable(true);
+    m_reply->setEnabled(false);
     m_pounce = plainButton(tr("Pounce"), "ft8Pounce", this);
     m_pounce->setCheckable(true);
     m_pounce->setToolTip(tr("Wait & Pounce: answer a CQ chosen by the respond box. Turns Enable Tx on when it picks one. "
@@ -306,7 +311,7 @@ void Ft8QsoPanel::build()
     m_watchdog = new QLabel(this);
     m_watchdog->setObjectName(QStringLiteral("ft8TxWatchdog"));
     m_watchdog->setToolTip(tr("Minutes until the Tx watchdog turns Enable Tx off. Any key or click in this window resets it."));
-    for (QWidget* w : std::initializer_list<QWidget*>{m_waitCall, m_genStd, m_logQso, m_enable, m_pounce, m_halt,
+    for (QWidget* w : std::initializer_list<QWidget*>{m_waitCall, m_genStd, m_logQso, m_enable, m_reply, m_pounce, m_halt,
                                                        m_tune, m_bestSp}) {
         w->setProperty("compact", true);
     }
@@ -323,6 +328,7 @@ void Ft8QsoPanel::build()
     // an 8-character locator), plus the compact padding; the rest take their own hint (a spin box's range and
     // affixes, a combo's longest item, a button's or box's label).
     m_respond->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    m_respond->setProperty("tight", true);   // narrow side padding (the window's sheet): the DX Call row's width
     refitToFonts();   // again on show and on a style or font change: the window's sheet may come later
     // The Pwr slider (WSJT-X's outAttenuation, a vertical slider there; horizontal here to fit the row). Right
     // is full level, so the inverted appearance puts 0 (no attenuation) at the right.
@@ -352,31 +358,33 @@ void Ft8QsoPanel::build()
     pwrRow->addWidget(m_pwr);
     pwrRow->addWidget(m_pwrValue);
     m_watchdog->setParent(m_pwrBox);     // out of the way in a standalone panel; the window moves it
-    // Paul's order (layout v4, 2026-12-20), in a column: the four buttons used most, larger, two to a row; the
-    // station to work; how to answer; Best S+P / Rx All Freqs / Tx# when the activity shows them; and the band and
-    // mode at the foot (row 6, setStationControls). The TX/RX group is at the column's right, level with Tx1..Tx5.
+    // Paul's order (layout v5, 2026-12-20), in a column whose rows all end at one right edge: the four buttons used
+    // most, larger, two to a row; Reply, Pounce and Best S+P (FT4), compact, as they are used less; the station to
+    // work and how to answer; Rx All Freqs / Tx# when the activity shows them; and the band and mode at the foot
+    // (row 6, setStationControls). Auto Seq and the TX/RX group are at the column's right, level with Generate Std
+    // Msgs and Tx1..Tx5.
     for (QPushButton* b : {m_enable, m_halt, m_tune, m_logQso}) {
         b->setProperty("big", true);
         b->setAttribute(Qt::WA_LayoutUsesWidgetRect);   // fixed: their width at the window's smallest (refitToFonts)
     }
     addLeftRow(0, {m_enable, m_halt});
     addLeftRow(1, {m_tune, m_logQso});
-    addLeftRow(2, {m_waitCall, m_dxCall});
-    addLeftRow(3, {m_autoSeq, m_respond, m_pounce});
-    addLeftRow(4, {m_bestSp, m_rxAll, m_serial});   // Best S+P (FT4) and Rx All Freqs (Hound) are never both shown
+    addLeftRow(2, {m_reply, m_pounce, m_bestSp});
+    addLeftRow(3, {m_waitCall, m_dxCall, m_respond});
+    addLeftRow(4, {m_rxAll, m_serial});
     lg->setRowStretch(5, 1);
     // The group at the right of the panel (Paul, 2026-12-11), top to bottom as WSJT-X's main window has them; each
     // on the line of a Tx row, Tx1 to Tx5 (Paul, 2026-12-20). alignToTxRows sets its top margin and the heights.
     m_groupBox = new QVBoxLayout;
     m_groupBox->setContentsMargins(0, 0, 0, 0);
     m_groupBox->setSpacing(kTxRowSpacing);
-    for (QWidget* w : std::initializer_list<QWidget*>{m_txFirst, m_hold, m_txOffset, m_rxOffset, m_report}) {
+    for (QWidget* w : std::initializer_list<QWidget*>{m_autoSeq, m_txFirst, m_hold, m_txOffset, m_rxOffset, m_report}) {
         m_groupBox->addWidget(w, 0, Qt::AlignLeft);
     }
     m_groupBox->addStretch(1);
     lg->addLayout(m_groupBox, 0, 1, 7, 1, Qt::AlignTop);
     for (QWidget* w : std::initializer_list<QWidget*>{m_waitCall, m_dxCall, m_dxGrid, m_report,
-                                                       m_txOffset, m_rxOffset, m_pounce,
+                                                       m_txOffset, m_rxOffset, m_reply, m_pounce,
                                                        m_autoSeq, m_respond, m_hold, m_txFirst, m_bestSp, m_rxAll,
                                                        m_serial}) {
         fitToContent(w);
@@ -488,6 +496,7 @@ void Ft8QsoPanel::build()
     });
     connect(m_pounce, &QPushButton::clicked, this, &Ft8QsoPanel::onPounceClicked);
     connect(m_waitCall, &QPushButton::clicked, this, &Ft8QsoPanel::onWaitCallClicked);
+    connect(m_reply, &QPushButton::clicked, this, &Ft8QsoPanel::onReplyClicked);
     connect(m_bestSp, &QPushButton::clicked, this, &Ft8QsoPanel::onBestSpClicked);
     m_enable->installEventFilter(this);
     connect(m_pwr, &QSlider::valueChanged, this, &Ft8QsoPanel::onPwrMoved);
@@ -619,6 +628,15 @@ void Ft8QsoPanel::markKeyingControls()
             const bool on = wantsOn(m_pounce->isChecked(), action, value);
             return [this, controller, on] { setPounce(on, controller, true); };
         });
+    registerReceiveControlAction(m_reply,
+        [this](const std::shared_ptr<TxController>& controller, const QString& action,
+               const QString& value) -> TxKeyingAction::Prepared {
+            if (!isToggleAction(action)) {
+                return {};
+            }
+            const bool on = wantsOn(m_reply->isChecked(), action, value);
+            return [this, controller, on] { setReply(on, controller, true); };
+        });
     registerReceiveControlAction(m_waitCall,
         [this](const std::shared_ptr<TxController>& controller, const QString& action,
                const QString& value) -> TxKeyingAction::Prepared {
@@ -708,6 +726,7 @@ void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, cons
     m_gen.setSerial(m_serial->value());
     m_serial->setVisible(Ft8Contest::usesSerial(op, m_contest.rttyExchange.trimmed().toUpper()));
     m_bestSp->setVisible(m_mode == Ft8Mode::Ft4);      // the button is FT4's (mainwindow.cpp:1319)
+    fitWaitRow();                                       // the row's buttons share its width
 
     // A Fox transmits at 900 Hz or below (7811-7819: above it, it moves to 500 Hz), and starts at 500 Hz (11041).
     m_txOffset->setRange(cfg.waterfall.startHz,
@@ -794,6 +813,7 @@ void Ft8QsoPanel::applySeqSettings()
     // The respond box is hidden in Fox and Hound mode (the widget masks of set_mode); its pick is not used.
     s.respond = Ft8Contest::isFoxHound(m_specOp) ? Ft8Respond::None : ft8RespondFromIndex(m_respond->currentIndex());
     s.waitFeatures = m_tx.waitFeatures;
+    s.replyWaitMinutes = m_tx.watchdogMinutes > 0 ? m_tx.watchdogMinutes : 6;
     s.myGrid = m_myGrid;
     s.forceCall1st = m_tx.forceCall1st;
     s.holdTxFreq = m_hold->isChecked();
@@ -804,6 +824,7 @@ void Ft8QsoPanel::applySeqSettings()
     s.specOp = m_specOp;
     s.zz00 = m_log.zz00;
     m_seq.setSettings(s);
+    refreshReplyButton(m_seq.state());   // a change of mode, My Call, activity or Wait features clears a Reply arm
 }
 
 void Ft8QsoPanel::setTxAvailable(bool available, const QString& whyNot)
@@ -887,6 +908,40 @@ void Ft8QsoPanel::applyUsable()
                                              : why);
     m_waitCall->setEnabled(usable || m_waitCall->isChecked());
     m_bestSp->setEnabled((usable && m_mode == Ft8Mode::Ft4) || m_bestSp->isChecked());
+    // No transmit (a disconnect, no slice, no My Call, a replay): the Reply arm goes (RFC #8044 condition 2).
+    if (!usable && m_seq.replyArmed()) {
+        applyUpdate(m_seq.onReplyButton(false));
+    } else {
+        refreshReplyButton(m_seq.state());
+    }
+}
+
+// The Reply button: pressable only while Enable Tx is off with a DX Call (the arm would be cleared the moment Enable
+// Tx changed), and while transmit is usable; an armed one can always be turned off.
+void Ft8QsoPanel::refreshReplyButton(const Ft8SeqUpdate& u)
+{
+    {
+        SyncGuard guard(m_syncing);
+        m_reply->setChecked(u.reply);
+    }
+    const bool can = txUsable() && u.replyArmable;
+    m_reply->setEnabled(can || u.reply);
+    if (u.reply) {
+        m_reply->setToolTip(tr("Armed: if %1 calls you, answer and turn Enable Tx on, once. Lapses after %2 minutes, and "
+                               "on Halt, Enable Tx, a new DX Call or a mode change. Click to disarm.")
+                                .arg(m_seq.dxCall().isEmpty() ? tr("the station") : m_seq.dxCall())
+                                .arg(m_seq.settings().replyWaitMinutes));
+    } else if (can) {
+        m_reply->setToolTip(tr("Wait & Reply: if the DX Call station calls you while Enable Tx is off, answer and turn "
+                               "Enable Tx on, once. Lapses after %1 minutes.").arg(m_seq.settings().replyWaitMinutes));
+    } else {
+        m_reply->setToolTip(tr("Wait & Reply: needs Enable Tx off, a DX Call and Enable Wait features (Settings)"));
+    }
+}
+
+void Ft8QsoPanel::dropReplyArm()
+{
+    if (m_seq.replyArmed()) applyUpdate(m_seq.onReplyButton(false));
 }
 
 // ---- state shown ------------------------------------------------------------------------------
@@ -1375,32 +1430,63 @@ void Ft8QsoPanel::refitToFonts()
     // The four large buttons: half as tall again as the compact ones.
     m_waitCall->ensurePolished();
     const int bigHeight = qRound(m_waitCall->sizeHint().height() * 1.5);
-    // One width for the four, two to a row as wide as the column's widest row (the DX Call row, the Auto Seq row,
-    // the band and mode): how they look at the window's smallest, kept when the window is wider (Paul, 2026-12-20).
-    const auto ownWidth = [](QWidget* w) {
+    // One right edge for the column's rows (Paul, 2026-12-20): the column is as wide as its widest row at each
+    // control's own width (the big pair, Reply/Pounce/Best S+P, DX Call/the call/the respond box, the band and mode),
+    // and the others stretch to it: the big buttons two to a row, the respond box, the band box, the Reply row's
+    // buttons. Fixed at that width, so a wider window leaves them as they are. A control's own width is its hint,
+    // never a width set here (or each refit would ratchet it wider); the call box's is its fixed, font-made width.
+    const auto ownWidth = [this](QWidget* w) {
         w->ensurePolished();
-        const bool fixedWidth = w->minimumWidth() > 0 && w->minimumWidth() == w->maximumWidth();   // the call box
-        return fixedWidth ? w->minimumWidth()
-                          : std::max({w->sizeHint().width(), w->minimumSizeHint().width(), w->minimumWidth()});
+        if (w == m_dxCall) return w->minimumWidth();
+        return std::max(w->sizeHint().width(), w->minimumSizeHint().width());
     };
+    constexpr int gap = 4;
     const auto rowWidth = [&](const QList<QWidget*>& row) {
-        int w = 4 * std::max(int(row.size()) - 1, 0);   // the row's gaps
+        int w = gap * std::max(int(row.size()) - 1, 0);
         for (QWidget* c : row) w += ownWidth(c);
         return w;
     };
-    const int widest = std::max({rowWidth({m_waitCall, m_dxCall}), rowWidth({m_autoSeq, m_respond, m_pounce}),
-                                 rowWidth(m_bigCombos)});
-    const int bigWidth = std::max((widest - 4) / 2, 0);
+    int bigOwn = 0;
+    for (QPushButton* b : {m_enable, m_halt, m_tune, m_logQso}) bigOwn = std::max(bigOwn, ownWidth(b));
+    // Best S+P counts though only FT4 shows it, so the column is one width in both modes.
+    const int dxFixed = ownWidth(m_waitCall) + ownWidth(m_dxCall) + 2 * gap;
+    m_columnWidth = std::max({2 * bigOwn + gap, rowWidth({m_reply, m_pounce, m_bestSp}), dxFixed + ownWidth(m_respond),
+                              rowWidth(m_bigCombos)});
+    const int leftBig = (m_columnWidth - gap) / 2;
     for (QPushButton* b : {m_enable, m_halt, m_tune, m_logQso}) {
         b->setFixedHeight(bigHeight);
-        b->setFixedWidth(std::max(bigWidth, b->sizeHint().width()));
+        b->setFixedWidth(b == m_enable || b == m_tune ? leftBig : m_columnWidth - gap - leftBig);
     }
+    m_respond->setFixedWidth(m_columnWidth - dxFixed);   // the respond box takes what the DX Call row leaves
+    if (m_bigCombos.size() == 2) {                       // the band box takes what the mode leaves
+        m_bigCombos[1]->setFixedWidth(ownWidth(m_bigCombos[1]));
+        m_bigCombos[0]->setFixedWidth(m_columnWidth - gap - ownWidth(m_bigCombos[1]));
+    }
+    fitWaitRow();
     for (QWidget* w : std::as_const(m_bigCombos)) w->setFixedHeight(bigHeight);
     m_leftGrid->invalidate();   // the hints above are the new ones
     m_refitting = false;
 }
 
-// The group (TX even/1st .. Report) on the lines of Tx1..Tx5, and the QRZ card down to the foot of Tx6 (Paul,
+// Reply, Pounce and Best S+P (FT4) share the column's width, so the row ends where the others do.
+void Ft8QsoPanel::fitWaitRow()
+{
+    if (m_columnWidth <= 0) return;
+    QList<QPushButton*> shown;
+    for (QPushButton* b : {m_reply, m_pounce, m_bestSp}) {
+        if (!b->isHidden()) shown << b;
+    }
+    if (shown.isEmpty()) return;
+    constexpr int gap = 4;
+    const int n = int(shown.size());
+    const int room = m_columnWidth - gap * (n - 1);
+    for (int i = 0; i < n; ++i) {
+        // The last takes the remainder, so the row ends exactly at the column's edge.
+        shown[i]->setFixedWidth(i + 1 < n ? room / n : room - (room / n) * (n - 1));
+    }
+}
+
+// Auto Seq level with Generate Std Msgs, and the group (TX even/1st .. Report) on the lines of Tx1..Tx5, and the QRZ card down to the foot of Tx6 (Paul,
 // 2026-12-20). Read from where the Tx column's grid has put its rows, each time it does: the rows' height comes from
 // the style (the Mac's adds layout margins), so it is measured, never assumed.
 void Ft8QsoPanel::alignToTxRows()
@@ -1409,13 +1495,13 @@ void Ft8QsoPanel::alignToTxRows()
     if (!m_txGrid || !m_groupBox || !m_qrz) return;   // not built yet
     QWidget* column = m_txGrid->parentWidget();
     QWidget* left = m_leftGrid->parentWidget();
+    const QRect gen = m_txGrid->cellRect(0, 1);
     const QRect first = m_txGrid->cellRect(1, 1);
-    const QRect second = m_txGrid->cellRect(2, 1);
-    if (!first.isValid() || !second.isValid() || !m_txEdit[5]->isVisibleTo(column)) return;   // not laid out yet
-    // The group's top where Tx1's row is, in the left panel (both columns start at the panel's top margin).
-    const int top = std::max(column->mapTo(this, first.topLeft()).y() - left->mapTo(this, QPoint(0, 0)).y(), 0);
+    if (!gen.isValid() || !first.isValid() || !m_txEdit[5]->isVisibleTo(column)) return;   // not laid out yet
+    // The group's top where Generate Std Msgs' row is, in the left panel (both columns start at the panel's top).
+    const int top = std::max(column->mapTo(this, gen.topLeft()).y() - left->mapTo(this, QPoint(0, 0)).y(), 0);
     const int rowHeight = first.height();
-    const int spacing = std::max(second.top() - first.bottom() - 1, 0);
+    const int spacing = std::max(first.top() - gen.bottom() - 1, 0);
     bool changed = false;
     if (m_groupBox->contentsMargins().top() != top) {
         m_groupBox->setContentsMargins(0, top, 0, 0);
@@ -1423,6 +1509,10 @@ void Ft8QsoPanel::alignToTxRows()
     }
     if (m_groupBox->spacing() != spacing) {
         m_groupBox->setSpacing(spacing);
+        changed = true;
+    }
+    if (m_autoSeq->minimumHeight() != gen.height() || m_autoSeq->maximumHeight() != gen.height()) {
+        m_autoSeq->setFixedHeight(gen.height());
         changed = true;
     }
     for (QWidget* w : std::initializer_list<QWidget*>{m_txFirst, m_hold, m_txOffset, m_rxOffset, m_report}) {
@@ -1488,6 +1578,7 @@ void Ft8QsoPanel::onDxCallEdited(const QString& text)
     }
     upperInPlace(m_dxCall, text);
     m_seq.setDxCall(text);
+    refreshReplyButton(m_seq.state());   // a new DX Call clears a Reply arm
     // on_dxCallEntry_textChanged (mainwindow.cpp:10438): a new call clears the grid.
     SyncGuard guard(m_syncing);
     m_dxGrid->clear();
@@ -1724,7 +1815,8 @@ void Ft8QsoPanel::syncWaitButtons(const Ft8SeqUpdate& u)
     m_pounce->setChecked(u.pounce);
     m_waitCall->setChecked(u.waitCall);
     m_bestSp->setChecked(u.bestSp);
-    if (!u.pounce && !u.waitCall && !u.bestSp) {
+    refreshReplyButton(u);
+    if (!u.pounce && !u.waitCall && !u.bestSp && !u.reply) {
         m_programController.reset();     // no program left: the next one is whoever sets it
         m_programReceiveOnly = false;
     }
@@ -1752,6 +1844,22 @@ void Ft8QsoPanel::setPounce(bool on, const std::shared_ptr<TxController>& contro
         setProgramController(fromBridge ? controller : nullptr, fromBridge && !controller);
     }
     applyUpdate(m_seq.pounce() != on ? m_seq.onPounceToggle() : m_seq.state());
+}
+
+void Ft8QsoPanel::onReplyClicked(bool on)
+{
+    if (m_syncing != 0) {
+        return;
+    }
+    setReply(on, nullptr, false);
+}
+
+void Ft8QsoPanel::setReply(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge)
+{
+    if (on) {
+        setProgramController(fromBridge ? controller : nullptr, fromBridge && !controller);
+    }
+    applyUpdate(m_seq.onReplyButton(on));
 }
 
 void Ft8QsoPanel::onWaitCallClicked(bool on)
@@ -2076,8 +2184,7 @@ void Ft8QsoPanel::onUdpConfigure(const QString& dxCall, const QString& dxGrid, b
     if (generateMessages && m_genStd->isEnabled()) {
         m_genStd->click();
     }
-    // A DX Call from the network is not the operator typing it: Wait & Reply stays held.
-    m_seq.holdReply();
+    // (A new DX Call, from the network or typed, clears a Reply arm; nothing here arms one.)
     if (m_port) {
         m_port->noteOperatorAction();    // tx_watchdog(false)
     }

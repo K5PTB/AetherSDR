@@ -1361,6 +1361,63 @@ void contestActivity()
 }
 
 // Item 12h: the respond box, Pounce, Wait & Call, Best S+P and what the bridge may do with them.
+// The Reply button (Wait & Reply, RFC #8044 condition 2): live only with a DX Call and Enable Tx off, never saved,
+// starts off; armed, the DX station's call is answered once through the engine; a typed DX Call alone never answers;
+// no transmit (a disconnect, no slice) and the window closing disarm it.
+void replyButton()
+{
+    const Ft8SeqDecode call = dec(QStringLiteral("K5PTB W1AW FN31"), -9, 1300);
+    auto type = [](Rig& r, const QString& c) {
+        auto* box = r.w<QLineEdit>("ft8DxCall");
+        box->setText(c);
+        emit box->textEdited(c);
+    };
+    {
+        Rig r;
+        auto* reply = r.w<QPushButton>("ft8Reply");
+        check(reply && reply->text() == QLatin1String("Reply") && !reply->isEnabled() && !reply->isChecked(),
+              "Reply starts off, and waits for a DX Call");
+        type(r, QStringLiteral("W1AW"));
+        check(reply->isEnabled() && !reply->isChecked(), "a DX Call: Reply is live, not armed");
+        r.panel.onDecode(call);
+        check(r.port.enableCalls == 0 && !r.enable()->isChecked(), "a typed DX Call heard without the arm: no transmit");
+        reply->click();
+        check(reply->isChecked() && r.port.enableCalls == 0, "Reply armed: nothing keyed yet");
+        r.panel.onDecode(call);
+        check(r.port.enableCalls == 1 && r.enable()->isChecked() && !reply->isChecked(),
+              "armed: the DX station's call turns Enable Tx on, once, and the arm is used up");
+        check(!reply->isEnabled(), "...and Reply is greyed out while Enable Tx is on");
+    }
+    {
+        Rig r;
+        auto* reply = r.w<QPushButton>("ft8Reply");
+        type(r, QStringLiteral("W1AW"));
+        reply->click();
+        type(r, QStringLiteral("K6XX"));
+        check(!reply->isChecked(), "a new DX Call disarms Reply");
+    }
+    {
+        Rig r;
+        auto* reply = r.w<QPushButton>("ft8Reply");
+        type(r, QStringLiteral("W1AW"));
+        reply->click();
+        r.panel.setTxAvailable(false, QStringLiteral("No active slice"));
+        check(!reply->isChecked() && !reply->isEnabled(), "no transmit (a disconnect, no slice): Reply disarms");
+        r.panel.setTxAvailable(true, QString());
+        r.panel.onDecode(call);
+        check(r.port.enableCalls == 0, "...and stays disarmed when transmit comes back");
+    }
+    {
+        Rig r;
+        auto* reply = r.w<QPushButton>("ft8Reply");
+        type(r, QStringLiteral("W1AW"));
+        reply->click();
+        r.panel.dropReplyArm();   // what the window does as it closes
+        r.panel.onDecode(call);
+        check(!reply->isChecked() && r.port.enableCalls == 0, "the window closing disarms Reply");
+    }
+}
+
 void waitFeatures()
 {
     auto key = [](Rig& r, int k, Qt::KeyboardModifiers m = Qt::NoModifier) {
@@ -1707,6 +1764,7 @@ int main(int argc, char** argv)
     pwrIsHandedOut();
     stationControlsRow();
     waitFeatures();
+    replyButton();
     contestActivity();
     houndMode();
     foxMode();

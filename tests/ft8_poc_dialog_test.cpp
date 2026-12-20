@@ -35,6 +35,7 @@
 #include <QLayout>
 #include <QStyle>
 #include <QStyleOptionButton>
+#include <QStyleOptionComboBox>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QCheckBox>
@@ -530,30 +531,49 @@ int main(int argc, char** argv)
                 bool tall = true, oneWidth = true;
                 for (QPushButton* b : big) {
                     tall = tall && b && std::abs(b->height() - bigH) <= 1 && b->font().bold();
-                    oneWidth = oneWidth && b && b->width() == big.first()->width();
+                    oneWidth = oneWidth && b && std::abs(b->width() - big.first()->width()) <= 1;   // (an odd column: 1 px)
                 }
                 check(big.first()->text() == QLatin1String("Enable TX") && big[1]->text() == QLatin1String("Halt TX"),
                       "the buttons read Enable TX and Halt TX");
-                check(tall && oneWidth, "Enable TX, Halt TX, Tune and Log QSO: one width, 1.5 times the DX Call button's height, bold");
+                check(tall && oneWidth, "Enable TX, Halt TX, Tune and Log QSO: one width (to a pixel), 1.5 times the DX Call button's height, bold");
                 check(yOf("ft8EnableTx") == yOf("ft8HaltTx") && xOf("ft8EnableTx") < xOf("ft8HaltTx")
                           && yOf("ft8Tune") == yOf("ft8LogQso") && xOf("ft8Tune") < xOf("ft8LogQso")
                           && yOf("ft8EnableTx") + big.first()->height() <= yOf("ft8Tune")
                           && xOf("ft8EnableTx") == xOf("ft8Tune") && xOf("ft8HaltTx") == xOf("ft8LogQso")
                           && yOf("ft8Tune") + big.first()->height() <= yOf("ft8WaitCall"),
                       "Enable TX and Halt TX on one row, Tune and Log QSO under them, above the DX Call row");
-                // The column's widest row: DX Call and the call; Auto Seq, the respond box and Pounce; the band and mode.
+                // Layout v5 (Paul, 2026-12-20): Reply, Pounce (and Best S+P in FT4) on a compact row of their own between
+                // Tune/Log QSO and the DX Call row; the DX Call row is DX Call, the call, the respond box; every row of the
+                // column ends at one right edge.
                 const auto rightOf = [&](const char* n) { QWidget* w = left->findChild<QWidget*>(QString::fromLatin1(n)); return w ? xOf(n) + w->width() : -1; };
                 const int rowLeft = xOf("ft8WaitCall");
-                const int rowRight = std::max({rightOf("ft8DxCall"), rightOf("ft8Pounce"), rightOf("ft8Mode")});
-                std::printf("      big pairs %d..%d, widest row %d..%d\n", xOf("ft8EnableTx"), rightOf("ft8HaltTx"), rowLeft, rowRight);
-                check(std::abs(xOf("ft8EnableTx") - rowLeft) <= 1 && std::abs(rightOf("ft8HaltTx") - rowRight) <= 4,
-                      "each pair spans the column's widest row");
-                check(yOf("ft8WaitCall") == yOf("ft8DxCall") && xOf("ft8WaitCall") < xOf("ft8DxCall"),
-                      "the DX Call row: the DX Call button, then the call");
-                check(yOf("ft8AutoSeq") > yOf("ft8WaitCall") && std::abs(yOf("ft8AutoSeq") - yOf("ft8Respond")) <= 3
-                          && std::abs(yOf("ft8Respond") - yOf("ft8Pounce")) <= 3 && xOf("ft8AutoSeq") < xOf("ft8Respond")
-                          && xOf("ft8Respond") < xOf("ft8Pounce") && xOf("ft8AutoSeq") <= rowLeft + 1,
-                      "under it, its own row: Auto Seq, the respond box, Pounce");
+                const int rowRight = rightOf("ft8HaltTx");
+                std::printf("      right edges: Halt %d, Log QSO %d, Pounce %d, respond %d, mode %d\n", rightOf("ft8HaltTx"),
+                            rightOf("ft8LogQso"), rightOf("ft8Pounce"), rightOf("ft8Respond"), rightOf("ft8Mode"));
+                bool edge = true;
+                for (const char* n : {"ft8LogQso", "ft8Pounce", "ft8Respond", "ft8Mode"}) edge = edge && std::abs(rightOf(n) - rowRight) <= 1;
+                check(edge, "every row of the column ends at one right edge");
+                bool leftEdge = true;
+                for (const char* n : {"ft8EnableTx", "ft8Tune", "ft8Reply", "ft8BandCombo"}) leftEdge = leftEdge && std::abs(xOf(n) - rowLeft) <= 1;
+                check(leftEdge, "...and starts at one left edge");
+                auto* replyBtn = left->findChild<QPushButton*>(QStringLiteral("ft8Reply"));
+                check(replyBtn && replyBtn->text() == QLatin1String("Reply") && yOf("ft8Reply") == yOf("ft8Pounce")
+                          && xOf("ft8Reply") < xOf("ft8Pounce") && yOf("ft8Tune") + big.first()->height() <= yOf("ft8Reply")
+                          && yOf("ft8Reply") + replyBtn->height() <= yOf("ft8WaitCall")
+                          && std::abs(replyBtn->height() - dxBtn->height()) <= 1,
+                      "Reply and Pounce: a compact row between Tune/Log QSO and the DX Call row");
+                check(std::abs(yOf("ft8WaitCall") - yOf("ft8Respond")) <= 3 && xOf("ft8DxCall") < xOf("ft8Respond"),
+                      "the DX Call row: DX Call, the call, the respond box");
+                // The respond box is narrowed to the row, but never so far that its longest item is cut.
+                if (auto* rc = left->findChild<QComboBox*>(QStringLiteral("ft8Respond"))) {
+                    QStyleOptionComboBox o;
+                    o.initFrom(rc);
+                    const int field = rc->style()->subControlRect(QStyle::CC_ComboBox, &o, QStyle::SC_ComboBoxEditField, rc).width();
+                    int longest = 0;
+                    for (int i = 0; i < rc->count(); ++i) longest = std::max(longest, rc->fontMetrics().horizontalAdvance(rc->itemText(i)));
+                    std::printf("      respond box %d, text field %d, longest item %d\n", rc->width(), field, longest);
+                    check(field >= longest, "the respond box shows its longest item whole");
+                }
                 (void)pounce;
                 const int w0 = big.first()->width();
                 const QSize before = dialog.size();
@@ -1232,6 +1252,12 @@ int main(int argc, char** argv)
                 level = level && std::abs(a - b) <= 1;
             }
             check(level, "...each level with its Tx row, Tx1 to Tx5");
+            // Auto Seq above them, level with Generate Std Msgs (Paul, 2026-12-20).
+            QWidget* autoSeq = dialog.findChild<QWidget*>(QStringLiteral("ft8AutoSeq"));
+            const int a = autoSeq ? yIn(autoSeq) + autoSeq->height() / 2 : -100, b = gen ? yIn(gen) + gen->height() / 2 : -200;
+            std::printf("      ft8AutoSeq centre %d, Generate Std Msgs centre %d\n", a, b);
+            check(autoSeq && left->isAncestorOf(autoSeq) && std::abs(a - b) <= 1 && xIn(autoSeq) == xIn(g[0]),
+                  "Auto Seq heads the group, level with Generate Std Msgs");
             check(static_cast<QCheckBox*>(g[0])->text() == QLatin1String("TX even/1st")
                       && static_cast<QCheckBox*>(g[1])->text() == QLatin1String("Hold TX Freq")
                       && static_cast<QSpinBox*>(g[2])->prefix() == QLatin1String("TX ")
@@ -1283,6 +1309,15 @@ int main(int argc, char** argv)
             }
             auto* bestSp = left->findChild<QPushButton*>(QStringLiteral("ft8BestSp"));
             check(modeBox && modeBox->currentText() == QLatin1String("FT4") && bestSp && bestSp->isVisible(), "(in FT4, Best S+P is shown)");
+            if (bestSp) {
+                QWidget* pounceBtn = left->findChild<QWidget*>(QStringLiteral("ft8Pounce"));
+                QWidget* halt = left->findChild<QWidget*>(QStringLiteral("ft8HaltTx"));
+                const int bx = bestSp->mapTo(&dialog, QPoint(0, 0)).x(), by = bestSp->mapTo(&dialog, QPoint(0, 0)).y();
+                const int haltRight = halt->mapTo(&dialog, QPoint(0, 0)).x() + halt->width();
+                check(by == pounceBtn->mapTo(&dialog, QPoint(0, 0)).y() && bx > pounceBtn->mapTo(&dialog, QPoint(0, 0)).x()
+                          && std::abs(bx + bestSp->width() - haltRight) <= 1,
+                      "in FT4 Best S+P joins Reply and Pounce, and the row still ends at the column's edge");
+            }
             QStringList ft4Overlaps;
             const QList<QWidget*> ft4Kids = left->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly);
             for (int i = 0; i < ft4Kids.size(); ++i)
