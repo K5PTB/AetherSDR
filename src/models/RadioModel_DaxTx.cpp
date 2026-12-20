@@ -326,6 +326,7 @@ void RadioModel::noteDaxTxInput(const TxCoordinator::Request& request)
 
 void RadioModel::retireDaxTxInputs()
 {
+    qCWarning(lcDax).noquote() << "DAXDIAG" << "retire inputs" << int(m_daxTxInputs.size());
     const std::vector<TxCoordinator::Request::Weak> inputs = std::move(m_daxTxInputs);
     m_daxTxInputs.clear();
     const QPointer<RadioModel> self(this);
@@ -409,6 +410,9 @@ void RadioModel::observeDaxTxStream(const DaxTxStreamDelta& delta)
     }
     const QPointer<RadioModel> self(this);
     const quint64 session = m_daxTxSession;
+    qCWarning(lcDax).noquote() << "DAXDIAG" << "status stream" << Qt::hex << delta.streamId << Qt::dec << "removed" << delta.removed
+        << "handleOurs" << (delta.clientHandle ? int(*delta.clientHandle == ourClientHandle()) : -1)
+        << "tx" << (delta.tx ? int(*delta.tx) : -1) << "invalidTx" << delta.invalidTx << "invalidOwner" << delta.invalidOwner << "stream" << Qt::hex << m_daxTxStreamId << Qt::dec << "known" << m_daxTxKnown << "active" << m_daxTxActive << "ours" << (m_daxTxClientHandle == ourClientHandle()) << "createPending" << m_daxTxCreatePending << "intent" << bool(m_daxTxOwnershipIntent);
     ++m_daxTxObservationRevision;
     if (delta.removed) {
         m_daxTxRetiredAt.insert(delta.streamId, m_daxTxObservationRevision);
@@ -525,6 +529,7 @@ bool RadioModel::requestDaxTxOwnership(bool take)
 
 bool RadioModel::beginDaxTxOwnership(bool take, bool generated)
 {
+    qCWarning(lcDax).noquote() << "DAXDIAG" << "begin take" << take << "generated" << generated << "stream" << Qt::hex << m_daxTxStreamId << Qt::dec << "known" << m_daxTxKnown << "active" << m_daxTxActive << "ours" << (m_daxTxClientHandle == ourClientHandle()) << "createPending" << m_daxTxCreatePending << "intent" << bool(m_daxTxOwnershipIntent);   // TEMPORARY diagnostics (FT8 Windows test)
     if (m_daxTxOwnershipIntent && m_daxTxOwnershipIntent->take == take) {
         return true;
     }
@@ -577,6 +582,7 @@ bool RadioModel::beginDaxTxOwnership(bool take, bool generated)
 
 void RadioModel::continueDaxTxOwnership()
 {
+    qCWarning(lcDax).noquote() << "DAXDIAG" << "continue dispatched" << (m_daxTxOwnershipIntent && m_daxTxOwnershipIntent->dispatched) << "stream" << Qt::hex << m_daxTxStreamId << Qt::dec << "known" << m_daxTxKnown << "active" << m_daxTxActive << "ours" << (m_daxTxClientHandle == ourClientHandle()) << "createPending" << m_daxTxCreatePending << "intent" << bool(m_daxTxOwnershipIntent);
     if (!m_daxTxOwnershipIntent || m_daxTxOwnershipIntent->dispatched || m_daxTxCreatePending
         || m_daxTxStreamId == 0 || !m_daxTxKnown || m_daxTxClientHandle != ourClientHandle()) {
         return;
@@ -612,6 +618,7 @@ void RadioModel::continueDaxTxOwnership()
                 || request.ticket != self->m_daxTxOwnershipIntent->ticket) {
                 return;
             }
+            qCWarning(lcDax).noquote() << "DAXDIAG reply accepted" << accepted << reason;
             if (!accepted) {
                 self->finishDaxTxOwnership(false, reason.isEmpty()
                     ? tr("The radio refused the DAX TX stream selection request.") : reason);
@@ -632,6 +639,9 @@ void RadioModel::completeDaxTxOwnership()
         return;
     }
     const DaxTxOwnershipIntent& request = *m_daxTxOwnershipIntent;
+    qCWarning(lcDax).noquote() << "DAXDIAG" << "complete? session" << (request.session == m_daxTxSession) << "incarnation" << (request.incarnation == m_daxTxIncarnation)
+        << "sameStream" << (request.streamId == m_daxTxStreamId) << "revisionMoved" << (m_daxTxObservationRevision > request.startRevision)
+        << "take" << request.take << "stream" << Qt::hex << m_daxTxStreamId << Qt::dec << "known" << m_daxTxKnown << "active" << m_daxTxActive << "ours" << (m_daxTxClientHandle == ourClientHandle()) << "createPending" << m_daxTxCreatePending << "intent" << bool(m_daxTxOwnershipIntent);
     if (request.session == m_daxTxSession && request.incarnation == m_daxTxIncarnation
         && request.streamId == m_daxTxStreamId && m_daxTxKnown
         && m_daxTxClientHandle == ourClientHandle()
@@ -642,6 +652,7 @@ void RadioModel::completeDaxTxOwnership()
 
 void RadioModel::finishDaxTxOwnership(bool success, const QString& reason)
 {
+    qCWarning(lcDax).noquote() << "DAXDIAG" << "finish success" << success << reason << "stream" << Qt::hex << m_daxTxStreamId << Qt::dec << "known" << m_daxTxKnown << "active" << m_daxTxActive << "ours" << (m_daxTxClientHandle == ourClientHandle()) << "createPending" << m_daxTxCreatePending << "intent" << bool(m_daxTxOwnershipIntent);
     const QPointer<RadioModel> self(this);
     const quint64 session = m_daxTxSession;
     if (m_daxTxOwnershipIntent) { m_daxTxOwnershipIntent->guard.revoke(); }
@@ -663,6 +674,8 @@ void RadioModel::finishDaxTxOwnership(bool success, const QString& reason)
 void RadioModel::expireDaxTxOwnership(quint64 ticket)
 {
     if (!m_daxTxOwnershipIntent || ticket != m_daxTxOwnershipIntent->ticket) { return; }
+    qCWarning(lcDax).noquote() << "DAXDIAG" << "EXPIRE take" << m_daxTxOwnershipIntent->take << "dispatched" << m_daxTxOwnershipIntent->dispatched
+        << "accepted" << m_daxTxOwnershipIntent->accepted << "stream" << Qt::hex << m_daxTxStreamId << Qt::dec << "known" << m_daxTxKnown << "active" << m_daxTxActive << "ours" << (m_daxTxClientHandle == ourClientHandle()) << "createPending" << m_daxTxCreatePending << "intent" << bool(m_daxTxOwnershipIntent);
     const QPointer<RadioModel> self(this);
     const quint64 session = m_daxTxSession;
     const TxCoordinator::Request wsprInput = m_generatedTxInput;
@@ -685,6 +698,7 @@ void RadioModel::expireDaxTxOwnership(quint64 ticket)
 
 void RadioModel::releaseGeneratedDaxTxOwnership()
 {
+    qCWarning(lcDax).noquote() << "DAXDIAG" << "release generated ownership" << "stream" << Qt::hex << m_daxTxStreamId << Qt::dec << "known" << m_daxTxKnown << "active" << m_daxTxActive << "ours" << (m_daxTxClientHandle == ourClientHandle()) << "createPending" << m_daxTxCreatePending << "intent" << bool(m_daxTxOwnershipIntent);
     const QPointer<RadioModel> self(this);
     const quint64 session = m_daxTxSession;
     m_generatedTxReleaseWhenReady = true;

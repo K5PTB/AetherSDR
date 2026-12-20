@@ -13591,6 +13591,7 @@ bool RadioModel::prepareGeneratedTransmit(const TxCoordinator::Request& input,
     m_generatedTxReason = reason;
     m_generatedTxInput = request;
     m_generatedTxYieldAfterUse = !m_daxTxActive;
+    qCWarning(lcDax).noquote() << "DAXDIAG prepare generated yieldAfterUse" << m_generatedTxYieldAfterUse;   // TEMPORARY
     m_generatedTxOwnershipRequested = true;
     m_generatedTxReleaseWhenReady = false;
     const auto current = [self, request] {
