@@ -160,7 +160,8 @@ void fileOperations()
               && Ft8Saver::appendLine(dir, QStringLiteral("ALL.TXT"), QStringLiteral("two")).isEmpty(),
           "appendLine appends");
     QFile all(QDir(dir).filePath(QStringLiteral("ALL.TXT")));
-    check(all.open(QIODevice::ReadOnly) && all.readAll() == "one\ntwo\n", "one line per call, appended");
+    // Text mode: the file has the platform's line ends (CRLF on Windows, as WSJT-X writes ALL.TXT).
+    check(all.open(QIODevice::ReadOnly | QIODevice::Text) && all.readAll() == "one\ntwo\n", "one line per call, appended");
 
     QFile blocker(tmp.filePath(QStringLiteral("file")));
     check(blocker.open(QIODevice::WriteOnly), "a plain file to stand in the way");

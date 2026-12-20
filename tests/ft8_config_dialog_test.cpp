@@ -795,10 +795,14 @@ void savingPageRoundTrip()
               "the other Save and ALL.TXT choices come back");
     }
     {   // A directory that is a file blocks OK, with a reason.
+        QTemporaryDir tmp;   // a file of our own: /etc/hosts does not exist on Windows
+        QFile file(tmp.filePath(QStringLiteral("a-file")));
+        const bool made = file.open(QIODevice::WriteOnly) && file.write("x") == 1;
+        file.close();
         Ft8ConfigDialog d(configured(), QString(), QString());
-        find<QLineEdit>(d, "ft8CfgSaveDir")->setText(QStringLiteral("/etc/hosts"));
+        find<QLineEdit>(d, "ft8CfgSaveDir")->setText(file.fileName());
         find<QPushButton>(d, "ft8CfgOk")->click();
-        check(d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgSaveError")->text().isEmpty(),
+        check(made && d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgSaveError")->text().isEmpty(),
               "a save directory that is a file blocks OK with a reason");
     }
     {   // A stored Saving section is shown as stored.

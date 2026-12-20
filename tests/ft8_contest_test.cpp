@@ -607,7 +607,10 @@ void testCabrillo()
         + log.qsoLines("K5PTB") + "END-OF-LOG:\n";
     checkText(log.exportText(h, "K5PTB"), want, "the Cabrillo file: header, QSO lines, END-OF-LOG");
     const QString out = dir.filePath("export.cbr");
-    check(log.exportTo(out, h, "K5PTB") && QFile(out).size() == qint64(want.toUtf8().size()), "the file is written where it is told");
+    QFile written(out);   // read in Text mode: the file has the platform's line ends
+    check(log.exportTo(out, h, "K5PTB") && written.open(QIODevice::ReadOnly | QIODevice::Text)
+              && QString::fromUtf8(written.readAll()) == want,
+          "the file is written where it is told");
     check(!log.exportTo(dir.filePath("no/such/dir/x.cbr"), h, "K5PTB", &why) && !why.isEmpty(), "an unwritable export says why");
     // Reset.
     check(log.reset() && log.count() == 0, "reset empties the log");

@@ -33,6 +33,15 @@ using Ft8Fake::settle;
 using Ft8Fake::waitFor;
 
 namespace {
+// A folder that cannot be created on any platform: it would sit under a regular file.
+// (/dev/null/x is POSIX only: on Windows it is C:\dev\null\x, which can be made.)
+QString underAFile(const QTemporaryDir& dir)
+{
+    QFile blocker(dir.filePath(QStringLiteral("blocker")));
+    if (blocker.open(QIODevice::WriteOnly)) blocker.write("x");
+    return dir.filePath(QStringLiteral("blocker/x"));
+}
+
 
 int g_failures = 0;
 
@@ -204,13 +213,13 @@ void logFile()
     check(Ft8Log::appendToLog(path, "<call:1>A", now, QStringLiteral("1.2"), &err), "append creates the folder and the file");
     check(Ft8Log::appendToLog(path, "<call:1>B", now, QStringLiteral("1.2"), &err), "...and appends");
     QFile f(path);
-    f.open(QIODevice::ReadOnly);
+    f.open(QIODevice::ReadOnly | QIODevice::Text);   // CRLF on Windows, as WSJT-X writes it
     const QByteArray text = f.readAll();
     check(text == "ADIF Export\n<adif_ver:5>3.1.1\n<created_timestamp:15>20261210 153000\n<programid:9>AetherSDR\n"
                   "<programversion:3>1.2\n<eoh>\n<call:1>A <eor>\n<call:1>B <eor>\n",
           "one header (WorkedBefore.cpp:457-467), then each record and ' <eor>' (:476)");
     QString bad;
-    check(!Ft8Log::appendToLog(QStringLiteral("/dev/null/x/wsjtx_log.adi"), "x", now, QStringLiteral("1"), &bad)
+    check(!Ft8Log::appendToLog(underAFile(dir) + QStringLiteral("/wsjtx_log.adi"), "x", now, QStringLiteral("1"), &bad)
               && !bad.isEmpty(),
           "an unwritable path is reported with its reason");
 }
@@ -358,7 +367,7 @@ void loggerSteps()
 
     // An unwritable log still goes on with the rest, and says so.
     Ft8QsoLogger bad;
-    bad.setLogDir(QStringLiteral("/dev/null/x"));
+    bad.setLogDir(underAFile(dir));
     int workedBad = 0;
     bad.setWorkedSink([&](const Ft8LogQso&) { ++workedBad; });
     QString error;

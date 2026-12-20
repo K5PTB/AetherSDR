@@ -109,8 +109,8 @@ void QTest_mouseClick(QWidget* w)
 }
 QString readAll(const QString& path)
 {
-    QFile f(path);
-    return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll()) : QString();
+    QFile f(path);   // Text mode: ALL.TXT has CRLF line ends on Windows, as WSJT-X writes it
+    return f.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromLatin1(f.readAll()) : QString();
 }
 } // namespace
 

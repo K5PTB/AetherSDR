@@ -85,6 +85,9 @@ int main(int argc, char** argv)
     check(tmp.isValid(), "fixture folder");
     const QString root = tmp.path();
     V::clearCache();
+#ifndef Q_OS_WIN
+    // The fake wsjtx_app_version is a shell script; on Windows the tool must be a real
+    // wsjtx_app_version.exe, which a test cannot write, so these run on macOS and Linux only.
     {
         const QString jt9 = root + "/tool/jt9";
         writeFile(jt9, "x", true);
@@ -97,14 +100,19 @@ int main(int argc, char** argv)
         V::clearCache();
         check(V::detect(jt9) == V{3, 0, 0}, "detect: re-read after the cache is cleared");
     }
+#else
+    std::printf("SKIP: wsjtx_app_version cannot be faked on Windows: detect-through-the-tool not run\n");
+#endif
     {
         const QString jt9 = root + "/Fake.app/Contents/MacOS/jt9";
         writeFile(jt9, "x", true);
         writeFile(root + "/Fake.app/Contents/Info.plist", plist("v3.0.0", "3.0.0"));
         check(V::detectUncached(jt9) == V{3, 0, 0}, "detect: Info.plist of the app bundle");
         // The tool, when present, wins over the plist.
+#ifndef Q_OS_WIN
         fakeAppVersion(root + "/Fake.app/Contents/MacOS", "WSJT-X 3.0.2");
         check(V::detectUncached(jt9) == V{3, 0, 2}, "detect: wsjtx_app_version wins over Info.plist");
+#endif
         // A tool that fails or prints nothing falls through to the plist.
         fakeAppVersion(root + "/Fake.app/Contents/MacOS", "oops", 1);
         check(V::detectUncached(jt9) == V{3, 0, 0}, "detect: a failing tool falls back to Info.plist");
@@ -143,13 +151,20 @@ int main(int argc, char** argv)
 #elif defined(Q_OS_LINUX)
         check(c == QStringList({"/usr/bin/jt9", "/usr/local/bin/jt9"}), "install paths: Linux /usr/bin, /usr/local/bin");
 #endif
-        const QString a = root + "/pick/a/jt9", b = root + "/pick/b/jt9";
+        // Windows counts a file as executable by its extension, so the candidates are jt9.exe there.
+#ifdef Q_OS_WIN
+        const QString exe = QStringLiteral(".exe");
+#else
+        const QString exe;
+#endif
+        const QString a = root + "/pick/a/jt9" + exe, b = root + "/pick/b/jt9" + exe;
         check(ft8PickJt9({a, b}) == a, "pick: nothing installed gives the first candidate");
         writeFile(b, "x", true);
         check(ft8PickJt9({a, b}) == b, "pick: the first that exists");
         writeFile(a, "x", true);
         check(ft8PickJt9({a, b}) == a, "pick: the first of two that exist");
-        writeFile(root + "/pick/c/jt9", "x", false);   // present but not executable
+        // Present but not executable (on Windows: no .exe; elsewhere: no execute permission).
+        writeFile(root + "/pick/c/jt9", "x", false);
         check(ft8PickJt9({root + "/pick/c/jt9", b}) == b, "pick: a non-executable file is skipped");
         check(ft8PickJt9({}).isEmpty(), "pick: no candidates");
         check(!Ft8Jt9PocModel::defaultJt9Path().isEmpty(), "the model's default jt9 path is never empty");
