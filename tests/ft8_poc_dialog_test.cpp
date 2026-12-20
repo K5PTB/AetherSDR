@@ -350,6 +350,26 @@ int main(int argc, char** argv)
             if (box) box->close();
             settle(50);
         }
+        // File > About FT8/FT4... (RFC #8044 D4): the notice word for word, in the window's own message box.
+        {
+            QAction* about = nullptr;
+            for (QAction* a : dialog.findChildren<QAction*>(QStringLiteral("ft8AboutAction"))) about = a;
+            check(about && about->text() == QLatin1String("About FT8/FT4..."), "the File menu has About FT8/FT4...");
+            if (about) {
+                about->trigger();
+                settle(100);
+                auto* box = dialog.findChild<CanonMessageBox*>(QStringLiteral("ft8About"));
+                bool shown = false, versions = false;
+                for (QLabel* l : box ? box->findChildren<QLabel*>() : QList<QLabel*>()) {
+                    shown = shown || l->text() == notice;
+                    versions = versions || l->text().contains(QLatin1String("3.0.0, 3.0.1 and 3.0.2"));
+                }
+                check(box && box->isVisible() && shown && versions,
+                      "About shows WSJT-X's notice word for word, and the supported WSJT-X releases");
+                if (box) box->close();
+                settle(50);
+            }
+        }
         if (panel) {
             QStringList asked;
             panel->setLookupFunction([&asked](const QString& c) { asked << c; });

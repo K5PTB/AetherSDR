@@ -29,6 +29,7 @@
 #include "GuardedSlider.h"
 #include "models/BandSettings.h"
 #include "models/Ft8AlertPlayer.h"
+#include "models/Ft8Jt9Version.h"
 #include "models/Ft8WsjtxCredit.h"
 #include "models/Ft8CabrilloLog.h"
 #include "models/Ft8Contest.h"
@@ -199,6 +200,23 @@ QTableWidget* makeTable(QWidget* parent)
 }
 
 } // namespace
+
+// File > About FT8/FT4...: what the tool is, and WSJT-X's copyright notice word for word (RFC #8044 D4), in the
+// style guide's message box. Not modal: decoding goes on while it is up.
+static void showAboutFt8(QWidget* window)
+{
+    auto* box = new CanonMessageBox(
+        QObject::tr("About FT8/FT4"),
+        QObject::tr("FT8 and FT4 in AetherSDR. Decoding is done by the jt9 program of an installed WSJT-X "
+                    "(%1), and parts of this tool are derived from WSJT-X under the GNU General Public License, "
+                    "version 3.").arg(Ft8Jt9Version::supportedText()),
+        window);
+    box->setObjectName(QStringLiteral("ft8About"));
+    box->setInformativeText(QString::fromLatin1(Ft8WsjtxCredit::kNotice));
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setDefaultButton(box->addButton(QObject::tr("OK"), CanonMessageBox::Role::Accept));
+    box->open();
+}
 
 // The header's credit to WSJT-X, right-justified against the close button: one line, with WSJT-X's own copyright
 // notice in its tooltip, and in a message box on a click (as WSJT-X's Help > Copyright Notice shows it).
@@ -1166,6 +1184,9 @@ void Ft8PocDialog::buildStationControls()
             m_outputAction->setEnabled(!dir.isEmpty());
             m_outputAction->setToolTip(dir.isEmpty() ? tr("Nothing is written while decoding is stopped") : dir);
         });
+        menu->addSeparator();
+        auto* about = menu->addAction(tr("About FT8/FT4..."), this, [this] { showAboutFt8(this); });
+        about->setObjectName(QStringLiteral("ft8AboutAction"));
         m_fileBtn->setMenu(menu);
     }
     m_settingsBtn = new QPushButton(tr("Settings"), bodyWidget());
