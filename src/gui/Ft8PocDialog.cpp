@@ -201,15 +201,28 @@ QTableWidget* makeTable(QWidget* parent)
 
 } // namespace
 
-// File > About FT8/FT4...: what the tool is, and WSJT-X's copyright notice word for word (RFC #8044 D4), in the
-// style guide's message box. Not modal: decoding goes on while it is up.
+// What else the tool owes, beyond WSJT-X: shown in the About box and the copyright notice box, not in the header's
+// one line. The window's look began from a screenshot of OpenX6X00's FT8 page; none of its code is used (Paul,
+// 2026-12-20).
+static QString ft8Acknowledgments()
+{
+    return QObject::tr("User interface inspired by the FT8 page of the OpenX6X00 configurator; no OpenX6X00 code is "
+                       "used.\n"
+                       "Country data: cty.dat by Jim Reisert, AD1C (country-files.com).\n"
+                       "Reception reports and spotting: PSK Reporter (pskreporter.info), by Philip Gladstone, N1DQ.\n"
+                       "LoTW user list: ARRL Logbook of The World.\n"
+                       "Map data %1 OpenStreetMap contributors.").arg(QChar(0x00A9));
+}
+
+// File > About FT8/FT4...: what the tool is, WSJT-X's copyright notice word for word (RFC #8044 D4) and the other
+// acknowledgments, in the style guide's message box. Not modal: decoding goes on while it is up.
 static void showAboutFt8(QWidget* window)
 {
     auto* box = new CanonMessageBox(
         QObject::tr("About FT8/FT4"),
         QObject::tr("FT8 and FT4 in AetherSDR. Decoding is done by the jt9 program of an installed WSJT-X "
                     "(%1), and parts of this tool are derived from WSJT-X under the GNU General Public License, "
-                    "version 3.").arg(Ft8Jt9Version::supportedText()),
+                    "version 3.").arg(Ft8Jt9Version::supportedText()) + QStringLiteral("\n\n") + ft8Acknowledgments(),
         window);
     box->setObjectName(QStringLiteral("ft8About"));
     box->setInformativeText(QString::fromLatin1(Ft8WsjtxCredit::kNotice));
@@ -241,6 +254,7 @@ protected:
         // The style guide's message box, as the rest of the window is (Paul, 2026-12-20).
         auto* box = new CanonMessageBox(tr("WSJT-X copyright notice"), QString::fromLatin1(Ft8WsjtxCredit::kNotice), window());
         box->setObjectName(QStringLiteral("ft8WsjtxNotice"));
+        box->setInformativeText(ft8Acknowledgments());
         box->setAttribute(Qt::WA_DeleteOnClose);
         box->setDefaultButton(box->addButton(tr("OK"), CanonMessageBox::Role::Accept));
         box->open();   // not exec(): decoding goes on while it is up

@@ -361,6 +361,12 @@ int main(int argc, char** argv)
             bool shown = false;
             for (QLabel* l : box ? box->findChildren<QLabel*>() : QList<QLabel*>()) shown = shown || l->text() == notice;
             check(box && box->isVisible() && shown, "a click on the credit shows the notice, in the window's own message box");
+            bool ack = false;
+            for (QLabel* l : box ? box->findChildren<QLabel*>() : QList<QLabel*>())
+                ack = ack || (l->text().contains(QLatin1String("inspired by the FT8 page of the OpenX6X00 configurator"))
+                              && l->text().contains(QLatin1String("AD1C")));
+            check(ack && credit && !credit->text().contains(QLatin1String("OpenX6X00")),
+                  "...with the other acknowledgments (OpenX6X00's UI, cty.dat ...), which the header's one line leaves out");
             if (box) box->close();
             settle(50);
         }
@@ -373,13 +379,15 @@ int main(int argc, char** argv)
                 about->trigger();
                 settle(100);
                 auto* box = dialog.findChild<CanonMessageBox*>(QStringLiteral("ft8About"));
-                bool shown = false, versions = false;
+                bool shown = false, versions = false, ack = false;
                 for (QLabel* l : box ? box->findChildren<QLabel*>() : QList<QLabel*>()) {
                     shown = shown || l->text() == notice;
                     versions = versions || l->text().contains(QLatin1String("3.0.0, 3.0.1 and 3.0.2"));
+                    ack = ack || l->text().contains(QLatin1String("inspired by the FT8 page of the OpenX6X00 configurator"));
                 }
                 check(box && box->isVisible() && shown && versions,
                       "About shows WSJT-X's notice word for word, and the supported WSJT-X releases");
+                check(ack, "...and the other acknowledgments: the UI inspired by OpenX6X00, no code used");
                 if (box) box->close();
                 settle(50);
             }
