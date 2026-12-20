@@ -2032,5 +2032,263 @@
   "note": "The origin tag of a transmit audio block (Microphone, ClientLeveled, EngineGenerated), carried across the radio seam; universal by definition, like IRadioBackend.h.",
   "split": "",
   "confidence": "high"
+ },
+ "core/AdifParser.h": {
+  "tag": "universal",
+  "note": "ADIF record parser (fields, QSO records) for logs; radio-agnostic logging feature, read by the FT8/FT4 tool and the worked-before colours.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/CtyDatParser.h": {
+  "tag": "universal",
+  "note": "cty.dat (AD1C) prefix and exact-call parser: a call to its DXCC entity, continent and zones; radio-agnostic reference data.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8AlertPlayer.h": {
+  "tag": "ui-support",
+  "note": "FT8/FT4 alert sounds: plays the chosen sound files on the desktop; no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Alerts.h": {
+  "tag": "ui-support",
+  "note": "FT8/FT4 alert rules (My Call, CQ, new DXCC ...) deciding which decode sounds an alert; presentation of decodes, no radio state.",
+  "split": "",
+  "confidence": "medium"
+ },
+ "models/Ft8AutomationArgs.h": {
+  "tag": "ui-support",
+  "note": "Argument parsing for the automation bridge's ft8 verb (replay, inject, snapshots); desktop automation plumbing.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8CabrilloLog.h": {
+  "tag": "universal",
+  "note": "FT8/FT4 contest log store and Cabrillo export; radio-agnostic logging.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Contest.h": {
+  "tag": "universal",
+  "note": "Special operating activities (contests, Fox/Hound): exchanges, rules and the activity for a mode; radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8DecodeFilter.h": {
+  "tag": "universal",
+  "note": "WSJT-X decode filters (hide, show-only, CQ only, ignore lists) applied to decoded messages; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8FalseDecodeFilter.h": {
+  "tag": "universal",
+  "note": "WSJT-X false-decode checks (ALLCALL7, callsign sanity) on jt9 output; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8FoxLog.h": {
+  "tag": "universal",
+  "note": "Fox QSO log store; radio-agnostic logging.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8FoxSequencer.h": {
+  "tag": "universal",
+  "note": "Fox operating: the caller queue, over planning and dual messages (a port of WSJT-X); radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8FrequencyList.h": {
+  "tag": "universal",
+  "note": "FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Highlighter.h": {
+  "tag": "ui-support",
+  "note": "Colours decodes by WSJT-X's highlight rules for the tables, waterfall labels and map; presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Jt9PocModel.h": {
+  "tag": "universal",
+  "note": "The FT8/FT4 receive engine: drives WSJT-X's jt9 over shared memory, slot timing, decode parsing, saving and replay. Receive audio arrives through DecoderAudioModel, which carries its own Flex split.",
+  "split": "",
+  "confidence": "medium"
+ },
+ "models/Ft8Jt9Version.h": {
+  "tag": "universal",
+  "note": "Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8KeyMap.h": {
+  "tag": "ui-support",
+  "note": "WSJT-X's keyboard shortcuts for the FT8/FT4 window; desktop input mapping.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Log.h": {
+  "tag": "universal",
+  "note": "Writes logged FT8/FT4 QSOs as ADIF (the tool's own log and the app ADIF log); radio-agnostic logging.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8LogSecrets.h": {
+  "tag": "ui-support",
+  "note": "Keychain-backed secrets for the FT8/FT4 log uploads (Cloudlog, eQSL); client credential plumbing.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8LogUploads.h": {
+  "tag": "ui-support",
+  "note": "Cloudlog/Wavelog and eQSL uploads of logged QSOs; external-service integration, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8LotwUsers.h": {
+  "tag": "ui-support",
+  "note": "The LoTW users list (download and lookup) for highlighting; external reference data, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8MacroCheck.h": {
+  "tag": "universal",
+  "note": "Checks a Tx macro packs as an FT8/FT4 message; radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8MapSelection.h": {
+  "tag": "ui-support",
+  "note": "Which stations the FT8/FT4 map shows (Heard/Sent, time span, band and mode); presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Message.h": {
+  "tag": "universal",
+  "note": "Parses FT8/FT4 message text (calls, grids, reports, CQ forms); radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Mode.h": {
+  "tag": "universal",
+  "note": "FT8 and FT4 mode facts (slot length, samples, names); radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8PocConfig.h": {
+  "tag": "ui-support",
+  "note": "The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8PowerMemory.h": {
+  "tag": "ui-support",
+  "note": "Remembers the Tx audio level per band (WSJT-X's per-band Pwr); client-side persistence.",
+  "split": "",
+  "confidence": "medium"
+ },
+ "models/Ft8PskReporterSpotter.h": {
+  "tag": "ui-support",
+  "note": "Sends FT8/FT4 decodes to PSK Reporter as spots; external-service integration, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8QsoGen.h": {
+  "tag": "universal",
+  "note": "Generates the standard Tx1-Tx6 messages (WSJT-X's genStdMsgs); radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8QsoLogger.h": {
+  "tag": "universal",
+  "note": "Decides and records a completed FT8/FT4 QSO (prompt or auto-log, contest and app logs); radio-agnostic logging.",
+  "split": "",
+  "confidence": "medium"
+ },
+ "models/Ft8QsoSequencer.h": {
+  "tag": "universal",
+  "note": "The QSO auto-sequencer (a port of WSJT-X's state machine); pure, never keys; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8ReplayFile.h": {
+  "tag": "universal",
+  "note": "Reads saved slot .wav files for replay through jt9; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Respond.h": {
+  "tag": "universal",
+  "note": "The respond picks (CQ: First, Max Dist, Max/Min dB); radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8RxPaneRule.h": {
+  "tag": "ui-support",
+  "note": "Which decodes the RX Frequency pane shows; presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Saver.h": {
+  "tag": "universal",
+  "note": "Writes ALL.TXT and the slot .wav files, and removes old ones; radio-agnostic record keeping.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8StdMessages.h": {
+  "tag": "universal",
+  "note": "Standard-message packability checks against WSJT-X's packer; radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8TxController.h": {
+  "tag": "mixed(flex)",
+  "note": "The FT8/FT4 transmit engine: arming, slot timing, watchdogs and TxCoordinator requests; the generated audio goes out on the client-owned dax_tx stream.",
+  "split": "Core: arming, slot and watchdog timing, TxCoordinator keying, the capability-gated speech chain. Flex: the generated dax_tx stream (prepareGeneratedTransmit).",
+  "confidence": "medium"
+ },
+ "models/Ft8TxEncoder.h": {
+  "tag": "universal",
+  "note": "Encodes an FT8/FT4 message to tones (in-process packer, ft8code as the reference); radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8TxLevel.h": {
+  "tag": "universal",
+  "note": "The Tx audio level (WSJT-X's attenuation slider) as a gain; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8TxTiming.h": {
+  "tag": "universal",
+  "note": "When to key (WSJT-X's slot, late-start, Tx delay and watchdog rules); pure, radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8UdpMessages.h": {
+  "tag": "ui-support",
+  "note": "WSJT-X UDP protocol messages (encode and parse) for loggers such as GridTracker and JTAlert; desktop integration, like WsjtxClient.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8UdpServer.h": {
+  "tag": "ui-support",
+  "note": "Sends decodes, status and logged QSOs over WSJT-X's UDP protocol and takes its requests; desktop integration, like WsjtxClient.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8WsjtxCredit.h": {
+  "tag": "ui-support",
+  "note": "WSJT-X's copyright notice and the short credit shown in the FT8/FT4 window; text only.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8WsjtxImport.h": {
+  "tag": "ui-support",
+  "note": "Import from WSJT-X: reads a copy of WSJT-X.ini and lists non-default settings to adopt; client-side settings, never written back.",
+  "split": "",
+  "confidence": "high"
  }
 }

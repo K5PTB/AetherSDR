@@ -22,11 +22,13 @@
     "noteDaxTxInput",
     "noteTxInputReleased",
     "noteTxKeyDownRefused",
+    "prepareGeneratedTransmit",
     "prepareTciDaxTxStream",
     "prepareWsprTransmit",
     "producerCwPaddleHeld",
     "producerRequestHasWork",
     "queueProducerCwKeyEdge",
+    "releaseGeneratedTransmit",
     "releaseWsprTransmit",
     "requestProducerAtu",
     "requestProducerAtuBypass",
@@ -501,6 +503,27 @@
       "activities": []
     },
     {
+      "path": "src/models/Ft8TxController.cpp",
+      "creates": [
+        "TxController constructor",
+        "captureProgram",
+        "derive TX input"
+      ],
+      "calls": [
+        "abortProducerPtt",
+        "captureDaxTxMedia",
+        "noteDaxTxInput",
+        "prepareGeneratedTransmit",
+        "releaseGeneratedTransmit",
+        "requestProducerPttOff",
+        "requestProducerPttOn",
+        "setVoxEnable"
+      ],
+      "activities": [
+        "Mox"
+      ]
+    },
+    {
       "path": "src/models/HostCwTextEngine.cpp",
       "creates": [
         "TxCoordinator::Producer::request",
@@ -543,7 +566,7 @@
       ],
       "calls": [
         "beginLocalTxActivity",
-        "releaseWsprTransmit",
+        "releaseGeneratedTransmit",
         "requestProducerCw",
         "setProducerTransmit"
       ],

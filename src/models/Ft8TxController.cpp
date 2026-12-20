@@ -1111,13 +1111,16 @@ bool Ft8TxController::reassertChannel(QString* reason)
 // that can key and unkey the transmitter) stays off between overs too.
 void Ft8TxController::borrowSpeechChain(TransmitModel& tx)
 {
-    if (m_txChainSaved || m_radio == nullptr || !m_radio->usesFlexCommandPlane()) {
+    if (m_txChainSaved || m_radio == nullptr) {
         return;
     }
+    // Each part only where the radio declares it (RFC #8044 condition 5: capabilities, not a family check). The TX
+    // equalizer has no capability of its own: the model's state says whether one is on.
+    const RadioCapabilities caps = m_radio->backendCapabilities();
     EqualizerModel& eq = m_radio->equalizerModel();
-    m_prevSpeechProc = tx.speechProcessorEnable();
-    m_prevCompander = tx.dexpOn();
-    m_prevVox = tx.voxEnable();
+    m_prevSpeechProc = caps.speechProcessorControl.has_value() && tx.speechProcessorEnable();
+    m_prevCompander = caps.hasDownwardExpander && tx.dexpOn();
+    m_prevVox = caps.voxControl.has_value() && tx.voxEnable();
     m_prevTxEq = eq.txEnabled();
     m_txChainSaved = true;
     const QPointer<Ft8TxController> self(this);

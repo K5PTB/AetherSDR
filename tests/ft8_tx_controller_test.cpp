@@ -506,6 +506,34 @@ void happyPathOvers()
     check(f.xmits().size() == 4, "and nothing is ever keyed again without a new Enable Tx");
 }
 
+// VOX (a second thing that can key the transmitter) is off for the session, by the radio's declared VOX control
+// (RFC #8044 condition 5: a capability, not a family check), and back as it was after Halt.
+void speechChainBorrowed()
+{
+    Fixture f;
+    const qint64 t0 = utcMs(15, 0, 0);
+    f.clock = t0 + 16000;
+    f.model.transmitModel().setVoxEnable(true);
+    check(f.model.transmitModel().voxEnable() && f.model.backendCapabilities().voxControl.has_value(),
+          "(VOX is on, and the radio declares VOX control)");
+    // The FT8 band selector's transverter check (MainWindow_DigitalModes) asks for the radio's band stack the same way.
+    check(f.model.backendCapabilities().radioBandStack.has_value(), "a Flex declares its own band stack (radioBandStack)");
+    const auto count = [&](const char* needle) {
+        return int(std::count_if(f.wire.begin(), f.wire.end(),
+                                 [&](const auto& w) { return w.command.contains(QLatin1String(needle)); }));
+    };
+    const int onBefore = count("vox_enable=1");
+    check(f.enableAndGrant(), "speech chain: armed");
+    f.at(t0 + 30000);
+    check(count("vox_enable=0") == 1 && !f.model.transmitModel().voxEnable(), "speech chain: VOX is turned off at the key");
+    f.radioEchoKeyed(true);
+    f.ctl->halt();
+    f.radioEchoKeyed(false);
+    f.at(t0 + 31000);
+    check(count("vox_enable=1") == onBefore + 1 && f.model.transmitModel().voxEnable(),
+          "speech chain: ...and back on after Halt");
+}
+
 void oddSlotsAndFt4()
 {
     {   // Tx even/1st off: the odd slots
@@ -1111,6 +1139,7 @@ int main(int argc, char** argv)
     check(settings.isValid(), "settings are isolated");
     refusalsKeyNothing();
     happyPathOvers();
+    speechChainBorrowed();
     oddSlotsAndFt4();
     lateStarts();
     gatesAtTheSlot();
