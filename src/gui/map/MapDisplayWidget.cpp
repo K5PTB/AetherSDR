@@ -241,6 +241,11 @@ void MapDisplayWidget::setCityLightsFaintLights(int percent)
     }
 }
 
+void MapDisplayWidget::setLightMarkerLabels(bool light)
+{
+    m_flatView->setLightMarkerLabels(light);
+}
+
 void MapDisplayWidget::setBasemapDarkEnabled(bool enabled)
 {
     m_basemapDarkEnabled = enabled;

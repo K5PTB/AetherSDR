@@ -1958,6 +1958,7 @@ void Ft8PocDialog::applyMapLook()
     m_map->setPathsVisible(mp.paths);
     m_map->setDayNightTerminatorVisible(mp.dayNight);
     m_map->setBasemapDarkEnabled(mp.dark);
+    m_map->setLightMarkerLabels(mp.dark);   // white callsigns on the dark map (Paul, 2026-12-20)
     m_map->setBasemapBrightness(mp.brightness);
 }
 

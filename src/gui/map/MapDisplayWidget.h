@@ -68,6 +68,8 @@ public:
     void setDetailedAttributionVisible(bool visible);
     bool cityLightsVisible() const { return m_cityLightsVisible; }
     void setBasemapDarkEnabled(bool enabled);
+    // The flat map's marker labels light on dark (MapView::setLightMarkerLabels); the globe's are light already.
+    void setLightMarkerLabels(bool light);
     void setBasemapBrightness(int percent);
     void setCityLightsBrightness(int percent);
     void setCityLightsFaintLights(int percent);

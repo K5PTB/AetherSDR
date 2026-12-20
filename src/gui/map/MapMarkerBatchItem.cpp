@@ -82,6 +82,16 @@ MapMarkerBatchItem::~MapMarkerBatchItem()
     }
 }
 
+void MapMarkerBatchItem::setLabelColors(const QColor& labelHalo, const QColor& labelText)
+{
+    if (labelHalo == m_labelHalo && labelText == m_labelText) {
+        return;
+    }
+    m_labelHalo = labelHalo;
+    m_labelText = labelText;
+    setMarkers(m_markers);   // the labels are part of the cached image
+}
+
 void MapMarkerBatchItem::setMarkers(
     const QVector<MapView::Marker>& markers)
 {

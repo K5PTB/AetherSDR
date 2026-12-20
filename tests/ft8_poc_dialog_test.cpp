@@ -22,6 +22,9 @@
 #include <QTimeZone>
 #include "core/PskReporterClient.h"
 #include "gui/map/MapDisplayWidget.h"
+#include "gui/map/MapMarkerBatchItem.h"
+#include <QGeoView/QGVMap.h>
+#include "gui/map/MapView.h"
 #include <QTest>
 #include "core/MaidenheadLocator.h"
 #include <QGeoView/QGVProjection.h>
@@ -73,6 +76,28 @@
 #include <cstdlib>
 #include <functional>
 #include <vector>
+
+namespace AetherSDR {
+// The marker batch's label colours (the class names this friend; map_live_update_test has its own).
+class MapBatchItemTestAccess {
+public:
+    static QColor labelText(const MapMarkerBatchItem& item) { return item.m_labelText; }
+    static QColor labelHalo(const MapMarkerBatchItem& item) { return item.m_labelHalo; }
+    // The map's marker batch: map items have their own tree (QGVItem), not QObject children.
+    static MapMarkerBatchItem* batchOf(QWidget* view)
+    {
+        auto* map = view ? view->findChild<QGVMap*>() : nullptr;
+        if (!map) return nullptr;
+        std::function<MapMarkerBatchItem*(QGVItem*)> walk = [&](QGVItem* item) -> MapMarkerBatchItem* {
+            if (auto* batch = dynamic_cast<MapMarkerBatchItem*>(item)) return batch;
+            for (int i = 0; item && i < item->countItems(); ++i)
+                if (auto* found = walk(item->getItem(i))) return found;
+            return nullptr;
+        };
+        return walk(map->rootItem());
+    }
+};
+} // namespace AetherSDR
 
 using namespace AetherSDR;
 
@@ -1894,12 +1919,29 @@ int main(int argc, char** argv)
             check(!mapWidget->dayNightTerminatorVisible() && !model.config().map.dayNight, "Day/night applies and is saved");
             dark->setChecked(true);
             check(model.config().map.dark, "Dark map is saved");
+            // White callsigns on the dark map, not dark ones with a light outline (Paul, 2026-12-20). The flat view's
+            // marker batch draws them so: light text, dark outline.
+            auto* flat = mapWidget->findChild<MapView*>();
+            check(flat && flat->lightMarkerLabels(), "Dark map: the flat map's callsigns are white labels");
+            if (flat) {
+                flat->setMarkers({MapView::Marker{30.0, -97.0, QStringLiteral("W1AW")}});
+                auto* batch = MapBatchItemTestAccess::batchOf(flat);
+                check(batch && MapBatchItemTestAccess::labelText(*batch) == QColor(Qt::white)
+                          && MapBatchItemTestAccess::labelHalo(*batch).lightness() < 128,
+                      "...drawn white, with a dark outline");
+            }
             bright->setValue(55);
             check(model.config().map.brightness == 55, "Brightness is saved");
             globe->setChecked(false);
             paths->setChecked(false);
             dayNight->setChecked(true);
             dark->setChecked(false);
+            if (auto* flat = mapWidget->findChild<MapView*>()) {
+                auto* batch = MapBatchItemTestAccess::batchOf(flat);
+                check(!flat->lightMarkerLabels() && batch && MapBatchItemTestAccess::labelText(*batch).lightness() < 128,
+                      "Dark map off: the labels are dark again, as the other maps draw them");
+                flat->setMarkers({});
+            }
             bright->setValue(100);
             check(mapWidget->projectionMode() == MapDisplayWidget::ProjectionMode::Flat && !mapWidget->pathsVisible()
                       && mapWidget->dayNightTerminatorVisible(),

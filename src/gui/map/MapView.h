@@ -95,6 +95,10 @@ public:
     void setCityLightsVisible(bool visible);
     void setCityLightsImage(const QImage& image, const QRectF& bounds);
     void setBasemapDarkEnabled(bool enabled);
+    // Marker labels as light text with a dark outline, for a dark basemap; off (the default): dark text with a light
+    // outline. Opt-in, so a map that does not ask keeps its look (the FT8 window asks with its Dark map option).
+    void setLightMarkerLabels(bool light);
+    bool lightMarkerLabels() const { return m_lightMarkerLabels; }
     void setBasemapBrightness(int percent);
     void setCityLightsBrightness(int percent);
     void setRadarSites(const QVector<RadarSite>& sites, bool visible);
@@ -206,6 +210,9 @@ private:
     int m_hoverMarkerIndex{-1};
     QLabel* m_hoverCard{nullptr};
     MapMarkerBatchItem* m_markerBatch{nullptr};
+    bool m_lightMarkerLabels{false};
+    QColor markerLabelHalo() const;
+    QColor markerLabelText() const;
     QVector<Marker> m_markerData;
     MapPathBatchItem* m_pathBatch{nullptr};
     MapPathBatchItem* m_hoverPathBatch{nullptr};
