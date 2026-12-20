@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace AetherSDR::Ft8FoxWaveform {
 
@@ -45,7 +46,7 @@ std::vector<Cx> dft(const std::vector<Cx>& x, bool inverse)
         while (rest % p == 0) rest /= p;
     if (rest != 1) return {};
     std::vector<Cx> tw(static_cast<size_t>(n));
-    const double w = 2.0 * M_PI / double(n);
+    const double w = 2.0 * std::numbers::pi / double(n);
     for (int k = 0; k < n; ++k) tw[size_t(k)] = std::polar(1.0, (inverse ? w : -w) * double(k));
     fftRec(x.data(), out.data(), n, 1, tw, 1);
     return out;

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace AetherSDR {
 
@@ -165,7 +166,7 @@ QByteArray Ft8AlertTones::pcm(const QString& key)
             double v = 0;
             if (n.hz > 0) {
                 const double env = std::min({1.0, double(i) / fade, double(count - 1 - i) / fade});
-                v = kAmplitude * env * std::sin(2.0 * M_PI * n.hz * i / kSampleRate);
+                v = kAmplitude * env * std::sin(2.0 * std::numbers::pi * n.hz * i / kSampleRate);
             }
             p[i] = qint16(std::lround(v * 32767.0));
         }

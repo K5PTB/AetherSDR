@@ -5,6 +5,7 @@
 #include <QStringList>
 
 #include <cmath>
+#include <numbers>
 #include <cstdio>
 #include <map>
 #include <vector>
@@ -143,7 +144,7 @@ void testDft()
         double err = 0;
         for (int k = 0; k < n; ++k) {
             Cx s = 0;
-            for (int j = 0; j < n; ++j) s += x[size_t(j)] * std::polar(1.0, -2.0 * M_PI * double(j) * k / n);
+            for (int j = 0; j < n; ++j) s += x[size_t(j)] * std::polar(1.0, -2.0 * std::numbers::pi * double(j) * k / n);
             err = std::max(err, std::abs(s - y[size_t(k)]));
         }
         check(err < 1e-9, QStringLiteral("dft length %1 matches the textbook transform (%2)").arg(n).arg(err));
