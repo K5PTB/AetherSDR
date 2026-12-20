@@ -1,3 +1,6 @@
+// FT8/FT4 tool. Derived from WSJT-X (GPL-3.0); WSJT-X and its modes are Copyright (C)
+// 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
+// WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9), item 15, transmit: the Fox's multi-signal waveform. A port of WSJT-X 3.0.2's
 // lib/ft8/foxgen.f90 and lib/ft8/foxfilt.f90 (called from MainWindow::foxTxSequencer, mainwindow.cpp:14917-14929).

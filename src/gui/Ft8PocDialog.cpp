@@ -1,3 +1,6 @@
+// FT8/FT4 tool. Derived from WSJT-X (GPL-3.0); WSJT-X and its modes are Copyright (C)
+// 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
+// WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #include "Ft8PocDialog.h"
 #include "gui/KeyboardKeyingGuard.h"
 
@@ -25,6 +28,7 @@
 #include "GuardedSlider.h"
 #include "models/BandSettings.h"
 #include "models/Ft8AlertPlayer.h"
+#include "models/Ft8WsjtxCredit.h"
 #include "models/Ft8CabrilloLog.h"
 #include "models/Ft8Contest.h"
 #include "models/Ft8DecodeFilter.h"
@@ -194,6 +198,34 @@ QTableWidget* makeTable(QWidget* parent)
 }
 
 } // namespace
+
+// The header's credit to WSJT-X, right-justified against the close button: one line, with WSJT-X's own copyright
+// notice in its tooltip, and in a message box on a click (as WSJT-X's Help > Copyright Notice shows it).
+class WsjtxCreditLabel : public QLabel {
+public:
+    explicit WsjtxCreditLabel(QWidget* parent) : QLabel(QString::fromUtf8(Ft8WsjtxCredit::kShortCredit), parent)
+    {
+        setObjectName(QStringLiteral("ft8WsjtxCredit"));
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        setCursor(Qt::PointingHandCursor);
+        const QString notice = QString::fromLatin1(Ft8WsjtxCredit::kNotice);
+        // Rich text, so the tooltip wraps instead of running one line across the screen.
+        setToolTip(QStringLiteral("<qt>%1</qt>").arg(notice.toHtmlEscaped()));
+        setAccessibleName(tr("WSJT-X copyright notice"));
+        setAccessibleDescription(notice);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent*) override
+    {
+        auto* box = new QMessageBox(QMessageBox::Information, tr("WSJT-X copyright notice"),
+                                    QString::fromLatin1(Ft8WsjtxCredit::kNotice), QMessageBox::Ok, window());
+        box->setObjectName(QStringLiteral("ft8WsjtxNotice"));
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();   // not exec(): decoding goes on while it is up
+    }
+};
 
 // The header's warning chip: one line, elided to the room there is, the whole text in its tooltip. A click
 // dismisses it. Hidden while there is nothing to say.
@@ -414,6 +446,7 @@ QPushButton#ft8EnableTx:checked, QPushButton#ft8Tune:checked {
     color: {{color.canon.onAccent}};
 }
 QLabel#ft8TxWatchdog[warn="true"] { color: {{color.canon.onAccent}}; background: {{color.accent.warning}}; border-radius: 4px; }
+QLabel#ft8WsjtxCredit { color: {{color.canon.inkSoft}}; font-size: 11px; }
 QLabel#ft8Activity { color: {{color.canon.ink}}; background: {{color.canon.raised}}; border: 1px solid {{color.canon.lineHi}}; border-radius: 9px; padding: 1px 8px; font-size: 12px; }
 QLabel#ft8Warning { color: {{color.canon.onAccent}}; background: {{color.accent.warning}}; border-radius: 9px; padding: 1px 8px; font-size: 12px; }
 QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
@@ -1058,6 +1091,7 @@ QWidget* Ft8PocDialog::buildHeaderBar()
     m_warning->setAccessibleName(tr("FT8 warning"));
     row->addWidget(m_warning);
     row->addStretch(1);
+    row->addWidget(new WsjtxCreditLabel(bar));   // right-justified, against the close button
     row->addSpacing(40);   // clear of the window's close button
     return bar;
 }

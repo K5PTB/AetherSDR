@@ -1,3 +1,6 @@
+// FT8/FT4 tool. Derived from WSJT-X (GPL-3.0); WSJT-X and its modes are Copyright (C)
+// 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
+// WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9): the Filters page's decision on one
 // decoded message: shown or hidden. Pure: the message, the settings and the

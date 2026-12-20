@@ -1,3 +1,6 @@
+// FT8/FT4 tool. Derived from WSJT-X (GPL-3.0); WSJT-X and its modes are Copyright (C)
+// 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
+// WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9): the QRZ lookup card of the FT8 window, bottom right. It shows what
 // AetherSDR's CallsignLookupService knows of the QSO partner: call, name, location, grid, licence class

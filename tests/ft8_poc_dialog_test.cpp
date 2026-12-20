@@ -54,6 +54,8 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <QMessageBox>
+#include <QMouseEvent>
 #include <QTimer>
 #include <QDialog>
 #include <QThread>
@@ -64,6 +66,7 @@
 #include <cstdio>
 #include "gui/KeyboardKeyingGuard.h"
 #include "models/Ft8Saver.h"
+#include "models/Ft8WsjtxCredit.h"
 #include "models/Ft8TxController.h"
 #include <cstdlib>
 #include <functional>
@@ -281,6 +284,43 @@ int main(int argc, char** argv)
         // the room that was won from creeping back unnoticed).
         check(dialog.minimumWidth() <= 1000 && dialog.minimumHeight() <= 600,
               "the window's minimum fits a 1024x768 screen less a taskbar or a menu bar and Dock (at most 1000x600)");
+
+        // The credit to WSJT-X, in the header, right-justified against the close button. WSJT-X asks a derivative
+        // work to display its copyright notice prominently (mainwindow.cpp, on_actionCopyright_Notice_triggered):
+        // the notice, exactly, is the credit's tooltip and accessible description, and a click shows it.
+        auto* credit = dialog.findChild<QLabel*>(QStringLiteral("ft8WsjtxCredit"));
+        QToolButton* close = nullptr;
+        for (auto* b : dialog.findChildren<QToolButton*>())
+            if (b->accessibleName() == QLatin1String("Close") && b->isVisible()) close = b;
+        const QString notice = QString::fromLatin1(Ft8WsjtxCredit::kNotice);
+        check(credit && credit->isVisible() && credit->text().contains(QLatin1String("WSJT-X"))
+                  && credit->text().contains(QLatin1String("WSJT Development Group")),
+              "the header credits WSJT-X and the WSJT Development Group");
+        check(notice.startsWith(QLatin1String("The algorithms, source code, look-and-feel of WSJT-X"))
+                  && notice.endsWith(QLatin1String("and other members of the WSJT Development Group."))
+                  && credit && credit->toolTip().contains(notice.toHtmlEscaped())
+                  && credit->accessibleDescription() == notice,
+              "its tooltip and accessible description are WSJT-X's whole copyright notice");
+        if (credit && close) {
+            const QRect c(credit->mapTo(&dialog, QPoint(0, 0)), credit->size());
+            const QRect x(close->mapTo(&dialog, QPoint(0, 0)), close->size());
+            std::printf("      credit %d..%d at y %d, close button %d..%d at y %d\n", c.left(), c.right(), c.center().y(),
+                        x.left(), x.right(), x.center().y());
+            check(c.right() < x.left() && x.left() - c.right() <= 48 && std::abs(c.center().y() - x.center().y()) <= 4,
+                  "the credit ends just left of the close button, on its line");
+        } else {
+            check(false, "the credit ends just left of the close button, on its line (credit or close button missing)");
+        }
+        if (credit) {
+            QMouseEvent press(QEvent::MouseButtonPress, QPointF(4, 4), credit->mapToGlobal(QPointF(4, 4)), Qt::LeftButton,
+                              Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(credit, &press);
+            settle(100);
+            auto* box = dialog.findChild<QMessageBox*>(QStringLiteral("ft8WsjtxNotice"));
+            check(box && box->isVisible() && box->text() == notice, "a click on the credit shows the notice");
+            if (box) box->close();
+            settle(50);
+        }
         if (panel) {
             QStringList asked;
             panel->setLookupFunction([&asked](const QString& c) { asked << c; });

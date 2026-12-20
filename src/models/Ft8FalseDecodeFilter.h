@@ -1,3 +1,6 @@
+// FT8/FT4 tool. Derived from WSJT-X (GPL-3.0); WSJT-X and its modes are Copyright (C)
+// 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
+// WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9): WSJT-X v3.0.2's false decode rules (mainwindow.cpp ~6183-6216 "FDR steps"
 // 1 and 2, and the ALLCALL7.TXT check at :6276), judging one line of jt9's output as printed, e.g.

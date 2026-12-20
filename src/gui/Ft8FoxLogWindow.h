@@ -1,3 +1,6 @@
+// FT8/FT4 tool. Derived from WSJT-X (GPL-3.0); WSJT-X and its modes are Copyright (C)
+// 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
+// WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9), item 15: the Fox log window, WSJT-X 3.0.2's widgets/FoxLogWindow.*, styled like the
 // settings window. Reached from the FT8 window's File menu. The log itself is Ft8FoxLog; the window shows it, the

@@ -1,3 +1,6 @@
+// FT8/FT4 tool. Derived from WSJT-X (GPL-3.0); WSJT-X and its modes are Copyright (C)
+// 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
+// WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
 // FT8 PoC (local branch poc/ft8-jt9), transmit: WSJT-X's respond combo ("CQ: None", "CQ: First", "CQ: Max Dist",
 // "CQ: Max dB", "CQ: Min dB": widgets/mainwindow.cpp:1059-1063), stored as "RespondCQ" (1481, 1723). The index
