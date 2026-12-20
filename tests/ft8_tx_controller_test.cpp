@@ -506,6 +506,82 @@ void happyPathOvers()
     check(f.xmits().size() == 4, "and nothing is ever keyed again without a new Enable Tx");
 }
 
+
+// RFC #8044 follow-up (Paul's Windows test, 2026-12-20): with no DAX TX stream yet (a PC without DAX), Enable Tx takes the
+// stream for its own request, and that must not retire the request: it was "Transmit request was blocked" on the first
+// Enable Tx after every launch, and after every release of the stream.
+void armsWithoutAStream()
+{
+    Fixture f;
+    f.streamRemoved();
+    f.clock = utcMs(15, 0, 16);
+    check(f.ctl->enableTx() && f.ctl->isEnabled() && f.stops.isEmpty(),
+          "no DAX TX stream yet: Enable Tx arms, and asking for the stream does not stop it");
+    check(f.wireHas(QStringLiteral("stream create type=dax_tx")), "...the stream is asked for");
+    f.ctl->halt();
+}
+
+// WSJT-X's m_restart (Paul, 2026-12-20): a new message during an over replaces the old one at the same point in the
+// slot, on the same key, and is reported as an over; the over still ends when the old one would have.
+void restartMidOver()
+{
+    Fixture f;                           // FT8, Tx even/1st
+    const qint64 t0 = utcMs(15, 0, 0);
+    QStringList startedWith;
+    QObject::connect(f.ctl.get(), &Ft8TxController::overStarted,
+                     [&](const QString& m, qint64) { startedWith << m; });
+    f.message = QStringLiteral("CQ K1ABC FN42");
+    f.clock = t0 + 16000;
+    check(f.enableAndGrant(), "restart: armed");
+    check(!f.ctl->restartOver(), "restart: armed, nothing on the air: nothing to restart");
+    f.at(t0 + 30000);
+    f.radioEchoKeyed(true);
+    f.pull(12000 + 12000);               // the lead-in and 0.5 s of the message
+    const uint64_t first = f.gen()->generation();
+    f.clock = t0 + 31000;
+    check(!f.ctl->restartOver() && f.gen()->generation() == first && f.started == 1,
+          "restart: the same message is not restarted");
+    f.message = QStringLiteral("W9XYZ K1ABC -10");
+    check(f.ctl->restartOver(), "restart: a new message during the over restarts it");
+    check(f.xmits() == QStringList{QStringLiteral("xmit 1")}, "...on the same key: PTT neither dropped nor keyed again");
+    check(f.gen()->generation() != first && f.started == 2 && startedWith.value(1) == QLatin1String("W9XYZ K1ABC -10"),
+          "...with the new message, reported as an over");
+    f.pull(1);
+    check(f.gen()->messageFramesDone() == 12000 + 1, "...taking over 0.5 s into the message, where the old one was");
+    f.pull(303360 - 12001 - 1);
+    f.at(t0 + 30000 + 13140 - 1);
+    check(!f.gen()->isComplete() && f.xmits().size() == 1, "...and running to the old message's end");
+    f.pull(1);
+    f.at(t0 + 30000 + 13140);
+    f.at(t0 + 30000 + 13140 + 200);
+    check(f.xmits() == QStringList({QStringLiteral("xmit 1"), QStringLiteral("xmit 0")})
+              && f.xmitTime(1) == t0 + 30000 + 13140 + 200 && f.finishedOk == 1,
+          "...where PTT drops once, at the old time");
+    f.radioEchoKeyed(false);
+
+    // In the lead-in: the new message starts at its nominal time.
+    f.at(t0 + 60000);
+    f.radioEchoKeyed(true);
+    f.pull(2400);                        // 100 ms of the 500 ms lead-in
+    f.message = QStringLiteral("W9XYZ K1ABC RR73");
+    f.clock = t0 + 60100;
+    check(f.ctl->restartOver(), "restart: in the lead-in");
+    f.pull(9600);
+    check(f.gen()->messageFramesDone() == 0, "...the rest of the lead-in is silence");
+    f.pull(1);
+    check(f.gen()->messageFramesDone() == 1, "...and the new message starts at 500 ms");
+    // After the audio has ended (the tail): nothing to restart.
+    f.pull(303360);
+    f.at(t0 + 60000 + 13140);
+    f.message = QStringLiteral("W9XYZ K1ABC 73");
+    const int startedBefore = f.started;
+    check(!f.ctl->restartOver() && f.started == startedBefore, "restart: not once the audio has ended");
+    f.at(t0 + 60000 + 13140 + 200);
+    check(f.downs() == 2 && f.ups() == 2, "two overs, two keys, two unkeys");
+    f.radioEchoKeyed(false);
+    f.ctl->halt();
+}
+
 // VOX (a second thing that can key the transmitter) is off for the session, by the radio's declared VOX control
 // (RFC #8044 condition 5: a capability, not a family check), and back as it was after Halt.
 void speechChainBorrowed()
@@ -1139,6 +1215,8 @@ int main(int argc, char** argv)
     check(settings.isValid(), "settings are isolated");
     refusalsKeyNothing();
     happyPathOvers();
+    armsWithoutAStream();
+    restartMidOver();
     speechChainBorrowed();
     oddSlotsAndFt4();
     lateStarts();

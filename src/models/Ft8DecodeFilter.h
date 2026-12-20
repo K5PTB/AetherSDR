@@ -54,7 +54,7 @@ public:
     static bool hiddenByLists(const QString& message, const Ft8PocConfig::Filters& f, const Ft8FilterContext& ctx);
 
     // The ids of the Filters menu's highlight rules that apply to the message's
-    // sender ("workedBand", "workedToday", "ignored", "territory1".."territory4",
+    // sender ("workedBand", "worked" (any band, not in WSJT-X), "workedToday", "ignored", "territory1".."territory4",
     // "whitelist"), whether or not the rule is enabled.
     static QSet<QString> highlightKeys(const QString& message, const Ft8PocConfig::Filters& f,
                                        const Ft8FilterContext& ctx);

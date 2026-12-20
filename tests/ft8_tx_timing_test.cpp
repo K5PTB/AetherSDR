@@ -188,8 +188,23 @@ void watchdog()
 
 } // namespace
 
+// WSJT-X's m_restart: the new message's lead-in or skip, from the over's slot.
+void restartPlans()
+{
+    const qint64 slot = utcMs(12, 0, 30);
+    RestartPlan p = planRestart(slot + 100, slot, Ft8Mode::Ft8);
+    check(p.restart && p.preRollMs == 400 && p.skipMs == 0, "restart in the lead-in: the rest of it is silence");
+    p = planRestart(slot + 2500, slot, Ft8Mode::Ft8);
+    check(p.restart && p.preRollMs == 0 && p.skipMs == 2000, "restart 2 s into the message: its head is dropped");
+    p = planRestart(slot + 500 + 12640, slot, Ft8Mode::Ft8);
+    check(!p.restart, "restart once the audio has ended: none");
+    p = planRestart(slot + 300 + 5039, slot, Ft8Mode::Ft4);
+    check(p.restart && p.skipMs == 5039, "FT4: up to the last ms of its 5.04 s");
+}
+
 int main()
 {
+    restartPlans();
     constants();
     timeouts();
     parity();

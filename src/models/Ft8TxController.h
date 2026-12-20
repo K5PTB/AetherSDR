@@ -130,6 +130,11 @@ public:
     // what "Disable Tx after sending 73" does at the start of the 73. The session is released when
     // the over ends; with no over in progress it is released now.
     void disableTx();
+    // The message changed during an over (Ft8SeqUpdate::restartTx, WSJT-X's m_restart): the new message replaces the
+    // old one at the same point in the slot, on the same key (PTT stays up), and is reported as a new over
+    // (overStarted: ALL.TXT, the Rx Frequency pane, the sequencer), as WSJT-X writes and shows it again. False, and
+    // nothing changes, when no over is on the air, the message is the same, the audio has ended, or it is a Fox's.
+    bool restartOver();
     // Tune: a steady carrier at the Tx offset until stopped or the Tune watchdog. Stops Enable Tx first.
     bool tune(bool on);
     bool tune(bool on, const std::shared_ptr<TxController>& controller);
@@ -236,6 +241,7 @@ private:
     qint64 m_tuneDeadlineMs = 0;
     qint64 m_overSlotMs = 0;
     QString m_overMessage;
+    bool m_overIsFox = false;            // this over plays a Fox's waveform (not restarted: foxTxSequencer's own)
     QString m_lastSentMessage;           // the watchdog resets when this changes (:8187-8191)
     qint64 m_minuteIndex = -1;
     Ft8TxTiming::Watchdog m_watchdog;

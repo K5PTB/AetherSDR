@@ -72,6 +72,8 @@ public:
     virtual bool isTransmitting() const = 0;
     virtual bool isTuning() const = 0;
     virtual int watchdogMinutesLeft() const = 0;  // < 0: no watchdog
+    // The message changed during an over: send the new one from here on, on the same key (WSJT-X's m_restart).
+    virtual void restartOver() {}
 };
 
 // The production port: Ft8TxController as it is.
@@ -90,6 +92,7 @@ public:
     bool isTransmitting() const override;
     bool isTuning() const override;
     int watchdogMinutesLeft() const override;
+    void restartOver() override;
 
 private:
     QPointer<Ft8TxController> m_c;   // the window can outlive the engine at shutdown

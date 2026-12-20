@@ -238,12 +238,13 @@ bool Ft8TxController::enableTx(const std::shared_ptr<TxController>& controller)
     if (!m_radio || !controller) {
         return false;
     }
+    // Not noted as a DAX TX input (noteDaxTxInput), unlike the WSPR beacon's request: prepareGeneratedTransmit claims
+    // the request as the generated input at the arm, which holds the operator's DAX TX selection off as the note
+    // would. A noted input is retired whenever the DAX TX permit changes, and taking the stream for this very request
+    // changes it, so on a PC with no DAX TX stream (Windows without DAX) every Enable Tx after a launch or a release
+    // stopped with "Transmit request was blocked" or "original TX request is no longer valid" (Paul, 2026-12-20).
     const TxCoordinator::Request input =
         controller->captureProgram(TxController::Activity::Mox).request();
-    const RadioCapabilities caps = m_radio->backendCapabilities();
-    if (!caps.hostModulates && !caps.takesTxAudioOverSeam) {
-        m_radio->noteDaxTxInput(input);
-    }
     return enableTx(controller, input);
 }
 
@@ -286,12 +287,13 @@ bool Ft8TxController::tune(bool on, const std::shared_ptr<TxController>& control
     if (!m_radio || !controller) {
         return false;
     }
+    // Not noted as a DAX TX input (noteDaxTxInput), unlike the WSPR beacon's request: prepareGeneratedTransmit claims
+    // the request as the generated input at the arm, which holds the operator's DAX TX selection off as the note
+    // would. A noted input is retired whenever the DAX TX permit changes, and taking the stream for this very request
+    // changes it, so on a PC with no DAX TX stream (Windows without DAX) every Enable Tx after a launch or a release
+    // stopped with "Transmit request was blocked" or "original TX request is no longer valid" (Paul, 2026-12-20).
     const TxCoordinator::Request input =
         controller->captureProgram(TxController::Activity::Mox).request();
-    const RadioCapabilities caps = m_radio->backendCapabilities();
-    if (!caps.hostModulates && !caps.takesTxAudioOverSeam) {
-        m_radio->noteDaxTxInput(input);
-    }
     return tune(true, controller, input);
 }
 
@@ -353,6 +355,49 @@ void Ft8TxController::disableTx()
         return;
     }
     stopSession(tr("Tx disabled"), StopKind::Halt, Outcome::Canceled);
+}
+
+bool Ft8TxController::restartOver()
+{
+    // Not an operator action by itself (an auto-sequence step restarts too); a new message resets the watchdog below.
+    if (!m_overActive || m_tuning || m_overIsFox || m_tailEndsMs != 0 || m_audio == nullptr) {
+        return false;   // nothing on the air to restart: the next over reads the message anyway
+    }
+    Ft8TxGenerator* generator = m_audio->ft8TxGenerator();
+    if (generator == nullptr || generator->isComplete()) {
+        return false;
+    }
+    const QPointer<Ft8TxController> self(this);
+    QString text;
+    Ft8TxEncoding encoding;
+    QString error;
+    if (!encodeMessage(&text, &encoding, &error)) {
+        if (self) setStatus(tr("Not restarted: %1").arg(error), Level::Warning);   // the over goes on as it was
+        return false;
+    }
+    if (!self || !m_overActive || !encoding.foxWave.empty() || encoding.message == m_overMessage) {
+        return false;
+    }
+    const Ft8Mode mode = m_settings.mode;
+    const Ft8TxTiming::RestartPlan plan = Ft8TxTiming::planRestart(now(), m_overSlotMs, mode);
+    if (!plan.restart) {
+        return false;
+    }
+    const int rate = generator->sampleRate();
+    if (!generator->start(txMode(mode), encoding.tones, m_settings.txFreqHz, levelDb(),
+                          int(plan.preRollMs * rate / 1000), int(plan.skipMs * rate / 1000))) {
+        return false;   // refused tones: the old message plays on
+    }
+    m_generation = generator->generation();   // endOver and the stops stop this one
+    m_overMessage = encoding.message;
+    if (m_overMessage != m_lastSentMessage) {   // a new message is progress (mainwindow.cpp:8187-8191)
+        m_watchdog.reset();
+        m_lastSentMessage = m_overMessage;
+    }
+    qCInfo(lcFt8Tx).noquote() << "over restarted with" << m_overMessage << plan.skipMs << "ms into the message";
+    setStatus(tr("Transmitting · %1").arg(m_overMessage), Level::Transmitting);
+    emit overStarted(m_overMessage, m_overSlotMs);
+    return true;
 }
 
 // beacon: scheduleBeacon(controller, request) (:2055-2148)
@@ -753,6 +798,7 @@ void Ft8TxController::keyOver(const Ft8TxTiming::KeyPlan& planned, qint64)
     m_overSlotMs = plan.slotStartMs;
     m_tailEndsMs = 0;
     m_overMessage = encoding.message;
+    m_overIsFox = !encoding.foxWave.empty();
     // A new message is progress, not idling (mainwindow.cpp:8187-8191). A Fox's msgsent never changes (foxTxSequencer
     // does not set it), so a Fox's watchdog runs on the operator's actions alone.
     if (encoding.foxWave.empty() && m_overMessage != m_lastSentMessage) {

@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include <algorithm>
 #include <cstdio>
 
 // The FT8 PoC settings document, through its pure functions only (no
@@ -66,14 +67,14 @@ int testHighlight()
     using H = Ft8PocConfig::Highlight;
     const Ft8PocConfig d;
     const H& h = d.highlight;
-    if (h.rules.size() != 24) return fail("16 WSJT-X rules and 8 Filters menu rules");
-    if (H::ruleKeys().size() != 24) return fail("24 rule keys");
+    if (h.rules.size() != 25) return fail("16 WSJT-X rules and 9 Filters menu rules");
+    if (H::ruleKeys().size() != 25) return fail("25 rule keys");
     // The Filters menu rules come first: they outrank decode highlighting, as in WSJT-X.
-    constexpr int F = 24 - H::kWsjtxRules;   // 8
+    constexpr int F = 25 - H::kWsjtxRules;   // 9
     for (int i = 0; i < F; ++i)
         if (!H::isFilterRule(h.rules[i].key) || h.rules[i].enabled || h.rules[i].color.isEmpty())
             return fail("the Filters menu highlight rules come first, off, with a color");
-    for (int i = F; i < 24; ++i)
+    for (int i = F; i < 25; ++i)
         if (H::isFilterRule(h.rules[i].key)) return fail("WSJT-X's 16 follow the Filters menu rules");
     if (h.byMode || h.includeWae || h.onlyFields || !h.also73 || h.allFromStation || h.lotwDays != 365
         || h.lotwUrl != "http://lotw.arrl.org/lotw-user-activity.csv")
@@ -84,11 +85,11 @@ int testHighlight()
     if (h.rules[F + 13].key != "lotw" || h.rules[F + 13].color != "#990000" || h.rules[F + 13].enabled)
         return fail("Default 1: LoTW is a dark red (its foreground), off");
     if (h.rules[F + 15].key != "tx" || h.rules[F + 15].color != "#ffff00") return fail("Default 1: Tx yellow, last");
-    if (H::scheme2().size() != 24 || H::scheme2()[F].key != "lotw" || H::scheme2()[F + 15].color != "#ffa5c6")
+    if (H::scheme2().size() != 25 || H::scheme2()[F].key != "lotw" || H::scheme2()[F + 15].color != "#ffa5c6")
         return fail("Default 2");
     for (int i = 0; i < F; ++i)
         if (!H::isFilterRule(H::scheme2()[i].key)) return fail("Default 2: the Filters menu rules first");
-    for (int i = F; i < 24; ++i)
+    for (int i = F; i < 25; ++i)
         if (!H::scheme2()[i].enabled) return fail("Default 2 enables every WSJT-X rule");
     if (H::ruleName("cq") != "CQ in message" || H::ruleName("lotw") != "LoTW User") return fail("rule names");
 
@@ -113,12 +114,33 @@ int testHighlight()
                  {"key":"myCall","enabled":true,"color":"red"}],
         "lotwDays":99999,"lotwUrl":"  "}}}})"));
     // Missing Filters menu rules go to the front (they outrank), other missing rules to the end.
-    if (r.highlight.rules.size() != 24 || r.highlight.rules[0].key != "workedBand"
-        || r.highlight.rules[7].key != "whitelist" || r.highlight.rules[8].key != "cq"
-        || r.highlight.rules[8].color != "#abcdef" || !r.highlight.rules[8].enabled
-        || r.highlight.rules[9].key != "myCall" || r.highlight.rules[9].color != "#ff6666"
-        || r.highlight.rules[10].key != "continent")
+    if (r.highlight.rules.size() != 25 || r.highlight.rules[0].key != "workedBand" || r.highlight.rules[1].key != "worked"
+        || r.highlight.rules[8].key != "whitelist" || r.highlight.rules[9].key != "cq"
+        || r.highlight.rules[9].color != "#abcdef" || !r.highlight.rules[9].enabled
+        || r.highlight.rules[10].key != "myCall" || r.highlight.rules[10].color != "#ff6666"
+        || r.highlight.rules[11].key != "continent")
         return fail("rule list repair");
+    // A list saved before "worked" (any band) existed: it lands just after "worked before on band", wherever the
+    // user has put that, and the rest keep their order (Paul, 2026-12-20).
+    {
+        Ft8PocConfig::Highlight older;
+        older.rules.erase(std::remove_if(older.rules.begin(), older.rules.end(),
+                                         [](const auto& x) { return x.key == QLatin1String("worked"); }),
+                          older.rules.end());
+        for (int i = 0; i < older.rules.size(); ++i)   // the user moved "worked before on band" below "My Call"
+            if (older.rules[i].key == QLatin1String("workedBand")) { older.rules.move(i, 9); break; }
+        older.rules[9].enabled = true;
+        QStringList before;
+        for (const auto& x : older.rules) before << x.key;
+        Ft8PocConfig oc;
+        oc.highlight = older;
+        const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, oc));
+        QStringList after, expected = before;
+        for (const auto& x : back.highlight.rules) after << x.key;
+        expected.insert(expected.indexOf(QStringLiteral("workedBand")) + 1, QStringLiteral("worked"));
+        if (after != expected || back.highlight.rules[10].enabled)
+            return fail("a rule list from before \"worked\": it is added after \"workedBand\", off");
+    }
 
     // Migration from the two-color format (sprint item 2): the background, else the
     // foreground, else the default; "color" wins when present; fg/bg are not written back.

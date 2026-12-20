@@ -146,7 +146,7 @@ struct Ft8PocConfig {
         static QList<Rule> scheme1();
         static QList<Rule> scheme2();
         // Every stable id: WSJT-X's 16 ("myCall", "continent", "continentBand", "cqZone", ...)
-        // and then the Filters menu's highlight items ("workedBand", "workedToday", "ignored",
+        // and then the Filters menu's highlight items ("workedBand", "worked" (any band; ours, not WSJT-X's), "workedToday", "ignored",
         // "territory1".."territory4", "whitelist"), which are rules like the others, FIRST in the
         // default order (they outrank decode highlighting, as in WSJT-X); each id with WSJT-X's name (the extras with its menu's wording).
         static constexpr int kWsjtxRules = 16;

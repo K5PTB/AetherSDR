@@ -1794,6 +1794,7 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
     hlv->addWidget(hint(tr("Each is a rule on the Colors page, which sets its color and place in the order.")));
     const struct { const char* key; const char* text; } hl[] = {
         {"workedBand", "callsigns worked before on band"},
+        {"worked", "callsigns worked before on any band"},
         {"workedToday", "callsigns worked today or yesterday"},
         {"ignored", "callsigns from the Ignore List"},
         {"territory1", "stations from Territory 1"}, {"territory2", "stations from Territory 2"},

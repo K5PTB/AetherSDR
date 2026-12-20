@@ -174,6 +174,8 @@ QSet<QString> Ft8DecodeFilter::highlightKeys(const QString& message, const Ft8Po
     if (call.isEmpty()) return keys;
 
     if (ctx.worked && ctx.worked->callWorked(call, ctx.band, ctx.mode)) keys.insert(QStringLiteral("workedBand"));
+    // Not in WSJT-X (Paul, 2026-12-20): worked before on any band (an empty band is any band), by mode as "on band".
+    if (ctx.worked && ctx.worked->callWorked(call, QString(), ctx.mode)) keys.insert(QStringLiteral("worked"));
     if (ctx.worked) {
         const QDate last = ctx.worked->lastQsoDate(call);
         if (last.isValid() && (last == ctx.today || (f.twoDays && last == ctx.today.addDays(-1))))

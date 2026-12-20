@@ -806,6 +806,24 @@ void receivePathFilters()
     check(clears == 0, "receive: a request from a LAN address is not taken by a loop-back server");
     server.receive(clear, QHostAddress(QHostAddress::LocalHost));
     check(clears == 1, "receive: ...the same from this machine is");
+
+    // The log (Paul's Windows log, 2026-12-20: "UDP datagram from  ignored" several times a second). A read with no
+    // sender is Windows' report of an unanswered send, not a message: dropped without a word. A stranger that keeps
+    // sending is logged once a minute, not per datagram.
+    static QStringList logged;
+    logged.clear();
+    const QtMessageHandler previous = qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& m) {
+        if (m.contains(QLatin1String("ignored"))) logged << m;
+    });
+    for (int i = 0; i < 5; ++i) server.receive(clear, QHostAddress());
+    const int afterNull = int(logged.size());
+    for (int i = 0; i < 5; ++i) server.receive(clear, QHostAddress(QStringLiteral("192.168.1.21")));
+    const int afterStranger = int(logged.size());
+    server.receive(clear, QHostAddress(QStringLiteral("192.168.1.22")));
+    qInstallMessageHandler(previous);
+    check(afterNull == 0 && clears == 1, "receive: a read with no sender is dropped without a log line");
+    check(afterStranger == 1 && logged.size() == 2 && clears == 1,
+          "receive: a stranger sending five times is logged once; another stranger gets its own line");
     server.stop();
 }
 

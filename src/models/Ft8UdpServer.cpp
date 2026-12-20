@@ -7,6 +7,7 @@
 #include "models/Ft8Log.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QHostInfo>
 #include <QLoggingCategory>
 #include <QNetworkDatagram>
@@ -332,19 +333,31 @@ void Ft8UdpServer::onReadyRead()
 {
     while (m_socket && m_socket->hasPendingDatagrams()) {
         const QNetworkDatagram dg = m_socket->receiveDatagram();
+        if (!dg.isValid()) continue;   // an error read (below), not a message
         receive(dg.data(), dg.senderAddress());
     }
 }
 
 void Ft8UdpServer::receive(const QByteArray& datagram, const QHostAddress& sender)
 {
+    // No sender: not a message. On Windows, with the server at 127.0.0.1 and no program listening there, the socket
+    // reported reads with no sender, about one per message sent (by all signs the ICMP "port unreachable" each send
+    // provokes): the log filled with "UDP datagram from  ignored" several times a second (Paul, 2026-12-20).
+    if (sender.isNull()) return;
     QList<QNetworkAddressEntry> local;
     if (m_server.isMulticast()) {   // this machine's addresses and subnets, as they are now
         for (const QNetworkInterface& i : QNetworkInterface::allInterfaces()) local += i.addressEntries();
     }
     if (!senderAllowed(m_server, sender, local)) {
-        qCInfo(lcFt8Poc).noquote() << "UDP datagram from" << sender.toString()
-                                   << "ignored: not this machine, the server or this network";
+        // Once a minute per sender: a program on the network that keeps sending must not flood the log.
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const QString who = sender.toString();
+        const auto last = m_ignoredLogged.constFind(who);
+        if (last == m_ignoredLogged.cend() || now - *last >= 60000) {
+            m_ignoredLogged.insert(who, now);
+            qCInfo(lcFt8Poc).noquote() << "UDP datagram from" << who
+                                       << "ignored: not this machine, the server or this network (logged once a minute)";
+        }
         return;
     }
     handle(datagram);

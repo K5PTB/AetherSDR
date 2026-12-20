@@ -98,6 +98,26 @@ constexpr KeyPlan planKey(qint64 nowMs, Ft8Mode mode, bool txFirst, qint64 txDel
     return p;
 }
 
+// A message changed during an over (WSJT-X's m_restart: mainwindow.cpp:6051, 6115, 8751-8816, 9446). WSJT-X makes
+// the new tones (:7880) and the modulator plays on from the same sample, so the new message takes over at the same
+// point in the slot and PTT stays up; the receiver has lost the head of it, as with a late start. Here: the new
+// message's lead-in or skip, from the over's slot and the clock. No restart once the message's audio has ended.
+struct RestartPlan {
+    bool restart = false;
+    qint64 preRollMs = 0;        // still in the lead-in: silence before the first sample
+    qint64 skipMs = 0;           // the head of the new message dropped
+};
+constexpr RestartPlan planRestart(qint64 nowMs, qint64 slotStartMs, Ft8Mode mode)
+{
+    RestartPlan p;
+    const qint64 into = nowMs - (slotStartMs + audioStartMs(mode));   // ms into the message's audio
+    if (into >= overMs(mode)) return p;
+    p.restart = true;
+    if (into < 0) p.preRollMs = -into;
+    else p.skipMs = into;
+    return p;
+}
+
 // The shortest radio / host time-out that leaves a whole over alone: PTT is up from the slot
 // start to the end of the tail, rounded up to a second, plus a second. FT8 15 s, FT4 7 s.
 constexpr int minimumTimeoutMs(Ft8Mode mode)

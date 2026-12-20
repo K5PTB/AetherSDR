@@ -139,6 +139,7 @@ constexpr RuleName kRuleNames[] = {
     // The Filters menu's highlight items (mainwindow.ui: "Highlight callsigns worked before
     // on band", ...). The default schemes put them before WSJT-X's 16, so they win.
     {"workedBand", "Worked before on band"},
+    {"worked", "Worked before on any band"},   // not in WSJT-X (Paul, 2026-12-20)
     {"workedToday", "Worked today or yesterday"},
     {"ignored", "Callsign on the Ignore List"},
     {"territory1", "Territory 1"},
@@ -200,6 +201,7 @@ QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme1()
         // decode highlighting, so they win (Paul, 2026-12-09). Off by default, each
         // in the background WSJT-X draws it with (mainwindow.cpp highlight_callsign).
         rule("workedBand", false, "#c3c3c3"),
+        rule("worked", false, "#969696"),   // not in WSJT-X: a grey between its two worked-before greys
         rule("workedToday", false, "#646464"),
         rule("ignored", false, "#550000"),
         rule("territory1", false, "#732bf5"),
@@ -233,6 +235,7 @@ QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme2()
         // decode highlighting, so they win (Paul, 2026-12-09). Off by default, each
         // in the background WSJT-X draws it with (mainwindow.cpp highlight_callsign).
         rule("workedBand", false, "#c3c3c3"),
+        rule("worked", false, "#969696"),   // not in WSJT-X: a grey between its two worked-before greys
         rule("workedToday", false, "#646464"),
         rule("ignored", false, "#550000"),
         rule("territory1", false, "#732bf5"),
@@ -321,7 +324,7 @@ QString Ft8PocConfig::Alerts::categoryName(const QString& key)
 bool Ft8PocConfig::Highlight::isFilterRule(const QString& key)
 {
     static const QStringList keys = {
-        QStringLiteral("workedBand"), QStringLiteral("workedToday"), QStringLiteral("ignored"),
+        QStringLiteral("workedBand"), QStringLiteral("worked"), QStringLiteral("workedToday"), QStringLiteral("ignored"),
         QStringLiteral("territory1"), QStringLiteral("territory2"), QStringLiteral("territory3"),
         QStringLiteral("territory4"), QStringLiteral("whitelist")};
     return keys.contains(key);
@@ -378,12 +381,26 @@ void Ft8PocConfig::normalize()
             fixed.append(r);
         }
         // A missing Filters-menu rule goes to the front (they outrank decode
-        // highlighting, as in WSJT-X); any other missing rule to the end.
+        // highlighting, as in WSJT-X), just after the rule it follows in "Default 1" when
+        // the list has that one (a newer build's rule lands beside its kin); any other
+        // missing rule to the end.
         int front = 0;
-        for (const Rule& r : Highlight::scheme1()) {
+        const QList<Rule> scheme = Highlight::scheme1();
+        for (int i = 0; i < scheme.size(); ++i) {
+            const Rule& r = scheme[i];
             if (seen.contains(r.key)) continue;
-            if (Highlight::isFilterRule(r.key)) fixed.insert(front++, r);
-            else fixed.append(r);
+            if (Highlight::isFilterRule(r.key)) {
+                int at = -1;
+                if (i > 0 && Highlight::isFilterRule(scheme[i - 1].key))
+                    for (int j = 0; j < fixed.size(); ++j)
+                        if (fixed[j].key == scheme[i - 1].key) at = j + 1;
+                if (at < 0) at = front;
+                fixed.insert(at, r);
+                if (at <= front) ++front;
+            } else {
+                fixed.append(r);
+            }
+            seen.append(r.key);
         }
         highlight.rules = fixed;
         highlight.lotwUrl = highlight.lotwUrl.trimmed();

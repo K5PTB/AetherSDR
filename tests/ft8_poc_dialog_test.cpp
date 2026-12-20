@@ -44,6 +44,7 @@
 #include <QMouseEvent>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFontInfo>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -1293,6 +1294,18 @@ int main(int argc, char** argv)
               "...above Tx1");
         check(gen && tx1Text && xIn(gen) == xIn(tx1Text), "...left-aligned with the Tx text boxes");
         if (gen) check(gen->width() <= gen->sizeHint().width() + 1, "...as wide as its own label");
+        // Tx5 (an editable drop-down) shows its text in the same font as the other Tx boxes (Paul, 2026-12-20).
+        {
+            auto* tx5 = dialog.findChild<QComboBox*>(QStringLiteral("ft8Tx5"));
+            auto* tx1Edit = qobject_cast<QLineEdit*>(tx1Text);
+            QLineEdit* tx5Edit = tx5 ? tx5->lineEdit() : nullptr;
+            const QFontInfo f1 = tx1Edit ? QFontInfo(tx1Edit->font()) : QFontInfo(QFont());
+            const QFontInfo f5 = tx5Edit ? QFontInfo(tx5Edit->font()) : QFontInfo(QFont());
+            std::printf("      Tx1 font %s %dpx, Tx5 font %s %dpx\n", qPrintable(f1.family()), f1.pixelSize(),
+                        qPrintable(f5.family()), f5.pixelSize());
+            check(tx1Edit && tx5Edit && f1.family() == f5.family() && f1.pixelSize() == f5.pixelSize() && f1.fixedPitch(),
+                  "Tx5's text is in the Tx boxes' monospace font and size");
+        }
 
         // The group at the right of the left panel.
         const char* const names[] = {"ft8TxFirst", "ft8HoldTx", "ft8TxOffset", "ft8RxOffset", "ft8Report"};
@@ -1527,6 +1540,36 @@ int main(int argc, char** argv)
             settle(100);
             check(lastItem && activity->rowCount() == lastRow + 1 && activity->item(lastRow, 4) == lastItem,
                   "a log reload and a LoTW list load leave the shown rows as they were (the same items)");
+
+            // A selected row keeps its own colour (Paul, 2026-12-20: a double-clicked decode turned the default
+            // colour). A test row in a vivid colour, selected; its text must still be drawn in that colour.
+            {
+                const QColor vivid(255, 60, 200);
+                const int r = activity->rowCount();
+                activity->insertRow(r);
+                for (int c = 0; c < activity->columnCount(); ++c) {
+                    auto* item = new QTableWidgetItem(c == 4 ? QStringLiteral("CQ WWWWWW MMMM") : QStringLiteral("8888"));
+                    item->setForeground(vivid);
+                    activity->setItem(r, c, item);
+                }
+                activity->scrollToItem(activity->item(r, 4));
+                activity->selectRow(r);
+                settle(50);
+                const QRect rect = activity->visualItemRect(activity->item(r, 4));
+                const QImage img = activity->viewport()->grab(rect).toImage();
+                int near = 0;
+                for (int y = 0; y < img.height(); ++y)
+                    for (int x = 0; x < img.width(); ++x) {
+                        const QColor p = img.pixelColor(x, y);
+                        if (std::abs(p.red() - vivid.red()) + std::abs(p.green() - vivid.green())
+                                + std::abs(p.blue() - vivid.blue()) < 90)
+                            ++near;
+                    }
+                std::printf("      selected row: %d pixels near its colour in a %dx%d cell\n", near, img.width(), img.height());
+                check(activity->item(r, 4)->isSelected() && near >= 20, "a selected decode keeps its highlight colour");
+                activity->clearSelection();
+                activity->removeRow(r);
+            }
 
             // A UDP HighlightCallsign recolors the shown rows carrying the call as a word, and only those
             // (displaytext.cpp:822 highlight_callsign, FindWholeWords); "last period only" looks in the newest one.
@@ -1968,31 +2011,45 @@ int main(int argc, char** argv)
             check(!mapWidget->dayNightTerminatorVisible() && !model.config().map.dayNight, "Day/night applies and is saved");
             dark->setChecked(true);
             check(model.config().map.dark, "Dark map is saved");
-            // White callsigns on the dark map, not dark ones with a light outline (Paul, 2026-12-20). The flat view's
-            // marker batch draws them so: light text, dark outline.
+            // Each callsign in its dot and path colour, with no outline, on either basemap; the station's own in the
+            // plain colour (Paul, 2026-12-20). The flat view's marker batch draws them so.
             auto* flat = mapWidget->findChild<MapView*>();
-            check(flat && flat->lightMarkerLabels(), "Dark map: the flat map's callsigns are white labels");
-            if (flat) {
-                flat->setMarkers({MapView::Marker{30.0, -97.0, QStringLiteral("W1AW")}});
+            const QColor plain = Ft8PocDialog::mapMarkerColor(QColor());
+            auto checkColored = [&](const char* what) {
+                if (!flat) return;
+                check(flat->coloredMarkerLabels(), (std::string(what) + ": the flat map's callsigns are coloured").c_str());
+                flat->setMarkers({MapView::Marker{30.0, -97.0, QStringLiteral("W1AW"), {}, QColor(255, 200, 0)}});
                 auto* batch = MapBatchItemTestAccess::batchOf(flat);
-                check(batch && MapBatchItemTestAccess::labelText(*batch) == QColor(Qt::white)
-                          && MapBatchItemTestAccess::labelHalo(*batch).lightness() < 128,
-                      "...drawn white, with a dark outline");
-                // The station's own callsign too (Paul, 2026-12-20: it stayed dark).
+                check(batch && !MapBatchItemTestAccess::labelText(*batch).isValid()
+                          && !MapBatchItemTestAccess::labelHalo(*batch).isValid(),
+                      "...in each marker's own colour (no fixed text colour), with no outline");
                 flat->setHomePosition(30.2, -97.7, QStringLiteral("K5PTB"));
                 const QList<MapMarkerItem*> homes = MapBatchItemTestAccess::homeMarkersOf(flat);
-                bool light = !homes.isEmpty();
-                for (MapMarkerItem* h : homes) light = light && h->lightLabel();
-                check(light, "...and the station's own callsign is white too");
-                {   // ...and a home marker made after the option is set (a fresh map: the create path)
-                    MapView fresh;
-                    fresh.setLightMarkerLabels(true);
-                    fresh.setHomePosition(30.2, -97.7, QStringLiteral("K5PTB"));
-                    const QList<MapMarkerItem*> made = MapBatchItemTestAccess::homeMarkersOf(&fresh);
-                    bool all = !made.isEmpty();
-                    for (MapMarkerItem* h : made) all = all && h->lightLabel();
-                    check(all, "...also when the station's marker is made after Dark map is on");
-                }
+                bool home = !homes.isEmpty();
+                for (MapMarkerItem* h : homes) home = home && h->labelColor() == plain;
+                check(home && plain.isValid(), "...and the station's own callsign in the plain colour, no outline");
+            };
+            checkColored("Dark map");
+            {   // A home marker made after the option is set (a fresh map: the create path).
+                MapView fresh;
+                fresh.setColoredMarkerLabels(true, plain);
+                fresh.setHomePosition(30.2, -97.7, QStringLiteral("K5PTB"));
+                const QList<MapMarkerItem*> made = MapBatchItemTestAccess::homeMarkersOf(&fresh);
+                bool all = !made.isEmpty();
+                for (MapMarkerItem* h : made) all = all && h->labelColor() == plain;
+                check(all, "...also when the station's marker is made after the option is on");
+            }
+            {   // A map that does not ask keeps the old look: dark text, light outline.
+                MapView other;
+                other.setMarkers({MapView::Marker{30.0, -97.0, QStringLiteral("W1AW")}});
+                other.setHomePosition(30.2, -97.7, QStringLiteral("K5PTB"));
+                auto* batch = MapBatchItemTestAccess::batchOf(&other);
+                bool homeDefault = !MapBatchItemTestAccess::homeMarkersOf(&other).isEmpty();
+                for (MapMarkerItem* h : MapBatchItemTestAccess::homeMarkersOf(&other))
+                    homeDefault = homeDefault && !h->labelColor().isValid();
+                check(!other.coloredMarkerLabels() && batch && MapBatchItemTestAccess::labelText(*batch).isValid()
+                          && MapBatchItemTestAccess::labelHalo(*batch).isValid() && homeDefault,
+                      "other maps keep dark labels with a light outline");
             }
             bright->setValue(55);
             check(model.config().map.brightness == 55, "Brightness is saved");
@@ -2000,15 +2057,8 @@ int main(int argc, char** argv)
             paths->setChecked(false);
             dayNight->setChecked(true);
             dark->setChecked(false);
-            if (auto* flat = mapWidget->findChild<MapView*>()) {
-                auto* batch = MapBatchItemTestAccess::batchOf(flat);
-                check(!flat->lightMarkerLabels() && batch && MapBatchItemTestAccess::labelText(*batch).lightness() < 128,
-                      "Dark map off: the labels are dark again, as the other maps draw them");
-                bool dark = true;
-                for (MapMarkerItem* h : MapBatchItemTestAccess::homeMarkersOf(flat)) dark = dark && !h->lightLabel();
-                check(dark && !MapBatchItemTestAccess::homeMarkersOf(flat).isEmpty(), "...the station's own callsign too");
-                flat->setMarkers({});
-            }
+            checkColored("Light map");   // the same on the light basemap (Paul, 2026-12-20)
+            if (flat) flat->setMarkers({});
             bright->setValue(100);
             check(mapWidget->projectionMode() == MapDisplayWidget::ProjectionMode::Flat && !mapWidget->pathsVisible()
                       && mapWidget->dayNightTerminatorVisible(),

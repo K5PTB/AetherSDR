@@ -382,13 +382,15 @@ void testHighlightKeys(const Fixture& fx)
     f.showOnly = {QStringLiteral("JA")};
     f.twoDays = false;
     const auto keys = [&](const char* m) { return Ft8DecodeFilter::highlightKeys(QString::fromLatin1(m), f, fx.ctx()); };
-    check(keys("CQ K1ABC FN42") == QSet<QString>({"workedBand", "workedToday", "ignored", "territory3"}),
-          "keys: worked on band, today, ignored and in territory 3 together");
-    check(keys("CQ G3ABC IO91").isEmpty(), "keys: worked on 40m only, yesterday, not in the lists");
+    check(keys("CQ K1ABC FN42") == QSet<QString>({"workedBand", "worked", "workedToday", "ignored", "territory3"}),
+          "keys: worked on band (so on any band too), today, ignored and in territory 3 together");
+    check(keys("CQ G3ABC IO91") == QSet<QString>({"worked"}),
+          "keys: worked on 40m only, yesterday, not in the lists: worked before on any band, not on this one");
+    check(keys("CQ VK2ABC QF56").isEmpty(), "keys: never worked, in no list: none");
     f.twoDays = true;
-    check(keys("CQ G3ABC IO91") == QSet<QString>({"workedToday"}), "keys: yesterday counts with the quick filter");
+    check(keys("CQ G3ABC IO91") == QSet<QString>({"worked", "workedToday"}), "keys: yesterday counts with the quick filter");
     check(keys("CQ DL1ABC JO62") == QSet<QString>({"territory1"}), "keys: territory 1");
-    check(keys("CQ JA1XYZ PM95") == QSet<QString>({"workedBand", "whitelist"}), "keys: whitelist entry in the call");
+    check(keys("CQ JA1XYZ PM95") == QSet<QString>({"workedBand", "worked", "whitelist"}), "keys: whitelist entry in the call");
     check(keys("TNX 73").isEmpty(), "keys: no sender, none");
 }
 

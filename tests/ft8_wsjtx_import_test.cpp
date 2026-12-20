@@ -180,8 +180,8 @@ void binaryValues()
               "applied: colors (background, else foreground) and enabled flags");
         check(lotw == lotwBefore, "a rule with no color in WSJT-X keeps ours");
         const int firstDecode = int(order.indexOf(QLatin1String("cq")));
-        check(firstDecode == 8 && order.value(9) == QLatin1String("myCall") && order.size() == Ft8PocConfig::Highlight::ruleKeys().size(),
-              "applied: WSJT-X's order, after the eight Filters rules, none lost");
+        check(firstDecode == 9 && order.value(10) == QLatin1String("myCall") && order.size() == Ft8PocConfig::Highlight::ruleKeys().size(),
+              "applied: WSJT-X's order, after the nine Filters rules, none lost");
     }
 
     const Item* st = find(scan, "Configuration/stations");

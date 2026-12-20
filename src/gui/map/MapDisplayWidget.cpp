@@ -241,9 +241,9 @@ void MapDisplayWidget::setCityLightsFaintLights(int percent)
     }
 }
 
-void MapDisplayWidget::setLightMarkerLabels(bool light)
+void MapDisplayWidget::setColoredMarkerLabels(bool colored, const QColor& homeLabel)
 {
-    m_flatView->setLightMarkerLabels(light);
+    m_flatView->setColoredMarkerLabels(colored, homeLabel);
 }
 
 void MapDisplayWidget::setBasemapDarkEnabled(bool enabled)

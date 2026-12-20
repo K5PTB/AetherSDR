@@ -78,6 +78,8 @@ struct FakePort : Ft8QsoPort {
     bool isTransmitting() const override { return transmitting; }
     bool isTuning() const override { return tuning; }
     int watchdogMinutesLeft() const override { return 5; }
+    int restarts = 0;
+    void restartOver() override { ++restarts; }
 };
 
 Ft8PocConfig config(const QString& mode = QStringLiteral("FT8"))
@@ -451,13 +453,25 @@ void keysDriveTheEngine()
 void everyUpdateFieldIsApplied()
 {
     Rig r;
-    // restartTx has no engine counterpart (the engine reads the message again at its next over), but the
-    // rest is applied: a Now click during an over changes the selection and nothing else.
+    // restartTx (WSJT-X's m_restart): a Now click during an over changes the selection and restarts the over on the
+    // air with it, on the same key; nothing else (Paul, 2026-12-20). The restart runs after the update, as
+    // WSJT-X's guiUpdate picks the flag up on its next tick.
     r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
     r.overStarts();
     r.w<QPushButton>("ft8TxNow3")->click();
-    check(r.next() == 3 && r.port.haltCalls == 0 && r.port.transmitting, "Now during an over only changes the next message");
+    check(r.next() == 3 && r.port.haltCalls == 0 && r.port.transmitting && r.port.restarts == 0,
+          "Now during an over changes the next message (the restart is not yet made)");
+    QCoreApplication::processEvents();
+    check(r.port.restarts == 1, "...and then restarts the over with it");
+    // A double-click on another decode during an over: the new QSO's message at once (late decodes).
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ K1ABC FN42"), -12, 1200), Qt::NoModifier);
+    QCoreApplication::processEvents();
+    check(r.port.restarts == 2 && r.panel.nextMessage().startsWith(QLatin1String("K1ABC K5PTB")),
+          "a double-click on another decode during an over restarts it with the call to that station");
     r.overEnds();
+    r.w<QPushButton>("ft8TxNow2")->click();
+    QCoreApplication::processEvents();
+    check(r.port.restarts == 2, "with no over on the air, nothing is restarted (the next over reads the message)");
     // haltTx: a decode cannot halt, but Halt from the sequencer reaches the engine.
     const int halts = r.port.haltCalls;
     r.panel.onStopped();

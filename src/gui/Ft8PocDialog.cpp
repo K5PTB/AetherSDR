@@ -91,6 +91,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardItemModel>
+#include <QStyledItemDelegate>
 #include <QTableWidget>
 #include <QTimeZone>
 #include <QTimer>
@@ -174,6 +175,24 @@ void tagSimulated(QTableWidget* table, int row, const Ft8PocDecode& d)
         if (QTableWidgetItem* item = table->item(row, c)) item->setToolTip(tip);
 }
 
+// A selected row keeps its highlight colour (Paul, 2026-12-20): the window's chrome sets one selection text colour for
+// every view, which turned a double-clicked decode from its rule's colour to the default. The selection fill still
+// marks the row; a row with no colour of its own keeps the table's text colour.
+class KeepRowColorDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+    void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (!(option->state & QStyle::State_Selected)) return;
+        const QVariant fg = index.data(Qt::ForegroundRole);
+        const QColor color = fg.isValid() ? fg.value<QBrush>().color() : option->palette.color(QPalette::Text);
+        option->palette.setColor(QPalette::HighlightedText, color);
+    }
+};
+
 QTableWidget* makeTable(QWidget* parent)
 {
     auto* t = new QTableWidget(0, ColCount, parent);
@@ -196,6 +215,7 @@ QTableWidget* makeTable(QWidget* parent)
     t->horizontalHeader()->setStretchLastSection(false);
     t->horizontalHeader()->setMinimumSectionSize(24);
     t->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    t->setItemDelegate(new KeepRowColorDelegate(t));
     return t;
 }
 
@@ -430,6 +450,9 @@ QToolButton[chip="true"]:checked { color: {{color.canon.onAccent}}; background: 
 /* The six Tx rows are compact (Ft8QsoPanel): less padding than the window's controls. */
 QLineEdit[compact="true"] { padding: 1px 6px; }
 QComboBox[compact="true"] { padding: 1px 6px; min-height: 0px; }
+/* Tx5 is an editable drop-down: its text field takes the combo's font, not the QLineEdit rule above it in the
+   chrome, so it is given the same monospace face and size as the Tx1-Tx6 text boxes (Paul, 2026-12-20). */
+QComboBox#ft8Tx5 { font-family: "SF Mono", "Menlo", "Consolas", monospace; font-size: 13px; }
 /* The respond box: its padding trimmed so the DX Call row ends where the big buttons do (Paul, 2026-12-20). */
 QComboBox[tight="true"] { padding: 1px 2px; }
 QSpinBox[compact="true"] { padding: 1px 16px 1px 6px; min-height: 0px; }   /* the right padding is the steppers' */
@@ -1992,7 +2015,9 @@ void Ft8PocDialog::applyMapLook()
     m_map->setPathsVisible(mp.paths);
     m_map->setDayNightTerminatorVisible(mp.dayNight);
     m_map->setBasemapDarkEnabled(mp.dark);
-    m_map->setLightMarkerLabels(mp.dark);   // white callsigns on the dark map (Paul, 2026-12-20)
+    // Each callsign in its dot and path colour, with no outline, on either basemap; the station's own in the plain
+    // colour, as an "Other" station's (Paul, 2026-12-20).
+    m_map->setColoredMarkerLabels(true, mapMarkerColor(QColor()));
     m_map->setBasemapBrightness(mp.brightness);
 }
 

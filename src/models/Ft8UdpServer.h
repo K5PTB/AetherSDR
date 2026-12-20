@@ -20,6 +20,7 @@
 #include "models/Ft8UdpMessages.h"
 
 #include <QColor>
+#include <QHash>
 #include <QHostAddress>
 #include <QNetworkAddressEntry>
 #include <QList>
@@ -138,6 +139,7 @@ private:
     Ft8Udp::StatusFields m_status;
     bool m_haveStatus = false;
     QByteArray m_lastStatus;
+    QHash<QString, qint64> m_ignoredLogged;   // sender -> when its last "ignored" line was logged
     QList<Ft8Udp::DecodeFields> m_decodes;
 };
 

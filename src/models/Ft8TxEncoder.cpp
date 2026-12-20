@@ -158,7 +158,7 @@ QString precheck(const QString& mode, const QString& message, QString* msg)
 
 Ft8TxEncoding runFt8code(const QString& mode, const QString& msg, const QString& toolDir)
 {
-    const QString tool = QDir(toolDir).filePath("ft8code");
+    const QString tool = QDir(toolDir).filePath(Ft8TxEncoder::toolFileName());
     const QFileInfo info(tool);
     if (!info.isFile() || !info.isExecutable())
         return refuse(QStringLiteral("%1 not found in %2").arg(info.fileName(), toolDir));
@@ -223,6 +223,15 @@ Ft8EncoderBackend Ft8TxEncoder::backendFromName(const QString& name)
     if (name == QLatin1String("internal")) return Ft8EncoderBackend::Internal;
     if (name == QLatin1String("both")) return Ft8EncoderBackend::Both;
     return Ft8EncoderBackend::Ft8code;
+}
+
+QString Ft8TxEncoder::toolFileName()
+{
+#ifdef Q_OS_WIN
+    return QStringLiteral("ft8code.exe");
+#else
+    return QStringLiteral("ft8code");
+#endif
 }
 
 QString Ft8TxEncoder::backendName(Ft8EncoderBackend backend)

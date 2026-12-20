@@ -83,6 +83,9 @@ public:
 
     // Upper case, runs of whitespace collapsed to one space, trimmed.
     static QString normalize(const QString& message);
+
+    // The tool's file name: "ft8code.exe" on Windows, "ft8code" elsewhere (WSJT-X installs it beside jt9).
+    static QString toolFileName();
 };
 
 } // namespace AetherSDR

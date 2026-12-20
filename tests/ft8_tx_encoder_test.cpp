@@ -437,6 +437,12 @@ int main()
               "backend names: ft8code is the default for anything unknown");
         e = E::encode("FT8", "CQ K5PTB EM13", "/nonexistent/dir");
         check(!e.ok && e.error.contains("not found"), "the default backend is still ft8code (it needs the tool)");
+#ifdef Q_OS_WIN
+        check(E::toolFileName() == "ft8code.exe", "Windows: the tool is ft8code.exe, as WSJT-X installs it");
+#else
+        check(E::toolFileName() == "ft8code", "the tool is ft8code");
+#endif
+        check(e.error.startsWith(E::toolFileName() + " not found"), "the refusal names the file it looked for");
         e = E::encode("FT8", "CQ K5PTB EM13", "/nonexistent/dir", Ft8EncoderBackend::Internal);
         check(e.ok && e.tones.size() == 79, "the internal backend needs no tool");
         e = E::encode("FT8", "CQ K5PTB EM13", "/nonexistent/dir", Ft8EncoderBackend::Both);

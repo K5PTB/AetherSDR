@@ -835,13 +835,13 @@ void colorsPageRoundTrip()
 {
     // Two rules start with a color of their own; "Default" restores only the selected one.
     Ft8PocConfig start = configured();
-    start.highlight.rules[15].color = QStringLiteral("#123456");   // New DXCC
-    start.highlight.rules[16].color = QStringLiteral("#654321");   // New DXCC on Band
+    start.highlight.rules[16].color = QStringLiteral("#123456");   // New DXCC
+    start.highlight.rules[17].color = QStringLiteral("#654321");   // New DXCC on Band
     Ft8ConfigDialog d(start, QString(), QString());
     auto* table = find<QTableWidget>(d, "ft8CfgRules");
-    check(table && table->rowCount() == 24, "the Colors page lists the 16 WSJT-X rules and the 8 Filters menu rules");
-    check(table->item(8, 0)->text() == QLatin1String("My Call in message")
-              && table->item(23, 0)->text() == QLatin1String("Transmitted message"),
+    check(table && table->rowCount() == 25, "the Colors page lists the 16 WSJT-X rules and the 9 Filters menu rules");
+    check(table->item(9, 0)->text() == QLatin1String("My Call in message")
+              && table->item(24, 0)->text() == QLatin1String("Transmitted message"),
           "WSJT-X's rules follow the Filters menu rules, in its Default 1 order");
     check(find<QCheckBox>(d, "ft8CfgHlByMode")->isEnabled() && find<QCheckBox>(d, "ft8CfgHl73")->isEnabled()
               && find<QPushButton>(d, "ft8CfgReset1")->isEnabled() && find<QLineEdit>(d, "ft8CfgLotwUrl")->isEnabled()
@@ -859,20 +859,20 @@ void colorsPageRoundTrip()
         const QImage img = table->item(row, 1)->data(Qt::DecorationRole).value<QIcon>().pixmap(40, 16).toImage();
         return img.pixelColor(img.width() / 2, img.height() / 2);
     };
-    check(table->columnCount() == 2 && swatchAt(15) == QColor(0x12, 0x34, 0x56),
+    check(table->columnCount() == 2 && swatchAt(16) == QColor(0x12, 0x34, 0x56),
           "each rule row has one color swatch (its icon)");
-    table->selectRow(15);
-    check(swatchAt(15) == QColor(0x12, 0x34, 0x56) && table->item(15, 1)->background().style() == Qt::NoBrush,
+    table->selectRow(16);
+    check(swatchAt(16) == QColor(0x12, 0x34, 0x56) && table->item(16, 1)->background().style() == Qt::NoBrush,
           "the swatch survives selecting its row");
     table->selectRow(0);
     check(find<QPushButton>(d, "ft8CfgRuleColor")->isEnabled() && find<QPushButton>(d, "ft8CfgRuleDefault")->isEnabled(),
           "the Color and Default buttons are enabled");
 
     // Disable the first rule, move the third up, restore a color, set an option.
-    table->item(8, 0)->setCheckState(Qt::Unchecked);
-    table->selectRow(10);   // "New Continent on Band"
+    table->item(9, 0)->setCheckState(Qt::Unchecked);
+    table->selectRow(11);   // "New Continent on Band"
     find<QPushButton>(d, "ft8CfgRuleUp")->click();
-    table->selectRow(15);   // "New DXCC"
+    table->selectRow(16);   // "New DXCC"
     find<QPushButton>(d, "ft8CfgRuleDefault")->click();
     find<QCheckBox>(d, "ft8CfgHlByMode")->setChecked(true);
     find<QCheckBox>(d, "ft8CfgHlOnlyFields")->setChecked(true);
@@ -883,12 +883,12 @@ void colorsPageRoundTrip()
     find<QSpinBox>(d, "ft8CfgLotwDays")->setValue(30);
     find<QPushButton>(d, "ft8CfgOk")->click();
     const Ft8PocConfig::Highlight& h = d.config().highlight;
-    check(!h.rules[8].enabled && h.rules[8].key == QLatin1String("myCall"), "OK returns a disabled rule");
-    check(h.rules[9].key == QLatin1String("continentBand") && h.rules[10].key == QLatin1String("continent"),
+    check(!h.rules[9].enabled && h.rules[9].key == QLatin1String("myCall"), "OK returns a disabled rule");
+    check(h.rules[10].key == QLatin1String("continentBand") && h.rules[11].key == QLatin1String("continent"),
           "OK returns the moved rule order");
-    check(h.rules[15].key == QLatin1String("dxcc") && h.rules[15].color == QLatin1String("#ff00ff"),
+    check(h.rules[16].key == QLatin1String("dxcc") && h.rules[16].color == QLatin1String("#ff00ff"),
           "OK returns the rule's Default 1 color after Default");
-    check(h.rules[16].key == QLatin1String("dxccBand") && h.rules[16].color == QLatin1String("#654321"),
+    check(h.rules[17].key == QLatin1String("dxccBand") && h.rules[17].color == QLatin1String("#654321"),
           "Default leaves the other rules' colors alone");
     check(h.byMode && h.onlyFields && !h.also73 && h.allFromStation && h.lotwUrl == QLatin1String("http://example.invalid/lotw.csv")
               && h.lotwDays == 30,
@@ -899,7 +899,7 @@ void colorsPageRoundTrip()
     find<QPushButton>(d2, "ft8CfgReset2")->click();
     find<QPushButton>(d2, "ft8CfgOk")->click();
     check(d2.config().highlight.rules == Ft8PocConfig::Highlight::scheme2()
-              && d2.config().highlight.rules[8].key == QLatin1String("lotw"),
+              && d2.config().highlight.rules[9].key == QLatin1String("lotw"),
           "Reset Highlighting to Default 2");
     Ft8ConfigDialog d3(d2.config(), QString(), QString());
     find<QPushButton>(d3, "ft8CfgReset1")->click();
@@ -1078,15 +1078,15 @@ void filtersPageRoundTrip()
         Ft8ConfigDialog d(configured(), QString(), QString());
         auto* table = find<QTableWidget>(d, "ft8CfgRules");
         find<QCheckBox>(d, "ft8CfgHl_ignored")->setChecked(true);
-        check(table->item(2, 0)->text() == QLatin1String("Callsign on the Ignore List")
-                  && table->item(2, 0)->checkState() == Qt::Checked,
+        check(table->item(3, 0)->text() == QLatin1String("Callsign on the Ignore List")
+                  && table->item(3, 0)->checkState() == Qt::Checked,
               "ticking a Filters highlight item ticks its Colors rule");
-        table->item(7, 0)->setCheckState(Qt::Checked);
+        table->item(8, 0)->setCheckState(Qt::Checked);
         check(find<QCheckBox>(d, "ft8CfgHl_whitelist")->isChecked(), "ticking the Colors rule ticks the Filters item");
         find<QPushButton>(d, "ft8CfgOk")->click();
         const auto& rules = d.config().highlight.rules;
-        check(rules[2].key == QLatin1String("ignored") && rules[2].enabled && rules[7].key == QLatin1String("whitelist")
-                  && rules[7].enabled && !rules[1].enabled,
+        check(rules[3].key == QLatin1String("ignored") && rules[3].enabled && rules[8].key == QLatin1String("whitelist")
+                  && rules[8].enabled && !rules[2].enabled,
               "OK returns the highlight rules enabled");
     }
 }
@@ -1469,7 +1469,7 @@ void wsjtxImportThroughTheWindow()
         check(c.frequencies.list.contains(added1) && c.frequencies.list.contains(added2) && !c.frequencies.list.contains(dropped)
                   && c.frequencies.stations.size() == 2 && c.station.iaruRegion == 2,
               "...the frequency list and Station Information");
-        check(c.highlight.rules.size() == Ft8PocConfig::Highlight::ruleKeys().size() && c.highlight.rules.value(8).key == QLatin1String("cq"),
+        check(c.highlight.rules.size() == Ft8PocConfig::Highlight::ruleKeys().size() && c.highlight.rules.value(9).key == QLatin1String("cq"),
               "...and the color rules in WSJT-X's order");
         Ft8Fake::waitFor([&] { return store->values.value(QString::fromLatin1(Ft8LogSecrets::kEqslKey)) == QLatin1String("FAKE-EQSL-PASSWORD"); });
         check(store->values.value(QString::fromLatin1(Ft8LogSecrets::kCloudlogKey)) == QLatin1String("FAKE-API-KEY-0000")

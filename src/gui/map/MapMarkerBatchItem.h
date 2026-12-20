@@ -31,7 +31,8 @@ public:
     ~MapMarkerBatchItem() override;
 
     void setMarkers(const QVector<MapView::Marker>& markers);
-    // The labels' outline and text colours; the cached image is drawn again.
+    // The labels' outline and text colours; the cached image is drawn again. An invalid outline draws none; an invalid
+    // text colour draws each label in its marker's colour.
     void setLabelColors(const QColor& labelHalo, const QColor& labelText);
     int markerAt(const QPointF& projPos) const;
     const MapView::Marker& marker(int index) const { return m_markers.at(index); }

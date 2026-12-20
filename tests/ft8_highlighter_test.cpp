@@ -146,7 +146,7 @@ void testEveryRule(const Fixture& fx)
         const QString name2 = QStringLiteral("rule %1 does not apply").arg(key);
         check(miss(fx, key, c.doesNot), qPrintable(name2));
     }
-    check(Ft8PocConfig::Highlight::ruleKeys().size() == 24, "there are 16 WSJT-X rules and 8 Filters menu rules");
+    check(Ft8PocConfig::Highlight::ruleKeys().size() == 25, "there are 16 WSJT-X rules and 9 Filters menu rules");
 }
 
 void testPriority(const Fixture& fx)
@@ -155,9 +155,9 @@ void testPriority(const Fixture& fx)
     for (auto& r : h.rules) r.enabled = true;
     // DL1ABC: new DXCC, a new continent on the band (EU was worked on 40m), etc.
     Ft8Highlight r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), h, fx.ctx());
-    // Without filters the 8 Filters menu rules (first in the list) never apply, so the
-    // winner is WSJT-X's third rule, at index 8 + 2.
-    check(r.matched && r.key == QLatin1String("continentBand") && r.priority == 10,
+    // Without filters the 9 Filters menu rules (first in the list) never apply, so the
+    // winner is WSJT-X's third rule, at index 9 + 2.
+    check(r.matched && r.key == QLatin1String("continentBand") && r.priority == 11,
           "priority: the first enabled match in list order wins");
     for (auto& x : h.rules)
         if (x.key == QLatin1String("continentBand")) x.enabled = false;
@@ -198,6 +198,18 @@ void testFilterRules(const Fixture& fx)
     check(result("workedBand", "K5PTB K1ABC FN42").key == QLatin1String("workedBand"),
           "workedBand: a worked call on this band, in a message that is no CQ");
     check(!result("workedBand", "CQ G3ABC IO91").matched, "workedBand: a call worked on another band only does not apply");
+    // Not in WSJT-X (Paul, 2026-12-20): worked before on any band.
+    check(result("worked", "CQ G3ABC IO91").key == QLatin1String("worked") && result("worked", "K5PTB K1ABC FN42").matched,
+          "worked: a call worked on another band applies, and one worked on this band");
+    check(!result("worked", "CQ K2ABC FN20").matched, "worked: a call never worked does not apply");
+    {
+        Ft8PocConfig::Highlight both;
+        for (auto& x : both.rules)
+            x.enabled = x.key == QLatin1String("workedBand") || x.key == QLatin1String("worked");
+        check(Ft8Highlighter::classify(QStringLiteral("CQ K1ABC FN42"), both, c).key == QLatin1String("workedBand")
+                  && Ft8Highlighter::classify(QStringLiteral("CQ G3ABC IO91"), both, c).key == QLatin1String("worked"),
+              "both on, default order: worked on this band shows its own color, worked on another band the any-band one");
+    }
     check(result("ignored", "CQ K1ABC FN42").matched && !result("ignored", "CQ K2ABC FN20").matched,
           "ignored: the sender is on the Ignore List (exact call)");
     check(result("territory1", "CQ DL1ABC JO62").matched && !result("territory1", "CQ K2ABC FN20").matched

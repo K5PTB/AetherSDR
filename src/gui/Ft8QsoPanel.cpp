@@ -132,6 +132,7 @@ void upperInPlace(QLineEdit* edit, const QString& text)
 
 bool Ft8TxControllerPort::enableTx() { return m_c && m_c->enableTx(); }
 void Ft8TxControllerPort::disableTx() { if (m_c) { m_c->disableTx(); } }
+void Ft8TxControllerPort::restartOver() { if (m_c) { m_c->restartOver(); } }
 void Ft8TxControllerPort::halt() { if (m_c) { m_c->halt(); } }
 void Ft8TxControllerPort::haltBecause(const QString& reason) { if (m_c) { m_c->halt(reason); } }
 bool Ft8TxControllerPort::tune(bool on) { return m_c && m_c->tune(on); }
@@ -1122,8 +1123,9 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
         emit engineSettingsChanged();
     }
     // The engine: stop first, then disable, then enable (the order of on_stopTxButton_clicked,
-    // auto_tx_mode and the quick-call enable). restartTx has no counterpart: the engine reads the
-    // message again at its next over, and does not restart one on the air.
+    // auto_tx_mode and the quick-call enable); then a restart of the over on the air with the message as
+    // it now stands (restartTx, WSJT-X's m_restart: a double-click, a Tx button or an auto-sequence step
+    // during an over sends the new message at once, on the same key).
     if (m_port) {
         if (u.haltTx) {
             if (u.haltReason.isEmpty()) m_port->halt();
@@ -1138,6 +1140,13 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
     }
     if (u.enableTx) {
         startEnable();
+    }
+    if (u.restartTx && !u.haltTx && m_port && m_port->isTransmitting()) {
+        // After this update has run to its end, as WSJT-X's guiUpdate picks m_restart up on its next tick: the
+        // restart reports a new over, which the sequencer takes as one (onOverStarted).
+        QMetaObject::invokeMethod(this, [this] {
+            if (m_port && m_port->isTransmitting()) m_port->restartOver();
+        }, Qt::QueuedConnection);
     }
     if (u.qsoComplete) {
         qCInfo(lcFt8Qso) << "QSO complete:" << u.qsoComplete->dxCall << u.qsoComplete->dxGrid

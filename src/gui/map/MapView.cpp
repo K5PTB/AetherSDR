@@ -821,25 +821,31 @@ void MapView::setCityLightsImage(const QImage& image, const QRectF& bounds)
 
 QColor MapView::markerLabelHalo() const
 {
-    return ThemeManager::instance().color(m_lightMarkerLabels ? "color.background.0" : "color.text.primary");
+    return m_coloredMarkerLabels ? QColor() : ThemeManager::instance().color("color.text.primary");
 }
 
 QColor MapView::markerLabelText() const
 {
-    return m_lightMarkerLabels ? QColor(Qt::white) : ThemeManager::instance().color("color.background.0");
+    return m_coloredMarkerLabels ? QColor() : ThemeManager::instance().color("color.background.0");
 }
 
-void MapView::setLightMarkerLabels(bool light)
+QColor MapView::homeLabelColor() const
 {
-    if (light == m_lightMarkerLabels) {
+    return m_coloredMarkerLabels ? m_homeLabelColor : QColor();
+}
+
+void MapView::setColoredMarkerLabels(bool colored, const QColor& homeLabel)
+{
+    if (colored == m_coloredMarkerLabels && homeLabel == m_homeLabelColor) {
         return;
     }
-    m_lightMarkerLabels = light;
+    m_coloredMarkerLabels = colored;
+    m_homeLabelColor = homeLabel;
     if (m_markerBatch != nullptr) {
         m_markerBatch->setLabelColors(markerLabelHalo(), markerLabelText());
     }
     for (MapMarkerItem* marker : std::as_const(m_homeMarkers)) {   // the station's own label too
-        marker->setLightLabel(light);
+        marker->setLabelColor(homeLabelColor());
     }
 }
 
@@ -1207,7 +1213,7 @@ void MapView::rebuildHomeMarkers()
     for (int relativeCopy = -m_worldCopyRange;
          relativeCopy <= m_worldCopyRange; ++relativeCopy) {
         auto* marker = new MapMarkerItem(home, relativeCopy);
-        marker->setLightLabel(m_lightMarkerLabels);
+        marker->setLabelColor(homeLabelColor());
         marker->setZValue(10);
         m_homeMarkers.append(marker);
         m_markerLayer->addItem(marker);

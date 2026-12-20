@@ -512,7 +512,6 @@
       "calls": [
         "abortProducerPtt",
         "captureDaxTxMedia",
-        "noteDaxTxInput",
         "prepareGeneratedTransmit",
         "releaseGeneratedTransmit",
         "requestProducerPttOff",
