@@ -744,11 +744,27 @@ int main(int argc, char** argv)
     injectDrivesTheSequencer();
     workedFromOwnLog();
     multithreadGate();
+    // The jt9 for the replay half: the WSJT-X 3.0.2 reference build when there is one (the Mac's), else an
+    // installed WSJT-X found where the window looks (/usr/bin, C:\WSJT\wsjtx\bin, ...), but only a 3.0.2: the
+    // off-air fixtures were decoded by 3.0.2, so another release could differ for its own reasons.
+    QString jt9;
     if (QFileInfo(toolDir + QStringLiteral("/jt9")).isExecutable()) {
-        replayThroughTheModel(toolDir + QStringLiteral("/jt9"));
-        offAirParity(toolDir + QStringLiteral("/jt9"));
+        jt9 = toolDir + QStringLiteral("/jt9");
     } else {
-        std::printf("SKIP: no jt9 in %s: the replay half did not run\n", qPrintable(toolDir));
+        for (const QString& c : ft8DefaultJt9Candidates()) {
+            if (QFileInfo(c).isFile() && QFileInfo(c).isExecutable() && Ft8Jt9Version::detect(c) == Ft8Jt9Version{3, 0, 2}) {
+                jt9 = c;
+                break;
+            }
+        }
+    }
+    if (!jt9.isEmpty()) {
+        std::printf("      replay half: jt9 %s\n", qPrintable(QDir::toNativeSeparators(jt9)));
+        replayThroughTheModel(jt9);
+        offAirParity(jt9);
+    } else {
+        std::printf("SKIP: no WSJT-X 3.0.2 jt9 in %s or an install location: the replay half did not run\n",
+                    qPrintable(toolDir));
     }
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
