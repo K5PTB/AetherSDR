@@ -7,6 +7,7 @@
 #include "gui/Ft8FoxLogWindow.h"
 #include "gui/Ft8FoxWidgets.h"
 #include "gui/Ft8InputMeter.h"
+#include "gui/CanonMessageBox.h"
 #include "gui/Ft8PocDialog.h"
 #include "gui/Ft8QrzCard.h"
 #include "gui/Ft8QsoPanel.h"
@@ -316,8 +317,10 @@ int main(int argc, char** argv)
                               Qt::LeftButton, Qt::NoModifier);
             QCoreApplication::sendEvent(credit, &press);
             settle(100);
-            auto* box = dialog.findChild<QMessageBox*>(QStringLiteral("ft8WsjtxNotice"));
-            check(box && box->isVisible() && box->text() == notice, "a click on the credit shows the notice");
+            auto* box = dialog.findChild<CanonMessageBox*>(QStringLiteral("ft8WsjtxNotice"));
+            bool shown = false;
+            for (QLabel* l : box ? box->findChildren<QLabel*>() : QList<QLabel*>()) shown = shown || l->text() == notice;
+            check(box && box->isVisible() && shown, "a click on the credit shows the notice, in the window's own message box");
             if (box) box->close();
             settle(50);
         }
@@ -474,10 +477,22 @@ int main(int argc, char** argv)
         if (left) {
             for (const char* n : {"ft8BandCombo", "ft8Mode"}) {
                 QWidget* w = left->findChild<QWidget*>(QString::fromLatin1(n));
-                check(w && yOf(n) >= yOf("ft8DxCall") + left->findChild<QWidget*>(QStringLiteral("ft8DxCall"))->height() + 8,
-                      (std::string(n) + " is in the left grid, below the DX Call row with a gap").c_str());
+                check(w && yOf(n) >= yOf("ft8Respond") + left->findChild<QWidget*>(QStringLiteral("ft8Respond"))->height() + 3,
+                      (std::string(n) + " is in the left grid, below the Auto Seq row").c_str());
             }
-            check(xOf("ft8BandCombo") < xOf("ft8Mode"), "band, then mode, left to right");
+            check(xOf("ft8BandCombo") < xOf("ft8Mode") && yOf("ft8BandCombo") == yOf("ft8Mode"), "band, then mode, left to right");
+            // At the foot (Paul, 2026-12-20): the band and mode end where Tx6 does, and so does the QRZ card.
+            {
+                QWidget* bandBox = left->findChild<QWidget*>(QStringLiteral("ft8BandCombo"));
+                QWidget* tx6 = dialog.findChild<QWidget*>(QStringLiteral("ft8Tx6Text"));
+                QWidget* card = panel->qrzCard();
+                const int tx6Foot = yOf("ft8Tx6Text") + tx6->height();
+                std::printf("      feet: band %d, Tx6 %d, QRZ card %d; tops: card %d, Generate %d\n", yOf("ft8BandCombo") + bandBox->height(),
+                            tx6Foot, yOf("ft8QrzCard") + card->height(), yOf("ft8QrzCard"), yOf("ft8GenStd"));
+                check(std::abs(yOf("ft8BandCombo") + bandBox->height() - tx6Foot) <= 1, "the band and mode end level with Tx6");
+                check(std::abs(yOf("ft8QrzCard") + card->height() - tx6Foot) <= 1 && std::abs(yOf("ft8QrzCard") - yOf("ft8GenStd")) <= 1,
+                      "the QRZ card runs from the top of the Tx column to the foot of Tx6");
+            }
             // A divider at each column's right edge in Band activity and RX Frequency: where a drag resizes it.
             {
                 bool dividers = true;
@@ -503,8 +518,9 @@ int main(int argc, char** argv)
                 if (!dividers) std::printf("      no divider at: %s\n", qPrintable(missing.join(QLatin1String(", "))));
                 check(dividers, "each column in Band activity and RX Frequency has a divider at its right edge in the header");
             }
-            // The four buttons used most (Paul, 2026-12-11): half as tall again as DX Call, one width that spans the DX
-            // row as at the window's smallest, kept when the window is wider; the band and mode are as tall.
+            // The four buttons used most (Paul, 2026-12-11): half as tall again as DX Call, one width, kept when the
+            // window is wider; the band and mode are as tall. Layout v4 (Paul, 2026-12-20): two to a row, Enable TX and
+            // Halt TX over Tune and Log QSO, each pair as wide as the column's widest row.
             {
                 auto* dxBtn = left->findChild<QPushButton*>(QStringLiteral("ft8WaitCall"));
                 auto* pounce = left->findChild<QPushButton*>(QStringLiteral("ft8Pounce"));
@@ -519,15 +535,26 @@ int main(int argc, char** argv)
                 check(big.first()->text() == QLatin1String("Enable TX") && big[1]->text() == QLatin1String("Halt TX"),
                       "the buttons read Enable TX and Halt TX");
                 check(tall && oneWidth, "Enable TX, Halt TX, Tune and Log QSO: one width, 1.5 times the DX Call button's height, bold");
-                check(xOf("ft8EnableTx") < xOf("ft8HaltTx") && xOf("ft8HaltTx") < xOf("ft8Tune") && xOf("ft8Tune") < xOf("ft8LogQso")
-                          && yOf("ft8EnableTx") + big.first()->height() <= yOf("ft8WaitCall"),
-                      "in that order, above the DX Call row");
-                const int rowLeft = xOf("ft8WaitCall"), rowRight = xOf("ft8Pounce") + pounce->width();
-                check(std::abs(xOf("ft8EnableTx") - rowLeft) <= 1 && std::abs(xOf("ft8LogQso") + big.last()->width() - rowRight) <= 4,
-                      "together they span the DX row (DX Call to Pounce)");
-                check(xOf("ft8WaitCall") < xOf("ft8DxCall") && xOf("ft8DxCall") < xOf("ft8AutoSeq") && xOf("ft8AutoSeq") < xOf("ft8Respond")
-                          && xOf("ft8Respond") < xOf("ft8Pounce"),
-                      "the DX row: DX Call, the call, Auto Seq, the respond box, Pounce");
+                check(yOf("ft8EnableTx") == yOf("ft8HaltTx") && xOf("ft8EnableTx") < xOf("ft8HaltTx")
+                          && yOf("ft8Tune") == yOf("ft8LogQso") && xOf("ft8Tune") < xOf("ft8LogQso")
+                          && yOf("ft8EnableTx") + big.first()->height() <= yOf("ft8Tune")
+                          && xOf("ft8EnableTx") == xOf("ft8Tune") && xOf("ft8HaltTx") == xOf("ft8LogQso")
+                          && yOf("ft8Tune") + big.first()->height() <= yOf("ft8WaitCall"),
+                      "Enable TX and Halt TX on one row, Tune and Log QSO under them, above the DX Call row");
+                // The column's widest row: DX Call and the call; Auto Seq, the respond box and Pounce; the band and mode.
+                const auto rightOf = [&](const char* n) { QWidget* w = left->findChild<QWidget*>(QString::fromLatin1(n)); return w ? xOf(n) + w->width() : -1; };
+                const int rowLeft = xOf("ft8WaitCall");
+                const int rowRight = std::max({rightOf("ft8DxCall"), rightOf("ft8Pounce"), rightOf("ft8Mode")});
+                std::printf("      big pairs %d..%d, widest row %d..%d\n", xOf("ft8EnableTx"), rightOf("ft8HaltTx"), rowLeft, rowRight);
+                check(std::abs(xOf("ft8EnableTx") - rowLeft) <= 1 && std::abs(rightOf("ft8HaltTx") - rowRight) <= 4,
+                      "each pair spans the column's widest row");
+                check(yOf("ft8WaitCall") == yOf("ft8DxCall") && xOf("ft8WaitCall") < xOf("ft8DxCall"),
+                      "the DX Call row: the DX Call button, then the call");
+                check(yOf("ft8AutoSeq") > yOf("ft8WaitCall") && std::abs(yOf("ft8AutoSeq") - yOf("ft8Respond")) <= 3
+                          && std::abs(yOf("ft8Respond") - yOf("ft8Pounce")) <= 3 && xOf("ft8AutoSeq") < xOf("ft8Respond")
+                          && xOf("ft8Respond") < xOf("ft8Pounce") && xOf("ft8AutoSeq") <= rowLeft + 1,
+                      "under it, its own row: Auto Seq, the respond box, Pounce");
+                (void)pounce;
                 const int w0 = big.first()->width();
                 const QSize before = dialog.size();
                 dialog.resize(before.width() + 300, before.height());
@@ -693,6 +720,17 @@ int main(int argc, char** argv)
               "a model error shows in the warning chip with its whole text in the tooltip");
         check(chip && chip->text().size() < problem.size() && chip->text().startsWith(QLatin1String("jt9 not found")),
               "...elided to one line in the chip");
+        // A short problem is shown whole: the chip is never narrower than its text while the header has room for it
+        // (Paul, 2026-12-20: "Running, but there is no active slice." was cut short, with space to spare beside it).
+        for (const QString& shortText : {QStringLiteral("Running, but there is no active slice."),
+                                         QStringLiteral("Saving failed: disk full"), QStringLiteral("My Call is not set.")}) {
+            emit model.statusChanged(shortText);
+            settle(100);
+            std::printf("      short warning \"%s\": chip %d wide, shows \"%s\"\n", qPrintable(shortText), chip ? chip->width() : 0,
+                        chip ? qPrintable(chip->text()) : "");
+            check(chip && chip->isVisible() && chip->text() == shortText,
+                  qPrintable(QStringLiteral("a short warning is shown whole: %1").arg(shortText)));
+        }
         emit model.statusChanged(QStringLiteral("Saving failed: disk full"));
         check(dialog.warningText() == QLatin1String("Saving failed: disk full"), "a later problem replaces it");
         QTest_mouseClick(chip);
@@ -1185,6 +1223,15 @@ int main(int argc, char** argv)
                 std::printf("      %s geometry %dx%d+%d+%d hint %dx%d min %dx%d\n", names[i], g[i]->width(), g[i]->height(), g[i]->x(), g[i]->y(),
                             g[i]->sizeHint().width(), g[i]->sizeHint().height(), g[i]->minimumSizeHint().width(), g[i]->minimumSizeHint().height());
             check(ordered, "TX even/1st, Hold TX Freq, TX, RX, Report: one column, top to bottom");
+            // Each on the line of a Tx row, Tx1 to Tx5 (Paul, 2026-12-20).
+            bool level = true;
+            for (int i = 0; i < 5; ++i) {
+                QWidget* box = dialog.findChild<QWidget*>(i == 4 ? QStringLiteral("ft8Tx5") : QStringLiteral("ft8Tx%1Text").arg(i + 1));
+                const int a = yIn(g[i]) + g[i]->height() / 2, b = box ? yIn(box) + box->height() / 2 : -100;
+                std::printf("      %s centre %d, Tx%d centre %d\n", names[i], a, i + 1, b);
+                level = level && std::abs(a - b) <= 1;
+            }
+            check(level, "...each level with its Tx row, Tx1 to Tx5");
             check(static_cast<QCheckBox*>(g[0])->text() == QLatin1String("TX even/1st")
                       && static_cast<QCheckBox*>(g[1])->text() == QLatin1String("Hold TX Freq")
                       && static_cast<QSpinBox*>(g[2])->prefix() == QLatin1String("TX ")
@@ -1226,6 +1273,29 @@ int main(int argc, char** argv)
                                        .arg(kids[j]->objectName()).arg(kids[j]->width()).arg(kids[j]->height()).arg(kids[j]->x()).arg(kids[j]->y());
             check(overlaps.isEmpty(), "no two visible controls of the left panel overlap");
             if (!overlaps.isEmpty()) std::printf("      overlaps: %s\n", qPrintable(overlaps.join(QLatin1String(", "))));
+            // FT4 shows Best S+P in a row of its own: the panel makes room for it instead of squeezing its rows.
+            auto* modeBox = dialog.findChild<QComboBox*>(QStringLiteral("ft8Mode"));
+            const int ft8Index = modeBox ? modeBox->currentIndex() : -1;
+            if (modeBox) {
+                modeBox->setCurrentIndex(modeBox->findText(QStringLiteral("FT4")));
+                emit modeBox->activated(modeBox->currentIndex());
+                settle(300);
+            }
+            auto* bestSp = left->findChild<QPushButton*>(QStringLiteral("ft8BestSp"));
+            check(modeBox && modeBox->currentText() == QLatin1String("FT4") && bestSp && bestSp->isVisible(), "(in FT4, Best S+P is shown)");
+            QStringList ft4Overlaps;
+            const QList<QWidget*> ft4Kids = left->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly);
+            for (int i = 0; i < ft4Kids.size(); ++i)
+                for (int j = i + 1; j < ft4Kids.size(); ++j)
+                    if (ft4Kids[i]->isVisibleTo(left) && ft4Kids[j]->isVisibleTo(left) && ft4Kids[i]->geometry().intersects(ft4Kids[j]->geometry()))
+                        ft4Overlaps << ft4Kids[i]->objectName() + QLatin1Char('/') + ft4Kids[j]->objectName();
+            std::printf("      FT4 overlaps: %s\n", qPrintable(ft4Overlaps.join(QLatin1String(", "))));
+            check(ft4Overlaps.isEmpty(), "in FT4 no two visible controls of the left panel overlap either");
+            if (modeBox && ft8Index >= 0) {
+                modeBox->setCurrentIndex(ft8Index);
+                emit modeBox->activated(ft8Index);
+                settle(300);
+            }
         }
 
         // BP and the CQ chip. Hide list names DL2XYZ; a live decode is fed in.

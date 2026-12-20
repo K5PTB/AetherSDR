@@ -47,6 +47,7 @@ class QSpinBox;
 class QStackedWidget;
 class QTableWidget;
 class QTimer;
+class QVBoxLayout;
 
 namespace AetherSDR {
 
@@ -197,6 +198,7 @@ public:
     // The card's content for `get ft8 qso` (call, name, location, grid; no e-mail).
     QJsonObject qrzSnapshot() const;
     static constexpr int kLookupDebounceMs = 800;
+    static constexpr int kTxRowSpacing = 1;  // between Tx rows, and between the group's lines beside them
     // The visible width of a Tx text box, in characters (layout v2): longer messages scroll.
     static constexpr int kTxBoxChars = 22;   // longer messages scroll in the box (Paul, 2026-12-11: rare)
     // Saved files are being decoded: Enable Tx and Tune are refused ("Replaying files"); Halt works.
@@ -311,6 +313,7 @@ private:
     int compactHeightCap() const;
     void fitToContent(QWidget* w);
     void refitToFonts();
+    void alignToTxRows();
     bool m_refitting = false;
     QList<QWidget*> m_bigCombos;   // the band and mode selectors, as tall as the big buttons
     void addLeftRow(int row, std::initializer_list<QWidget*> widgets, int columns = 1);
@@ -387,6 +390,8 @@ private:
     QSpinBox* m_txOffset{nullptr};
     QSpinBox* m_rxOffset{nullptr};
     QGridLayout* m_leftGrid{nullptr};
+    QVBoxLayout* m_groupBox{nullptr};    // TX even/1st .. Report, level with Tx1..Tx5
+    QGridLayout* m_txGrid{nullptr};      // Generate Std Msgs and Tx1..Tx6
     QWidget* m_pwrBox{nullptr};          // Pwr label + slider + value
     QSlider* m_pwr{nullptr};
     QLabel* m_pwrValue{nullptr};

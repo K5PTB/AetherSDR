@@ -5,6 +5,7 @@
 #include "gui/KeyboardKeyingGuard.h"
 
 #include "CanonIndicators.h"
+#include "CanonMessageBox.h"
 #include "CanonScrollBarStyle.h"
 #include "CanonTableStyle.h"
 #include "FramelessResizer.h"
@@ -219,10 +220,11 @@ public:
 protected:
     void mousePressEvent(QMouseEvent*) override
     {
-        auto* box = new QMessageBox(QMessageBox::Information, tr("WSJT-X copyright notice"),
-                                    QString::fromLatin1(Ft8WsjtxCredit::kNotice), QMessageBox::Ok, window());
+        // The style guide's message box, as the rest of the window is (Paul, 2026-12-20).
+        auto* box = new CanonMessageBox(tr("WSJT-X copyright notice"), QString::fromLatin1(Ft8WsjtxCredit::kNotice), window());
         box->setObjectName(QStringLiteral("ft8WsjtxNotice"));
         box->setAttribute(Qt::WA_DeleteOnClose);
+        box->setDefaultButton(box->addButton(tr("OK"), CanonMessageBox::Role::Accept));
         box->open();   // not exec(): decoding goes on while it is up
     }
 };
@@ -246,10 +248,9 @@ public:
         elide();
     }
     const QString& fullText() const { return m_full; }
-    QSize sizeHint() const override
-    {
-        return {fontMetrics().horizontalAdvance(m_full) + kPad, QLabel::sizeHint().height()};
-    }
+    // The whole text's width, rounded up from the font's fractional advance: a whole-pixel advance can be a fraction
+    // short, and a chip that size cut a short warning ("My Call is not s…") with the header's room to spare beside it.
+    QSize sizeHint() const override { return {textWidth() + kPad, QLabel::sizeHint().height()}; }
     QSize minimumSizeHint() const override { return {60, QLabel::sizeHint().height()}; }
 
 protected:
@@ -258,14 +259,26 @@ protected:
         QLabel::resizeEvent(event);
         elide();
     }
+    // The sheet's font comes with the polish, after the text may have been set.
+    void changeEvent(QEvent* event) override
+    {
+        QLabel::changeEvent(event);
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) {
+            updateGeometry();
+            elide();
+        }
+    }
     void mousePressEvent(QMouseEvent*) override { setFullText(QString()); }
 
 private:
     // The sheet's padding and the rounded ends, which the label's own width includes.
     static constexpr int kPad = 24;
+    int textWidth() const { return int(std::ceil(QFontMetricsF(font()).horizontalAdvance(m_full))) + 1; }
     void elide()
     {
-        setText(fontMetrics().elidedText(m_full, Qt::ElideRight, std::max(0, width() - kPad)));
+        const int room = std::max(0, width() - kPad);
+        // Whole whenever it fits; elidedText alone could still cut a text that fits by its fraction of a pixel.
+        setText(room >= textWidth() ? m_full : fontMetrics().elidedText(m_full, Qt::ElideRight, room));
         updateGeometry();
     }
     QString m_full;
