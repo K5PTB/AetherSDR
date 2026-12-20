@@ -4002,7 +4002,8 @@ void tciDaxCreationKeepsOriginalRequest()
             if (create) { create(0, QStringLiteral("0x4a000001")); }
             f.stream(true, DaxTciFixture::kStream, 0x87654321);
         } else if (interruption == 4) {
-            check(AetherTest::waitFor([&original] { return !original.valid(); }, 4000),
+            // The selection guard is 8 s (the radio's 5 s status cycle plus a margin, RadioModel_DaxTx.cpp).
+            check(AetherTest::waitFor([&original] { return !original.valid(); }, 9000),
                 "unconfirmed stream preparation retires its input within a bounded deadline");
         } else if (interruption == 5) {
             TxOperationIntegrationTestAccess::disconnect(f.f.radio);

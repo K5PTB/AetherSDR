@@ -22,6 +22,7 @@
 #include "models/TxTimeoutGuard.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QDateTime>
 #include <QStringList>
 
@@ -518,6 +519,36 @@ void armsWithoutAStream()
     check(f.ctl->enableTx() && f.ctl->isEnabled() && f.stops.isEmpty(),
           "no DAX TX stream yet: Enable Tx arms, and asking for the stream does not stop it");
     check(f.wireHas(QStringLiteral("stream create type=dax_tx")), "...the stream is asked for");
+    f.ctl->halt();
+}
+
+// Paul's Windows test (2026-12-20): after a session the stream is handed back, so the next Enable Tx selects it again,
+// and the radio confirms the selection only on its 5 s status cycle. A status 4 s after the request must still count;
+// at the old 3 s the selection expired and the request closed ("original TX request is no longer valid").
+void reselectWaitsForTheStatusCycle()
+{
+    Fixture f;
+    const qint64 t0 = utcMs(15, 0, 0);
+    f.clock = t0 + 16000;
+    check(f.enableAndGrant(), "reselect: first Enable Tx armed");
+    f.ctl->disableTx();
+    f.settleRelease();
+    f.clock = t0 + 20000;
+    check(f.ctl->enableTx(), "reselect: Enable Tx again");
+    for (auto& w : f.daxWrites) {   // the radio accepts the selection at once...
+        if (w.reply) { auto r = std::move(w.reply); w.reply = nullptr; r(0, QString()); }
+    }
+    QElapsedTimer t;                     // ...and its status comes 4 s later (real time: the guard is a real timer)
+    t.start();
+    const qint64 base = f.clock;
+    while (t.elapsed() < 4000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        f.at(base + t.elapsed());
+    }
+    f.stream(true);
+    f.at(base + t.elapsed());
+    check(f.ctl->isEnabled() && f.stops == QStringList{QStringLiteral("Tx disabled")},
+          "reselect: a status 4 s after the request still confirms it; Tx stays armed");
     f.ctl->halt();
 }
 
@@ -1216,6 +1247,7 @@ int main(int argc, char** argv)
     refusalsKeyNothing();
     happyPathOvers();
     armsWithoutAStream();
+    reselectWaitsForTheStatusCycle();
     restartMidOver();
     speechChainBorrowed();
     oddSlotsAndFt4();

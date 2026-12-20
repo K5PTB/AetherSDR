@@ -13,7 +13,13 @@
 
 namespace AetherSDR {
 namespace {
-constexpr int kOwnershipTimeoutMs = 3000;
+// A selection counts once the radio's status shows it (completeDaxTxOwnership), and a FLEX-6500 on firmware 4.2.20 reports
+// an existing dax_tx stream's tx= only on its 5 s status cycle, not at the change: Paul's Windows log (2026-12-20) shows
+// the reply at once and the status 0.5 to 1.2 s later on lucky cycles. At 3 s, a status due 3-5 s after the request
+// expired the selection and closed the generated input it served (WSPR's or FT8's): "original TX request is no longer
+// valid" on about two Enable Tx's in five after a release, on a PC with no other DAX TX selection (Windows without
+// DAX). The cycle plus a margin.
+constexpr int kOwnershipTimeoutMs = 8000;
 constexpr qsizetype kMaxRetiredStreams = 256;
 
 QString streamToken(quint32 id)
