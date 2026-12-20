@@ -375,6 +375,50 @@ struct Rig {
     QString allTxt() const { return readAll(QDir(Ft8Saver::allTxtDir(cfg.saving)).filePath(QStringLiteral("ALL.TXT"))); }
 };
 
+// RFC #8044 condition 4: each decoder is its own. A second model in the process (a second AetherSDR window's worth)
+// never stops the first's jt9: with one fixed shared-memory key, the second start told the first's jt9 to quit. Each
+// jt9 needs a 48 MB block, and macOS allows 100 MB in all (WSJT-X's installer settings), so a second decoder runs
+// only where there is room (not while another AetherSDR or WSJT-X is decoding); without room it is refused, and the
+// first must still run. A decoder stopped and started again at once starts, after its last jt9 has gone.
+void twoDecodersApart(const QString& jt9)
+{
+    Rig a(jt9);
+    Rig b(jt9);
+    check(a.model.start(), "decoders: the first starts");
+    settle(1000);
+    check(a.model.isRunning(), "decoders: (the first is running)");
+    b.model.start();
+    settle(1500);
+    check(a.model.isRunning(), "decoders: a second decoder starting never stops the first");
+    const bool both = b.model.isRunning();
+    if (both) {
+        check(a.model.outputDir() != b.model.outputDir(), "decoders: each has its own run folder");
+        const QStringList slot{QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/ft8_replay/261210_120000.wav")};
+        QSignalSpy aDone(&a.model, &Ft8Jt9PocModel::replayFinished);
+        QSignalSpy bDone(&b.model, &Ft8Jt9PocModel::replayFinished);
+        QString why;
+        check(a.model.startReplay(slot, &why) && b.model.startReplay(slot, &why), "decoders: both replay a slot");
+        check(waitFor([&] { return aDone.count() == 1 && bDone.count() == 1; }, 120000), "decoders: both replays finish");
+        std::printf("      decoders: %d and %d decodes\n", int(a.decodes.size()), int(b.decodes.size()));
+        check(!a.decodes.isEmpty() && a.decodes.size() == b.decodes.size(), "decoders: each decodes the slot, the same decodes");
+    } else {
+        std::printf("      decoders: no room for a second 48 MB block here (another decoder is running): the side-by-side "
+                    "replay was not run\n");
+    }
+    b.model.stop();
+    const int before = int(a.decodes.size());
+    a.model.stop();
+    check(a.model.start(), "decoders: one stopped and started again at once starts");
+    check(waitFor([&] { return a.model.isRunning(); }, 5000), "decoders: ...and runs, once its last jt9 has gone");
+    const QStringList again{QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/ft8_replay/261210_120000.wav")};
+    QSignalSpy done(&a.model, &Ft8Jt9PocModel::replayFinished);
+    QString why;
+    check(a.model.startReplay(again, &why), "decoders: the restarted decoder replays a slot");
+    check(waitFor([&] { return done.count() == 1; }, 120000) && int(a.decodes.size()) > before,
+          "decoders: ...and decodes it");
+    a.model.stop();
+}
+
 // What the dialog does with a decode, sink by sink, without a window.
 void sinkLikeTheDialog(Rig& rig, Ft8PskReporterSpotter& psk, Ft8UdpServer& udp, const Ft8PocDecode& d)
 {
@@ -761,6 +805,7 @@ int main(int argc, char** argv)
     if (!jt9.isEmpty()) {
         std::printf("      replay half: jt9 %s\n", qPrintable(QDir::toNativeSeparators(jt9)));
         replayThroughTheModel(jt9);
+        twoDecodersApart(jt9);
         offAirParity(jt9);
     } else {
         std::printf("SKIP: no WSJT-X 3.0.2 jt9 in %s or an install location: the replay half did not run\n",
