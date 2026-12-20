@@ -27,6 +27,11 @@ QHash<QString, Ft8Jt9Version>& cache()
 
 } // namespace
 
+QString Ft8Jt9Version::supportedText()
+{
+    return QStringLiteral("3.0.0, 3.0.1 and 3.0.2");
+}
+
 QString Ft8Jt9Version::text() const
 {
     return valid() ? QStringLiteral("%1.%2.%3").arg(major).arg(minor).arg(patch) : QString();

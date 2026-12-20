@@ -79,6 +79,12 @@ int main(int argc, char** argv)
     check(V{3, 1, 0}.supportsMultithread() && V{4, 0, 0}.supportsMultithread() && !V{2, 9, 9}.supportsMultithread(),
           "gate: ordered by major, minor, patch");
     check(!V{}.supportsMultithread(), "gate: unknown is off");
+    // RFC #8044 condition 1: only the releases checked are run.
+    check(V{3, 0, 0}.supported() && V{3, 0, 1}.supported() && V{3, 0, 2}.supported(), "supported: 3.0.0, 3.0.1, 3.0.2");
+    check(!V{2, 7, 0}.supported() && !V{3, 0, 3}.supported() && !V{3, 1, 0}.supported() && !V{3, 3, 0}.supported()
+              && !V{4, 0, 0}.supported() && !V{}.supported(),
+          "not supported: 2.7.0 (a Linux distribution's), 3.0.3, 3.1.0, 3.3.0, 4.0.0, unknown");
+    check(V::supportedText() == QLatin1String("3.0.0, 3.0.1 and 3.0.2"), "supported: the text the messages use");
 
     // Detection from fixtures.
     QTemporaryDir tmp;

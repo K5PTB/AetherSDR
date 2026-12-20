@@ -426,6 +426,16 @@ void multithreadRoundTrip()
     path->setText(QStringLiteral("/fake/jt9-unknown"));
     check(!on->isEnabled() && !find<QComboBox>(d, "ft8CfgMtCycles")->isEnabled(),
           "jt9 of unknown version: the multithreaded options are disabled");
+    // RFC #8044 condition 1: a release outside 3.0.0-3.0.2, or an unknown one, is marked not supported; 3.0.0 is not.
+    check(find<QLabel>(d, "ft8CfgJt9Version")->text().contains(QLatin1String("not supported (use WSJT-X 3.0.0, 3.0.1 and 3.0.2)")),
+          "jt9 of unknown version: the label says it is not supported, and which are");
+    Ft8Jt9Version::setCachedForTest(QStringLiteral("/fake/jt9-330"), {3, 3, 0});
+    path->setText(QStringLiteral("/fake/jt9-330"));
+    check(find<QLabel>(d, "ft8CfgJt9Version")->text().startsWith(QLatin1String("WSJT-X 3.3.0: not supported")),
+          "jt9 3.3.0: not supported");
+    path->setText(QStringLiteral("/fake/jt9-300"));
+    check(!find<QLabel>(d, "ft8CfgJt9Version")->text().contains(QLatin1String("not supported")), "jt9 3.0.0: supported");
+    path->setText(QStringLiteral("/fake/jt9-unknown"));
     path->setText(QStringLiteral("/fake/jt9-302"));
     check(on->isEnabled() && find<QComboBox>(d, "ft8CfgMtStart")->isEnabled(), "back on a 3.0.2 jt9: enabled again");
     path->setText(QStringLiteral("/fake/jt9-300"));

@@ -545,11 +545,20 @@ bool Ft8Jt9PocModel::start()
 
     const QString jt9 = jt9Path();
     if (!QFileInfo(jt9).isExecutable()) {
-        emit statusChanged(tr("jt9 not found at %1. Install WSJT-X 3.0, or set its path in FT8 Settings, then close and reopen the window.").arg(jt9));
+        emit statusChanged(tr("jt9 not found at %1. Install WSJT-X 3.0.2 (on Linux, the official package from the "
+                              "WSJT-X website), or set its path in FT8 Settings, then close and reopen the window.").arg(jt9));
         return false;
     }
-    // Read the jt9's release now (cached), not in the middle of a slot.
+    // Read the jt9's release now (cached), not in the middle of a slot. Only the releases checked are run.
     const Ft8Jt9Version jt9Version = Ft8Jt9Version::detect(jt9);
+    if (!jt9Version.supported()) {
+        const QString which = jt9Version.valid() ? tr("This jt9 is from WSJT-X %1").arg(jt9Version.text())
+                                                 : tr("This jt9's WSJT-X version could not be read");
+        emit statusChanged(tr("%1; the FT8 window supports WSJT-X %2. Install one of those (on Linux, the official "
+                              "package from the WSJT-X website), or set its jt9 in FT8 Settings, then close and reopen "
+                              "the window.").arg(which, Ft8Jt9Version::supportedText()));
+        return false;
+    }
     if (d.config.decoder.multithread.enabled && !jt9Version.supportsMultithread()) {
         emit statusChanged(jt9Version.valid()
             ? tr("Multithreaded decoder off: this jt9 is WSJT-X %1 and needs 3.0.2 or later.").arg(jt9Version.text())

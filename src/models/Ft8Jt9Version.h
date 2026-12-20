@@ -32,6 +32,12 @@ struct Ft8Jt9Version {
     QString text() const;   // "3.0.2", or empty when unknown
     bool atLeast(int maj, int min, int pat) const;
     bool supportsMultithread() const { return atLeast(3, 0, 2); }
+    // The releases whose jt9 interface has been checked (RFC #8044 condition 1): 3.0.0, 3.0.1 and 3.0.2. Any other
+    // jt9, older, newer or unknown, is refused: 3.3.0 replaces the interface (native shared memory, --ipc-lock, a
+    // versioned dec_data).
+    bool supported() const { return major == 3 && minor == 0 && patch >= 0 && patch <= 2; }
+    // "3.0.0, 3.0.1 and 3.0.2", for messages.
+    static QString supportedText();
     bool operator==(const Ft8Jt9Version&) const = default;
 
     // "WSJT-X 3.0.2" (wsjtx_app_version -v), also "v3.0.2-devel", "3.1.0-rc1".

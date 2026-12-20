@@ -670,6 +670,51 @@ void workedFromOwnLog()
 
 // The multithreaded decoder needs a jt9 from WSJT-X 3.0.2: below that, or unknown, a stored "on" is kept in
 // the config but the model does not act on it.
+// RFC #8044 condition 1: a jt9 from any release but WSJT-X 3.0.0, 3.0.1 or 3.0.2, or of a release that cannot be read,
+// is refused at start, with a message naming its release and the supported ones, and is never launched. (The "jt9"
+// here is a script that does nothing, its release fixed by the cache: were the gate to fail, launching it is harmless.)
+void versionGate()
+{
+    using V = Ft8Jt9Version;
+    QTemporaryDir dir;
+#ifdef Q_OS_WIN
+    const QString exe = dir.filePath(QStringLiteral("fake-jt9.bat"));
+    const QByteArray body = "@exit /b 0\r\n";
+#else
+    const QString exe = dir.filePath(QStringLiteral("fake-jt9"));
+    const QByteArray body = "#!/bin/sh\nexit 0\n";
+#endif
+    {
+        QFile f(exe);
+        check(f.open(QIODevice::WriteOnly) && f.write(body) == body.size(), "(version gate: the stand-in jt9 is written)");
+        f.close();
+        f.setPermissions(f.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
+    }
+    check(QFileInfo(exe).isExecutable(), "(version gate: the stand-in jt9 is executable)");
+    struct Case {
+        V version;
+        const char* says;
+    };
+    for (const Case& c : {Case{{2, 7, 0}, "WSJT-X 2.7.0"}, Case{{3, 3, 0}, "WSJT-X 3.3.0"}, Case{{3, 0, 3}, "WSJT-X 3.0.3"},
+                          Case{{}, "could not be read"}}) {
+        V::setCachedForTest(exe, c.version);
+        RadioModel radio;
+        Ft8Jt9PocModel model(radio);
+        Ft8PocConfig cfg;
+        cfg.decoder.jt9Path = exe;
+        model.setConfig(cfg);
+        QStringList said;
+        QObject::connect(&model, &Ft8Jt9PocModel::statusChanged, [&said](const QString& t) { said << t; });
+        const bool started = model.start();
+        const QString text = said.join(QLatin1Char('\n'));
+        check(!started && !model.isRunning() && text.contains(QLatin1String(c.says))
+                  && text.contains(QLatin1String("supports WSJT-X 3.0.0, 3.0.1 and 3.0.2"))
+                  && text.contains(QLatin1String("official package")),
+              qPrintable(QStringLiteral("version gate: %1 is refused, saying so").arg(QLatin1String(c.says))));
+    }
+    V::clearCache();
+}
+
 void multithreadGate()
 {
     using V = Ft8Jt9Version;
@@ -787,6 +832,7 @@ int main(int argc, char** argv)
     configSnapshotHasNoSecrets();
     injectDrivesTheSequencer();
     workedFromOwnLog();
+    versionGate();
     multithreadGate();
     // The jt9 for the replay half: the WSJT-X 3.0.2 reference build when there is one (the Mac's), else an
     // installed WSJT-X found where the window looks (/usr/bin, C:\WSJT\wsjtx\bin, ...), but only a 3.0.2: the

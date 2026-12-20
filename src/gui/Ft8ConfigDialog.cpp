@@ -1243,8 +1243,9 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
         QString jt9 = m_jt9Path->text().trimmed();
         if (jt9.isEmpty()) jt9 = Ft8Jt9PocModel::defaultJt9Path();
         const Ft8Jt9Version v = Ft8Jt9Version::detect(jt9);
-        m_jt9Version->setText(v.valid() ? tr("WSJT-X %1").arg(v.text())
-                                        : tr("WSJT-X version not known"));
+        const QString release = v.valid() ? tr("WSJT-X %1").arg(v.text()) : tr("WSJT-X version not known");
+        m_jt9Version->setText(v.supported() ? release
+                                            : tr("%1: not supported (use WSJT-X %2)").arg(release, Ft8Jt9Version::supportedText()));
         const bool allowed = v.supportsMultithread();
         const QString why = allowed ? QString()
             : v.valid() ? tr("Needs WSJT-X 3.0.2 or later; this jt9 is %1").arg(v.text())
