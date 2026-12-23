@@ -2,9 +2,9 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), automation support: reading a saved slot .wav for replay
+// FT8/FT4 tool, automation support: reading a saved slot .wav for replay
 // (WSJT-X's File > Open and "Decode remaining files in directory"). Pure: file names, the .wav
-// format, and the mode rule. The receive path that decodes the samples is Ft8Jt9PocModel's.
+// format, and the mode rule. The receive path that decodes the samples is Ft8ReceiveModel's.
 
 #include "Ft8Mode.h"
 

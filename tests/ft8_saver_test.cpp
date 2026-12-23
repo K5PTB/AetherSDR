@@ -1,4 +1,4 @@
-// FT8 PoC saving (Ft8Saver): the ALL.TXT line against WSJT-X's write_all, the split file
+// FT8/FT4 tool saving (Ft8Saver): the ALL.TXT line against WSJT-X's write_all, the split file
 // names, the .wav naming and bytes, which slots keep their .wav, and the 30-day cleanup,
 // which may only ever remove our own .wav files. Files go in a temporary directory.
 
@@ -12,7 +12,7 @@
 #include <cstdio>
 
 using namespace AetherSDR;
-using Saving = Ft8PocConfig::Saving;
+using Saving = Ft8ToolConfig::Saving;
 
 namespace {
 

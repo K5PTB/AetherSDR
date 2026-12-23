@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): which of the heard stations the map shows. A station leaves
+// FT8/FT4 tool: which of the heard stations the map shows. A station leaves
 // the map `ageMinutes` after its last decode; the Display panel's "Show" then narrows what is left
 // to the stations a color rule matched, or to those whose last message was a CQ. Pure, so the
 // rule is testable without the window.
@@ -21,7 +21,7 @@ inline bool expired(qint64 heardMs, qint64 nowMs, int ageMinutes)
     return heardMs < nowMs - windowMs(ageMinutes);
 }
 
-// `show` is Ft8PocConfig::Map::show: "all", "highlighted" or "cq".
+// `show` is Ft8ToolConfig::Map::show: "all", "highlighted" or "cq".
 inline bool shown(const QString& show, bool highlighted, bool lastWasCq)
 {
     if (show == QLatin1String("highlighted")) return highlighted;
@@ -29,7 +29,7 @@ inline bool shown(const QString& show, bool highlighted, bool lastWasCq)
     return true;
 }
 
-// "Sent" view: the theme token for a report's SNR (dB; -999 = not reported, the weakest). Paul's scale: 0 or better,
+// "Sent" view: the theme token for a report's SNR (dB; -999 = not reported, the weakest). The scale: 0 or better,
 // -1 to -10, -11 to -15, -16 to -20, below -20.
 inline const char* snrToken(int snr)
 {

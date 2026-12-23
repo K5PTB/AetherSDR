@@ -1,4 +1,4 @@
-// FT8 PoC transmit (item 12g): the Pwr slider's mapping to the generator's level (models/Ft8TxLevel.h) and
+// FT8/FT4 tool transmit: the Pwr slider's mapping to the generator's level (models/Ft8TxLevel.h) and
 // "Remember power settings by band" (models/Ft8PowerMemory), each rule of WSJT-X v3.0.2 in its own check.
 // Pure: no radio, no widgets.
 #include "gui/PskBeaconLevelPolicy.h"

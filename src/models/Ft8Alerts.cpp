@@ -57,15 +57,15 @@ bool Ft8Alerts::matchesWanted(const QString& message, const QStringList& wanted)
     return false;
 }
 
-QString Ft8Alerts::category(const QString& message, const Ft8PocConfig::Alerts& alerts,
-                            const Ft8PocConfig::Highlight& highlight, const Ft8HighlightContext& ctx)
+QString Ft8Alerts::category(const QString& message, const Ft8ToolConfig::Alerts& alerts,
+                            const Ft8ToolConfig::Highlight& highlight, const Ft8HighlightContext& ctx)
 {
     if (!alerts.enabled || alerts.categories.isEmpty()) return {};
     const QSet<QString> keys = Ft8Highlighter::matchedKeys(message, highlight, ctx);
     const bool muted = keys.contains(QStringLiteral("ignored"));
     const QStringList words = message.toUpper().split(QLatin1Char(' '), Qt::SkipEmptyParts);
 
-    for (const QString& cat : Ft8PocConfig::Alerts::categoryKeys()) {
+    for (const QString& cat : Ft8ToolConfig::Alerts::categoryKeys()) {
         if (!alerts.categories.contains(cat)) continue;
         if (cat == QLatin1String("myCall")) {
             if (keys.contains(cat)) return cat;   // not muted by the Ignore List
@@ -92,7 +92,7 @@ QString Ft8AlertGate::offer(qint64 slotStartMs, int stage, const QString& catego
     m_stage = stage;
     if (category.isEmpty()) return due;
     if (slotStartMs == m_playedSlot && m_played.contains(category)) return due;   // once per slot
-    const auto& order = Ft8PocConfig::Alerts::categoryKeys();
+    const auto& order = Ft8ToolConfig::Alerts::categoryKeys();
     if (m_best.isEmpty() || order.indexOf(category) < order.indexOf(m_best)) m_best = category;
     return due;
 }

@@ -97,7 +97,7 @@ public:
     void setBasemapDarkEnabled(bool enabled);
     // Marker labels in each marker's own colour, with no outline, and the station's own label in `homeLabel` (also
     // with no outline); off (the default): dark text with a light outline. Opt-in, so a map that does not ask keeps
-    // its look (the FT8 window asks: its callsigns match their dots and paths, Paul 2026-12-20).
+    // its look (the FT8 window asks: its callsigns match their dots and paths).
     void setColoredMarkerLabels(bool colored, const QColor& homeLabel = {});
     bool coloredMarkerLabels() const { return m_coloredMarkerLabels; }
     void setBasemapBrightness(int percent);

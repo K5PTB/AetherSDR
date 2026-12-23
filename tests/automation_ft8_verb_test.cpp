@@ -1,4 +1,4 @@
-// The FT8/FT4 tool's bridge surface (sprint item 17): `get ft8`, `ft8 replay` and `ft8 inject`.
+// The FT8/FT4 tool's bridge surface: `get ft8`, `ft8 replay` and `ft8 inject`.
 //
 // Socket-free: requests go through the production parser and dispatcher via handleLine, the server is never
 // started, no radio is constructed, and the three handlers MainWindow would supply are fakes that record what

@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit: the QSO auto-sequencer. A port of
+// FT8/FT4 tool, transmit: the QSO auto-sequencer. A port of
 // the QSO-progress state machine in WSJT-X 3.0.2's widgets/mainwindow.cpp:
 //   processMessage        8918-9462   what a double-click (or an auto reply) does
 //   auto_sequence         7496-7566   what each decode does while Tx is enabled
@@ -12,10 +12,10 @@
 //                                     10228-10236), the 8 x / 6.2 x period time-outs (4555-4570)
 //   Best S+P              7243-7262   FT4 only (7893 disarms it at the start of an over, 8488 after 120 s)
 //   the Tx-start block    8070-8138   73 detection, logging, "disable Tx after 73"
-//   Hound (item 15)       decode branch 7385-7428 and hound_reply 14261; the Tx start 7811-7840, 7888-7892; the
+//   Hound       decode branch 7385-7428 and hound_reply 14261; the Tx start 7811-7840, 7888-7892; the
 //                                     Hound watchdog 8321-8336; clearDX 9831; the doubleClickOnCall2 / processMessage
 //                                     guards 8848, 8965, 9017-9021, 9032; DX Call button 10097; elide Tx1 8671
-//   the special operating activities (item 14): processMessage 9060-9170, 9250-9272, auto_sequence 7519-7531
+//   the special operating activities: processMessage 9060-9170, 9250-9272, auto_sequence 7519-7531
 //                                     (the exchange received), the Tx-start block 8055-8066 (the exchange sent),
 //                                     the Log QSO button 10556-10590 (what is logged), the FT4 "TU; " Tx3 9658-9666
 //   set_ntx / txrb / txb  8648-8812   Next / Now selection
@@ -32,7 +32,7 @@
 // calls genStdMsgs, and sends whatever it returned.
 //
 // Not ported, each with the WSJT-X line it lives at:
-//  - Q65 Pileup and SuperFox (excluded: Paul, 2026-12-10), the FOX_OTP verification (it contacts a server)
+//  - Q65 Pileup and SuperFox (excluded), the FOX_OTP verification (it contacts a server)
 //  - the Hound lines of genStdMsgs (9785, 9799): they sit behind is77BitMode()'s return and FT8 never reaches them
 //  - NCCC Sprint (FT4 with NA VHF and the "NCCC Sprint" setting): the logging after Tx3 and after the
 //    exchange is received, the Wait & Reply to RR73 (6417-6450, 9117-9135, 8117, 9196, 9219, 10533)
@@ -116,12 +116,12 @@ struct Ft8SeqDecode {
     bool listFiltered = false;
     // A list hit with neither Bypass nor "Use filters for Wait and Pounce only": WSJT-X drops the decode right there
     // (mainwindow.cpp:6522, 6551, 6671, 6700 `return`), after the Wait features and before the picks, the auto
-    // sequence and both panes (E2E T1 filter comparison, Paul 2026-12-11: as WSJT-X).
+    // sequence and both panes (E2E T1 filter comparison: as WSJT-X).
     bool listDropped = false;
     // `txLog.contains(deCall)`: the call is already in the log (the pick modes skip it, 7041).
     bool loggedBefore = false;
     // DisplayText's CQPriority for a CQ (or 73) message: the highlight rule that won, as
-    // Ft8PocConfig::Highlight::ruleKeys() names it ("callBand", "dxcc"); empty for any other message.
+    // Ft8ToolConfig::Highlight::ruleKeys() names it ("callBand", "dxcc"); empty for any other message.
     QString highlightKey;
     // Injected by the automation bridge: it can never arm Enable Tx from nothing (pounce, Wait & Reply,
     // Wait & Call, Best S+P), only be chosen by a QSO that is already armed.
@@ -168,11 +168,11 @@ struct Ft8SeqSettings {
     bool quickCall = true;          // "Double-click on call sets Tx enable" (QuickCall)
     bool sendRR73 = false;          // Tx4 is RR73 instead of RRR (m_send_RR73)
     bool clearDxGrid = false;       // clearDX also clears DX Grid (clear_DXgrid)
-    Ft8SpecOp specOp = Ft8SpecOp::None;   // the special operating activity (item 14)
+    Ft8SpecOp specOp = Ft8SpecOp::None;   // the special operating activity
     bool zz00 = false;              // Logging's "Fill missing grids with ZZ00": it fills the exchange grid too
 };
 
-// Hound (item 15): what the Hound picks up from the Fox's own words (7385-7428). The Fox frequency is the audio
+// Hound: what the Hound picks up from the Fox's own words (7385-7428). The Fox frequency is the audio
 // offset the report came in on; the Tx3 over after the first is sent 300 Hz away from it (7831-7836).
 
 // What the operator would log. Times are UTC.
@@ -348,7 +348,7 @@ private:
     void setNtx(int n);                    // m_ntx = n, plus the radio button's toggled() effects
     // Replying (we call them) and Report (we answer their call) start a QSO: its completion is reported afresh.
     // Without this only a session's first QSO was ever reported (no prompt, no auto log, no UDP log) unless the DX
-    // Call was cleared between QSOs (Paul's FT4 QSOs after an FT8 one, 2026-12-19).
+    // Call was cleared between QSOs.
     void setProgress(Ft8QsoProgress p)
     {
         if (p == Ft8QsoProgress::Replying || p == Ft8QsoProgress::Report) m_qsoLogged = false;

@@ -1,11 +1,11 @@
-// FT8 PoC special operating activities (sprint item 14), pure. Golden strings come from reading WSJT-X 3.0.2's code
+// FT8/FT4 tool special operating activities, pure. Golden strings come from reading WSJT-X 3.0.2's code
 // paths (mainwindow.cpp genStdMsgs / genCQMsg / processMessage, logqso.cpp, CabrilloLog.cpp, ExportCabrillo.cpp), and
 // every message is packed with ft8code where it is built. Sequencer transcripts replay a QSO per activity through the
 // real Ft8QsoGen and Ft8QsoSequencer, then log it into the contest log. Nothing here touches a radio or a network.
 #include "models/Ft8CabrilloLog.h"
 #include "models/Ft8Contest.h"
 #include "models/Ft8Log.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8QsoGen.h"
 #include "models/Ft8QsoSequencer.h"
 #include "models/Ft8StdMessages.h"
@@ -54,9 +54,9 @@ void packs(const QString& message, const QString& what)
     check(e.ok, QString("  packs (%1): \"%2\"%3").arg(what, message, e.ok ? QString() : "  (" + e.error + ")"));
 }
 
-Ft8PocConfig::Contest contestOf(Ft8SpecOp op, const QString& fd = QString(), const QString& rtty = QString())
+Ft8ToolConfig::Contest contestOf(Ft8SpecOp op, const QString& fd = QString(), const QString& rtty = QString())
 {
-    Ft8PocConfig::Contest c;
+    Ft8ToolConfig::Contest c;
     c.enabled = op != Ft8SpecOp::None;
     c.selected = Ft8Contest::id(op);
     c.fieldDayExchange = fd;
@@ -86,13 +86,13 @@ Ft8StdMsgInput input(Ft8SpecOp op, const char* dx, int rpt, const QString& fd = 
 void testRules()
 {
     check(Ft8Contest::activity(contestOf(Ft8SpecOp::NaVhf)) == Ft8SpecOp::NaVhf, "activity: NA VHF selected");
-    Ft8PocConfig::Contest off = contestOf(Ft8SpecOp::NaVhf);
+    Ft8ToolConfig::Contest off = contestOf(Ft8SpecOp::NaVhf);
     off.enabled = false;
     check(Ft8Contest::activity(off) == Ft8SpecOp::None, "activity: the group box off is None (Configuration.cpp:1638)");
     for (int id : {9, 0, 10, -1})
         check(Ft8Contest::fromId(id) == Ft8SpecOp::None, QString("activity: id %1 is not an activity here").arg(id));
     check(Ft8Contest::fromId(6) == Ft8SpecOp::Fox && Ft8Contest::fromId(7) == Ft8SpecOp::Hound,
-          "activity: Fox is 6 and Hound is 7 (item 15)");
+          "activity: Fox is 6 and Hound is 7");
     check(Ft8Contest::fromId(8) == Ft8SpecOp::ArrlDigi && Ft8Contest::id(Ft8SpecOp::ArrlDigi) == 8,
           "ARRL Digi keeps WSJT-X's id 8");
     checkText(Ft8Contest::indicatorText(Ft8SpecOp::Rtty), "FT RU", "indicator: FT Roundup is \"FT RU\"");
@@ -313,8 +313,8 @@ void testCqTranscript(const CqCase& c)
     checkText(q.dxGrid, c.grid, what + ": logged grid");
 
     // The log: what the dialog starts with, what accept() makes of it, the contest log line.
-    Ft8PocConfig::Logging lg;
-    const Ft8PocConfig::Contest contest = contestOf(c.op, c.fd, c.rtty);
+    Ft8ToolConfig::Logging lg;
+    const Ft8ToolConfig::Contest contest = contestOf(c.op, c.fd, c.rtty);
     Ft8LogQso lq = Ft8Log::initialQso(q, "FT8", 14074000 + q.txFreq, "20m", "K5PTB", "EM13KL", lg, contest);
     QString why;
     check(Ft8Contest::finalizeQso(lq.specOp, lq, &why), what + ": the QSO is acceptable: " + why);
@@ -490,7 +490,7 @@ void testLogRules()
           "FT Roundup: a report that is not in the exchange is replaced");
 
     // The decision (logqso.cpp:353-354).
-    Ft8PocConfig::Logging l;
+    Ft8ToolConfig::Logging l;
     l.autoLog = true;
     l.contestingOnly = true;
     check(Ft8Log::decide(l) == Ft8Log::Action::Prompt, "auto log, contesting only, no activity: the dialog shows");
@@ -503,9 +503,9 @@ void testLogRules()
     check(Ft8Log::decide(l, Ft8SpecOp::NaVhf) == Ft8Log::Action::None, "neither: nothing happens");
 
     // The comments (logqso.cpp:296-349).
-    Ft8PocConfig::Logging cl;
+    Ft8ToolConfig::Logging cl;
     cl.specOpInComments = true;
-    Ft8PocConfig::Contest nc = contestOf(Ft8SpecOp::Rtty);
+    Ft8ToolConfig::Contest nc = contestOf(Ft8SpecOp::Rtty);
     checkText(Ft8Contest::commentsFor(Ft8SpecOp::Rtty, nc, cl, "x"), "FT Roundup messages", "comments: the activity's name");
     checkText(Ft8Contest::commentsFor(Ft8SpecOp::NaVhf, nc, cl, ""), "NA VHF Contest", "comments: NA VHF Contest");
     nc.individualContestName = true;
@@ -585,7 +585,7 @@ void testCabrillo()
     checkText(Ft8CabrilloLog::frequencyString(1296500000), "1.2G", "23 cm is 1.2G");
     checkText(Ft8CabrilloLog::frequencyString(7075500), "7075", "40 m is its kHz");
     // The whole file against ExportCabrillo.cpp:77-128.
-    Ft8PocConfig::Contest::Cabrillo h;
+    Ft8ToolConfig::Contest::Cabrillo h;
     h.location = "SNJ";
     h.contest = "ARRL-RTTY";
     h.callsign = "K5PTB";
@@ -596,14 +596,14 @@ void testCabrillo()
     h.categoryBand = "ALL";
     h.claimedScore = "12";
     h.operators = "K5PTB";
-    h.club = "LAARK";
-    h.name = "Paul";
+    h.club = "EXAMPLE ARC";
+    h.name = "Jo Ham";
     h.address1 = "1 Main St";
-    h.address2 = "Little Rock, AR";
+    h.address2 = "Anytown, KS";
     const QString want =
         "START-OF-LOG:3.0\nLOCATION: SNJ\nCONTEST: ARRL-RTTY\nCALLSIGN: K5PTB\nCATEGORY-OPERATOR: SINGLE-OP\n"
         "CATEGORY-TRANSMITTER: ONE\nCATEGORY-POWER: LOW\nCATEGORY-ASSISTED: NON-ASSISTED\nCATEGORY-BAND: ALL\n"
-        "CLAIMED-SCORE: 12\nOPERATORS: K5PTB\nCLUB: LAARK\nNAME: Paul\nADDRESS: 1 Main St\nADDRESS: Little Rock, AR\n"
+        "CLAIMED-SCORE: 12\nOPERATORS: K5PTB\nCLUB: EXAMPLE ARC\nNAME: Jo Ham\nADDRESS: 1 Main St\nADDRESS: Anytown, KS\n"
         + log.qsoLines("K5PTB") + "END-OF-LOG:\n";
     checkText(log.exportText(h, "K5PTB"), want, "the Cabrillo file: header, QSO lines, END-OF-LOG");
     const QString out = dir.filePath("export.cbr");
@@ -617,7 +617,7 @@ void testCabrillo()
     Ft8CabrilloLog third;
     third.setPath(path);
     check(third.count() == 0, "reset is saved");
-    check(log.exportText(h, "K5PTB").contains("ADDRESS: Little Rock, AR\nEND-OF-LOG:\n"), "an empty log exports a header only");
+    check(log.exportText(h, "K5PTB").contains("ADDRESS: Anytown, KS\nEND-OF-LOG:\n"), "an empty log exports a header only");
 }
 
 } // namespace

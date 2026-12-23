@@ -11,7 +11,7 @@
 #include "models/Ft8Log.h"
 #include "models/Ft8LogSecrets.h"
 #include "models/Ft8LogUploads.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8QsoLogger.h"
 
 #include "ft8_fake_services.h"
@@ -109,7 +109,7 @@ int main(int argc, char** argv)
             const bool added = log.add(q.dialHz, q.mode, q.off, q.call, q.xSent, q.xRcvd);
             out({{"i", i++}, {"added", added}});
         }
-        Ft8PocConfig::Contest::Cabrillo h;
+        Ft8ToolConfig::Contest::Cabrillo h;
         h.location = QStringLiteral("DX"); h.contest = QStringLiteral("E2E-TEST"); h.callsign = myCall;
         h.categoryOperator = QStringLiteral("SINGLE-OP"); h.categoryTransmitter = QStringLiteral("ONE");
         h.categoryPower = QStringLiteral("LOW"); h.categoryAssisted = QStringLiteral("NON-ASSISTED");
@@ -134,7 +134,7 @@ int main(int argc, char** argv)
         const QJsonObject cl = doc.value("cloudlog").toObject();
         secrets.setCloudlogApiKey(cl.value("key").toString());
         secrets.setEqslPassword(QStringLiteral("e2e-test-pw"));
-        Ft8PocConfig::Logging cfg;
+        Ft8ToolConfig::Logging cfg;
         cfg.addToAppLog = false;
         cfg.n1mm = false;
         if (mode == "cloudlog") {

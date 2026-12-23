@@ -24,7 +24,7 @@
 
 #include "AppletPanel.h"
 #include "Ax25HfPacketDecodeDialog.h"
-#include "Ft8PocDialog.h"
+#include "Ft8Window.h"
 #include "models/Ft8TxController.h"
 #include "PskReporterMapDialog.h"
 #include "DaxApplet.h"
@@ -241,32 +241,32 @@ void MainWindow::showAx25HfPacketDecodeDialog()
     m_ax25HfPacketDecodeDialog->activateWindow();
 }
 
-void MainWindow::showFt8PocDialog()
+void MainWindow::showFt8Window()
 {
-    // FT8 PoC: the model is created on first use, so nothing runs (and no jt9
+    // FT8/FT4 tool: the model is created on first use, so nothing runs (and no jt9
     // is looked for) until the operator opens the tool: it starts decoding when it opens.
     if (!m_ft8Poc) {
-        m_ft8Poc = std::make_unique<Ft8Jt9PocModel>(m_radioModel);
+        m_ft8Poc = std::make_unique<Ft8ReceiveModel>(m_radioModel);
         m_ft8Poc->setSlice(activeSlice());
     }
-    if (!m_ft8PocDialog) {
-        m_ft8PocDialog = new Ft8PocDialog(m_ft8Poc.get(), &m_dxccProvider, this);
-        connect(m_ft8PocDialog, &Ft8PocDialog::tuneRequested, this, &MainWindow::tuneFt8Slice);
+    if (!m_ft8Window) {
+        m_ft8Window = new Ft8Window(m_ft8Poc.get(), &m_dxccProvider, this);
+        connect(m_ft8Window, &Ft8Window::tuneRequested, this, &MainWindow::tuneFt8Slice);
         // The transmit engine: it keys only on the operator's Enable Tx or Tune in the window, and
         // stops when the window closes.
         if (!m_ft8Tx) {
             m_ft8Tx = std::make_unique<Ft8TxController>(&m_radioModel, m_audio);
         }
-        m_ft8PocDialog->setTxController(m_ft8Tx.get());
+        m_ft8Window->setTxController(m_ft8Tx.get());
         // The map's "Hear me" view: PSK Reporter reports of My Call, from the moment the tool opens.
         if (!m_ft8HeardBy) {
             m_ft8HeardBy = new PskReporterClient(this);
         }
-        m_ft8PocDialog->setHeardByClient(m_ft8HeardBy);
+        m_ft8Window->setHeardByClient(m_ft8HeardBy);
     }
-    m_ft8PocDialog->refreshSlice();
-    m_ft8PocDialog->showAndActivate();
-    m_ft8PocDialog->startMonitoringAtOpen();
+    m_ft8Window->refreshSlice();
+    m_ft8Window->showAndActivate();
+    m_ft8Window->startMonitoringAtOpen();
 }
 
 // The FT8 tool's band selector: tune its slice to a dial frequency and set the

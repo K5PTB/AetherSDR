@@ -1,4 +1,4 @@
-// FT8 PoC settings window (Ft8ConfigDialog): OK returns the edits, Cancel
+// FT8/FT4 tool settings window (Ft8ConfigDialog): OK returns the edits, Cancel
 // leaves the input, bad input blocks OK, unbuilt controls are disabled, and the
 // radio only suggests an empty call and grid. No modal loop: the buttons are
 // clicked programmatically.
@@ -57,9 +57,9 @@ T* find(QWidget& w, const char* name)
     return w.findChild<T*>(QLatin1String(name));
 }
 
-Ft8PocConfig configured()
+Ft8ToolConfig configured()
 {
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.station.myCall = QStringLiteral("K5PTB");
     c.station.myGrid = QStringLiteral("EM13");
     return c;
@@ -77,7 +77,7 @@ void okReturnsTheEdits()
     find<QSpinBox>(d, "ft8CfgStartHz")->setValue(200);
     find<QSpinBox>(d, "ft8CfgEndHz")->setValue(2900);
     find<QPushButton>(d, "ft8CfgOk")->click();
-    const Ft8PocConfig c = d.config();
+    const Ft8ToolConfig c = d.config();
     check(d.result() == QDialog::Accepted, "OK accepts");
     check(c.station.myCall == QLatin1String("G0ABC") && c.station.myGrid == QLatin1String("IO91WM"),
           "call and grid come back upper case");
@@ -103,7 +103,7 @@ void rxOffsetAndClicksRoundTrip()
         find<QSpinBox>(d, "ft8CfgRxOffset")->setValue(2210);
         find<QCheckBox>(d, "ft8CfgDisableClicks")->setChecked(true);
         check(!find<QCheckBox>(d, "ft8CfgLabelDoubleClick")->isChecked(), "the waterfall label double-click is off by default");
-        {   // Paul (2026-12-11): it sits on the Waterfall page, with the Start/End range
+        {   // It sits on the Waterfall page, with the Start/End range
             QWidget* box = find<QCheckBox>(d, "ft8CfgLabelDoubleClick");
             QWidget* startHz = find<QSpinBox>(d, "ft8CfgStartHz");
             QWidget* disable = find<QCheckBox>(d, "ft8CfgDisableClicks");
@@ -121,7 +121,7 @@ void rxOffsetAndClicksRoundTrip()
               "the Rx offset, Disable clicks and the label double-click come back");
     }
     {   // The mode is the FT8/FT4 window's, not a control here: it passes through OK untouched.
-        Ft8PocConfig in = configured();
+        Ft8ToolConfig in = configured();
         in.decoder.mode = QStringLiteral("FT4");
         Ft8ConfigDialog d(in, QString(), QString());
         find<QPushButton>(d, "ft8CfgOk")->click();
@@ -178,7 +178,7 @@ void decodeListsAndDisplayRoundTrip()
                   && !find<QCheckBox>(d, "ft8CfgDxccAll")->isEnabled(),
               "the prefix and all-messages options follow Show DXCC");
         find<QPushButton>(d, "ft8CfgOk")->click();
-        const Ft8PocConfig c = d.config();
+        const Ft8ToolConfig c = d.config();
         check(d.result() == QDialog::Accepted, "OK accepts the display edits");
         check(c.display.decodesFromTop && c.display.principalPrefix && c.display.dxccAllMessages
                   && c.display.miles && c.display.showDistance && c.display.showAzimuth
@@ -188,7 +188,7 @@ void decodeListsAndDisplayRoundTrip()
               "the unchecked display options come back");
     }
     {   // A stored font is kept through OK.
-        Ft8PocConfig in = configured();
+        Ft8ToolConfig in = configured();
         in.display.fontFamily = QStringLiteral("Courier");
         in.display.fontPt = 12;
         Ft8ConfigDialog d(in, QString(), QString());
@@ -239,7 +239,7 @@ void frequenciesAndRegionRoundTrip()
         st->item(0, 1)->setText(QStringLiteral("-116.000000"));
         st->item(0, 2)->setText(QStringLiteral("Vertical"));
         find<QPushButton>(d, "ft8CfgOk")->click();
-        const Ft8PocConfig c = d.config();
+        const Ft8ToolConfig c = d.config();
         check(d.result() == QDialog::Accepted && c.station.iaruRegion == 2 && c.transmit.monitorLastUsed,
               "the region and Monitor returns come back");
         check(c.frequencies.list.size() == 169 && c.frequencies.list.last().hz == 14080500
@@ -252,7 +252,7 @@ void frequenciesAndRegionRoundTrip()
               "a Station Information row comes back (offset in Hz)");
     }
     {
-        Ft8PocConfig edited = configured();
+        Ft8ToolConfig edited = configured();
         edited.frequencies.list.removeFirst();
         Ft8ConfigDialog d(edited, QString(), QString());
         check(find<QTableWidget>(d, "ft8CfgFreqTable")->rowCount() == 167, "an edited list is shown as stored");
@@ -349,7 +349,7 @@ void territoryCountsAndPicker()
 
 void cancelKeepsTheInput()
 {
-    const Ft8PocConfig in = configured();
+    const Ft8ToolConfig in = configured();
     Ft8ConfigDialog d(in, QString(), QString());
     find<QLineEdit>(d, "ft8CfgMyCall")->setText(QStringLiteral("G0ABC"));
     find<QSpinBox>(d, "ft8CfgStartHz")->setValue(500);
@@ -390,7 +390,7 @@ void badInputBlocksOk()
     check(d.result() == QDialog::Accepted, "a valid form is accepted (a <call> is read through bareCall)");
 }
 
-// The multithreaded decoder group (item 9): live, WSJT-X's defaults, sub-controls
+// The multithreaded decoder group: live, WSJT-X's defaults, sub-controls
 // follow the checkbox, and OK returns the edits.
 void multithreadRoundTrip()
 {
@@ -398,7 +398,7 @@ void multithreadRoundTrip()
     Ft8Jt9Version::setCachedForTest(QStringLiteral("/fake/jt9-302"), {3, 0, 2});
     Ft8Jt9Version::setCachedForTest(QStringLiteral("/fake/jt9-300"), {3, 0, 0});
     Ft8Jt9Version::setCachedForTest(QStringLiteral("/fake/jt9-unknown"), {});
-    Ft8PocConfig cfg = configured();
+    Ft8ToolConfig cfg = configured();
     cfg.decoder.jt9Path = QStringLiteral("/fake/jt9-302");
     Ft8ConfigDialog d(cfg, QString(), QString());
     auto* on = find<QCheckBox>(d, "ft8CfgMtEnabled");
@@ -448,7 +448,7 @@ void multithreadRoundTrip()
 // CW ID after 73 / ID Interval: disabled for good (WSJT-X sends no CW ID in FT8 or FT4), values stored.
 void cwIdControls()
 {
-    Ft8PocConfig cfg = configured();
+    Ft8ToolConfig cfg = configured();
     cfg.transmit.cwIdAfter73 = true;
     cfg.transmit.cwIdIntervalMin = 15;
     Ft8ConfigDialog d(cfg, QString(), QString());
@@ -592,7 +592,7 @@ void transmitPageRoundTrip()
             enc->setCurrentIndex(enc->findData("both"));
         }
         find<QPushButton>(d, "ft8CfgOk")->click();
-        const Ft8PocConfig::Transmit& t = d.config().transmit;
+        const Ft8ToolConfig::Transmit& t = d.config().transmit;
         check(d.result() == QDialog::Accepted && t.watchdogMinutes == 0 && !t.tuneWatchdog && t.tuneWatchdogS == 30
                   && t.forceCall1st && t.allowTxQsy && t.rxToTxAfterQso && t.clearDxCall && t.clearDxGrid
                   && t.singleDecode && t.alternateBindings && t.autoSeq && t.respondCq == 3 && !t.waitFeatures && t.holdTxFreq && t.txFirst
@@ -601,7 +601,7 @@ void transmitPageRoundTrip()
               "every edited Transmit control comes back");
     }
     {   // the window's own boxes are the same setting: what the config holds is what the page shows
-        Ft8PocConfig in = configured();
+        Ft8ToolConfig in = configured();
         in.transmit.autoSeq = true;
         in.transmit.txFirst = true;
         in.transmit.txOffsetHz = 2000;
@@ -613,7 +613,7 @@ void transmitPageRoundTrip()
         check(d.config().transmit.txOffsetHz == 2000 && d.config().transmit.sendRR73,
               "the window's Tx offset and RR73 pass through OK untouched");
     }
-    {   // Enable Wait features and the respond combo are live (item 12h)
+    {   // Enable Wait features and the respond combo are live
         Ft8ConfigDialog d(configured(), QString(), QString());
         check(cb(d, "ft8CfgWaitFeatures")->isChecked() && cb(d, "ft8CfgWaitFeatures")->isEnabled(),
               "Enable Wait features is live, on by default (Configuration.cpp:2633)");
@@ -627,7 +627,7 @@ void transmitPageRoundTrip()
               "the power memory options are enabled");
     }
     {   // an earlier version's Call 1st reads as CQ: First
-        Ft8PocConfig in = configured();
+        Ft8ToolConfig in = configured();
         in.transmit.respondCq = 1;
         Ft8ConfigDialog d(in, QString(), QString());
         check(find<QComboBox>(d, "ft8CfgSeqRespond")->currentIndex() == 1, "CQ: First shows");
@@ -715,7 +715,7 @@ void alertsPageRoundTrip()
                   && !navOf(d)->findItems(QStringLiteral("Alerts"), Qt::MatchRecursive).isEmpty(),
               "the Alerts page is built: listed without \"(not yet)\"");
         bool allOffAndEnabled = true;
-        for (const QString& key : Ft8PocConfig::Alerts::categoryKeys()) {
+        for (const QString& key : Ft8ToolConfig::Alerts::categoryKeys()) {
             auto* c = d.findChild<QCheckBox*>(QStringLiteral("ft8CfgAlert_") + key);
             allOffAndEnabled &= c && c->isEnabled() && !c->isChecked();
         }
@@ -746,7 +746,7 @@ void alertsPageRoundTrip()
         find<QCheckBox>(d, "ft8CfgAlert_dxccBand")->setChecked(true);
         find<QLineEdit>(d, "ft8CfgAlertWanted")->setText(QStringLiteral(" k1abc, vp8;  em13,k1abc"));
         find<QPushButton>(d, "ft8CfgOk")->click();
-        const Ft8PocConfig::Alerts& a = d.config().alerts;
+        const Ft8ToolConfig::Alerts& a = d.config().alerts;
         check(a.enabled && a.categories == QStringList({"myCall", "dxccBand", "cq"})
                   && a.wanted == QStringList({"K1ABC", "VP8;", "EM13"}),
               "OK returns the checked categories in priority order and the Wanted list upper-cased");
@@ -761,7 +761,7 @@ void alertsPageRoundTrip()
 
 void savingPageRoundTrip()
 {
-    using Saving = Ft8PocConfig::Saving;
+    using Saving = Ft8ToolConfig::Saving;
     auto navOf = [](Ft8ConfigDialog& d) { return d.findChildren<QTreeWidget*>().value(0); };
     {   // WSJT-X's defaults are shown, enabled, and come back unchanged.
         Ft8ConfigDialog d(configured(), QString(), QString());
@@ -816,7 +816,7 @@ void savingPageRoundTrip()
               "a save directory that is a file blocks OK with a reason");
     }
     {   // A stored Saving section is shown as stored.
-        Ft8PocConfig stored = configured();
+        Ft8ToolConfig stored = configured();
         stored.saving.wav = Saving::Wav::All;
         stored.saving.allTxt = Saving::AllTxt::Disabled;
         stored.saving.removeOld = true;
@@ -834,7 +834,7 @@ void savingPageRoundTrip()
 void colorsPageRoundTrip()
 {
     // Two rules start with a color of their own; "Default" restores only the selected one.
-    Ft8PocConfig start = configured();
+    Ft8ToolConfig start = configured();
     start.highlight.rules[16].color = QStringLiteral("#123456");   // New DXCC
     start.highlight.rules[17].color = QStringLiteral("#654321");   // New DXCC on Band
     Ft8ConfigDialog d(start, QString(), QString());
@@ -882,7 +882,7 @@ void colorsPageRoundTrip()
     find<QLineEdit>(d, "ft8CfgLotwUrl")->setText(QStringLiteral("http://example.invalid/lotw.csv"));
     find<QSpinBox>(d, "ft8CfgLotwDays")->setValue(30);
     find<QPushButton>(d, "ft8CfgOk")->click();
-    const Ft8PocConfig::Highlight& h = d.config().highlight;
+    const Ft8ToolConfig::Highlight& h = d.config().highlight;
     check(!h.rules[9].enabled && h.rules[9].key == QLatin1String("myCall"), "OK returns a disabled rule");
     check(h.rules[10].key == QLatin1String("continentBand") && h.rules[11].key == QLatin1String("continent"),
           "OK returns the moved rule order");
@@ -898,13 +898,13 @@ void colorsPageRoundTrip()
     Ft8ConfigDialog d2(configured(), QString(), QString());
     find<QPushButton>(d2, "ft8CfgReset2")->click();
     find<QPushButton>(d2, "ft8CfgOk")->click();
-    check(d2.config().highlight.rules == Ft8PocConfig::Highlight::scheme2()
+    check(d2.config().highlight.rules == Ft8ToolConfig::Highlight::scheme2()
               && d2.config().highlight.rules[9].key == QLatin1String("lotw"),
           "Reset Highlighting to Default 2");
     Ft8ConfigDialog d3(d2.config(), QString(), QString());
     find<QPushButton>(d3, "ft8CfgReset1")->click();
     find<QPushButton>(d3, "ft8CfgOk")->click();
-    check(d3.config().highlight.rules == Ft8PocConfig::Highlight::scheme1(), "Reset Highlighting to Default 1");
+    check(d3.config().highlight.rules == Ft8ToolConfig::Highlight::scheme1(), "Reset Highlighting to Default 1");
 }
 
 // Item 14: the Special Operating Activity page.
@@ -940,7 +940,7 @@ void contestPageRoundTrip()
         find<QLineEdit>(d, "ft8CfgContestName")->setText(QStringLiteral("sprt"));
         find<QCheckBox>(d, "ft8CfgLogSpecOp")->setChecked(true);
         find<QPushButton>(d, "ft8CfgOk")->click();
-        const Ft8PocConfig c = d.config();
+        const Ft8ToolConfig c = d.config();
         check(d.result() == QDialog::Accepted && c.contest.enabled && c.contest.selected == 3
                   && c.contest.fieldDayExchange == QLatin1String("6A SNJ") && c.contest.individualContestName
                   && c.contest.contestName == QLatin1String("SPRT") && c.logging.specOpInComments,
@@ -966,7 +966,7 @@ void contestPageRoundTrip()
     }
     {
         // Another activity's exchange is not checked: None with a bad Field Day exchange left in the box is fine.
-        Ft8PocConfig in = configured();
+        Ft8ToolConfig in = configured();
         in.contest.enabled = true;
         in.contest.selected = 1;
         in.contest.fieldDayExchange = QStringLiteral("junk");
@@ -977,7 +977,7 @@ void contestPageRoundTrip()
     }
     {
         // Fox is an activity of the tool now: shown and kept.
-        Ft8PocConfig in = configured();
+        Ft8ToolConfig in = configured();
         in.contest.enabled = true;
         in.contest.selected = 6;
         Ft8ConfigDialog d(in, QString(), QString());
@@ -987,7 +987,7 @@ void contestPageRoundTrip()
     }
     {
         // Hound is chosen like any other activity.
-        Ft8PocConfig in = configured();
+        Ft8ToolConfig in = configured();
         Ft8ConfigDialog d(in, QString(), QString());
         find<QRadioButton>(d, "ft8CfgActHound")->click();
         find<QPushButton>(d, "ft8CfgOk")->click();
@@ -1058,7 +1058,7 @@ void filtersPageRoundTrip()
         find<QPushButton>(d, "ft8CfgIgnoreListAdd")->click();
         find<QListWidget>(d, "ft8CfgIgnoreList")->item(0)->setText(QStringLiteral("w1aw"));
         find<QPushButton>(d, "ft8CfgOk")->click();
-        const Ft8PocConfig::Filters& f = d.config().filters;
+        const Ft8ToolConfig::Filters& f = d.config().filters;
         check(d.result() == QDialog::Accepted && f.hideListOn && f.hideList == QStringList{QStringLiteral("K1ABC")},
               "OK returns the hide list (entries upper case, Delete works)");
         check(f.showOnlyOn && f.showOnly == QStringList{QStringLiteral("DL")} && f.alwaysPassOn
@@ -1094,10 +1094,10 @@ void filtersPageRoundTrip()
 void prefillRules()
 {
     {
-        Ft8ConfigDialog d(Ft8PocConfig(), QStringLiteral("w1aw"), QStringLiteral("fn31pr"));
+        Ft8ConfigDialog d(Ft8ToolConfig(), QStringLiteral("w1aw"), QStringLiteral("fn31pr"));
         check(find<QLineEdit>(d, "ft8CfgMyCall")->text() == QLatin1String("W1AW"), "an empty call takes the radio's");
         check(find<QLineEdit>(d, "ft8CfgMyGrid")->text() == QLatin1String("FN31PR"), "an empty grid takes the GPS grid");
-        check(d.config() == Ft8PocConfig(), "the suggestions are not config() before OK");
+        check(d.config() == Ft8ToolConfig(), "the suggestions are not config() before OK");
         find<QPushButton>(d, "ft8CfgOk")->click();
         check(d.config().station.myCall == QLatin1String("W1AW") && d.config().station.myGrid == QLatin1String("FN31PR"),
               "OK saves the suggestions");
@@ -1135,22 +1135,22 @@ void networkPageRoundTrip()
                   && !pskOn->toolTip().contains(QLatin1String("Not yet")),
               "PSK Reporter: both checkboxes work, off at WSJT-X's defaults");
         find<QPushButton>(d, "ft8CfgOk")->click();
-        check(d.config().network == Ft8PocConfig::Network(), "OK without edits returns the defaults");
+        check(d.config().network == Ft8ToolConfig::Network(), "OK without edits returns the defaults");
     }
     {   // The PSK Reporter checkboxes round trip, and the hidden host and port pass through untouched.
-        Ft8PocConfig in = configured();
+        Ft8ToolConfig in = configured();
         in.pskReporter.host = QStringLiteral("127.0.0.1");
         in.pskReporter.port = 14739;
         Ft8ConfigDialog d(in, QString(), QString());
         find<QCheckBox>(d, "ft8CfgPskEnabled")->setChecked(true);
         find<QCheckBox>(d, "ft8CfgPskTcp")->setChecked(true);
         find<QPushButton>(d, "ft8CfgOk")->click();
-        const Ft8PocConfig::PskReporter p = d.config().pskReporter;
+        const Ft8ToolConfig::PskReporter p = d.config().pskReporter;
         check(d.result() == QDialog::Accepted && p.enabled && p.tcp && p.host == QLatin1String("127.0.0.1") && p.port == 14739,
               "PSK Reporter: the edits come back, the hidden host and port are kept");
     }
     {
-        Ft8PocConfig in = configured();
+        Ft8ToolConfig in = configured();
         in.network.udpServer = QStringLiteral("224.0.0.1");
         in.network.udpInterfaces = {QStringLiteral("lo0"), QStringLiteral("no-such-if0")};
         Ft8ConfigDialog d(in, QString(), QString());
@@ -1170,7 +1170,7 @@ void networkPageRoundTrip()
         find<QCheckBox>(d, "ft8CfgUdpNotify")->setChecked(true);
         find<QCheckBox>(d, "ft8CfgUdpRestore")->setChecked(true);
         find<QPushButton>(d, "ft8CfgOk")->click();
-        const Ft8PocConfig::Network n = d.config().network;
+        const Ft8ToolConfig::Network n = d.config().network;
         check(d.result() == QDialog::Accepted && n.udpServer == QLatin1String("192.168.1.20") && n.udpPort == 2238
                   && n.udpTtl == 2 && n.acceptRequests && n.notify && n.restoreWindow
                   && n.udpInterfaces.contains(QLatin1String("no-such-if0")),
@@ -1255,7 +1255,7 @@ void loggingPageRoundTrip()
                   && find<QCheckBox>(d, "ft8CfgLogContestingOnly")->isEnabled(),
               "Log automatically turns Prompt off and enables Contesting only");
         find<QPushButton>(d, "ft8CfgOk")->click();
-        check(d.result() == QDialog::Accepted && d.config().logging == Ft8PocConfig::Logging(),
+        check(d.result() == QDialog::Accepted && d.config().logging == Ft8ToolConfig::Logging(),
               "OK without edits returns the defaults");
         check(store->values.value(QString::fromLatin1(Ft8LogSecrets::kCloudlogKey)) == QLatin1String("old-key")
                   && !store->operations.contains(QStringLiteral("write ") + QString::fromLatin1(Ft8LogSecrets::kCloudlogKey)),
@@ -1284,7 +1284,7 @@ void loggingPageRoundTrip()
         find<QLineEdit>(d, "ft8CfgN1mmServer")->setText(QStringLiteral("192.168.1.9"));
         find<QSpinBox>(d, "ft8CfgN1mmPort")->setValue(2334);
         find<QPushButton>(d, "ft8CfgOk")->click();
-        const Ft8PocConfig::Logging l = d.config().logging;
+        const Ft8ToolConfig::Logging l = d.config().logging;
         check(d.result() == QDialog::Accepted && l.promptToLog && !l.autoLog && l.opCall == QLatin1String("K5ABC") && l.logAsRtty
                   && l.reportInComments && l.log4DigitGrids && l.zz00 && l.cloudlog && l.cloudlogUrl == QLatin1String("https://log.example.org")
                   && l.cloudlogStationId == 4 && l.eqsl && l.eqslUser == QLatin1String("K5PTB") && l.eqslNick == QLatin1String("Home")
@@ -1294,7 +1294,7 @@ void loggingPageRoundTrip()
         check(store->values.value(QString::fromLatin1(Ft8LogSecrets::kCloudlogKey)) == QLatin1String("SEKRET-KEY-123")
                   && store->values.value(QString::fromLatin1(Ft8LogSecrets::kEqslKey)) == QLatin1String("pa$$w0rd-XYZ"),
               "the two secrets went to the credential store");
-        const QByteArray json = QJsonDocument(Ft8PocConfig::toDocument({}, d.config())).toJson(QJsonDocument::Compact);
+        const QByteArray json = QJsonDocument(Ft8ToolConfig::toDocument({}, d.config())).toJson(QJsonDocument::Compact);
         check(!json.contains("SEKRET-KEY-123") && !json.contains("pa$$w0rd-XYZ") && json.contains("log.example.org"),
               "...and neither is in the config's JSON");
     }
@@ -1332,7 +1332,7 @@ void loggingPageRoundTrip()
     }
 }
 
-// ---- Import from WSJT-X (item 18) -------------------------------------------------------------------------
+// ---- Import from WSJT-X -------------------------------------------------------------------------
 // The synthetic WSJT-X.ini of tests/data/ft8_wsjtx_import plus the binary values of ft8_wsjtx_fixture.h. The import window is
 // window-modal and not exec()'d, so the test drives its widgets.
 
@@ -1444,7 +1444,7 @@ void wsjtxImportThroughTheWindow()
                   && !find<QCheckBox>(d, "ft8CfgAutoGrid")->isChecked(),
               "Cancel in the import window changes nothing");
         find<QPushButton>(d, "ft8CfgOk")->click();
-        check(d.config() == [] { Ft8PocConfig c = configured(); c.normalize(); return c; }(), "...and OK returns the input");
+        check(d.config() == [] { Ft8ToolConfig c = configured(); c.normalize(); return c; }(), "...and OK returns the input");
     }
     {   // Everything default-checked, then OK in both windows.
         Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
@@ -1459,7 +1459,7 @@ void wsjtxImportThroughTheWindow()
         check(!changedKeychain(store), "still nothing in the keychain before OK");
         find<QPushButton>(d, "ft8CfgOk")->click();
         check(d.result() == QDialog::Accepted, "the settings window's OK accepts what was imported");
-        const Ft8PocConfig c = d.config();
+        const Ft8ToolConfig c = d.config();
         Ft8FrequencyItem added1, added2, dropped;
         Ft8WsjtxFixture::editedFrequencies(&added1, &added2, &dropped);
         check(c.station.myCall == QLatin1String("K5TST") && c.decoder.mode == QLatin1String("FT4") && c.decoder.depth == 1
@@ -1469,13 +1469,13 @@ void wsjtxImportThroughTheWindow()
         check(c.frequencies.list.contains(added1) && c.frequencies.list.contains(added2) && !c.frequencies.list.contains(dropped)
                   && c.frequencies.stations.size() == 2 && c.station.iaruRegion == 2,
               "...the frequency list and Station Information");
-        check(c.highlight.rules.size() == Ft8PocConfig::Highlight::ruleKeys().size() && c.highlight.rules.value(9).key == QLatin1String("cq"),
+        check(c.highlight.rules.size() == Ft8ToolConfig::Highlight::ruleKeys().size() && c.highlight.rules.value(9).key == QLatin1String("cq"),
               "...and the color rules in WSJT-X's order");
         Ft8Fake::waitFor([&] { return store->values.value(QString::fromLatin1(Ft8LogSecrets::kEqslKey)) == QLatin1String("FAKE-EQSL-PASSWORD"); });
         check(store->values.value(QString::fromLatin1(Ft8LogSecrets::kCloudlogKey)) == QLatin1String("FAKE-API-KEY-0000")
                   && store->values.value(QString::fromLatin1(Ft8LogSecrets::kEqslKey)) == QLatin1String("FAKE-EQSL-PASSWORD"),
               "the secrets went to the credential store, on OK");
-        const QByteArray json = QJsonDocument(Ft8PocConfig::toDocument({}, c)).toJson(QJsonDocument::Compact);
+        const QByteArray json = QJsonDocument(Ft8ToolConfig::toDocument({}, c)).toJson(QJsonDocument::Compact);
         check(!json.contains("FAKE-"), "...and are not in the config's JSON");
     }
     {   // The other configuration, and a row that could not be read.

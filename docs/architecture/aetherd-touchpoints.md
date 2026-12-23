@@ -299,7 +299,6 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/Ft8FoxSequencer.h` | 2 | universal — Fox operating: the caller queue, over planning and dual messages (a port of WSJT-X); radio-agnostic protocol logic. | unconverted |
 | `models/Ft8FrequencyList.h` | 3 | universal — FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties. | unconverted |
 | `models/Ft8Highlighter.h` | 4 | ui-support — Colours decodes by WSJT-X's highlight rules for the tables, waterfall labels and map; presentation, no radio state. | unconverted |
-| `models/Ft8Jt9PocModel.h` | 4 | universal — The FT8/FT4 receive engine: drives WSJT-X's jt9 over shared memory, slot timing, decode parsing, saving and replay. Receive audio arrives through DecoderAudioModel, which carries its own Flex split. | unconverted |
 | `models/Ft8Jt9Version.h` | 2 | universal — Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state. | unconverted |
 | `models/Ft8KeyMap.h` | 1 | ui-support — WSJT-X's keyboard shortcuts for the FT8/FT4 window; desktop input mapping. | unconverted |
 | `models/Ft8Log.h` | 3 | universal — Writes logged FT8/FT4 QSOs as ADIF (the tool's own log and the app ADIF log); radio-agnostic logging. | unconverted |
@@ -310,17 +309,18 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/Ft8MapSelection.h` | 1 | ui-support — Which stations the FT8/FT4 map shows (Heard/Sent, time span, band and mode); presentation, no radio state. | unconverted |
 | `models/Ft8Message.h` | 3 | universal — Parses FT8/FT4 message text (calls, grids, reports, CQ forms); radio-agnostic protocol logic. | unconverted |
 | `models/Ft8Mode.h` | 2 | universal — FT8 and FT4 mode facts (slot length, samples, names); radio-agnostic. | unconverted |
-| `models/Ft8PocConfig.h` | 7 | ui-support — The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state. | unconverted |
 | `models/Ft8PowerMemory.h` | 1 | ui-support — Remembers the Tx audio level per band (WSJT-X's per-band Pwr); client-side persistence. | unconverted |
 | `models/Ft8PskReporterSpotter.h` | 1 | ui-support — Sends FT8/FT4 decodes to PSK Reporter as spots; external-service integration, no radio state. | unconverted |
 | `models/Ft8QsoGen.h` | 1 | universal — Generates the standard Tx1-Tx6 messages (WSJT-X's genStdMsgs); radio-agnostic protocol logic. | unconverted |
 | `models/Ft8QsoLogger.h` | 1 | universal — Decides and records a completed FT8/FT4 QSO (prompt or auto-log, contest and app logs); radio-agnostic logging. | unconverted |
 | `models/Ft8QsoSequencer.h` | 2 | universal — The QSO auto-sequencer (a port of WSJT-X's state machine); pure, never keys; radio-agnostic. | unconverted |
+| `models/Ft8ReceiveModel.h` | 4 | universal — The FT8/FT4 receive engine: drives WSJT-X's jt9 over shared memory, slot timing, decode parsing, saving and replay. Receive audio arrives through DecoderAudioModel, which carries its own Flex split. | unconverted |
 | `models/Ft8ReplayFile.h` | 1 | universal — Reads saved slot .wav files for replay through jt9; radio-agnostic. | unconverted |
 | `models/Ft8Respond.h` | 2 | universal — The respond picks (CQ: First, Max Dist, Max/Min dB); radio-agnostic protocol logic. | unconverted |
 | `models/Ft8RxPaneRule.h` | 1 | ui-support — Which decodes the RX Frequency pane shows; presentation, no radio state. | unconverted |
 | `models/Ft8Saver.h` | 2 | universal — Writes ALL.TXT and the slot .wav files, and removes old ones; radio-agnostic record keeping. | unconverted |
 | `models/Ft8StdMessages.h` | 1 | universal — Standard-message packability checks against WSJT-X's packer; radio-agnostic protocol logic. | unconverted |
+| `models/Ft8ToolConfig.h` | 7 | ui-support — The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state. | unconverted |
 | `models/Ft8TxController.h` | 6 | mixed(flex) — The FT8/FT4 transmit engine: arming, slot timing, watchdogs and TxCoordinator requests; the generated audio goes out on the client-owned dax_tx stream. | unconverted |
 | `models/Ft8TxEncoder.h` | 1 | universal — Encodes an FT8/FT4 message to tones (in-process packer, ft8code as the reference); radio-agnostic. | unconverted |
 | `models/Ft8TxLevel.h` | 1 | universal — The Tx audio level (WSJT-X's attenuation slider) as a gain; radio-agnostic. | unconverted |

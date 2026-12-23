@@ -187,7 +187,7 @@ QString Ft8TxController::refusal() const
         return m_blockReason;
     }
     // The operator's own call, from the settings, and nothing else: the radio's callsign is never
-    // borrowed (Paul's decision), so a blank or unusable My Call is a refusal, not a fallback.
+    // borrowed, so a blank or unusable My Call is a refusal, not a fallback.
     if (!plausibleCall(m_settings.myCall)) {
         return tr("Enter your callsign in Settings before transmitting");
     }
@@ -242,7 +242,7 @@ bool Ft8TxController::enableTx(const std::shared_ptr<TxController>& controller)
     // the request as the generated input at the arm, which holds the operator's DAX TX selection off as the note
     // would. A noted input is retired whenever the DAX TX permit changes, and taking the stream for this very request
     // changes it, so on a PC with no DAX TX stream (Windows without DAX) every Enable Tx after a launch or a release
-    // stopped with "Transmit request was blocked" or "original TX request is no longer valid" (Paul, 2026-12-20).
+    // stopped with "Transmit request was blocked" or "original TX request is no longer valid".
     const TxCoordinator::Request input =
         controller->captureProgram(TxController::Activity::Mox).request();
     return enableTx(controller, input);
@@ -291,7 +291,7 @@ bool Ft8TxController::tune(bool on, const std::shared_ptr<TxController>& control
     // the request as the generated input at the arm, which holds the operator's DAX TX selection off as the note
     // would. A noted input is retired whenever the DAX TX permit changes, and taking the stream for this very request
     // changes it, so on a PC with no DAX TX stream (Windows without DAX) every Enable Tx after a launch or a release
-    // stopped with "Transmit request was blocked" or "original TX request is no longer valid" (Paul, 2026-12-20).
+    // stopped with "Transmit request was blocked" or "original TX request is no longer valid".
     const TxCoordinator::Request input =
         controller->captureProgram(TxController::Activity::Mox).request();
     return tune(true, controller, input);
@@ -960,7 +960,7 @@ void Ft8TxController::endOver(const QString& status, Outcome outcome)
 
 // ---- the encoder ----
 
-// A Fox's over (item 15): up to five messages, each packed by the encoder, and foxgen's sum of them at the Tx offset.
+// A Fox's over: up to five messages, each packed by the encoder, and foxgen's sum of them at the Tx offset.
 // Refused (not ok, with the reason) unless the mode is FT8, there are one to five messages, every one packs, and the
 // offset is one foxgen filters for.
 Ft8TxEncoding Ft8TxController::encodeFox(const QString& joined, int freqHz,

@@ -1,6 +1,6 @@
-// FT8 PoC, automation support (sprint item 17): the pieces that let the bridge drive the FT8/FT4 tool.
+// FT8/FT4 tool, automation support: the pieces that let the bridge drive the FT8/FT4 tool.
 //   - the `ft8` verb's argument text, and reading saved slot .wav files (names, mode rule, folders);
-//   - where a decode may go (Ft8PocDecode::to*): ALL.TXT, PSK Reporter, UDP Decode, the map;
+//   - where a decode may go (Ft8Decode::to*): ALL.TXT, PSK Reporter, UDP Decode, the map;
 //   - replay: two committed synthetic slot files (tests/fixtures/ft8_replay, made with Ft8TxWaveform and
 //     ft8code) decoded by WSJT-X's own jt9 through the model's real receive path;
 //   - inject: a simulated decode reaches the sequencer, and no file, spot or UDP client;
@@ -13,7 +13,7 @@
 #include "core/DxccColorProvider.h"
 #include "gui/Ft8QsoPanel.h"
 #include "models/Ft8AutomationArgs.h"
-#include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8ReceiveModel.h"
 #include "models/Ft8Jt9Version.h"
 #include "models/Ft8Log.h"
 #include "models/Ft8PskReporterSpotter.h"
@@ -140,18 +140,18 @@ struct Peer {
     }
 };
 
-Ft8PocConfig::Network networkFor(const Peer& p)
+Ft8ToolConfig::Network networkFor(const Peer& p)
 {
-    Ft8PocConfig::Network n;
+    Ft8ToolConfig::Network n;
     n.udpServer = QStringLiteral("127.0.0.1");
     n.udpPort = p.socket.localPort();
     return n;
 }
 
 // The safety rule of ft8_pskreporter_test: a spotter in this file points at loopback.
-Ft8PocConfig::PskReporter pskAtLocalhost()
+Ft8ToolConfig::PskReporter pskAtLocalhost()
 {
-    Ft8PocConfig::PskReporter c;
+    Ft8ToolConfig::PskReporter c;
     c.enabled = true;
     c.host = QStringLiteral("127.0.0.1");
     c.port = 9;   // discard: the queue is read, nothing is flushed
@@ -159,9 +159,9 @@ Ft8PocConfig::PskReporter pskAtLocalhost()
     return c;
 }
 
-Ft8PocDecode liveDecode()
+Ft8Decode liveDecode()
 {
-    Ft8PocDecode d;
+    Ft8Decode d;
     d.mode = QStringLiteral("FT8");
     d.slotUtc = 120000;
     d.slotStartMs = 1'800'000'000'000LL;
@@ -265,10 +265,10 @@ void replayFiles()
 
 void decodeSinks()
 {
-    Ft8PocDecode live = liveDecode();
-    Ft8PocDecode replay = liveDecode();
+    Ft8Decode live = liveDecode();
+    Ft8Decode replay = liveDecode();
     replay.replayed = true;
-    Ft8PocDecode sim = liveDecode();
+    Ft8Decode sim = liveDecode();
     sim.simulated = true;
     check(live.toAllTxt() && live.toPskReporter() && live.toUdpDecode() && live.toMap(), "a live decode reaches every sink");
     check(replay.toAllTxt() && !replay.toPskReporter() && replay.toUdpDecode() && replay.toMap(),
@@ -312,13 +312,13 @@ void decodeSinks()
 // unit test here.
 void dialogUsesThePolicy()
 {
-    QFile f(QStringLiteral(AETHER_SOURCE_DIR "/src/gui/Ft8PocDialog.cpp"));
+    QFile f(QStringLiteral(AETHER_SOURCE_DIR "/src/gui/Ft8Window.cpp"));
     check(f.open(QIODevice::ReadOnly), "(the dialog's source is readable)");
     const QString src = QString::fromUtf8(f.readAll());
-    const qsizetype note = src.indexOf(QLatin1String("void Ft8PocDialog::noteDecode"));
+    const qsizetype note = src.indexOf(QLatin1String("void Ft8Window::noteDecode"));
     check(note > 0 && src.mid(note, 400).contains(QLatin1String("if (!d.toMap()) return;")),
-          "the dialog's noteDecode (map stations and waterfall labels) asks Ft8PocDecode::toMap()");
-    const qsizetype dec = src.indexOf(QLatin1String("void Ft8PocDialog::onDecoded"));
+          "the dialog's noteDecode (map stations and waterfall labels) asks Ft8Decode::toMap()");
+    const qsizetype dec = src.indexOf(QLatin1String("void Ft8Window::onDecoded"));
     const QString body = src.mid(dec, 5000);
     check(body.contains(QLatin1String("m_model->saveDecode(d);")) && body.contains(QLatin1String("m_psk->addDecode(d, d.mode);"))
               && body.contains(QLatin1String("m_udp->postDecode(d);")) && body.contains(QLatin1String("if (!d.replayed) m_qsoPanel->onDecode")),
@@ -328,7 +328,7 @@ void dialogUsesThePolicy()
 // `get ft8 config`: the effective settings, never a secret.
 void configSnapshotHasNoSecrets()
 {
-    Ft8PocConfig cfg;
+    Ft8ToolConfig cfg;
     cfg.station.myCall = QStringLiteral("K5PTB");
     cfg.logging.cloudlog = true;
     cfg.logging.cloudlogUrl = QStringLiteral("https://op:hunter2@cloud.example/index.php?key=TOPSECRET#frag");
@@ -358,10 +358,10 @@ void configSnapshotHasNoSecrets()
 
 struct Rig {
     RadioModel radio;
-    Ft8Jt9PocModel model{radio};
+    Ft8ReceiveModel model{radio};
     QTemporaryDir dir;
-    QList<Ft8PocDecode> decodes;
-    Ft8PocConfig cfg;
+    QList<Ft8Decode> decodes;
+    Ft8ToolConfig cfg;
     explicit Rig(const QString& jt9)
     {
         cfg.station.myCall = QStringLiteral("K5PTB");
@@ -369,11 +369,11 @@ struct Rig {
         cfg.decoder.jt9Path = jt9;
         cfg.saving.allTxtDir = dir.filePath(QStringLiteral("txt"));
         cfg.saving.saveDir = dir.filePath(QStringLiteral("wav"));
-        cfg.saving.wav = Ft8PocConfig::Saving::Wav::None;
-        cfg.saving.allTxt = Ft8PocConfig::Saving::AllTxt::NoSplit;
+        cfg.saving.wav = Ft8ToolConfig::Saving::Wav::None;
+        cfg.saving.allTxt = Ft8ToolConfig::Saving::AllTxt::NoSplit;
         cfg.saving.removeOld = false;
         model.setConfig(cfg);
-        QObject::connect(&model, &Ft8Jt9PocModel::decoded, [this](const Ft8PocDecode& d) { decodes.append(d); });
+        QObject::connect(&model, &Ft8ReceiveModel::decoded, [this](const Ft8Decode& d) { decodes.append(d); });
     }
     QString allTxt() const { return readAll(QDir(Ft8Saver::allTxtDir(cfg.saving)).filePath(QStringLiteral("ALL.TXT"))); }
 };
@@ -391,7 +391,7 @@ void twoDecodersApart(const QString& jt9)
     settle(1000);
     check(a.model.isRunning(), "decoders: (the first is running)");
     QStringList refused;
-    QObject::connect(&b.model, &Ft8Jt9PocModel::statusChanged, [&](const QString& t) { refused << t; });
+    QObject::connect(&b.model, &Ft8ReceiveModel::statusChanged, [&](const QString& t) { refused << t; });
     b.model.start();
     settle(1500);
     check(a.model.isRunning(), "decoders: a second decoder starting never stops the first");
@@ -399,8 +399,8 @@ void twoDecodersApart(const QString& jt9)
     if (both) {
         check(a.model.outputDir() != b.model.outputDir(), "decoders: each has its own run folder");
         const QStringList slot{QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/ft8_replay/261210_120000.wav")};
-        QSignalSpy aDone(&a.model, &Ft8Jt9PocModel::replayFinished);
-        QSignalSpy bDone(&b.model, &Ft8Jt9PocModel::replayFinished);
+        QSignalSpy aDone(&a.model, &Ft8ReceiveModel::replayFinished);
+        QSignalSpy bDone(&b.model, &Ft8ReceiveModel::replayFinished);
         QString why;
         check(a.model.startReplay(slot, &why) && b.model.startReplay(slot, &why), "decoders: both replay a slot");
         check(waitFor([&] { return aDone.count() == 1 && bDone.count() == 1; }, 120000), "decoders: both replays finish");
@@ -418,7 +418,7 @@ void twoDecodersApart(const QString& jt9)
     check(a.model.start(), "decoders: one stopped and started again at once starts");
     check(waitFor([&] { return a.model.isRunning(); }, 5000), "decoders: ...and runs, once its last jt9 has gone");
     const QStringList again{QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/ft8_replay/261210_120000.wav")};
-    QSignalSpy done(&a.model, &Ft8Jt9PocModel::replayFinished);
+    QSignalSpy done(&a.model, &Ft8ReceiveModel::replayFinished);
     QString why;
     check(a.model.startReplay(again, &why), "decoders: the restarted decoder replays a slot");
     check(waitFor([&] { return done.count() == 1; }, 120000) && int(a.decodes.size()) > before,
@@ -427,7 +427,7 @@ void twoDecodersApart(const QString& jt9)
 }
 
 // What the dialog does with a decode, sink by sink, without a window.
-void sinkLikeTheDialog(Rig& rig, Ft8PskReporterSpotter& psk, Ft8UdpServer& udp, const Ft8PocDecode& d)
+void sinkLikeTheDialog(Rig& rig, Ft8PskReporterSpotter& psk, Ft8UdpServer& udp, const Ft8Decode& d)
 {
     rig.model.saveDecode(d);
     psk.addDecode(d, d.mode);
@@ -445,8 +445,8 @@ void replayThroughTheModel(const QString& jt9)
     psk.setConfig(pskAtLocalhost());
     psk.setLocalStation(QStringLiteral("K5PTB"), QStringLiteral("EM10"), QString(), QString());
     psk.start();
-    QObject::connect(&rig.model, &Ft8Jt9PocModel::decoded,
-                     [&](const Ft8PocDecode& d) { sinkLikeTheDialog(rig, psk, udp, d); });
+    QObject::connect(&rig.model, &Ft8ReceiveModel::decoded,
+                     [&](const Ft8Decode& d) { sinkLikeTheDialog(rig, psk, udp, d); });
 
     QString why;
     check(!rig.model.startReplay({}, &why), "replay: nothing to replay is refused");
@@ -458,17 +458,17 @@ void replayThroughTheModel(const QString& jt9)
         g_skippedWsjtx = true;
         return;
     }
-    QSignalSpy changed(&rig.model, &Ft8Jt9PocModel::replayChanged);
-    QSignalSpy finished(&rig.model, &Ft8Jt9PocModel::replayFinished);
-    QSignalSpy levels(&rig.model, &Ft8Jt9PocModel::inputLevel);   // the input meter reads replayed audio too
-    QSignalSpy passes(&rig.model, &Ft8Jt9PocModel::stageFinished);
+    QSignalSpy changed(&rig.model, &Ft8ReceiveModel::replayChanged);
+    QSignalSpy finished(&rig.model, &Ft8ReceiveModel::replayFinished);
+    QSignalSpy levels(&rig.model, &Ft8ReceiveModel::inputLevel);   // the input meter reads replayed audio too
+    QSignalSpy passes(&rig.model, &Ft8ReceiveModel::stageFinished);
     const QString dirPath = QStringLiteral(AETHER_SOURCE_DIR "/tests/fixtures/ft8_replay");
     const QStringList files = Ft8Replay::filesFor(dirPath, true, &why);
     check(files.size() == 2, "the two committed fixtures are found");
     check(rig.model.startReplay(files, &why), "replay starts");
     check(rig.model.isReplaying() && rig.model.replayText().startsWith(QLatin1String("Replay")), "isReplaying, and the clock text says Replay");
     check(!rig.model.startReplay(files, &why) && why.contains(QLatin1String("already")), "a second replay is refused while one runs");
-    Ft8Jt9PocModel::Injection inj;
+    Ft8ReceiveModel::Injection inj;
     inj.message = QStringLiteral("CQ K1ABC FN42");
     check(!rig.model.injectDecode(inj, &why) && why.contains(QLatin1String("replaying")), "...and an injection is too");
     check(waitFor([&] { return finished.count() == 1; }, 180000), "the replay finishes");
@@ -487,15 +487,15 @@ void replayThroughTheModel(const QString& jt9)
     check(passes.count() == 2, "a replayed slot is one disk-data decode request at its end, as WSJT-X's File > Open (jt9 runs the passes)");
     check(rig.model.mode() == Ft8Mode::Ft8, "the model's mode is back to the configured one");
     const auto wanted = [&](const char* msg, int hz, int slotUtc) {
-        for (const Ft8PocDecode& d : rig.decodes)
+        for (const Ft8Decode& d : rig.decodes)
             if (d.message == QLatin1String(msg) && std::abs(d.hz - hz) <= 3 && d.slotUtc == slotUtc && d.replayed && !d.simulated) return true;
         return false;
     };
     check(wanted("CQ K1ABC FN42", 1000, 120000), "FT8: the message comes back at its offset, stamped from the file name, flagged replayed");
     check(wanted("CQ W1AW FN31", 1500, 120008), "FT4: the message comes back (mode from the sample count), stamped :08");
-    const bool allReplayed = std::all_of(rig.decodes.cbegin(), rig.decodes.cend(), [](const Ft8PocDecode& d) { return d.replayed; });
+    const bool allReplayed = std::all_of(rig.decodes.cbegin(), rig.decodes.cend(), [](const Ft8Decode& d) { return d.replayed; });
     check(!rig.decodes.isEmpty() && allReplayed, "every decode of the replay is flagged replayed");
-    for (const Ft8PocDecode& d : rig.decodes)
+    for (const Ft8Decode& d : rig.decodes)
         if (d.message.startsWith(QLatin1String("CQ K1ABC"))) check(d.snr >= -2 && d.snr <= 14, "the SNR is about what the fixture was made with");
 
     settle(500);   // the writer thread
@@ -529,7 +529,7 @@ void replayThroughTheModel(const QString& jt9)
 
     // The same message injected through the same sinks reaches none of them.
     const QString before = rig.allTxt();
-    Ft8Jt9PocModel::Injection sim;
+    Ft8ReceiveModel::Injection sim;
     sim.message = QStringLiteral("CQ K1ABC FN42");
     check(rig.model.injectDecode(sim, &why), "inject: accepted");
     settle(500);
@@ -556,8 +556,8 @@ void injectDrivesTheSequencer()
         int watchdogMinutesLeft() const override { return 5; }
     };
     RadioModel radio;
-    Ft8Jt9PocModel model(radio);
-    Ft8PocConfig cfg;
+    Ft8ReceiveModel model(radio);
+    Ft8ToolConfig cfg;
     cfg.station.myCall = QStringLiteral("K5PTB");
     cfg.station.myGrid = QStringLiteral("EM10");
     cfg.transmit.autoSeq = true;
@@ -566,8 +566,8 @@ void injectDrivesTheSequencer()
     Port port;
     panel.setConfig(cfg, cfg.station.myCall, cfg.station.myGrid);
     panel.setPort(&port);
-    QList<Ft8PocDecode> seen;
-    QObject::connect(&model, &Ft8Jt9PocModel::decoded, [&](const Ft8PocDecode& d) {
+    QList<Ft8Decode> seen;
+    QObject::connect(&model, &Ft8ReceiveModel::decoded, [&](const Ft8Decode& d) {
         seen.append(d);
         Ft8SeqDecode sd;   // as the dialog's seqDecode()
         sd.message = d.message;
@@ -582,14 +582,14 @@ void injectDrivesTheSequencer()
     panel.onEnabledChanged(true);
     port.enabled = true;
     QString why;
-    Ft8Jt9PocModel::Injection inj;
+    Ft8ReceiveModel::Injection inj;
     inj.message = QStringLiteral("k5ptb  w1aw fn31");
     inj.snr = -8;
     check(!model.injectDecode({QString()}, &why) && !model.injectDecode({QString(37 + 1, QLatin1Char('A'))}, &why)
               && !model.injectDecode({QStringLiteral("CQ \xc3\xa9")}, &why),
           "inject: an empty, an over-long and a non-ASCII message are refused");
     check(model.injectDecode(inj, &why) && seen.size() == 1, "inject: the decode is delivered at once for this slot");
-    const Ft8PocDecode d = seen.value(0);
+    const Ft8Decode d = seen.value(0);
     Ft8ModeInfo::Line parsed;
     check(d.simulated && !d.replayed && d.message == QLatin1String("K5PTB W1AW FN31") && d.snr == -8 && d.hz == cfg.decoder.rxOffsetHz
               && d.stage == 0 && Ft8ModeInfo::parseLine(d.raw, &parsed) && parsed.message == d.message && parsed.hz == d.hz && parsed.snr == -8,
@@ -600,7 +600,7 @@ void injectDrivesTheSequencer()
     check(panel.sequencer().dxCall() == QLatin1String("W1AW") && panel.sequencer().ntx() == 2
               && panel.nextMessage().startsWith(QLatin1String("W1AW K5PTB ")),
           "the sequencer answers the CQ reply: DX W1AW, Tx2 (the report) is next");
-    QSignalSpy later(&model, &Ft8Jt9PocModel::decoded);
+    QSignalSpy later(&model, &Ft8ReceiveModel::decoded);
     inj.nextSlot = true;
     check(model.injectDecode(inj, &why) && later.count() == 0, "inject --slot next: accepted, and not delivered now");
 }
@@ -709,12 +709,12 @@ void versionGate()
                           Case{{}, "could not be read"}}) {
         V::setCachedForTest(exe, c.version);
         RadioModel radio;
-        Ft8Jt9PocModel model(radio);
-        Ft8PocConfig cfg;
+        Ft8ReceiveModel model(radio);
+        Ft8ToolConfig cfg;
         cfg.decoder.jt9Path = exe;
         model.setConfig(cfg);
         QStringList said;
-        QObject::connect(&model, &Ft8Jt9PocModel::statusChanged, [&said](const QString& t) { said << t; });
+        QObject::connect(&model, &Ft8ReceiveModel::statusChanged, [&said](const QString& t) { said << t; });
         const bool started = model.start();
         const QString text = said.join(QLatin1Char('\n'));
         check(!started && !model.isRunning() && text.contains(QLatin1String(c.says))
@@ -729,8 +729,8 @@ void multithreadGate()
 {
     using V = Ft8Jt9Version;
     RadioModel radio;
-    Ft8Jt9PocModel model(radio);
-    Ft8PocConfig cfg;
+    Ft8ReceiveModel model(radio);
+    Ft8ToolConfig cfg;
     cfg.decoder.multithread.enabled = true;
     cfg.decoder.multithread.threads = 4;
 
@@ -760,7 +760,7 @@ void multithreadGate()
 
 } // namespace
 
-// Decode parity on real signals (E2E-TEST-PLAN 1.1): two busy off-air 20 m slots (Paul, 2026-05-30), replayed through the
+// Decode parity on real signals (E2E-TEST-PLAN 1.1): two busy off-air 20 m slots, replayed through the
 // model, must give exactly what WSJT-X's jt9 gives run on the same files: every message, SNR, DT and frequency. A
 // replayed file is one disk-data decode (WSJT-X File > Open; jt9 runs the FT8 passes itself). Sent pass by pass without
 // that flag, jt9's wall-clock bail-out dropped about 6% of the decodes and moved SNRs.
@@ -804,12 +804,12 @@ void offAirParity(const QString& jt9)
         g_skippedWsjtx = true;
         return;
     }
-    QSignalSpy finished(&rig.model, &Ft8Jt9PocModel::replayFinished);
+    QSignalSpy finished(&rig.model, &Ft8ReceiveModel::replayFinished);
     check(rig.model.startReplay(files, &why), "parity: the replay starts");
     check(waitFor([&] { return finished.count() == 1; }, 180000), "parity: the replay finishes");
     rig.model.stop();
     QMap<QString, QString> ours;
-    for (const Ft8PocDecode& d : rig.decodes)
+    for (const Ft8Decode& d : rig.decodes)
         ours.insert(QStringLiteral("%1 %2").arg(d.slotUtc, 6, 10, QLatin1Char('0')).arg(d.message.simplified()),
                     QStringLiteral("%1 %2 %3").arg(d.snr).arg(QString::number(std::abs(d.dt) < 0.05 ? 0.0 : d.dt, 'f', 1)).arg(d.hz));
     QStringList diff;

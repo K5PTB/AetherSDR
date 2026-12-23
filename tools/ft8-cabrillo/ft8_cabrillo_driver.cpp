@@ -58,7 +58,7 @@ int main(int argc, char** argv)
         }
         log.add(14075500, QStringLiteral("FT8"), t0.addSecs(-3600), QStringLiteral("PJ4/K1XX"),
                 QString::fromLatin1(c.sentA), QString::fromLatin1(c.rcvdA));   // out of order on purpose: exported oldest first
-        Ft8PocConfig::Contest::Cabrillo h;
+        Ft8ToolConfig::Contest::Cabrillo h;
         h.location = QStringLiteral("DX");
         h.contest = QString::fromLatin1(c.name);
         h.callsign = QStringLiteral("K1ABC");

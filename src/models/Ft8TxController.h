@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit: the FT8 / FT4 transmit engine. It keys the radio.
+// FT8/FT4 tool, transmit: the FT8 / FT4 transmit engine. It keys the radio.
 //
 // PRINCIPLE VI: this transmits on a timer only after an explicit operator action (Enable Tx, or
 // Tune), and it stops by itself: after the over (and after 73, which is the sequencer's call),
@@ -79,7 +79,7 @@ public:
         int outAttenuation = 0;         // the Pwr slider, tenths of a dB below the beacon policy's level (Ft8TxLevel.h)
         QString toolDir;                // the folder with ft8code (the jt9 in use)
         QString encoder = QStringLiteral("ft8code");   // item 19 prototype: "ft8code" (default), "internal" or "both"
-        bool fox = false;               // Fox mode (item 15): the message is a plan "m1|m2|..." sent as one summed waveform
+        bool fox = false;               // Fox mode: the message is a plan "m1|m2|..." sent as one summed waveform
     };
 
     enum class State { Off, Armed, Transmitting, Tuning };

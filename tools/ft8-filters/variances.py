@@ -129,7 +129,7 @@ def _not_rx(pred):
     return lambda case, cfg, line, pr, o, field: field in ('band', 'act', 'ignored') and pred(case, cfg, line, pr, o, field)
 
 
-# V4, V8, V9, V12 FIXED 2026-12-11 (cty lookup and worked-before as WSJT-X, Paul): any return of them fails.
+# V4, V8, V9, V12 FIXED 2026-12-11 (cty lookup and worked-before as WSJT-X): any return of them fails.
 ALL = [
     Variance('V1', 'with no DX Call, "all messages for us" matches MyCall + space anywhere in the line (Rx Frequency)',
              'widgets/mainwindow.cpp:7344', v_hiscall_empty),

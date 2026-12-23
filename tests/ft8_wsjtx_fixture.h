@@ -1,9 +1,9 @@
 #pragma once
-// The synthetic WSJT-X.ini of the "Import from WSJT-X" tests (item 18): the committed text file
+// The synthetic WSJT-X.ini of the "Import from WSJT-X" tests: the committed text file
 // (tests/data/ft8_wsjtx_import/WSJT-X.ini) plus the binary values, built here with QDataStream exactly as WSJT-X's
 // operator<< writes them (models/FrequencyList.cpp:430-452 and :1436-1448, DecodeHighlightingModel.cpp:80-86,
 // StationList.cpp:45-50, qt_helpers.hpp:64-70) and wrapped in a QVariant as QSettings does (QDataStream version
-// Qt_4_0, a user type: quint32 127, the type name, then the payload). Never Paul's own file.
+// Qt_4_0, a user type: quint32 127, the type name, then the payload). Never a real operator's file.
 
 #include "models/Ft8FrequencyList.h"
 

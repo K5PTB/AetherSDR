@@ -1,6 +1,6 @@
-// FT8 highlight interoperability driver (E2E-TEST-PLAN row "Highlight rules"). Builds an offscreen Ft8PocDialog, as
-// tests/ft8_poc_dialog_test.cpp does, gives it the rules, My Call / Grid, cty.dat, ADIF log and LoTW list of the input,
-// injects the decode lines through `ft8 inject` (Ft8Jt9PocModel::injectDecode) and prints each Band activity row's text,
+// FT8 highlight interoperability driver (E2E-TEST-PLAN row "Highlight rules"). Builds an offscreen Ft8Window, as
+// tests/ft8_window_test.cpp does, gives it the rules, My Call / Grid, cty.dat, ADIF log and LoTW list of the input,
+// injects the decode lines through `ft8 inject` (Ft8ReceiveModel::injectDecode) and prints each Band activity row's text,
 // country cell and color, with the rule the window chose, as JSON lines for tools/ft8-highlight/compare.py. The same
 // input file drives WSJT-X's DisplayText in ~/ft8-jt9-probe/wsjtx-oracle (wsjtx_logbook_oracle highlight).
 //   ft8_highlight_driver <input.json>
@@ -8,9 +8,9 @@
 // refresh it), its URL is a closed loopback port, and no radio, jt9 or network is started.
 #include "TestSettingsProfile.h"
 #include "core/DxccColorProvider.h"
-#include "gui/Ft8PocDialog.h"
+#include "gui/Ft8Window.h"
 #include "models/Ft8LotwUsers.h"
-#include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8ReceiveModel.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 
@@ -102,11 +102,11 @@ int main(int argc, char** argv)
     for (const QJsonValue& cv : doc.value("cases").toArray()) {
         const QJsonObject c = cv.toObject();
         const QJsonObject sw = c.value("switches").toObject();
-        Ft8PocConfig cfg;
+        Ft8ToolConfig cfg;
         cfg.station.myCall = c.contains("myCall") ? c.value("myCall").toString() : doc.value("myCall").toString();
         cfg.station.myGrid = doc.value("myGrid").toString();
         cfg.saving.allTxtDir = dir.filePath(QStringLiteral("txt"));
-        cfg.saving.wav = Ft8PocConfig::Saving::Wav::None;
+        cfg.saving.wav = Ft8ToolConfig::Saving::Wav::None;
         cfg.saving.removeOld = false;
         cfg.highlight.lotwUrl = QStringLiteral("http://127.0.0.1:9/never");   // closed port: a refresh could reach nothing
         cfg.highlight.byMode = sw.value("byMode").toBool();
@@ -119,37 +119,37 @@ int main(int argc, char** argv)
         if (rules.isArray()) {
             // The rule list: the given rules in the given order, color = the background (else the foreground), and
             // every other key of ours (the Filters menu's) off.
-            QList<Ft8PocConfig::Highlight::Rule> list;
+            QList<Ft8ToolConfig::Highlight::Rule> list;
             QStringList used;
             for (const QJsonValue& rv : rules.toArray()) {
                 const QJsonObject r = rv.toObject();
-                Ft8PocConfig::Highlight::Rule rule;
+                Ft8ToolConfig::Highlight::Rule rule;
                 rule.key = ruleKey(r.value("type").toString());
                 rule.enabled = r.value("enabled").toBool();
                 rule.color = r.value("bg").isString() ? r.value("bg").toString() : r.value("fg").toString();
                 list.append(rule);
                 used.append(rule.key);
             }
-            for (const Ft8PocConfig::Highlight::Rule& r : Ft8PocConfig::Highlight::scheme1())
+            for (const Ft8ToolConfig::Highlight::Rule& r : Ft8ToolConfig::Highlight::scheme1())
                 if (!used.contains(r.key)) {
-                    Ft8PocConfig::Highlight::Rule off = r;
+                    Ft8ToolConfig::Highlight::Rule off = r;
                     off.enabled = false;
                     list.append(off);
                 }
             cfg.highlight.rules = list;
         } else if (rules.toString() == QLatin1String("scheme2")) {
-            cfg.highlight.rules = Ft8PocConfig::Highlight::scheme2();
+            cfg.highlight.rules = Ft8ToolConfig::Highlight::scheme2();
         } else {
-            cfg.highlight.rules = Ft8PocConfig::Highlight::scheme1();
+            cfg.highlight.rules = Ft8ToolConfig::Highlight::scheme1();
         }
         cfg.normalize();
 
-        Ft8Jt9PocModel model(radio);
+        Ft8ReceiveModel model(radio);
         model.setConfig(cfg);
         SliceModel slice(0);                                   // a slice at the band's FT8 frequency: the decodes' band
         slice.setFrequency(c.value("dialMhz").toDouble(14.074));
         model.setSlice(&slice);
-        Ft8PocDialog dialog(&model, &dxcc);
+        Ft8Window dialog(&model, &dxcc);
         dialog.setMapBandWithoutSlice(c.value("band").toString());
         dialog.show();
         settle(200);
@@ -162,7 +162,7 @@ int main(int argc, char** argv)
         for (const QJsonValue& lv : c.value("lines").toArray()) {
             const QString line = lv.toString();
             // jt9's line: "hhmmss snr dt hz ~  message" (message from column 24)
-            Ft8Jt9PocModel::Injection inj;
+            Ft8ReceiveModel::Injection inj;
             inj.snr = line.mid(6, 4).trimmed().toInt();
             inj.dt = line.mid(10, 5).trimmed().toDouble();
             inj.hz = line.mid(15, 5).trimmed().toInt();

@@ -18,7 +18,7 @@
 #include "models/Ft8DecodeFilter.h"
 #include "models/Ft8FrequencyList.h"
 #include "models/Ft8Highlighter.h"
-#include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8ReceiveModel.h"
 #include "models/Ft8Jt9Version.h"
 #include "models/Ft8LogSecrets.h"
 #include "models/Ft8LogUploads.h"
@@ -331,7 +331,7 @@ public:
         : CanonWindow(QObject::tr("Country names"), parent)
     {
         setObjectName(QStringLiteral("Ft8CountryNamesDialog"));
-        theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
+        theme::setContainer(this, QStringLiteral("canon/ft8"));
         setGeometryKey(QStringLiteral("Ft8CountryNamesDialogGeometry"));
         setAttribute(Qt::WA_DeleteOnClose);
         FramelessResizer::install(this);
@@ -452,7 +452,7 @@ class WsjtxImportDialog : public CanonWindow {
 public:
     using AcceptFn = std::function<void(const QList<Ft8WsjtxImport::Item>&)>;
 
-    WsjtxImportDialog(const Ft8PocConfig& pending, bool secretsAvailable, const QString& path, AcceptFn accept,
+    WsjtxImportDialog(const Ft8ToolConfig& pending, bool secretsAvailable, const QString& path, AcceptFn accept,
                       QWidget* parent)
         : CanonWindow(QObject::tr("Import from WSJT-X"), parent)
         , m_pending(pending)
@@ -460,7 +460,7 @@ public:
         , m_accept(std::move(accept))
     {
         setObjectName(QStringLiteral("Ft8WsjtxImportDialog"));
-        theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
+        theme::setContainer(this, QStringLiteral("canon/ft8"));
         setGeometryKey(QStringLiteral("Ft8WsjtxImportDialogGeometry"));
         setAttribute(Qt::WA_DeleteOnClose);
         setWindowModality(Qt::WindowModal);
@@ -657,7 +657,7 @@ private:
         accept();
     }
 
-    Ft8PocConfig m_pending;
+    Ft8ToolConfig m_pending;
     bool m_secrets;
     AcceptFn m_accept;
     Ft8WsjtxImport::Scan m_scan;
@@ -681,7 +681,7 @@ bool gridOk(const QString& g)
 
 } // namespace
 
-Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& radioCall,
+Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& radioCall,
                                  const QString& gpsGrid, QWidget* parent,
                                  DxccColorProvider* dxcc, Ft8LotwUsers* lotw, const CtyDatParser* cty,
                                  Ft8LogSecrets* secrets)
@@ -696,7 +696,7 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
 {
     m_secrets = secrets;
     setObjectName(QStringLiteral("Ft8ConfigDialog"));
-    theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
+    theme::setContainer(this, QStringLiteral("canon/ft8"));
     setGeometryKey(QStringLiteral("Ft8ConfigDialogGeometry"));
     setReturnClicksDefault(false);   // Return in the search box must not press OK
     FramelessResizer::install(this);
@@ -713,7 +713,7 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8PocConfig& current, const QString& rad
     layout->addWidget(makeCanonHeader(tr("FT8 Settings")));
 
     // The planned named-sets menu.
-    auto* configCombo = makeCombo({QString::fromLatin1(Ft8PocConfig::kDefaultSet)});
+    auto* configCombo = makeCombo({QString::fromLatin1(Ft8ToolConfig::kDefaultSet)});
     configCombo->setObjectName(QStringLiteral("ft8CfgConfiguration"));
     markNotYet(configCombo);
     auto* configRow = formRow(tr("Configuration:"), configCombo);
@@ -1082,7 +1082,7 @@ QWidget* Ft8ConfigDialog::buildStationPage(const QString& radioCall, const QStri
     QVBoxLayout* v = nullptr;
     QGroupBox* details = makeGroup(tr("Station Details"), &v);
 
-    const Ft8PocConfig::Station& s = m_result.station;
+    const Ft8ToolConfig::Station& s = m_result.station;
     const QString suggested = tr("Suggested from the radio. Saved when you press OK; "
                                  "after that, the radio never changes it.");
     m_myCall = new QLineEdit(s.myCall.isEmpty() ? radioCall.trimmed().toUpper() : s.myCall);
@@ -1162,7 +1162,7 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     QGroupBox* program = makeGroup(tr("Decoder program"), &pv);
     m_jt9Path = new QLineEdit(m_result.decoder.jt9Path);
     m_jt9Path->setObjectName(QStringLiteral("ft8CfgJt9Path"));
-    m_jt9Path->setPlaceholderText(Ft8Jt9PocModel::defaultJt9Path());
+    m_jt9Path->setPlaceholderText(Ft8ReceiveModel::defaultJt9Path());
     auto* browse = plainButton(tr("Browse..."));
     browse->setObjectName(QStringLiteral("ft8CfgJt9Browse"));
     connect(browse, &QPushButton::clicked, this, [this] {
@@ -1241,7 +1241,7 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     // below 3.0.2, or unknown, the options are disabled and a stored "on" stays as it is.
     const auto syncMt = [this] {
         QString jt9 = m_jt9Path->text().trimmed();
-        if (jt9.isEmpty()) jt9 = Ft8Jt9PocModel::defaultJt9Path();
+        if (jt9.isEmpty()) jt9 = Ft8ReceiveModel::defaultJt9Path();
         const Ft8Jt9Version v = Ft8Jt9Version::detect(jt9);
         const QString release = v.valid() ? tr("WSJT-X %1").arg(v.text()) : tr("WSJT-X version not known");
         m_jt9Version->setText(v.supported() ? release
@@ -1276,7 +1276,7 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
 
 QWidget* Ft8ConfigDialog::buildDecodeListsPage()
 {
-    const Ft8PocConfig::Display& d = m_result.display;
+    const Ft8ToolConfig::Display& d = m_result.display;
     auto check = [](const char* name, const QString& text, bool on, const QString& tip = QString()) {
         auto* c = new QCheckBox(text);
         c->setObjectName(QLatin1String(name));
@@ -1410,7 +1410,7 @@ QIcon swatchIcon(const QColor& color)
 
 QWidget* Ft8ConfigDialog::buildColorsPage()
 {
-    const Ft8PocConfig::Highlight& h = m_result.highlight;
+    const Ft8ToolConfig::Highlight& h = m_result.highlight;
     m_rules = h.rules;
 
     QVBoxLayout* v = nullptr;
@@ -1486,7 +1486,7 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
         b->setObjectName(QStringLiteral("ft8CfgReset%1").arg(scheme));
         resets->addWidget(b);
         connect(b, &QPushButton::clicked, this, [this, scheme] {
-            m_rules = scheme == 1 ? Ft8PocConfig::Highlight::scheme1() : Ft8PocConfig::Highlight::scheme2();
+            m_rules = scheme == 1 ? Ft8ToolConfig::Highlight::scheme1() : Ft8ToolConfig::Highlight::scheme2();
             refreshRuleTable(0);
         });
     }
@@ -1576,8 +1576,8 @@ void Ft8ConfigDialog::refreshRuleTable(int select)
     m_ruleTable->setRowCount(0);
     m_ruleTable->setRowCount(int(m_rules.size()));
     for (int r = 0; r < m_rules.size(); ++r) {
-        const Ft8PocConfig::Highlight::Rule& rule = m_rules[r];
-        auto* name = new QTableWidgetItem(Ft8PocConfig::Highlight::ruleName(rule.key));
+        const Ft8ToolConfig::Highlight::Rule& rule = m_rules[r];
+        auto* name = new QTableWidgetItem(Ft8ToolConfig::Highlight::ruleName(rule.key));
         name->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
         name->setCheckState(rule.enabled ? Qt::Checked : Qt::Unchecked);
         paintRuleName(name, rule.color);   // the name in its (readable) color
@@ -1596,7 +1596,7 @@ void Ft8ConfigDialog::refreshRuleTable(int select)
 void Ft8ConfigDialog::syncFilterHighlights()
 {
     for (auto it = m_filterHl.cbegin(); it != m_filterHl.cend(); ++it)
-        for (const Ft8PocConfig::Highlight::Rule& r : m_rules)
+        for (const Ft8ToolConfig::Highlight::Rule& r : m_rules)
             if (r.key == it.key()) {
                 const QSignalBlocker block(it.value());
                 it.value()->setChecked(r.enabled);
@@ -1617,7 +1617,7 @@ void Ft8ConfigDialog::defaultRuleColor()
 {
     const int row = m_ruleTable->currentRow();
     if (row < 0 || row >= m_rules.size()) return;
-    m_rules[row].color = Ft8PocConfig::Highlight::defaultColor(m_rules[row].key);
+    m_rules[row].color = Ft8ToolConfig::Highlight::defaultColor(m_rules[row].key);
     refreshRuleTable(row);
 }
 
@@ -1693,7 +1693,7 @@ QStringList listEntries(const QListWidget* list)
 
 QWidget* Ft8ConfigDialog::buildFiltersPage()
 {
-    const Ft8PocConfig::Filters& f = m_result.filters;
+    const Ft8ToolConfig::Filters& f = m_result.filters;
     auto check = [](const char* name, const QString& text, bool on, const QString& tip = QString()) {
         auto* c = new QCheckBox(text);
         c->setObjectName(QLatin1String(name));
@@ -1776,8 +1776,8 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
     m_hideIgnored = check("ft8CfgHideIgnored", tr("from the Ignore List"), f.hideIgnored);
     for (QCheckBox* c : {m_hideWorkedBand, m_hideWorkedToday, m_hideIgnored}) hv->addWidget(c);
     const char* continentNames[] = {"Europe", "North America", "South America", "Asia", "Africa", "Oceania", "Antarctica"};
-    for (int i = 0; i < Ft8PocConfig::Filters::continents().size(); ++i) {
-        const QString code = Ft8PocConfig::Filters::continents()[i];
+    for (int i = 0; i < Ft8ToolConfig::Filters::continents().size(); ++i) {
+        const QString code = Ft8ToolConfig::Filters::continents()[i];
         QCheckBox* c = check(qPrintable(QStringLiteral("ft8CfgHideContinent%1").arg(code)), tr(continentNames[i]),
                              f.hideContinents.contains(code));
         m_hideContinents.insert(code, c);
@@ -1843,11 +1843,11 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
 // category (Ft8AlertTones), instead of WSJT-X's recorded voices; so "Voices" stays unbuilt.
 QWidget* Ft8ConfigDialog::buildAlertsPage()
 {
-    const Ft8PocConfig::Alerts& al = m_result.alerts;
+    const Ft8ToolConfig::Alerts& al = m_result.alerts;
     QVBoxLayout* v = nullptr;
     QGroupBox* box = makeGroup(tr("Audio Alerts"), &v);
     const auto addCategory = [&](const QString& key) {
-        auto* c = new QCheckBox(Ft8PocConfig::Alerts::categoryName(key));
+        auto* c = new QCheckBox(Ft8ToolConfig::Alerts::categoryName(key));
         c->setObjectName(QStringLiteral("ft8CfgAlert_") + key);
         c->setChecked(al.categories.contains(key));
         m_alertCategories.insert(key, c);
@@ -1903,7 +1903,7 @@ QWidget* Ft8ConfigDialog::buildWaterfallPage()
 {
     QVBoxLayout* v = nullptr;
     QGroupBox* freq = makeGroup(tr("Frequency"), &v);
-    const Ft8PocConfig::Waterfall& w = m_result.waterfall;
+    const Ft8ToolConfig::Waterfall& w = m_result.waterfall;
     m_startHz = new QSpinBox;
     m_startHz->setObjectName(QStringLiteral("ft8CfgStartHz"));
     m_startHz->setRange(0, 3000);
@@ -1925,7 +1925,7 @@ QWidget* Ft8ConfigDialog::buildWaterfallPage()
     connect(m_startHz, &QSpinBox::valueChanged, this, keepRxInRange);
     connect(m_endHz, &QSpinBox::valueChanged, this, keepRxInRange);
 
-    // Paul (2026-12-11): the double-click option lives with the waterfall it acts on.
+    // The double-click option lives with the waterfall it acts on.
     QGroupBox* clicks = makeGroup(tr("Clicks"), &v);
     m_labelDoubleClick = new QCheckBox(tr("Double-click a callsign on the waterfall or a station on the map to call it"));
     m_labelDoubleClick->setObjectName(QStringLiteral("ft8CfgLabelDoubleClick"));
@@ -2217,7 +2217,7 @@ bool Ft8ConfigDialog::readStations(QList<Ft8StationItem>* out, QString* error) c
 // sends no CW ID in FT8 or FT4 (mainwindow.cpp:7673).
 QWidget* Ft8ConfigDialog::buildTransmitPage()
 {
-    using Tx = Ft8PocConfig::Transmit;
+    using Tx = Ft8ToolConfig::Transmit;
     const Tx& t = m_result.transmit;
     auto check = [](const QString& text, const char* object, bool on, const QString& tip = QString()) {
         auto* c = new QCheckBox(text);
@@ -2348,7 +2348,7 @@ QWidget* Ft8ConfigDialog::buildTransmitPage()
     v->addWidget(formRow(tr("Encoder:"), m_encoder));
     parts.append(box);
 
-    // The Pwr slider's memory (item 12g): Configuration.cpp:2678-2679. The slider is in the FT8 window.
+    // The Pwr slider's memory: Configuration.cpp:2678-2679. The slider is in the FT8 window.
     box = makeGroup(tr("Remember power settings by band"), &v);
     m_pwrTxMemory = check(tr("Transmit"), "ft8CfgPwrTxMemory", t.pwrBandTxMemory,
                           tr("Each band keeps its own Pwr slider value for transmitting; a band change restores it"));
@@ -2451,7 +2451,7 @@ void Ft8ConfigDialog::checkMacros()
     const QString mode = m_result.decoder.mode;
     if (!encoder) {
         QString jt9 = m_jt9Path ? m_jt9Path->text().trimmed() : QString();
-        if (jt9.isEmpty()) jt9 = Ft8Jt9PocModel::defaultJt9Path();
+        if (jt9.isEmpty()) jt9 = Ft8ReceiveModel::defaultJt9Path();
         const QString dir = QFileInfo(jt9).absolutePath();
         encoder = [dir](const QString& m, const QString& text) { return Ft8TxEncoder::encode(m, text, dir); };
     }
@@ -2483,7 +2483,7 @@ void Ft8ConfigDialog::checkMacros()
 // ours: an empty field means the default under the app's data location.
 QWidget* Ft8ConfigDialog::buildSavingPage()
 {
-    using Saving = Ft8PocConfig::Saving;
+    using Saving = Ft8ToolConfig::Saving;
     const Saving& sv = m_result.saving;
 
     QVBoxLayout* v = nullptr;
@@ -2582,7 +2582,7 @@ QWidget* Ft8ConfigDialog::buildSavingPage()
 // interfaces and the hop count matter only for a multicast address, so they follow it.
 QWidget* Ft8ConfigDialog::buildNetworkPage()
 {
-    const Ft8PocConfig::Network& nw = m_result.network;
+    const Ft8ToolConfig::Network& nw = m_result.network;
 
     QVBoxLayout* uv = nullptr;
     QGroupBox* udp = makeGroup(tr("UDP Server"), &uv);
@@ -2688,7 +2688,7 @@ QWidget* Ft8ConfigDialog::buildNetworkPage()
 // password are held in the keychain (Ft8LogSecrets); everything else is in the config.
 QWidget* Ft8ConfigDialog::buildLoggingPage()
 {
-    const Ft8PocConfig::Logging& lg = m_result.logging;
+    const Ft8ToolConfig::Logging& lg = m_result.logging;
 
     QVBoxLayout* v = nullptr;
     QGroupBox* log = makeGroup(tr("Logging"), &v);
@@ -2848,11 +2848,11 @@ QWidget* Ft8ConfigDialog::buildLoggingPage()
 
 // REPORTING... OPERATING > Special Operating Activity (WSJT-X's Settings > Advanced, Special operating activity).
 // The six contests that use FT8 / FT4 messages, Fox and Hound are live; Q65 Pileup is shown disabled, and so is
-// SuperFox (excluded: Paul, 2026-12-10). The
+// SuperFox (excluded). The
 // exchanges follow Configuration.cpp:4640-4690 (check_visibility).
 QWidget* Ft8ConfigDialog::buildContestPage()
 {
-    const Ft8PocConfig::Contest& k = m_result.contest;
+    const Ft8ToolConfig::Contest& k = m_result.contest;
     QVBoxLayout* v = nullptr;
     QGroupBox* act = makeGroup(tr("Activity"), &v);
     m_activityGroup = new QButtonGroup(this);
@@ -2997,7 +2997,7 @@ bool Ft8ConfigDialog::fail(QTreeWidgetItem* page, QLabel* error, const QString& 
 
 // Every control's value on top of m_result (which carries what has no control). Unvalidated: onOk() checks the
 // call, the grid, the range and the exchanges first; false only when a table cell cannot be read.
-bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
+bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
 {
     const QString call = m_myCall->text().trimmed().toUpper();
     const QString grid = m_myGrid->text().trimmed().toUpper();
@@ -3009,8 +3009,8 @@ bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
     QList<Ft8StationItem> stations;
     if (!readFrequencies(&frequencies, tableError) || !readStations(&stations, tableError)) return false;
 
-    Ft8PocConfig c = m_result;
-    Ft8PocConfig::Logging& lg = c.logging;
+    Ft8ToolConfig c = m_result;
+    Ft8ToolConfig::Logging& lg = c.logging;
     lg.promptToLog = m_promptLog->isChecked();
     lg.autoLog = m_autoLog->isChecked();
     lg.contestingOnly = m_contestingOnly->isChecked();
@@ -3022,7 +3022,7 @@ bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
     lg.zz00 = m_zz00->isChecked();
     lg.specOpInComments = m_logSpecOp->isChecked();
     {
-        Ft8PocConfig::Contest& k = c.contest;
+        Ft8ToolConfig::Contest& k = c.contest;
         k.enabled = activityId != 0;
         if (activityId != 0) k.selected = activityId;
         k.fieldDayExchange = fdExchange;
@@ -3041,7 +3041,7 @@ bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
     lg.n1mmPort = m_n1mmPort->value();
     c.frequencies.list = frequencies;
     c.frequencies.stations = stations;
-    Ft8PocConfig::Transmit& tx = c.transmit;
+    Ft8ToolConfig::Transmit& tx = c.transmit;
     tx.monitorLastUsed = m_monitorLast->isChecked();
     tx.singleDecode = m_singleDecode->isChecked();
     tx.watchdogMinutes = m_txWatchdog->value();
@@ -3068,9 +3068,9 @@ bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
     tx.holdTxFreq = m_seqHold->isChecked();
     tx.txFirst = m_seqTxFirst->isChecked();
     tx.macros = macroTexts();
-    c.saving.wav = Ft8PocConfig::Saving::Wav(m_saveWav->checkedId());
+    c.saving.wav = Ft8ToolConfig::Saving::Wav(m_saveWav->checkedId());
     c.saving.removeOld = m_removeOld->isChecked();
-    c.saving.allTxt = Ft8PocConfig::Saving::AllTxt(m_allTxt->checkedId());
+    c.saving.allTxt = Ft8ToolConfig::Saving::AllTxt(m_allTxt->checkedId());
     c.saving.saveDir = m_saveDir->text();
     c.saving.allTxtDir = m_allTxtDir->text();
     c.network.udpServer = udpServer;
@@ -3115,7 +3115,7 @@ bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
     c.decoder.multithread.hideDupes = m_mtHideDupes->isChecked();
     c.decoder.reduceFalseDecodes = m_reduceFalse->isChecked();
     c.highlight.rules = m_rules;
-    Ft8PocConfig::Filters& fl = c.filters;
+    Ft8ToolConfig::Filters& fl = c.filters;
     fl.hideListOn = m_hideListOn->isChecked();
     fl.hideList = listEntries(m_hideList);
     fl.showOnlyOn = m_showOnlyOn->isChecked();
@@ -3147,7 +3147,7 @@ bool Ft8ConfigDialog::gather(Ft8PocConfig* out, QString* tableError) const
     c.highlight.allFromStation = m_hlAllFrom->isChecked();
     c.highlight.lotwUrl = m_lotwUrl->text();
     c.highlight.lotwDays = m_lotwDays->value();
-    Ft8PocConfig::Display& d = c.display;
+    Ft8ToolConfig::Display& d = c.display;
     d.showDxcc = m_showDxcc->isChecked();
     d.insertBlank = m_insertBlank->isChecked();
     d.detailedBlank = m_detailedBlank->isChecked();
@@ -3227,7 +3227,7 @@ void Ft8ConfigDialog::onOk()
     }
 
     QString tableError;
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     if (!gather(&c, &tableError)) {
         fail(m_frequenciesPage, m_freqError, tableError, m_freqTable);
         return;
@@ -3252,7 +3252,7 @@ void Ft8ConfigDialog::reject()
 void Ft8ConfigDialog::openWsjtxImport(const QString& path)
 {
     for (QLabel* e : {m_freqError}) e->clear();
-    Ft8PocConfig pending;
+    Ft8ToolConfig pending;
     QString tableError;
     if (!gather(&pending, &tableError)) {
         fail(m_frequenciesPage, m_freqError, tableError, m_freqTable);
@@ -3262,7 +3262,7 @@ void Ft8ConfigDialog::openWsjtxImport(const QString& path)
     auto* dialog = new WsjtxImportDialog(
         pending, m_secrets != nullptr, path.isEmpty() ? Ft8WsjtxImport::defaultPath() : path,
         [this, pending](const QList<Ft8WsjtxImport::Item>& accepted) {
-            Ft8PocConfig c = pending;
+            Ft8ToolConfig c = pending;
             const Ft8WsjtxImport::Secrets secrets = Ft8WsjtxImport::apply(c, accepted);
             c.normalize();
             // The pages are rebuilt from the new values; the secret fields hold what is typed, not the config's.

@@ -2,14 +2,14 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), automation support: the argument text of the bridge's `ft8` verb.
+// FT8/FT4 tool, automation support: the argument text of the bridge's `ft8` verb.
 // The bare request line is split on spaces without quote handling, so the verb takes everything after
 // its action as one string and reads it here. Pure.
 //
 //   ft8 replay <path> [--all]
 //   ft8 inject "<message>" [--snr N] [--dt S] [--hz N] [--slot next|this]
 
-#include "Ft8PocConfig.h"
+#include "Ft8ToolConfig.h"
 
 #include <QJsonObject>
 #include <QString>
@@ -37,7 +37,7 @@ bool parseInject(const QString& text, Inject* out, QString* error);
 // credentials in a URL (the API key and the eQSL password never are in the document: they are in the keychain);
 // the two secrets appear as "set" or "not set" under `secrets`.
 QJsonObject redactSecrets(const QJsonObject& object);
-QJsonObject configSnapshot(const Ft8PocConfig& config, bool cloudlogKeySet, bool eqslPasswordSet);
+QJsonObject configSnapshot(const Ft8ToolConfig& config, bool cloudlogKeySet, bool eqslPasswordSet);
 
 } // namespace Ft8AutomationArgs
 } // namespace AetherSDR

@@ -1,4 +1,4 @@
-// FT8 PoC: the transmit chain end to end, off the air. Ft8TxEncoder (ft8code,
+// FT8/FT4 tool: the transmit chain end to end, off the air. Ft8TxEncoder (ft8code,
 // Ft4Encode for FT4) -> Ft8TxWaveform -> a 16-bit 12 kHz .wav with noise -> WSJT-X's own
 // jt9 decoder in file mode. Each message must come back unchanged, within 3 Hz
 // of the tone-0 frequency. Never touches a radio or an audio device.

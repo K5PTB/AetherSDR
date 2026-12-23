@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), item 15: the Fox log, WSJT-X 3.0.2's models/FoxLog.* without the SQL: the QSOs a
+// FT8/FT4 tool: the Fox log, WSJT-X 3.0.2's models/FoxLog.* without the SQL: the QSOs a
 // Fox made, one per call and band (add() refuses a second), the three rates the Fox log window shows, and the ADIF
 // export. Pure apart from the optional file: with a path every added QSO is appended to it as one tab separated line
 // and load() reads them back.

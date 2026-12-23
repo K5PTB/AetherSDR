@@ -1,4 +1,4 @@
-// FT8 PoC: the transmit encoder wrapper (Ft8TxEncoder) and the FT4 tone generator
+// FT8/FT4 tool: the transmit encoder wrapper (Ft8TxEncoder) and the FT4 tone generator
 // (Ft4Encode). The parser runs on output captured from WSJT-X 3.0.2's ft8code (built in
 // ~/wsjtx/build-jt9); FT4 tones are checked against a committed table generated once from
 // ft4code (symbol for symbol), and against a live ft4code when one is built. A live run

@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), logging: the pure parts of WSJT-X 3.0.2's QSO logging. No
+// FT8/FT4 tool, logging: the pure parts of WSJT-X 3.0.2's QSO logging. No
 // widgets, no sockets, no AppSettings, so a test can pin each rule.
 //   QSOToADIF        logbook/logbook.cpp:77-183        the record, field by field
 //   WorkedBefore::add logbook/WorkedBefore.cpp:438-488 the log file and its header
@@ -10,7 +10,7 @@
 //   the decision     mainwindow.cpp:8113, logqso.cpp:353-354
 
 #include "models/Ft8Contest.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QByteArray>
 #include <QDateTime>
@@ -56,7 +56,7 @@ enum class Action { None, Prompt, Auto };
 // AutoLog is on and either an activity is selected (NONE < op < FOX, or ARRL Digi: every activity here) or
 // ContestingOnly is off (logqso.cpp:353-354), else it shows the dialog. The Log QSO button always shows it
 // (on_logQSOButton_clicked).
-Action decide(const Ft8PocConfig::Logging& l, Ft8SpecOp op = Ft8SpecOp::None);
+Action decide(const Ft8ToolConfig::Logging& l, Ft8SpecOp op = Ft8SpecOp::None);
 
 // LogBook::QSOToADIF. The record has no <eor>.
 QByteArray qsoToAdif(const Ft8LogQso& q);
@@ -77,14 +77,14 @@ QString testLogFilePath(const QString& dir);
 // window's state when the button was pressed), `dialHz` the dial plus the Tx offset.
 Ft8LogQso initialQso(const Ft8QsoComplete& complete, const QString& mode, quint64 dialHz,
                      const QString& band, const QString& myCall, const QString& myGrid,
-                     const Ft8PocConfig::Logging& l,
-                     const Ft8PocConfig::Contest& contest = Ft8PocConfig::Contest());
+                     const Ft8ToolConfig::Logging& l,
+                     const Ft8ToolConfig::Contest& contest = Ft8ToolConfig::Contest());
 
 // The Log QSO dialog's memory (LogQSO::storeSettings) after the QSO was accepted.
-void remember(Ft8PocConfig::Logging::Remember& r, const Ft8LogQso& q);
+void remember(Ft8ToolConfig::Logging::Remember& r, const Ft8LogQso& q);
 
 } // namespace Ft8Log
 } // namespace AetherSDR
 
 Q_DECLARE_METATYPE(AetherSDR::Ft8LogQso)
-Q_DECLARE_METATYPE(AetherSDR::Ft8PocConfig::Logging::Remember)
+Q_DECLARE_METATYPE(AetherSDR::Ft8ToolConfig::Logging::Remember)

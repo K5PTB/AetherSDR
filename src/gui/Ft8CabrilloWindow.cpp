@@ -29,7 +29,7 @@ Ft8CabrilloLogWindow::Ft8CabrilloLogWindow(const Ft8CabrilloLog* log, QWidget* p
     : CanonWindow(QStringLiteral("Cabrillo Log"), parent), m_log(log)
 {
     setObjectName(QStringLiteral("Ft8CabrilloLogWindow"));
-    theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
+    theme::setContainer(this, QStringLiteral("canon/ft8"));
     setGeometryKey(QStringLiteral("Ft8CabrilloLogWindowGeometry"));
     setAttribute(Qt::WA_DeleteOnClose);
     FramelessResizer::install(this);
@@ -79,11 +79,11 @@ void Ft8CabrilloLogWindow::refresh()
     m_count->setText(tr("%1  QSOs").arg(qsos.size()));
 }
 
-Ft8CabrilloExportDialog::Ft8CabrilloExportDialog(const Ft8PocConfig::Contest::Cabrillo& h, QWidget* parent)
+Ft8CabrilloExportDialog::Ft8CabrilloExportDialog(const Ft8ToolConfig::Contest::Cabrillo& h, QWidget* parent)
     : CanonWindow(QStringLiteral("Export Cabrillo"), parent)
 {
     setObjectName(QStringLiteral("Ft8CabrilloExportDialog"));
-    theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
+    theme::setContainer(this, QStringLiteral("canon/ft8"));
     setGeometryKey(QStringLiteral("Ft8CabrilloExportDialogGeometry"));
     setAttribute(Qt::WA_DeleteOnClose);
     FramelessResizer::install(this);
@@ -147,9 +147,9 @@ Ft8CabrilloExportDialog::Ft8CabrilloExportDialog(const Ft8PocConfig::Contest::Ca
     });
 }
 
-Ft8PocConfig::Contest::Cabrillo Ft8CabrilloExportDialog::header() const
+Ft8ToolConfig::Contest::Cabrillo Ft8CabrilloExportDialog::header() const
 {
-    Ft8PocConfig::Contest::Cabrillo h;
+    Ft8ToolConfig::Contest::Cabrillo h;
     h.location = m_location->text();
     h.contest = m_contest->text();
     h.callsign = m_callsign->text();

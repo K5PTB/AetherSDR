@@ -1,9 +1,9 @@
-// FT8 PoC: PSK Reporter spot packets (E2E-TEST-PLAN 6), checked by an independent decoder. Our spotter sends three spots
+// FT8/FT4 tool: PSK Reporter spot packets (E2E-TEST-PLAN 6), checked by an independent decoder. Our spotter sends three spots
 // with known values to 127.0.0.1:<port> ONLY (never the real server), and this prints what it was given as JSON lines;
 // Wireshark's IPFIX dissector (tshark, capturing loopback) decodes the datagrams for comparison (compare.py).
 // Usage: ft8_psk_driver <port>
-#include "models/Ft8Jt9PocModel.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ReceiveModel.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8PskReporterSpotter.h"
 
 #include <QCoreApplication>
@@ -25,11 +25,11 @@ static void out(const QJsonObject& o)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    Ft8PocConfig::PskReporter c;
+    Ft8ToolConfig::PskReporter c;
     c.enabled = true;
     c.host = QStringLiteral("127.0.0.1");
     c.port = QString(argv[1]).toInt();
-    if (c.host != QLatin1String("127.0.0.1") || c.port == Ft8PocConfig::PskReporter::kDefaultPort) std::abort();   // never the real server
+    if (c.host != QLatin1String("127.0.0.1") || c.port == Ft8ToolConfig::PskReporter::kDefaultPort) std::abort();   // never the real server
     Ft8PskReporterSpotter spotter;
     QObject::connect(&spotter, &Ft8PskReporterSpotter::error, [](const QString& e) { out({{"error", e}}); });
     spotter.setConfig(c);
@@ -45,7 +45,7 @@ int main(int argc, char** argv)
         {"CQ DL1ABC JO62", "DL1ABC", "JO62", 7.0475, 800, -20, "FT4"},
     };
     for (const S& s : spots) {
-        Ft8PocDecode d;
+        Ft8Decode d;
         d.mode = QString::fromLatin1(s.mode);
         d.slotStartMs = slot;
         d.slotUtc = QDateTime::fromMSecsSinceEpoch(slot, QTimeZone::UTC).toString(QStringLiteral("hhmmss")).toInt();

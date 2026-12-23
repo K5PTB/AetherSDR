@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-// The respond combo's picks, Wait & Reply, Wait & Call, pounce and Best S+P (item 12h), pure: callers heard
+// The respond combo's picks, Wait & Reply, Wait & Call, pounce and Best S+P, pure: callers heard
 // in one slot, and who the sequencer picks. WSJT-X 3.0.2 widgets/mainwindow.cpp 7018-7125 (picks), 6426-6463
 // (Wait & Reply / Wait & Call), 3775-3812 and 10096-10236 (the buttons), 7243-7262 (Best S+P). Nothing here
 // touches a radio: the sequencer is pure and only says what Enable Tx should be.
@@ -459,7 +459,7 @@ void testListFilteredResetsPounceScores()
 
 // 6522, 6551, 6671, 6700: a list hit with neither Bypass nor "Use filters for Wait and Pounce only" returns right
 // there: after the Wait features, before the picks, the reset of a pounce's scores and the auto sequence (E2E T1
-// filter comparison, Paul 2026-12-11: as WSJT-X).
+// filter comparison: as WSJT-X).
 void testListDroppedStopsAfterWaitFeatures()
 {
     Ft8SeqDecode d = dec(QStringLiteral("K5PTB W1AW FN31"), -9);

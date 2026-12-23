@@ -1,4 +1,4 @@
-// FT8 PoC logging (item 12f): the Log QSO dialog (Ft8LogQsoDialog). The fields start as Ft8Log::initialQso
+// FT8/FT4 tool logging: the Log QSO dialog (Ft8LogQsoDialog). The fields start as Ft8Log::initialQso
 // made them, OK emits the edited QSO and the Retain state, Cancel emits nothing, and the satellite fields
 // follow the propagation mode. No modal loop: the buttons are clicked programmatically.
 
@@ -88,7 +88,7 @@ void fieldsAndOk()
     check(accepted.size() == 1, "OK emits the QSO once");
     if (accepted.size() == 1) {
         const Ft8LogQso q = accepted.first().at(0).value<Ft8LogQso>();
-        const auto r = accepted.first().at(1).value<Ft8PocConfig::Logging::Remember>();
+        const auto r = accepted.first().at(1).value<Ft8ToolConfig::Logging::Remember>();
         check(q.name == QLatin1String("Bob") && q.txPower == QLatin1String("50") && q.comments == QLatin1String("good op")
                   && q.propMode == QLatin1String("SAT") && q.satellite == QLatin1String("AO-91") && q.satMode == QLatin1String("B")
                   && q.freqRx == QLatin1String("14.0741") && q.call == QLatin1String("K1ABC") && q.dialHz == 14075500
@@ -124,7 +124,7 @@ void cancelAndSatellite()
 
 } // namespace
 
-// Queue (Paul, 2026-12-12): the fields were so tall that the window had to be made too large to show their text.
+// Queue: the fields were so tall that the window had to be made too large to show their text.
 // At the default size (620 x 640) every field is at least its natural height, and none is as tall as before.
 void fieldsFitAtDefaultSize()
 {
@@ -159,7 +159,7 @@ int main(int argc, char** argv)
     app.setQuitOnLastWindowClosed(false);
     AppSettings::instance().load();
     qRegisterMetaType<Ft8LogQso>();
-    qRegisterMetaType<Ft8PocConfig::Logging::Remember>();
+    qRegisterMetaType<Ft8ToolConfig::Logging::Remember>();
     fieldsAndOk();
     cancelAndSatellite();
     fieldsFitAtDefaultSize();

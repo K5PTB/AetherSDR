@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the FT8 tool's settings window, laid out
+// FT8/FT4 tool: the FT8 tool's settings window, laid out
 // like WSJT-X's (same pages, same labels) on the style guide's CanonWindow,
 // with Radio Setup's search + navigation + page chrome. What works is enabled;
 // the rest is shown at WSJT-X's defaults, disabled and marked "not yet".
@@ -10,7 +10,7 @@
 
 #include "CanonWindow.h"
 #include "models/Ft8MacroCheck.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QFont>
 #include <QHash>
@@ -53,15 +53,15 @@ public:
     // `secrets` (optional) holds the Cloudlog / Wavelog API key and the eQSL password, which are in the
     // keychain and not in the config: their fields show them and OK stores a change. Without it those
     // two fields are off.
-    Ft8ConfigDialog(const Ft8PocConfig& current, const QString& radioCall,
+    Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& radioCall,
                     const QString& gpsGrid, QWidget* parent = nullptr,
                     DxccColorProvider* dxcc = nullptr, Ft8LotwUsers* lotw = nullptr,
                     const CtyDatParser* cty = nullptr, Ft8LogSecrets* secrets = nullptr);
 
     // The input until OK has been accepted, then the edited, normalized result.
-    Ft8PocConfig config() const { return m_result; }
+    Ft8ToolConfig config() const { return m_result; }
 
-    // The overt "Import from WSJT-X..." step (item 18): opens the import window on `path` (empty: WSJT-X's own
+    // The overt "Import from WSJT-X..." step: opens the import window on `path` (empty: WSJT-X's own
     // file for this platform). Its OK brings the accepted rows into THIS window's pending values (every page is
     // rebuilt from them) and, for the two secrets, into the API key and password fields; nothing is stored
     // until OK here. The window is a child named "Ft8WsjtxImportDialog", window-modal and not exec()'d.
@@ -79,7 +79,7 @@ public:
 private:
     void onOk();
     // Every control's value on top of m_result; false (and the reason) when a Frequencies cell cannot be read.
-    bool gather(Ft8PocConfig* out, QString* tableError) const;
+    bool gather(Ft8ToolConfig* out, QString* tableError) const;
     void buildPages();
     void forgetPageControls();
     bool fail(QTreeWidgetItem* page, QLabel* error, const QString& text, QWidget* field);
@@ -117,8 +117,8 @@ private:
     QTreeWidgetItem* addPage(QTreeWidgetItem* category, const QString& name,
                              const QString& keywords, QWidget* content, bool notYet);
 
-    Ft8PocConfig m_result;
-    Ft8PocConfig m_original;           // the input: what Cancel returns
+    Ft8ToolConfig m_result;
+    Ft8ToolConfig m_original;           // the input: what Cancel returns
     QString m_radioCall;
     QString m_gpsGrid;
     QLineEdit* m_search{nullptr};
@@ -140,7 +140,7 @@ private:
     QTreeWidgetItem* m_loggingPage{nullptr};
     QTreeWidgetItem* m_contestPage{nullptr};
 
-    // Special Operating Activity (item 14)
+    // Special Operating Activity
     QButtonGroup* m_activityGroup{nullptr};
     QLineEdit* m_fdExch{nullptr};
     QLineEdit* m_rttyExch{nullptr};
@@ -195,7 +195,7 @@ private:
     // Colors
     DxccColorProvider* m_dxcc{nullptr};
     Ft8LotwUsers* m_lotw{nullptr};
-    QList<Ft8PocConfig::Highlight::Rule> m_rules;   // the list being edited
+    QList<Ft8ToolConfig::Highlight::Rule> m_rules;   // the list being edited
     QTableWidget* m_ruleTable{nullptr};
     QCheckBox* m_hlByMode{nullptr};
     QCheckBox* m_hlWae{nullptr};

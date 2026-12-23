@@ -50,7 +50,7 @@ Ft8FoxLogWindow::Ft8FoxLogWindow(const Ft8FoxLog* log, QWidget* parent)
     : CanonWindow(QStringLiteral("Fox Log"), parent), m_log(log)
 {
     setObjectName(QStringLiteral("Ft8FoxLogWindow"));
-    theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
+    theme::setContainer(this, QStringLiteral("canon/ft8"));
     setGeometryKey(QStringLiteral("Ft8FoxLogWindowGeometry"));
     setAttribute(Qt::WA_DeleteOnClose);
     FramelessResizer::install(this);

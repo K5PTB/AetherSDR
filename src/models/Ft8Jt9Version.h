@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): which WSJT-X release the jt9 in use came
+// FT8/FT4 tool: which WSJT-X release the jt9 in use came
 // from, and where a stock install keeps it. jt9 prints no version of its own
 // (jt9.f90 has no version option), so the release is read from beside it,
 // without ever launching WSJT-X itself, first match wins:

@@ -1,4 +1,4 @@
-// FT8 PoC, transmit: the engine that keys (models/Ft8TxController), through the production
+// FT8/FT4 tool, transmit: the engine that keys (models/Ft8TxController), through the production
 // RadioModel, FlexBackend, TxCoordinator and the real operation-fenced command writer
 // (FlexCommandSession). NOTHING reaches a radio: the connection has no socket, its transport is
 // a recorder, and the AudioEngine opens no device. Every claim about keying is read off the
@@ -243,7 +243,7 @@ struct Fixture {
     void radioEchoKeyed(bool on) { model.transmitModel().setTransmitting(on); }
 };
 
-// A Fox over (item 15): the messages of the plan are packed one by one, foxgen's sum is what the generator plays, at a peak
+// A Fox over: the messages of the plan are packed one by one, foxgen's sum is what the generator plays, at a peak
 // no higher than one ordinary signal has at the same level, the key and the unkey are the ordinary ones, and a message
 // that does not pack stops the arm.
 void foxOver()
@@ -508,7 +508,7 @@ void happyPathOvers()
 }
 
 
-// RFC #8044 follow-up (Paul's Windows test, 2026-12-20): with no DAX TX stream yet (a PC without DAX), Enable Tx takes the
+// RFC #8044 follow-up: with no DAX TX stream yet (a PC without DAX), Enable Tx takes the
 // stream for its own request, and that must not retire the request: it was "Transmit request was blocked" on the first
 // Enable Tx after every launch, and after every release of the stream.
 void armsWithoutAStream()
@@ -522,7 +522,7 @@ void armsWithoutAStream()
     f.ctl->halt();
 }
 
-// Paul's Windows test (2026-12-20): after a session the stream is handed back, so the next Enable Tx selects it again,
+// From a test on Windows: after a session the stream is handed back, so the next Enable Tx selects it again,
 // and the radio confirms the selection only on its 5 s status cycle. A status 4 s after the request must still count;
 // at the old 3 s the selection expired and the request closed ("original TX request is no longer valid").
 void reselectWaitsForTheStatusCycle()
@@ -552,7 +552,7 @@ void reselectWaitsForTheStatusCycle()
     f.ctl->halt();
 }
 
-// WSJT-X's m_restart (Paul, 2026-12-20): a new message during an over replaces the old one at the same point in the
+// WSJT-X's m_restart: a new message during an over replaces the old one at the same point in the
 // slot, on the same key, and is reported as an over; the over still ends when the old one would have.
 void restartMidOver()
 {
@@ -1221,7 +1221,7 @@ void levelFollowsPwr()
         s.outAttenuation = a;
         f.ctl->setSettings(s);
     };
-    // 0 dB is full scale on either modulation path, as in WSJT-X (Paul, 2026-12-12).
+    // 0 dB is full scale on either modulation path, as in WSJT-X.
     f.model.transmitModel().setHostModulation(false);
     check(f.ctl->levelDb() == 0.0f, "Pwr 0 on a radio-modulated path is full scale (0 dBFS)");
     setPwr(100);

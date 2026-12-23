@@ -1,9 +1,9 @@
-// FT8 PoC: decode parity, the window's receive path against WSJT-X's jt9 run directly (E2E-TEST-PLAN 1.1).
-// Replays every slot .wav of a folder through Ft8Jt9PocModel (the window's real path: shared memory, the decode
+// FT8/FT4 tool: decode parity, the window's receive path against WSJT-X's jt9 run directly (E2E-TEST-PLAN 1.1).
+// Replays every slot .wav of a folder through Ft8ReceiveModel (the window's real path: shared memory, the decode
 // passes, the replay rules) and writes each decode as TSV: file, utc, snr, dt, hz, message. No radio, no audio
 // device, no network. Usage: ft8_parity_tool <wav folder> <jt9 path> <out.tsv> [--ap] [--depth N]
-#include "models/Ft8Jt9PocModel.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ReceiveModel.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8ReplayFile.h"
 #include "models/RadioModel.h"
 
@@ -35,8 +35,8 @@ int main(int argc, char** argv)
 
     QTemporaryDir dir;
     RadioModel radio;
-    Ft8Jt9PocModel model(radio);
-    Ft8PocConfig cfg;
+    Ft8ReceiveModel model(radio);
+    Ft8ToolConfig cfg;
     cfg.station.myCall = QStringLiteral("K5PTB");
     cfg.station.myGrid = QStringLiteral("EM10");
     cfg.decoder.jt9Path = jt9;
@@ -44,7 +44,7 @@ int main(int argc, char** argv)
     cfg.decoder.enableAp = ap;
     cfg.saving.allTxtDir = dir.filePath(QStringLiteral("txt"));
     cfg.saving.saveDir = dir.filePath(QStringLiteral("wav"));
-    cfg.saving.wav = Ft8PocConfig::Saving::Wav::None;
+    cfg.saving.wav = Ft8ToolConfig::Saving::Wav::None;
     model.setConfig(cfg);
 
     QFile f(out);
@@ -52,13 +52,13 @@ int main(int argc, char** argv)
     QTextStream ts(&f);
     ts << "utc\tsnr\tdt\thz\tmessage\n";
     int count = 0;
-    QObject::connect(&model, &Ft8Jt9PocModel::decoded, [&](const Ft8PocDecode& d) {
+    QObject::connect(&model, &Ft8ReceiveModel::decoded, [&](const Ft8Decode& d) {
         ts << QStringLiteral("%1").arg(d.slotUtc, 6, 10, QLatin1Char('0')) << '\t' << d.snr << '\t'
            << QString::number(d.dt, 'f', 1) << '\t' << d.hz << '\t' << d.message << '\n';
         ++count;
     });
     bool finished = false;
-    QObject::connect(&model, &Ft8Jt9PocModel::replayFinished, [&](int, int, const QString&) { finished = true; });
+    QObject::connect(&model, &Ft8ReceiveModel::replayFinished, [&](int, int, const QString&) { finished = true; });
 
     QString why;
     if (!model.start()) {

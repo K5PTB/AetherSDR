@@ -1,9 +1,9 @@
-// FT8 PoC: UDP interoperability driver (E2E-TEST-PLAN 6). Our Ft8UdpServer, pointed at 127.0.0.1:<port>, sends one of
+// FT8/FT4 tool: UDP interoperability driver (E2E-TEST-PLAN 6). Our Ft8UdpServer, pointed at 127.0.0.1:<port>, sends one of
 // each message with distinctive values and prints, as JSON lines, what it sent ("sent") and every request it received
 // ("got"), for comparison with what WSJT-X's own MessageServer decoded (udp_oracle). Loopback only.
 // Usage: ft8_udp_driver <port> <seconds>
-#include "models/Ft8Jt9PocModel.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ReceiveModel.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8UdpMessages.h"
 #include "models/Ft8UdpServer.h"
 
@@ -29,7 +29,7 @@ int main(int argc, char** argv)
     const int port = QString(argv[1]).toInt();
     const int seconds = QString(argv[2]).toInt();
     Ft8UdpServer udp;
-    Ft8PocConfig::Network net;
+    Ft8ToolConfig::Network net;
     net.udpServer = QStringLiteral("127.0.0.1");
     net.udpPort = port;
     net.acceptRequests = true;
@@ -71,19 +71,19 @@ int main(int argc, char** argv)
              {"fastMode", s.fastMode}, {"specialOp", int(s.specialOp)}, {"frequencyTolerance", double(s.frequencyTolerance)},
              {"trPeriod", double(s.trPeriod)}, {"configurationName", s.configurationName}, {"txMessage", s.txMessage}});
 
-        Ft8PocDecode live;
+        Ft8Decode live;
         live.mode = QStringLiteral("FT8"); live.slotUtc = 123445; live.snr = -11; live.dt = 0.3; live.hz = 1234;
         live.message = QStringLiteral("CQ W1AW FN31");
         udp.postDecode(live);
         out({{"sent", "decode"}, {"isNew", true}, {"time", "12:34:45.000"}, {"snr", -11}, {"dt", "0.30"}, {"df", 1234.0}, {"mode", "~"},
              {"message", "CQ W1AW FN31"}, {"lowConfidence", false}, {"offAir", false}});
-        Ft8PocDecode ft4 = live;
+        Ft8Decode ft4 = live;
         ft4.mode = QStringLiteral("FT4"); ft4.slotUtc = 123452; ft4.snr = 3; ft4.dt = -0.2; ft4.hz = 2211;
         ft4.message = QStringLiteral("K1ABC W9XYZ R-05");
         udp.postDecode(ft4);
         out({{"sent", "decode"}, {"isNew", true}, {"time", "12:34:52.000"}, {"snr", 3}, {"dt", "-0.20"}, {"df", 2211.0}, {"mode", "+"},
              {"message", "K1ABC W9XYZ R-05"}, {"lowConfidence", false}, {"offAir", false}});
-        Ft8PocDecode replayed = live;
+        Ft8Decode replayed = live;
         replayed.replayed = true; replayed.slotUtc = 101500; replayed.message = QStringLiteral("CQ DX JA1XYZ PM95"); replayed.hz = 800;
         udp.postDecode(replayed);
         out({{"sent", "decode"}, {"isNew", false}, {"time", "10:15:00.000"}, {"snr", -11}, {"dt", "0.30"}, {"df", 800.0}, {"mode", "~"},

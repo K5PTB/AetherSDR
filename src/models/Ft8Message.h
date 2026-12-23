@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): who sent a decoded FT8/FT4 message, who
+// FT8/FT4 tool: who sent a decoded FT8/FT4 message, who
 // it is addressed to, and the grid it carries, for the waterfall labels, the
 // map and the QSO pane. Standard messages only; free text and the rarer
 // formats parse as "no sender" and are shown but not placed.

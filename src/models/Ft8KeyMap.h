@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit: the FT8 window's keyboard commands, WSJT-X's
+// FT8/FT4 tool, transmit: the FT8 window's keyboard commands, WSJT-X's
 // MainWindow::keyPressEvent (widgets/mainwindow.cpp:3833-4075) and its shortcut list (:5147-5203,
 // widgets/mainwindow.ui Alt/Ctrl+1-6). Pure: a key and its modifiers in, a command out. The window
 // applies it, and only while it is the active window.

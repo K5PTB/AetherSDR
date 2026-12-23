@@ -118,7 +118,7 @@ bool Ft8DecodeFilter::inTerritory(const QString& entityName, const QString& terr
     return !territory.isEmpty() && territoryName(entityName).contains(territory);
 }
 
-bool Ft8DecodeFilter::hidden(const QString& message, const Ft8PocConfig::Filters& f, const Ft8FilterContext& ctx)
+bool Ft8DecodeFilter::hidden(const QString& message, const Ft8ToolConfig::Filters& f, const Ft8FilterContext& ctx)
 {
     // CQ only (displaytext.cpp:515): everything but CQ, CQDX, QRZ (and 73 / RR73) is kept out.
     if (f.cqOnly && !isCqMessage(message, ctx.also73)) return true;
@@ -155,7 +155,7 @@ bool Ft8DecodeFilter::hidden(const QString& message, const Ft8PocConfig::Filters
     return false;
 }
 
-bool Ft8DecodeFilter::hiddenByLists(const QString& message, const Ft8PocConfig::Filters& f,
+bool Ft8DecodeFilter::hiddenByLists(const QString& message, const Ft8ToolConfig::Filters& f,
                                     const Ft8FilterContext&)
 {
     const QString text = filterText(message);
@@ -166,7 +166,7 @@ bool Ft8DecodeFilter::hiddenByLists(const QString& message, const Ft8PocConfig::
         || (f.showOnlyOn && !anyEntry(f.showOnly, subject, wordOnly));
 }
 
-QSet<QString> Ft8DecodeFilter::highlightKeys(const QString& message, const Ft8PocConfig::Filters& f,
+QSet<QString> Ft8DecodeFilter::highlightKeys(const QString& message, const Ft8ToolConfig::Filters& f,
                                              const Ft8FilterContext& ctx)
 {
     QSet<QString> keys;
@@ -174,7 +174,7 @@ QSet<QString> Ft8DecodeFilter::highlightKeys(const QString& message, const Ft8Po
     if (call.isEmpty()) return keys;
 
     if (ctx.worked && ctx.worked->callWorked(call, ctx.band, ctx.mode)) keys.insert(QStringLiteral("workedBand"));
-    // Not in WSJT-X (Paul, 2026-12-20): worked before on any band (an empty band is any band), by mode as "on band".
+    // Not in WSJT-X: worked before on any band (an empty band is any band), by mode as "on band".
     if (ctx.worked && ctx.worked->callWorked(call, QString(), ctx.mode)) keys.insert(QStringLiteral("worked"));
     if (ctx.worked) {
         const QDate last = ctx.worked->lastQsoDate(call);

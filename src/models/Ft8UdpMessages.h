@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the WSJT-X UDP message layouts, as bytes and nothing else
+// FT8/FT4 tool: the WSJT-X UDP message layouts, as bytes and nothing else
 // (no sockets), so a test can pin each message against ~/wsjtx/Network/NetworkMessage.hpp.
 // Big-endian QDataStream, Qt 5.4 format (schema 3, or 2 until a server negotiates up), strings as
 // length-prefixed UTF-8 byte arrays. We write the messages a client sends (Heartbeat, Status, Decode,

@@ -119,7 +119,7 @@ def check(text, name='<file>', exchange_words=None):
         if rest != '' and not rest.startswith(' '):
             if tag == 'START-OF-LOG' and n == 1:
                 # WSJT-X writes "START-OF-LOG:3.0" (ExportCabrillo.cpp:86) and sponsors' robots take it; ours matches
-                # WSJT-X by Paul's ruling (2026-12-11), so this one is a warning, not an error.
+                # WSJT-X on purpose, so this one is a warning, not an error.
                 warns.append('line %d: %s: no space after the colon (as WSJT-X writes it; the spec shows one) (%s)'
                              % (n, tag, HEADER_URL))
             else:

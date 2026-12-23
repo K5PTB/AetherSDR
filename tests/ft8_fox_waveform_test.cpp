@@ -10,7 +10,7 @@
 #include <map>
 #include <vector>
 
-// The Fox waveform (sprint item 15) against WSJT-X 3.0.2's own foxgen. The golden data, tests/ft8_foxgen_golden.txt,
+// The Fox waveform against WSJT-X 3.0.2's own foxgen. The golden data, tests/ft8_foxgen_golden.txt,
 // was made by calling the real foxgen (lib/ft8/foxgen.f90, from the built libwsjt_fort.a) from a Fortran harness
 // (~/ft8-jt9-probe/foxgen-harness/foxgen_dump.f90): four cases, the channel tones of each signal, and the 48 kHz output
 // at the first 40 and last 40 samples and every 2003rd. Nothing here touches a radio.

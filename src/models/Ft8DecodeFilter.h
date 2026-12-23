@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the Filters page's decision on one
+// FT8/FT4 tool: the Filters page's decision on one
 // decoded message: shown or hidden. Pure: the message, the settings and the
 // context go in, so every rule is unit-tested.
 //
@@ -20,7 +20,7 @@
 // The Filters menu's Highlight items ("worked before on band", ...) share the
 // same facts and are answered by highlightKeys(), for Ft8Highlighter.
 
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QDate>
 #include <QList>
@@ -47,16 +47,16 @@ class Ft8DecodeFilter {
 public:
     // True: keep the decode out of Band Activity, the map and the waterfall
     // labels. (The Rx Frequency pane and decodes.tsv are never filtered.)
-    static bool hidden(const QString& message, const Ft8PocConfig::Filters& f, const Ft8FilterContext& ctx);
+    static bool hidden(const QString& message, const Ft8ToolConfig::Filters& f, const Ft8FilterContext& ctx);
 
     // True when the hide list or the show-only list (and not Always Pass, nor any other filter) is what hides the
     // message: a pounce resets its Max / Min scores on such a decode (mainwindow.cpp:2706-2716, 6523-6535).
-    static bool hiddenByLists(const QString& message, const Ft8PocConfig::Filters& f, const Ft8FilterContext& ctx);
+    static bool hiddenByLists(const QString& message, const Ft8ToolConfig::Filters& f, const Ft8FilterContext& ctx);
 
     // The ids of the Filters menu's highlight rules that apply to the message's
     // sender ("workedBand", "worked" (any band, not in WSJT-X), "workedToday", "ignored", "territory1".."territory4",
     // "whitelist"), whether or not the rule is enabled.
-    static QSet<QString> highlightKeys(const QString& message, const Ft8PocConfig::Filters& f,
+    static QSet<QString> highlightKeys(const QString& message, const Ft8ToolConfig::Filters& f,
                                        const Ft8FilterContext& ctx);
 
     // The word WSJT-X filters on with "calling station only": the second word,

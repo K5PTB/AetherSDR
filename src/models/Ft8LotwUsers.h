@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the Logbook of the World users list for
+// FT8/FT4 tool: the Logbook of the World users list for
 // the "LoTW User" highlight rule. WSJT-X's LotWUsers: a public CSV of
 // "call,yyyy-MM-dd,hh:mm:ss" lines (the call's last upload), kept in a cache
 // file and refreshed when it is older than a week or on demand. A call is a

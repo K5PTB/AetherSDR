@@ -2,14 +2,13 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit (item 12g): the "Pwr" slider's mapping to the generator's
+// FT8/FT4 tool, transmit: the "Pwr" slider's mapping to the generator's
 // level. Pure, so a test runs the production expression.
 //
 // WSJT-X's slider (outAttenuation, widgets/mainwindow.ui:1275-1290) is 0..450 tenths of a dB of digital
 // attenuation, default 0 (on_outAttenuation_valueChanged, mainwindow.cpp:12879-12900), from full scale: the
 // Modulator's amplitude is 32767 (Modulator/Modulator.cpp:235). So 0 dB here is full scale (0 dBFS peak), on every
-// modulation path (Paul, 2026-12-12; before, the WSPR beacon's -3 / -20 dBFS ceiling left a Flex at 1 W sending
-// ~30 mW). A slider value below 0 is read as 0, and the generator's floor (-60 dBFS) bounds the other end.
+// modulation path. A slider value below 0 is read as 0, and the generator's floor (-60 dBFS) bounds the other end.
 
 #include <QString>
 

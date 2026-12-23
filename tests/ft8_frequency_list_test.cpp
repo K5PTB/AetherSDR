@@ -1,5 +1,5 @@
 #include "models/Ft8FrequencyList.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -70,7 +70,7 @@ void testSeeding()
     const Ft8FrequencyItem* cal = find(d, 198000, "FreqCal");
     check(cal && cal->region == 1, "198 kHz FreqCal is Region 1");
     // The defaults survive normalize() unchanged, so "equal to the defaults" means "not edited".
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.normalize();
     check(c.frequencies.list == d, "normalize() keeps the default list as it is");
 }

@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the style sheet roles shared by the FT8 settings window and the
+// FT8/FT4 tool: the style sheet roles shared by the FT8 settings window and the
 // Log QSO dialog, so the two look alike. All colors are theme tokens.
 
 #include <QString>

@@ -2,8 +2,8 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit: an in-process 77-bit message
-// packer, a PROTOTYPE to compare with running ft8code (item 19). A port of the
+// FT8/FT4 tool, transmit: an in-process 77-bit message
+// packer, a PROTOTYPE to compare with running ft8code. A port of the
 // PACK side of WSJT-X 3.0.2's lib/77bit/packjt77.f90 (pack77 and the pack77_xx
 // routines, pack28, the callsign hashes, packtext77) and of the UNPACK side
 // needed for the "Decoded" echo that ft8code prints (unpack77, unpack28,

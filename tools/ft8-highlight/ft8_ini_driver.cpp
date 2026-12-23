@@ -4,7 +4,7 @@
 // tools/ft8-highlight/compare_ini.py. Prints nothing else of the file. The configurations are labeled "current", "alt1", ...
 // (alternatives in name order), never by name.
 //   ft8_ini_driver <copy-of-WSJT-X.ini>
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8WsjtxImport.h"
 
 #include <QCoreApplication>
@@ -36,7 +36,7 @@ int main(int argc, char** argv)
     for (int c = 0; c < names.size(); ++c) {
         const QString name = c == 0 ? names.first() : alts.at(c - 1);
         const QString label = c == 0 ? QStringLiteral("current") : QStringLiteral("alt%1").arg(c);
-        const Ft8PocConfig base;
+        const Ft8ToolConfig base;
         const Ft8WsjtxImport::Scan scan = Ft8WsjtxImport::scan(path, name, base, false);
         if (!scan.ok) { std::fprintf(stderr, "driver: scan failed for %s\n", label.toLocal8Bit().constData()); return 3; }
         QList<Ft8WsjtxImport::Item> accepted;
@@ -49,7 +49,7 @@ int main(int argc, char** argv)
             rows.append(QJsonObject{{"id", i.id}, {"readable", i.readable}, {"hasApply", bool(i.apply)}, {"details", i.details.size()}});
             if (i.readable && i.apply) accepted.append(i);
         }
-        Ft8PocConfig result = base;
+        Ft8ToolConfig result = base;
         Ft8WsjtxImport::apply(result, accepted);
         QJsonArray rules;
         for (const auto& r : result.highlight.rules)

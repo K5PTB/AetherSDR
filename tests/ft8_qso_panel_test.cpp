@@ -1,4 +1,4 @@
-// FT8 PoC, transmit (item 12e): the QSO controls of the FT8 window (Ft8QsoPanel). The panel is driven with
+// FT8/FT4 tool, transmit: the QSO controls of the FT8 window (Ft8QsoPanel). The panel is driven with
 // a FAKE engine behind Ft8QsoPort: no radio, no audio, no Ft8TxController. Each claim about what the
 // operator sees is read off the widgets, and each claim about transmit off the fake's call log.
 #include "core/TxKeyingMarker.h"
@@ -82,9 +82,9 @@ struct FakePort : Ft8QsoPort {
     void restartOver() override { ++restarts; }
 };
 
-Ft8PocConfig config(const QString& mode = QStringLiteral("FT8"))
+Ft8ToolConfig config(const QString& mode = QStringLiteral("FT8"))
 {
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.station.myCall = QStringLiteral("K5PTB");
     c.station.myGrid = QStringLiteral("EM10");
     c.decoder.mode = mode;
@@ -105,7 +105,7 @@ Ft8SeqDecode dec(const QString& msg, int snr, int hz, qint64 slot = 45)
 struct Rig {
     FakePort port;
     Ft8QsoPanel panel;
-    explicit Rig(const Ft8PocConfig& cfg = config())
+    explicit Rig(const Ft8ToolConfig& cfg = config())
     {
         panel.setConfig(cfg, cfg.station.myCall, cfg.station.myGrid);
         panel.setPort(&port);
@@ -142,7 +142,7 @@ void startState()
 
 void noCallNoTransmit()
 {
-    Ft8PocConfig c = config();
+    Ft8ToolConfig c = config();
     c.station.myCall.clear();
     Rig r(c);
     bool off = !r.enable()->isEnabled() && !r.w<QPushButton>("ft8Tune")->isEnabled();
@@ -156,7 +156,7 @@ void noCallNoTransmit()
     r.enable()->click();
     check(r.port.enableCalls == 0, "a click on the disabled button reaches no engine");
     QKeyEvent f1(QEvent::KeyPress, Qt::Key_F1, Qt::NoModifier);
-    Ft8PocConfig alt = c;
+    Ft8ToolConfig alt = c;
     alt.transmit.alternateBindings = true;
     r.panel.setConfig(alt, QString(), QString());
     r.panel.handleKey(&f1);
@@ -318,7 +318,7 @@ void doubleClicks()
     QTest::mouseDClick(ft4.w<QRadioButton>("ft8TxNext4"), Qt::LeftButton);
     check(ft4.tx(4) == QLatin1String("W1AW K5PTB RR73"), "...a double-click cannot change that");
 
-    Ft8PocConfig nonStd = config();
+    Ft8ToolConfig nonStd = config();
     nonStd.station.myCall = QStringLiteral("PJ4/K5PTB");
     Rig comp(nonStd);
     comp.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
@@ -349,7 +349,7 @@ void sequencingBoxes()
     check(r.panel.sequencer().settings().call1st && r.panel.sequencer().settings().respond == Ft8Respond::First
               && r.panel.sequencer().settings().holdTxFreq && r.panel.sequencer().settings().autoSeq,
           "CQ: First (Call 1st) and Hold Tx Freq reach the sequencer");
-    Ft8PocConfig::Transmit t;
+    Ft8ToolConfig::Transmit t;
     r.panel.collect(t);
     check(t.autoSeq && t.respondCq == 1 && t.holdTxFreq && t.txFirst && t.txOffsetHz == 1500, "collect() writes the persisted boxes");
     r.w<QComboBox>("ft8Respond")->setCurrentIndex(3);
@@ -361,14 +361,14 @@ void sequencingBoxes()
     check(!r.w<QComboBox>("ft8Respond")->isEnabled(), "turning Auto Seq off dims the respond box");
 
     // "Calling CQ forces Call 1st" ticks both boxes when a CQ goes out (8542).
-    Ft8PocConfig forced = config();
+    Ft8ToolConfig forced = config();
     forced.transmit.forceCall1st = true;
     Rig f(forced);
     f.enable()->click();
     f.overStarts();
     check(f.w<QCheckBox>("ft8AutoSeq")->isChecked() && f.w<QComboBox>("ft8Respond")->currentIndex() == 1,
           "a forced Call 1st ticks Auto Seq and sets the respond box to CQ: First");
-    Ft8PocConfig::Transmit t2;
+    Ft8ToolConfig::Transmit t2;
     f.panel.collect(t2);
     check(t2.respondCq == 1, "...and is what is saved");
 }
@@ -395,7 +395,7 @@ void offsetsAndKeys()
     r.port.transmitting = true;
     r.panel.refreshState();
     check(!r.panel.txOffsetEditable(), "while transmitting the Tx offset cannot be set by a click");
-    Ft8PocConfig allow = config();
+    Ft8ToolConfig allow = config();
     allow.transmit.allowTxQsy = true;
     r.panel.setConfig(allow, QStringLiteral("K5PTB"), QStringLiteral("EM10"));
     r.panel.refreshState();
@@ -438,7 +438,7 @@ void keysDriveTheEngine()
     check(r.port.enableCalls == 2 || r.port.enableCalls >= 1, "(the plain bindings never enable Tx by themselves)");
 
     // The alternate bindings: F1 is Enable Tx and Tx6 now.
-    Ft8PocConfig alt = config();
+    Ft8ToolConfig alt = config();
     alt.transmit.alternateBindings = true;
     Rig a(alt);
     QKeyEvent f2(QEvent::KeyPress, Qt::Key_F2, Qt::NoModifier);
@@ -454,7 +454,7 @@ void everyUpdateFieldIsApplied()
 {
     Rig r;
     // restartTx (WSJT-X's m_restart): a Now click during an over changes the selection and restarts the over on the
-    // air with it, on the same key; nothing else (Paul, 2026-12-20). The restart runs after the update, as
+    // air with it, on the same key; nothing else. The restart runs after the update, as
     // WSJT-X's guiUpdate picks the flag up on its next tick.
     r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
     r.overStarts();
@@ -612,7 +612,7 @@ void bridgeDoubleClickRow()
         check(r2.port.enableCalls == 1 && r2.port.enabled, "the operator's own double-click arms as before");
     }
     {   // QuickCall off
-        Ft8PocConfig c = config();
+        Ft8ToolConfig c = config();
         c.transmit.quickCall = false;
         Rig r(c);
         quickCall = false;
@@ -659,7 +659,7 @@ void bridgeDoubleClickRow()
     }
 }
 
-// Paul's rule: in the FT8 window the app-wide Space (PTT hold) and T (MOX toggle) do nothing, whatever has
+// In the FT8 window the app-wide Space (PTT hold) and T (MOX toggle) do nothing, whatever has
 // focus (QTest sends a ShortcutOverride, a press and a release per key). A recorder stands in for MainWindow's application filter (installed first, as MainWindow's is, so
 // the guard installed after it runs before it): what the recorder sees is what could reach PTT or MOX.
 struct KeyRecorder : QObject {
@@ -760,7 +760,7 @@ void loggingDecision()
         {false, false, true, 0, false, "neither: no log request at all"},
     };
     for (const Case& c : cases) {
-        Ft8PocConfig cfg = config();
+        Ft8ToolConfig cfg = config();
         cfg.logging.promptToLog = c.prompt;
         cfg.logging.autoLog = c.autoLog;
         cfg.logging.contestingOnly = c.contestingOnly;
@@ -800,7 +800,7 @@ void logQsoButton()
           "an empty DX Call is warned about and the dialog still opens (mainwindow.cpp:10536)");
 
     // The "after QSO" settings are the logger's step 6.
-    Ft8PocConfig cfg = config();
+    Ft8ToolConfig cfg = config();
     cfg.transmit.clearDxCall = true;
     cfg.transmit.rxToTxAfterQso = true;
     Rig after(cfg);
@@ -832,7 +832,7 @@ void udpRequests()
         check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW"), "Reply modifiers are passed (Shift: the same call here)");
     }
     {
-        Ft8PocConfig c = config();
+        Ft8ToolConfig c = config();
         c.station.myCall.clear();
         Rig r(c);
         r.panel.onUdpReply(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
@@ -864,7 +864,7 @@ void udpRequests()
         check(r.tx(5) == QLatin1String("TNX 73") && r.next() == 5, "send with an empty text sends the current Tx5 unchanged (:705)");
     }
     {
-        Ft8PocConfig c = config();
+        Ft8ToolConfig c = config();
         c.station.myCall.clear();
         Rig r(c);
         r.panel.onUdpFreeText(QStringLiteral("TNX"), true);
@@ -941,7 +941,7 @@ void qrzCard()
           "the bridge's qrz object has call, name, location, grid and no e-mail");
 
     check(card->findChild<QLabel*>(QStringLiteral("ft8QrzPhoto")) == nullptr,
-          "the card has no photo (Paul: too small to read, and it resized the card)");
+          "the card has no photo");
     {   // Nothing the card shows moves Tx1-Tx6 (the photo did: it is gone). A long name and address leave the card's
         // width and the Tx column where they were.
         r.panel.resize(1000, 260);
@@ -1050,7 +1050,7 @@ void qrzSimulatedAndNoFunction()
 // the azimuth and distance from My Grid to it (WSJT-X's labAz). The lookup is a fake that never answers.
 void qrzCardWithoutQrz()
 {
-    Ft8PocConfig cfg = config();   // My Grid EM10
+    Ft8ToolConfig cfg = config();   // My Grid EM10
     Rig r(cfg);
     LookupLog log;
     r.panel.setLookupFunction(log.fn());
@@ -1110,7 +1110,7 @@ void qrzCardWithoutQrz()
         check(r2.panel.qrzCard()->azimuthText().isEmpty(), "...also with a QRZ record that has no grid either");
     }
     {   // no My Grid: blank
-        Ft8PocConfig noMy = config();
+        Ft8ToolConfig noMy = config();
         noMy.station.myGrid.clear();
         Rig r3(noMy);
         LookupLog log3;
@@ -1120,7 +1120,7 @@ void qrzCardWithoutQrz()
               "no My Grid: the bottom line is blank");
     }
     {   // Miles
-        Ft8PocConfig mi = config();
+        Ft8ToolConfig mi = config();
         mi.display.miles = true;
         Rig r4(mi);
         LookupLog log4;
@@ -1178,20 +1178,20 @@ void pwrSlider()
               "a move reaches the engine's settings and is saved");
         check(r.panel.pwrGainText() == QLatin1String("Transmit digital gain -12.3dB")
                   && r.w<QLabel>("ft8PwrValue")->toolTip() == r.panel.pwrGainText(), "and the gain text follows");
-        Ft8PocConfig::Transmit t;
+        Ft8ToolConfig::Transmit t;
         r.panel.collect(t);
         check(t.outAttenuation == 123, "collect() writes it to the config");
         check(r.w<QLabel>("ft8PwrValue")->text() == QLatin1String("-12.3"), "the read-out shows it");
         check(!r.w<QLabel>("ft8RfPower") && !r.w<QLabel>("ft8TxState"), "no RF read-out and no state label any more");
     }
     {   // the config's value is the start value
-        Ft8PocConfig c = config();
+        Ft8ToolConfig c = config();
         c.transmit.outAttenuation = 77;
         Rig r(c);
         check(r.panel.outAttenuation() == 77 && r.w<QSlider>("ft8Pwr")->value() == 77, "the stored Pwr is restored");
     }
     {   // the memory by band, and Tune
-        Ft8PocConfig c = config();
+        Ft8ToolConfig c = config();
         c.transmit.pwrBandTxMemory = c.transmit.pwrBandTuneMemory = true;
         c.transmit.pwrBandTuneTable = {{"20m", 300}};
         Rig r(c);
@@ -1212,7 +1212,7 @@ void pwrSlider()
         r.port.tuning = false;
         r.panel.onTuningChanged(false);
         check(r.panel.outAttenuation() == 60, "when Tune ends the Tx value is back");
-        Ft8PocConfig::Transmit t;
+        Ft8ToolConfig::Transmit t;
         r.panel.collect(t);
         check(t.pwrBandTxTable.value("20m") == 60 && t.pwrBandTxTable.value("40m") == 150
                   && t.pwrBandTuneTable.value("20m") == 300,
@@ -1280,7 +1280,7 @@ void stationControlsRow()
 void contestActivity()
 {
     const auto withActivity = [](Ft8SpecOp op, const QString& rtty = QString()) {
-        Ft8PocConfig cfg = config();
+        Ft8ToolConfig cfg = config();
         cfg.contest.enabled = op != Ft8SpecOp::None;
         cfg.contest.selected = Ft8Contest::id(op);
         cfg.contest.rttyExchange = rtty;
@@ -1334,7 +1334,7 @@ void contestActivity()
         // An activity QSO is logged without the dialog (Log automatically, Contesting only on): 353-354.
     }
     {
-        Ft8PocConfig cfg = withActivity(Ft8SpecOp::NaVhf);
+        Ft8ToolConfig cfg = withActivity(Ft8SpecOp::NaVhf);
         cfg.transmit.sendRR73 = true;     // sending RR73 is the first 73: the QSO is complete then
         Rig r(cfg);
         QSignalSpy request(&r.panel, &Ft8QsoPanel::logQsoRequested);
@@ -1352,7 +1352,7 @@ void contestActivity()
         const int before = r.panel.serialNumber();
         r.panel.finishQso();
         check(r.panel.serialNumber() == before + 1, "the serial number goes up after a logged QSO of an activity");
-        Ft8PocConfig out = cfg;
+        Ft8ToolConfig out = cfg;
         r.panel.collect(out.transmit);
         check(out.transmit.serialNumber == before + 1, "...and is kept for the next run (collect)");
     }
@@ -1480,7 +1480,7 @@ void waitFeatures()
         check(!r.w<QPushButton>("ft8Pounce")->isChecked(), "and off again");
     }
     {   // Pounce is refused with Wait features off
-        Ft8PocConfig c = config();
+        Ft8ToolConfig c = config();
         c.transmit.waitFeatures = false;
         c.transmit.respondCq = 1;
         Rig r(c);
@@ -1584,7 +1584,7 @@ void waitFeatures()
 // Item 15: Hound mode in the panel and against a simulated regular Fox.
 void houndMode()
 {
-    Ft8PocConfig cfg = config();
+    Ft8ToolConfig cfg = config();
     cfg.contest.enabled = true;
     cfg.contest.selected = Ft8Contest::id(Ft8SpecOp::Hound);
     cfg.transmit.txFirst = true;
@@ -1611,7 +1611,7 @@ void houndMode()
     QSignalSpy rxAllSpy(&r.panel, &Ft8QsoPanel::rxAllChanged);
     rxAll->click();
     check(rxAllSpy.count() == 1 && rxAllSpy.at(0).at(0).toBool() && r.panel.rxAll(), "Hound: Rx All Freqs says so, and is saved");
-    Ft8PocConfig::Fox fox;
+    Ft8ToolConfig::Fox fox;
     r.panel.collect(fox);
     check(fox.rxAll, "Hound: the box is collected");
     check(r.w<QStackedWidget>("ft8QsoMiddle")->currentIndex() == 0, "Hound: the Tx column stays");
@@ -1640,7 +1640,7 @@ void houndMode()
     }
 
     // The Hound's own watchdog shows in the Tx watchdog's place, and FT4 has no Hound.
-    Ft8PocConfig ft4 = cfg;
+    Ft8ToolConfig ft4 = cfg;
     ft4.decoder.mode = QStringLiteral("FT4");
     Rig f(ft4);
     check(f.panel.specOp() == Ft8SpecOp::None && f.w<QCheckBox>("ft8AutoSeq")->isEnabled(), "Hound: not in FT4");
@@ -1649,7 +1649,7 @@ void houndMode()
 // Item 15: the Fox page replaces the Tx column, the plan of an over, the commit at the start of the over, Halt.
 void foxMode()
 {
-    Ft8PocConfig cfg = config();
+    Ft8ToolConfig cfg = config();
     cfg.contest.enabled = true;
     cfg.contest.selected = Ft8Contest::id(Ft8SpecOp::Fox);
     cfg.transmit.txOffsetHz = 1500;
@@ -1728,7 +1728,7 @@ void foxMode()
     h.panel.setBand(QStringLiteral("40m"));
     check(h.panel.foxSequencer().state().queue.isEmpty(), "Fox: a band change empties the queues");
     // Not in FT4.
-    Ft8PocConfig ft4 = cfg;
+    Ft8ToolConfig ft4 = cfg;
     ft4.decoder.mode = QStringLiteral("FT4");
     Rig f(ft4);
     check(!f.panel.foxMode() && f.w<QStackedWidget>("ft8QsoMiddle")->currentIndex() == 0, "Fox: not in FT4");

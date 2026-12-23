@@ -60,7 +60,7 @@ struct Fixture {
     CtyDatParser cty;
     WorkedBefore worked;
     Ft8LotwUsers lotw;
-    Ft8PocConfig::Filters filters;
+    Ft8ToolConfig::Filters filters;
     QTemporaryDir dir;
     bool workedBeforeRules = true;
 
@@ -96,9 +96,9 @@ struct Fixture {
 };
 
 // Audio alerts on, with only `keys` checked.
-Ft8PocConfig::Alerts alerts(const QStringList& keys, const QStringList& wanted = {})
+Ft8ToolConfig::Alerts alerts(const QStringList& keys, const QStringList& wanted = {})
 {
-    Ft8PocConfig::Alerts a;
+    Ft8ToolConfig::Alerts a;
     a.enabled = true;
     a.categories = keys;
     a.wanted = wanted;
@@ -106,14 +106,14 @@ Ft8PocConfig::Alerts alerts(const QStringList& keys, const QStringList& wanted =
 }
 
 // Every color rule off: the alerts must not depend on the Colors page's switches.
-Ft8PocConfig::Highlight noRules()
+Ft8ToolConfig::Highlight noRules()
 {
-    Ft8PocConfig::Highlight h;
+    Ft8ToolConfig::Highlight h;
     for (auto& r : h.rules) r.enabled = false;
     return h;
 }
 
-QString cat(const Fixture& fx, const char* message, const Ft8PocConfig::Alerts& a)
+QString cat(const Fixture& fx, const char* message, const Ft8ToolConfig::Alerts& a)
 {
     return Ft8Alerts::category(QString::fromLatin1(message), a, noRules(), fx.ctx());
 }
@@ -143,21 +143,21 @@ void testEveryCategory(const Fixture& fx)
     };
     for (const Case& c : cases) {
         const QString key = QString::fromLatin1(c.key);
-        const Ft8PocConfig::Alerts a = alerts({key});
+        const Ft8ToolConfig::Alerts a = alerts({key});
         check(cat(fx, c.applies, a) == key, (std::string("category ") + c.key + ": applies").c_str());
         check(cat(fx, c.doesNot, a).isEmpty(), (std::string("category ") + c.key + ": does not apply").c_str());
         // Unchecked: no alert, though the message applies.
-        const Ft8PocConfig::Alerts other = alerts({QStringLiteral("wanted")});
+        const Ft8ToolConfig::Alerts other = alerts({QStringLiteral("wanted")});
         check(cat(fx, c.applies, other).isEmpty(),
               (std::string("category ") + c.key + ": unchecked is silent").c_str());
     }
-    check(Ft8PocConfig::Alerts::categoryKeys().size() == int(std::size(cases)) + 1,
+    check(Ft8ToolConfig::Alerts::categoryKeys().size() == int(std::size(cases)) + 1,
           "the cases cover every category but Wanted (its own test)");
 }
 
 void testSwitchesAndRules(const Fixture& fx)
 {
-    Ft8PocConfig::Alerts off = alerts({QStringLiteral("cq")});
+    Ft8ToolConfig::Alerts off = alerts({QStringLiteral("cq")});
     off.enabled = false;
     check(cat(fx, "CQ K1ABC FN42", off).isEmpty(), "Enable Audio Alerts off: silent");
     check(cat(fx, "CQ K1ABC FN42", alerts({})).isEmpty(), "nothing checked: silent");
@@ -169,7 +169,7 @@ void testSwitchesAndRules(const Fixture& fx)
     check(cat(noDxcc, "CQ DL1ABC JO62", alerts({QStringLiteral("cq")})) == QLatin1String("cq"),
           "Show DXCC and worked before off: CQ still alerts");
     // 73 and RR73 messages get the worked-before rules only while "also 73" is on (displaytext.cpp:505).
-    Ft8PocConfig::Highlight h = noRules();
+    Ft8ToolConfig::Highlight h = noRules();
     h.also73 = false;
     check(Ft8Alerts::category(QStringLiteral("K2ABC DL1ABC RR73"), alerts({QStringLiteral("dxcc")}), h, fx.ctx())
               .isEmpty(),
@@ -188,7 +188,7 @@ void testSwitchesAndRules(const Fixture& fx)
 
 void testPriority(const Fixture& fx)
 {
-    const QStringList all = Ft8PocConfig::Alerts::categoryKeys();
+    const QStringList all = Ft8ToolConfig::Alerts::categoryKeys();
     // A CQ from a new DXCC, new grid: DXCC outranks Grid and CQ.
     check(cat(fx, "CQ DL1ABC JO62", alerts(all, {})) == QLatin1String("dxcc"), "new DXCC beats the rest");
     check(cat(fx, "CQ DL1ABC JO62", alerts({QStringLiteral("grid"), QStringLiteral("cq")})) == QLatin1String("grid"),
@@ -204,7 +204,7 @@ void testPriority(const Fixture& fx)
 
 void testIgnoreMute(const Fixture& fx)
 {
-    const Ft8PocConfig::Alerts a = alerts({QStringLiteral("cq"), QStringLiteral("wanted"), QStringLiteral("myCall")},
+    const Ft8ToolConfig::Alerts a = alerts({QStringLiteral("cq"), QStringLiteral("wanted"), QStringLiteral("myCall")},
                                           {QStringLiteral("K2IGN")});
     check(cat(fx, "CQ K2IGN FN20", a).isEmpty(), "a station on the Ignore List is muted (CQ and Wanted)");
     check(cat(fx, "K5PTB K2IGN FN20", a) == QLatin1String("myCall"),
@@ -275,7 +275,7 @@ void testTones()
 {
     QSet<QByteArray> seen;
     bool allBounded = true, allAudible = true, allDistinct = true, endsQuiet = true;
-    QStringList keys = Ft8PocConfig::Alerts::categoryKeys();
+    QStringList keys = Ft8ToolConfig::Alerts::categoryKeys();
     keys.append(QStringLiteral("test"));
     for (const QString& key : keys) {
         const QByteArray pcm = Ft8AlertTones::pcm(key);

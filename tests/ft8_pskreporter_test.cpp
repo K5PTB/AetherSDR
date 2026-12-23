@@ -1,12 +1,12 @@
-// FT8 PoC PSK Reporter spotting: the IPFIX packets against the template definitions in
+// FT8/FT4 tool PSK Reporter spotting: the IPFIX packets against the template definitions in
 // ~/wsjtx/Network/PSKReporterIPFIX.cpp (expected bytes written by hand here, and read back with a
 // small independent parser, not with the encoder under test), the spot rules of MainWindow::pskPost,
 // WSJT-X's de-duplication, batching and timing with an injected clock, and a send to a localhost
 // socket. LOCAL ONLY: every spotter here is pointed at 127.0.0.1 (pointedAtLocalhost() refuses
 // anything else); nothing is ever sent to report.pskreporter.info or any other host.
 
-#include "models/Ft8Jt9PocModel.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ReceiveModel.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8PskReporterIpfix.h"
 #include "models/Ft8PskReporterSpotter.h"
 
@@ -58,9 +58,9 @@ void settle(int ms = 150)
 }
 
 // The safety rule: a config handed to a spotter in this file must point at loopback.
-Ft8PocConfig::PskReporter pointedAtLocalhost(quint16 port, bool tcp = false)
+Ft8ToolConfig::PskReporter pointedAtLocalhost(quint16 port, bool tcp = false)
 {
-    Ft8PocConfig::PskReporter c;
+    Ft8ToolConfig::PskReporter c;
     c.enabled = true;
     c.tcp = tcp;
     c.host = QStringLiteral("127.0.0.1");
@@ -271,9 +271,9 @@ void emptyAndSplit()
 
 // ---- the spot rules ----------------------------------------------------------------------
 
-Ft8PocDecode decode(const char* message, int snr = -5, int hz = 1500, double dialMhz = 14.074, const char* rawTail = "")
+Ft8Decode decode(const char* message, int snr = -5, int hz = 1500, double dialMhz = 14.074, const char* rawTail = "")
 {
-    Ft8PocDecode d;
+    Ft8Decode d;
     d.slotStartMs = 1'800'000'000'000LL;
     d.dialMhz = dialMhz;
     d.snr = snr;
@@ -286,7 +286,7 @@ Ft8PocDecode decode(const char* message, int snr = -5, int hz = 1500, double dia
 void spotRules()
 {
     const QString me = QStringLiteral("K5PTB"), grid = QStringLiteral("EM13");
-    auto spotOf = [&](const Ft8PocDecode& d) { return Ft8PskReporterSpotter::spotFor(d, QStringLiteral("FT8"), me, grid); };
+    auto spotOf = [&](const Ft8Decode& d) { return Ft8PskReporterSpotter::spotFor(d, QStringLiteral("FT8"), me, grid); };
     auto s = spotOf(decode("CQ W9XYZ EN52"));
     check(s && s->callsign == "W9XYZ" && s->locator == "EN52" && s->frequencyHz == 14'075'500 && s->snr == -5
               && s->mode == "FT8" && s->time.toSecsSinceEpoch() == 1'800'000'000,
@@ -341,7 +341,7 @@ struct Fixture {
 
 void defaultsAreWsjtxs()
 {
-    const Ft8PocConfig c;
+    const Ft8ToolConfig c;
     check(!c.pskReporter.enabled && !c.pskReporter.tcp && c.pskReporter.host == "report.pskreporter.info"
               && c.pskReporter.port == 4739,
           "defaults: off, UDP, report.pskreporter.info:4739 (WSJT-X's)");

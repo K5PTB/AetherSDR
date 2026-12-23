@@ -1,4 +1,4 @@
-// FT8 PoC: the decode stage schedule and the multithreaded parameter block
+// FT8/FT4 tool: the decode stage schedule and the multithreaded parameter block
 // (Ft8StageSchedule.h) against WSJT-X 3.0.2's mainwindow.cpp.
 #include "models/Ft8StageSchedule.h"
 

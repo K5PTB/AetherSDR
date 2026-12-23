@@ -24,7 +24,7 @@
 #include <functional>
 #include <utility>
 
-Q_DECLARE_LOGGING_CATEGORY(lcFt8Poc)
+Q_DECLARE_LOGGING_CATEGORY(lcFt8)
 
 namespace AetherSDR {
 
@@ -228,7 +228,7 @@ bool Ft8Jt9Decoder::start()
     static int runs = 0;
     const QString run = QStringLiteral("%1-%2").arg(QCoreApplication::applicationPid()).arg(++runs);
     const QString key = kKeyStem + QLatin1Char('-') + run;
-    m_runDir = QDir::tempPath() + QStringLiteral("/aethersdr-ft8-poc/")
+    m_runDir = QDir::tempPath() + QStringLiteral("/aethersdr-ft8/")
         + QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyMMdd_hhmmss")) + QLatin1Char('-') + run;
     QDir().mkpath(m_runDir + QStringLiteral("/data"));
     QDir().mkpath(m_runDir + QStringLiteral("/temp"));
@@ -239,7 +239,7 @@ bool Ft8Jt9Decoder::start()
     if (!m_shm->create(int(sizeof(dec_data_t)))) {
         const QString why = m_shm->errorString();
         m_shm.reset();
-        qCWarning(lcFt8Poc).noquote() << "shared memory not created:" << why;
+        qCWarning(lcFt8).noquote() << "shared memory not created:" << why;
         emit problem(tr("Shared memory (%1 MB) not available: %2. On macOS jt9 needs "
                               "kern.sysv.shmmax raised, as WSJT-X's installer does. Close and reopen the window to try again.")
                            .arg(sizeof(dec_data_t) / 1000000).arg(why));
@@ -258,11 +258,11 @@ bool Ft8Jt9Decoder::start()
     connect(proc, &QProcess::readyReadStandardOutput, this, &Ft8Jt9Decoder::readLines);
     connect(proc, &QProcess::readyReadStandardError, this, [this, proc] {
         const QByteArray err = proc->readAllStandardError().trimmed();
-        if (!err.isEmpty()) qCWarning(lcFt8Poc).noquote() << "jt9 stderr:" << QString::fromLocal8Bit(err);
+        if (!err.isEmpty()) qCWarning(lcFt8).noquote() << "jt9 stderr:" << QString::fromLocal8Bit(err);
     });
     connect(proc, &QProcess::finished, this, [this, proc](int code, QProcess::ExitStatus status) {
         if (!m_running || m_proc.get() != proc) return;   // stop() asked for it, or an earlier run's
-        qCWarning(lcFt8Poc) << "jt9 exited" << code << status;
+        qCWarning(lcFt8) << "jt9 exited" << code << status;
         stop();
         emit problem(tr("jt9 exited unexpectedly (code %1). Decoding stopped: close and reopen the window to restart it.").arg(code));
     });
@@ -293,7 +293,7 @@ bool Ft8Jt9Decoder::start()
     discard();
     m_busy = false;
     m_running = true;
-    qCInfo(lcFt8Poc).noquote() << QStringLiteral("jt9 running (%1), depth %2, mycall '%3', grid '%4'; output in %5")
+    qCInfo(lcFt8).noquote() << QStringLiteral("jt9 running (%1), depth %2, mycall '%3', grid '%4'; output in %5")
         .arg(jt9).arg(m_settings.depth).arg(m_settings.myCall, m_settings.myGrid, m_runDir);
     emit runningChanged(true);
     return true;
@@ -324,7 +324,7 @@ void Ft8Jt9Decoder::discard()
 void Ft8Jt9Decoder::beginSlot(const Ft8DecoderSlot& slot)
 {
     if (!m_pending.empty()) {
-        qCInfo(lcFt8Poc).noquote() << QStringLiteral("%1").arg(m_nutc, 6, 10, QChar('0')) << m_pending.size()
+        qCInfo(lcFt8).noquote() << QStringLiteral("%1").arg(m_nutc, 6, 10, QChar('0')) << m_pending.size()
                                    << "queued stage(s) of the previous slot dropped";
     }
     discard();
@@ -354,7 +354,7 @@ void Ft8Jt9Decoder::feed(const qint16* samples, int count)
             startStage(stage);
         } else {
             m_pending.push_back(stage);
-            qCInfo(lcFt8Poc).noquote() << QStringLiteral("%1").arg(m_nutc, 6, 10, QChar('0')) << "stage" << stage
+            qCInfo(lcFt8).noquote() << QStringLiteral("%1").arg(m_nutc, 6, 10, QChar('0')) << "stage" << stage
                                        << "queued: jt9 still busy with stage" << m_busyStage;
         }
     }
@@ -463,7 +463,7 @@ void Ft8Jt9Decoder::readLines()
         }
         if (!m_busy) continue;   // a late line after stop/reset
         ++m_busyDecodes;
-        qCDebug(lcFt8Poc).noquote() << m_busyStage << line;
+        qCDebug(lcFt8).noquote() << m_busyStage << line;
         Ft8DecodedMessage out;
         out.line = line;
         out.message = line;

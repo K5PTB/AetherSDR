@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit: the standard messages Tx1..Tx6
+// FT8/FT4 tool, transmit: the standard messages Tx1..Tx6
 // for a QSO, WSJT-X 3.0.2's MainWindow::genStdMsgs and genCQMsg
 // (widgets/mainwindow.cpp:9564-9783, 9466-9527), FT8 / FT4 only (77-bit modes), with the special operating
 // activities of item 14 (NA VHF, EU VHF, Field Day, FT Roundup, WW Digi, ARRL Digi: 9636-9668, 9505-9526).
@@ -20,7 +20,7 @@
 //    returns at line 9723 for 77-bit modes before reaching them: FT8 and FT4
 //    send compound / non-standard calls as type 4 messages with <hashed>
 //    calls instead. They apply to JT65 / JT9 only.
-//  - Fox / Hound (item 15), Q65 Pileup and the Hound's Tx1 rules.
+//  - Fox / Hound, Q65 Pileup and the Hound's Tx1 rules.
 //
 // One deliberate difference: with an empty My Call every message is empty.
 // WSJT-X would generate text with a blank callsign; nothing here may be sent
@@ -45,7 +45,7 @@ struct Ft8StdMsgInput {
     // changes, or when there was none (lines 9712-9720).
     bool unconditional = false;
     QString lastCallsign;           // base call Tx5 was last generated for
-    // The special operating activity (item 14). `myGrid` is the full grid then (EU VHF sends 6 characters).
+    // The special operating activity. `myGrid` is the full grid then (EU VHF sends 6 characters).
     Ft8SpecOp specOp = Ft8SpecOp::None;
     QString fieldDayExchange;       // Field_Day_Exchange: "6A SNJ"
     QString rttyExchange;           // RTTY_Exchange: "NJ", "DX", "#"

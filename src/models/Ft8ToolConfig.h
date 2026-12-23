@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the FT8 tool's stored settings. One
+// FT8/FT4 tool: the FT8 tool's stored settings. One
 // compact JSON document under one AppSettings key (the AprsSettings pattern),
 // written whole, so a later version's named sets and fields survive this one.
 
@@ -19,11 +19,10 @@
 
 namespace AetherSDR {
 
-// Named Ft8PocConfig because core/Ft8Agent.h already owns AetherSDR::Ft8Config.
-struct Ft8PocConfig {
+// Named Ft8ToolConfig because core/Ft8Agent.h already owns AetherSDR::Ft8Config.
+struct Ft8ToolConfig {
     static constexpr int kSchema = 1;
     static constexpr const char* kSettingsKey = "Ft8Config";
-    static constexpr const char* kLegacyGridKey = "Ft8PocMyGrid";   // PoC key, migrated
     static constexpr const char* kDefaultSet = "Default";
 
     struct Station {
@@ -43,7 +42,7 @@ struct Ft8PocConfig {
         // The Rx audio offset (WSJT-X's "RxFreq", default 1500): the Rx Frequency pane's
         // center and jt9's nfqso. Clamped inside the waterfall's Start..End (WSJT-X: 200..5000).
         int rxOffsetHz = 1500;
-        // Ours (Paul, 2026-12-12): the receive audio's gain in dB, the window's "Rx" slider. WSJT-X has none: it
+        // Ours: the receive audio's gain in dB, the window's "Rx" slider. WSJT-X has none: it
         // decodes whatever level the sound card gives, set outside it (for a Flex, the DAX slider). Here the audio
         // is the radio's own stream, so the window carries the control. Applied after resampling, to live audio
         // only (a replayed file is decoded as recorded, as WSJT-X decodes disk data).
@@ -52,7 +51,7 @@ struct Ft8PocConfig {
         int rxGainDb = 0;
         // WSJT-X's "DisableClicksOnWaterfall" (default off): a click then does not set the Rx offset.
         bool disableWaterfallClicks = false;
-        // Ours (Paul, 2026-12-11), default off: a double-click on a waterfall callsign works that decode as a
+        // Ours, default off: a double-click on a waterfall callsign works that decode as a
         // double-click on its Band activity row does (Enable TX as "Double-click on call sets Tx enable" says).
         bool labelDoubleClick = false;
         // The Decode menu's multithreaded FT8 decoder and its parameters (WSJT-X's
@@ -243,13 +242,13 @@ struct Ft8PocConfig {
         bool sendRR73 = false;          // "RR73"
         int txOffsetHz = 1500;          // "TxFreq"
         QStringList macros = {QStringLiteral("TNX 73 GL")};   // "Macros" (:2509)
-        // The Pwr slider (item 12g): "OutAttenuation" (mainwindow.cpp:1975), tenths of a dB, 0..450; and
+        // The Pwr slider: "OutAttenuation" (mainwindow.cpp:1975), tenths of a dB, 0..450; and
         // "Remember power settings by band" (Configuration.cpp:2678-2679) with its per-band tables
         // ("pwrBandTxMemory", "pwrBandTuneMemory", mainwindow.cpp:1994-1995), keyed by band name.
         int outAttenuation = 0;
         bool pwrBandTxMemory = false;
         bool pwrBandTuneMemory = false;
-        // The serial number box (item 14): "SerialNumber" (mainwindow.cpp:1485, 1729), 1..4095.
+        // The serial number box: "SerialNumber" (mainwindow.cpp:1485, 1729), 1..4095.
         int serialNumber = 1;
         // Item 19, a PROTOTYPE: how a message becomes tones. "ft8code" runs WSJT-X's ft8code (the default and the
         // reference), "internal" packs in process (Ft8Pack77), "both" does both and refuses on any difference.
@@ -304,7 +303,7 @@ struct Ft8PocConfig {
         bool log4DigitGrids = false;       // "Log4digitGrids" (:2612)
         bool zz00 = false;                 // "ZZ00" (:2611): log ZZ00 for a missing grid
         bool specOpInComments = false;     // "specOptoComments" (:2587): the activity's name goes in the comments
-        // Not in WSJT-X (Paul, 2026-12-11): a logged QSO is also appended to the app's ADIF log, the file chosen in
+        // Not in WSJT-X: a logged QSO is also appended to the app's ADIF log, the file chosen in
         // SpotHub > Display that the spot colors and these highlights read, so it is current without a re-export.
         bool addToAppLog = true;
         bool cloudlog = false;             // "CloudLog" (:2653)
@@ -335,10 +334,10 @@ struct Ft8PocConfig {
         bool operator==(const Logging&) const = default;
     } logging;
 
-    // The Special Operating Activity page (item 14), FT8 / FT4 activities only: NA VHF, EU VHF, ARRL Field Day,
+    // The Special Operating Activity page, FT8 / FT4 activities only: NA VHF, EU VHF, ARRL Field Day,
     // FT Roundup messages, WW Digi, ARRL Digi. Stored defaults are WSJT-X v3.0.2's (Configuration.cpp:2351-2353,
     // 2644-2645, 2657): no activity, the first one ("NA VHF") selected, the exchanges empty. Q65 Pileup, Fox and
-    // Hound (ids 9, 6, 7): Fox and Hound are activities here (item 15), Q65 Pileup is kept as stored and activity() says None for it.
+    // Hound (ids 9, 6, 7): Fox and Hound are activities here, Q65 Pileup is kept as stored and activity() says None for it.
     struct Contest {
         bool enabled = false;               // "SpecialOpActivity": the group box
         int selected = 1;                   // "SelectedActivity": WSJT-X's SpecialOperatingActivity id
@@ -407,18 +406,18 @@ struct Ft8PocConfig {
 
     // Clamps every field to its documented range and cases call and grid.
     void normalize();
-    bool operator==(const Ft8PocConfig&) const = default;
+    bool operator==(const Ft8ToolConfig&) const = default;
 
     // Pure (no AppSettings), for tests. fromDocument reads the active set,
     // defaults for anything absent or invalid. toDocument overwrites only the
     // fields this version owns inside `existing`, keeping other sets, unknown
     // keys and a newer schema number.
-    static Ft8PocConfig fromDocument(const QJsonObject& doc);
-    static QJsonObject toDocument(const QJsonObject& existing, const Ft8PocConfig& cfg);
+    static Ft8ToolConfig fromDocument(const QJsonObject& doc);
+    static QJsonObject toDocument(const QJsonObject& existing, const Ft8ToolConfig& cfg);
 
     // AppSettings wrappers.
-    static Ft8PocConfig load();   // migrates kLegacyGridKey when no document exists yet
-    void save() const;         // one setValue, drops the legacy key, then AppSettings::save()
+    static Ft8ToolConfig load();
+    void save() const;         // one setValue, then AppSettings::save()
 };
 
 } // namespace AetherSDR

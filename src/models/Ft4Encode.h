@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit: the FT4 channel tones from the
+// FT8/FT4 tool, transmit: the FT4 channel tones from the
 // 77 source-encoded message bits. A port of the tail of WSJT-X 3.0.2's
 // lib/ft4/genft4.f90 (from label 2, entry get_ft4_tones_from_77bits), with
 // lib/ft8/encode174_91.f90 (CRC-14 and the LDPC(174,91) parity). The message

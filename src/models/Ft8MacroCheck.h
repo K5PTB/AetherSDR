@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit: does a Tx macro go out as written? A macro is free
+// FT8/FT4 tool, transmit: does a Tx macro go out as written? A macro is free
 // text (WSJT-X's Tx5 list, Configuration.cpp:2509), and the encoder refuses a free text it would
 // have to change: more than 13 characters, a character outside the free-text alphabet. WSJT-X
 // keeps such a macro and sends a cut one; this tool never sends one that changed, so the Tx Macros

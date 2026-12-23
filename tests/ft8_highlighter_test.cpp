@@ -95,9 +95,9 @@ struct Fixture {
 };
 
 // Only `key` enabled, with a recognizable color.
-Ft8PocConfig::Highlight only(const QString& key)
+Ft8ToolConfig::Highlight only(const QString& key)
 {
-    Ft8PocConfig::Highlight h;
+    Ft8ToolConfig::Highlight h;
     for (auto& r : h.rules) {
         r.enabled = r.key == key;
         r.color = QStringLiteral("#123456");
@@ -150,12 +150,12 @@ void testEveryRule(const Fixture& fx)
         const QString name2 = QStringLiteral("rule %1 does not apply").arg(key);
         check(miss(fx, key, c.doesNot), qPrintable(name2));
     }
-    check(Ft8PocConfig::Highlight::ruleKeys().size() == 25, "there are 16 WSJT-X rules and 9 Filters menu rules");
+    check(Ft8ToolConfig::Highlight::ruleKeys().size() == 25, "there are 16 WSJT-X rules and 9 Filters menu rules");
 }
 
 void testPriority(const Fixture& fx)
 {
-    Ft8PocConfig::Highlight h;
+    Ft8ToolConfig::Highlight h;
     for (auto& r : h.rules) r.enabled = true;
     // DL1ABC: new DXCC, a new continent on the band (EU was worked on 40m), etc.
     Ft8Highlight r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), h, fx.ctx());
@@ -173,8 +173,8 @@ void testPriority(const Fixture& fx)
     r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), h, fx.ctx());
     check(r.key == QLatin1String("dxcc") && r.priority == 0, "priority: reordering the list changes the winner");
     // Scheme 2 puts LoTW first: DL1ABC is a LoTW user, and its color is the whole result.
-    Ft8PocConfig::Highlight h2;
-    h2.rules = Ft8PocConfig::Highlight::scheme2();
+    Ft8ToolConfig::Highlight h2;
+    h2.rules = Ft8ToolConfig::Highlight::scheme2();
     r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), h2, fx.ctx());
     check(r.key == QLatin1String("lotw") && r.color == QLatin1String("#000000"),
           "scheme 2: LoTW first, and its color alone is the result");
@@ -189,7 +189,7 @@ void testPriority(const Fixture& fx)
 // exceptions), and are decided by ONE color.
 void testFilterRules(const Fixture& fx)
 {
-    Ft8PocConfig::Filters f;
+    Ft8ToolConfig::Filters f;
     f.ignoreList = {QStringLiteral("K1ABC")};
     f.territory[0] = QStringLiteral("Germany");
     f.territory[2] = QStringLiteral("Is.");
@@ -202,12 +202,12 @@ void testFilterRules(const Fixture& fx)
     check(result("workedBand", "K5PTB K1ABC FN42").key == QLatin1String("workedBand"),
           "workedBand: a worked call on this band, in a message that is no CQ");
     check(!result("workedBand", "CQ G3ABC IO91").matched, "workedBand: a call worked on another band only does not apply");
-    // Not in WSJT-X (Paul, 2026-12-20): worked before on any band.
+    // Not in WSJT-X: worked before on any band.
     check(result("worked", "CQ G3ABC IO91").key == QLatin1String("worked") && result("worked", "K5PTB K1ABC FN42").matched,
           "worked: a call worked on another band applies, and one worked on this band");
     check(!result("worked", "CQ K2ABC FN20").matched, "worked: a call never worked does not apply");
     {
-        Ft8PocConfig::Highlight both;
+        Ft8ToolConfig::Highlight both;
         for (auto& x : both.rules)
             x.enabled = x.key == QLatin1String("workedBand") || x.key == QLatin1String("worked");
         check(Ft8Highlighter::classify(QStringLiteral("CQ K1ABC FN42"), both, c).key == QLatin1String("workedBand")
@@ -223,7 +223,7 @@ void testFilterRules(const Fixture& fx)
           "whitelist: the sender's call contains an entry");
     check(!result("whitelist", "CQ AB FN20").matched, "whitelist: calls of up to two characters are skipped");
 
-    Ft8PocConfig::Highlight h;
+    Ft8ToolConfig::Highlight h;
     for (auto& r : h.rules) r.enabled = false;
     for (auto& r : h.rules) {
         if (r.key == QLatin1String("ignored") || r.key == QLatin1String("cq")) r.enabled = true;
@@ -238,10 +238,10 @@ void testFilterRules(const Fixture& fx)
         if (h.rules[i].key == QLatin1String("cq")) { h.rules.move(i, 0); break; }
     r = Ft8Highlighter::classify(QStringLiteral("CQ K1ABC FN42"), h, c);
     check(r.key == QLatin1String("cq") && r.priority == 0, "reordered, the WSJT-X rule wins");
-    {   // Paul, 2026-12-09: "worked before" overrides everything when the user turns it on, a
+    {   // "Worked before" overrides everything when the user turns it on, a
         // message to me included (he may not want to answer, a Fox for instance). No My Call
         // exception: the rule order alone decides.
-        Ft8PocConfig::Highlight both;
+        Ft8ToolConfig::Highlight both;
         for (auto& x : both.rules)
             x.enabled = x.key == QLatin1String("workedBand") || x.key == QLatin1String("myCall");
         check(Ft8Highlighter::classify(QStringLiteral("K5PTB K1ABC FN42"), both, c).key == QLatin1String("workedBand"),
@@ -260,7 +260,7 @@ void testWinnerOnly(const Fixture& fx)
 {
     // Scheme 1 with LoTW also on: the continent-on-band rule is first and wins
     // alone, LoTW's dark red does not tint it.
-    Ft8PocConfig::Highlight h;
+    Ft8ToolConfig::Highlight h;
     for (auto& r : h.rules)
         if (r.key == QLatin1String("lotw")) r.enabled = true;
     Ft8Highlight r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), h, fx.ctx());
@@ -274,7 +274,7 @@ void testWinnerOnly(const Fixture& fx)
     Ft8HighlightContext c = fx.ctx();
     r = Ft8Highlighter::classify(QStringLiteral("CQ DL2OLD JO62"), only(QStringLiteral("lotw")), c);
     check(!r.matched && r.color.isEmpty(), "a LoTW user whose last upload is too old is not one");
-    r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), Ft8PocConfig::Highlight(), Ft8HighlightContext());
+    r = Ft8Highlighter::classify(QStringLiteral("CQ DL1ABC JO62"), Ft8ToolConfig::Highlight(), Ft8HighlightContext());
     check(r.matched && r.key == QLatin1String("cq"), "no cty and no log: no entity is known, the CQ rule still applies");
 }
 
@@ -282,8 +282,8 @@ void testWinnerOnly(const Fixture& fx)
 // foreground (models/DecodeHighlightingModel.cpp default_items).
 void testSchemes()
 {
-    using H = Ft8PocConfig::Highlight;
-    const auto colorOf = [](const QList<Ft8PocConfig::Highlight::Rule>& rules, const char* key) {
+    using H = Ft8ToolConfig::Highlight;
+    const auto colorOf = [](const QList<Ft8ToolConfig::Highlight::Rule>& rules, const char* key) {
         for (const auto& r : rules)
             if (r.key == QLatin1String(key)) return r.color;
         return QString();
@@ -320,7 +320,7 @@ void testReadable()
 
 void testEligibility(const Fixture& fx)
 {
-    Ft8PocConfig::Highlight h;
+    Ft8ToolConfig::Highlight h;
     for (auto& r : h.rules) r.enabled = true;
     check(!Ft8Highlighter::classify(QStringLiteral("K1ABC DL1ABC JO62"), h, fx.ctx()).matched,
           "a reply that is neither CQ nor 73 is not highlighted");
@@ -370,30 +370,30 @@ void testAllFromStation(const Fixture& fx)
         const QString key = QString::fromLatin1(rc.key);
         const std::string name = std::string("all-from-station off: a reply is not judged by ") + rc.key;
         check(miss(fx, key, rc.applies), name.c_str());
-        Ft8PocConfig::Highlight h = only(key);
+        Ft8ToolConfig::Highlight h = only(key);
         h.allFromStation = true;
         const std::string on = std::string("all-from-station on: a reply is judged by ") + rc.key;
         check(Ft8Highlighter::classify(QString::fromLatin1(rc.applies), h, fx.ctx()).key == key, on.c_str());
         const std::string no = std::string("all-from-station on: ") + rc.key + " still needs its condition";
         check(!Ft8Highlighter::classify(QString::fromLatin1(rc.doesNot), h, fx.ctx()).matched, no.c_str());
     }
-    Ft8PocConfig::Highlight g = only(QStringLiteral("grid"));
+    Ft8ToolConfig::Highlight g = only(QStringLiteral("grid"));
     g.allFromStation = true;
     check(!Ft8Highlighter::classify(QStringLiteral("K1ABC K2ABC -10"), g, fx.ctx()).matched,
           "all-from-station on: the grid rule needs a grid in the message");
-    Ft8PocConfig::Highlight cq = only(QStringLiteral("cq"));
+    Ft8ToolConfig::Highlight cq = only(QStringLiteral("cq"));
     cq.allFromStation = true;
     check(!Ft8Highlighter::classify(QStringLiteral("K1ABC K2ABC FN20"), cq, fx.ctx()).matched,
           "all-from-station on: CQ in message stays CQ-only");
     check(Ft8Highlighter::classify(QStringLiteral("CQ K2ABC FN20"), cq, fx.ctx()).matched, "a CQ is still a CQ");
-    Ft8PocConfig::Highlight d = only(QStringLiteral("dxcc"));
+    Ft8ToolConfig::Highlight d = only(QStringLiteral("dxcc"));
     d.allFromStation = true;
     check(!Ft8Highlighter::classify(QStringLiteral("K1ABC <...> -10"), d, fx.ctx()).matched,
           "all-from-station on: a hashed <...> sender is skipped");
     // Worked-before display off: LoTW still follows the sender, CQ stays CQ-only.
     Ft8HighlightContext c = fx.ctx();
     c.workedBeforeRules = false;
-    Ft8PocConfig::Highlight l = only(QStringLiteral("lotw"));
+    Ft8ToolConfig::Highlight l = only(QStringLiteral("lotw"));
     check(!Ft8Highlighter::classify(QStringLiteral("K1ABC DL1ABC -10"), l, c).matched,
           "worked-before display off, option off: a reply gets no LoTW");
     l.allFromStation = true;
@@ -410,14 +410,14 @@ void testAllFromStation(const Fixture& fx)
 void testOptions(const Fixture& fx)
 {
     // Highlight by Mode: JA1XYZ was worked on 20m in PHONE only.
-    Ft8PocConfig::Highlight h = only(QStringLiteral("callBand"));
+    Ft8ToolConfig::Highlight h = only(QStringLiteral("callBand"));
     check(!Ft8Highlighter::classify(QStringLiteral("CQ JA1XYZ PM95"), h, fx.ctx()).matched,
           "worked on the band in another mode: worked when the mode does not matter");
     h.byMode = true;
     check(Ft8Highlighter::classify(QStringLiteral("CQ JA1XYZ PM95"), h, fx.ctx()).matched,
           "Highlight by Mode: worked in another mode is new");
     // Only grid Fields sought: FN20 is in the field FN already worked (FN42).
-    Ft8PocConfig::Highlight g = only(QStringLiteral("grid"));
+    Ft8ToolConfig::Highlight g = only(QStringLiteral("grid"));
     check(Ft8Highlighter::classify(QStringLiteral("CQ K2ABC FN20"), g, fx.ctx()).matched, "a new grid square is new");
     g.onlyFields = true;
     check(!Ft8Highlighter::classify(QStringLiteral("CQ K2ABC FN20"), g, fx.ctx()).matched,
@@ -441,10 +441,10 @@ void testOptions(const Fixture& fx)
           "an unknown entity is not a new DXCC or continent");
     check(Ft8Highlighter::classify(QStringLiteral("CQ 9Z9ZZ AA00"), only(QStringLiteral("call")), fx.ctx()).matched,
           "an unknown entity can still be a new call");
-    // The ARRL counts Sicily as Italy; WAE counts it apart, and so does WSJT-X always (Paul, 2026-12-22).
+    // The ARRL counts Sicily as Italy; WAE counts it apart, and so does WSJT-X always.
     {
         Ft8HighlightContext c = fx.ctx();
-        Ft8PocConfig::Highlight h = only(QStringLiteral("dxcc"));
+        Ft8ToolConfig::Highlight h = only(QStringLiteral("dxcc"));
         const auto newDxcc = [&](const char* text) {
             return Ft8Highlighter::classify(QString::fromLatin1(text), h, c).matched;
         };
@@ -502,7 +502,7 @@ void testExternal(const Fixture& fx)
     Ft8HighlightContext c = fx.ctx();
     c.external = &list;
     // Every ordinary rule is enabled with its own color, and the external one still wins.
-    Ft8PocConfig::Highlight all;
+    Ft8ToolConfig::Highlight all;
     for (auto& r : all.rules) { r.enabled = true; r.color = QStringLiteral("#123456"); }
     Ft8Highlight h = Ft8Highlighter::classify(QStringLiteral("CQ K1ABC FN42"), all, c);
     check(h.matched && h.external && h.key == Ft8Highlighter::kExternalKey && h.color == QStringLiteral("#c83219")

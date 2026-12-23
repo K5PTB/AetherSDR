@@ -62,12 +62,12 @@ Ft8FoxPage::Ft8FoxPage(QWidget* parent)
 
     m_slots = new QSpinBox(this);
     m_slots->setObjectName(QStringLiteral("ft8FoxSlots"));
-    m_slots->setRange(1, Ft8PocConfig::Fox::kMaxSlots);
+    m_slots->setRange(1, Ft8ToolConfig::Fox::kMaxSlots);
     m_slots->setPrefix(tr("N Slots "));
     m_slots->setToolTip(tr("Maximum number of concurrent streams for Fox transmissions."));
     m_list = new QSpinBox(this);
     m_list->setObjectName(QStringLiteral("ft8FoxList"));
-    m_list->setRange(Ft8PocConfig::Fox::kMinList, Ft8PocConfig::Fox::kMaxList);
+    m_list->setRange(Ft8ToolConfig::Fox::kMinList, Ft8ToolConfig::Fox::kMaxList);
     m_list->setPrefix(tr("N List "));
     m_list->setToolTip(tr("Maximum number of callsigns to be displayed in the list of stations calling."));
     m_sort = new QComboBox(this);
@@ -152,7 +152,7 @@ Ft8FoxPage::Ft8FoxPage(QWidget* parent)
     });
 }
 
-void Ft8FoxPage::setFox(const Ft8PocConfig::Fox& f)
+void Ft8FoxPage::setFox(const Ft8ToolConfig::Fox& f)
 {
     ++m_syncing;
     m_slots->setValue(f.nSlots);
@@ -163,7 +163,7 @@ void Ft8FoxPage::setFox(const Ft8PocConfig::Fox& f)
     --m_syncing;
 }
 
-void Ft8FoxPage::collect(Ft8PocConfig::Fox& f) const
+void Ft8FoxPage::collect(Ft8ToolConfig::Fox& f) const
 {
     f.nSlots = m_slots->value();
     f.nList = m_list->value();

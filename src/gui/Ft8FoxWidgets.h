@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), item 15: the Fox's widgets, WSJT-X 3.0.2's FT8 DXpedition mode as it looks in this
+// FT8/FT4 tool: the Fox's widgets, WSJT-X 3.0.2's FT8 DXpedition mode as it looks in this
 // tool. WSJT-X's Fox mode swaps the Tx 1-6 tab for the Fox tab and the Band Activity pane for "Stations calling
 // DXpedition"; this tool does the same in its own panes:
 //   Ft8FoxPage         takes the place of the Tx1..Tx6 column in the QSO panel (mainwindow.ui's Fox tab): the Hound
@@ -14,7 +14,7 @@
 // The queues themselves are Ft8FoxSequencer's; these only show them and say what the operator did.
 
 #include "models/Ft8FoxSequencer.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QTableWidget>
 #include <QWidget>
@@ -32,8 +32,8 @@ class Ft8FoxPage : public QWidget {
     Q_OBJECT
 public:
     explicit Ft8FoxPage(QWidget* parent = nullptr);
-    void setFox(const Ft8PocConfig::Fox& fox);
-    void collect(Ft8PocConfig::Fox& fox) const;
+    void setFox(const Ft8ToolConfig::Fox& fox);
+    void collect(Ft8ToolConfig::Fox& fox) const;
     // The queue and In Progress, as the sequencer has them.
     void setState(const Ft8FoxState& state, const QStringList& inProgressRows);
     int nSlots() const;

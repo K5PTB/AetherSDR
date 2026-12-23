@@ -80,7 +80,7 @@ Ft8SpecOp fromId(int id)
     }
 }
 
-Ft8SpecOp activity(const Ft8PocConfig::Contest& c)
+Ft8SpecOp activity(const Ft8ToolConfig::Contest& c)
 {
     return c.enabled ? fromId(c.selected) : Ft8SpecOp::None;
 }
@@ -264,7 +264,7 @@ bool finalizeQso(Ft8SpecOp op, Ft8LogQso& q, QString* error)
     return true;
 }
 
-QString commentsFor(Ft8SpecOp op, const Ft8PocConfig::Contest& c, const Ft8PocConfig::Logging& l,
+QString commentsFor(Ft8SpecOp op, const Ft8ToolConfig::Contest& c, const Ft8ToolConfig::Logging& l,
                     const QString& current)
 {
     if (!l.specOpInComments || l.reportInComments || l.remember.saveComments) return current;

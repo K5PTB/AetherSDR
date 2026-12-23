@@ -1,4 +1,4 @@
-// FT8 PoC, transmit: WHEN to key (models/Ft8TxTiming.h) against WSJT-X 3.0.2. Pure: no radio,
+// FT8/FT4 tool, transmit: WHEN to key (models/Ft8TxTiming.h) against WSJT-X 3.0.2. Pure: no radio,
 // no audio, no clock. Every expected number is worked out from the cited WSJT-X lines.
 #include "core/GeneratedTxSource.h"
 #include "models/Ft8TxTiming.h"

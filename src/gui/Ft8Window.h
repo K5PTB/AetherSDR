@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): Tools -> FT8/FT4, a workspace window on
+// FT8/FT4 tool: Tools -> FT8/FT4, a workspace window on
 // the style guide's CanonWindow. Four panes in resizable splitters (the audio
 // waterfall with decoded callsigns on their signals, a map of the stations
 // heard, band activity grouped by slot, and the QSO pane: messages to or from
@@ -16,10 +16,10 @@
 #include "models/Ft8DecodeFilter.h"
 #include "models/Ft8FalseDecodeFilter.h"
 #include "models/Ft8Highlighter.h"
-#include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8ReceiveModel.h"
 #include "models/Ft8Log.h"
 #include "models/Ft8UdpMessages.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8QsoSequencer.h"
 #include "models/Ft8TxController.h"
 
@@ -75,17 +75,17 @@ class WarningChip;
 class MapDisplayWidget;
 struct Ft8Highlight;
 struct Ft8Message;
-struct Ft8PocConfig;
+struct Ft8ToolConfig;
 
-class Ft8PocDialog : public CanonWindow {
+class Ft8Window : public CanonWindow {
     Q_OBJECT
 public:
-    Ft8PocDialog(Ft8Jt9PocModel* model, DxccColorProvider* dxcc, QWidget* parent = nullptr);
-    ~Ft8PocDialog() override;
+    Ft8Window(Ft8ReceiveModel* model, DxccColorProvider* dxcc, QWidget* parent = nullptr);
+    ~Ft8Window() override;
 
     // A map marker's and path's color: the rule's, made readable on the dark basemap; with no rule, the decode
     // tables' text color (color.canon.ink), as on the waterfall. It was the theme's blue, which read as the default
-    // New Call color for a station already worked (Paul, 2026-12-19).
+    // New Call color for a station already worked.
     static QColor mapMarkerColor(const QColor& ruleColor);
 
     void refreshSlice();
@@ -100,7 +100,7 @@ public:
     // closes, and restarts it when My Call changes.
     void setHeardByClient(PskReporterClient* client);
 
-    // ---- automation support (sprint item 17) ----
+    // ---- automation support ----
     // The read-only state snapshot behind `get ft8`: selector "" (a summary), decodes, qso, tx, config or
     // slots; `limit` bounds the decodes and slots listed. Changes nothing.
     QJsonObject automationSnapshot(const QString& selector, int limit) const;
@@ -108,8 +108,8 @@ public:
     // ones after it. False with `error` when refused (not running, transmitting, a bad name).
     bool replayFiles(const QString& path, bool all, QString* error);
     // `ft8 inject`: a simulated decode through the receive path. It reaches no file, spot, UDP client, map
-    // or real log (Ft8PocDecode::simulated).
-    bool injectDecode(const Ft8Jt9PocModel::Injection& injection, QString* error);
+    // or real log (Ft8Decode::simulated).
+    bool injectDecode(const Ft8ReceiveModel::Injection& injection, QString* error);
     // The map's "Sent" view: the reports of My Call's signal (the client's spots, as `spotsUpdated` hands them).
     void onHeardBySpots(const QVector<PskReporterSpot>& spots);
     // The slot (epoch ms) of my latest over: "Live" in Sent shows the reports of that transmission.
@@ -144,7 +144,7 @@ private:
     void saveSplitters();
     void onRunningChanged(bool running);
     void onSlotStarted(int slotUtc, const QString& band, double dialMhz, bool decoding);
-    void onDecoded(const Ft8PocDecode& decode);
+    void onDecoded(const Ft8Decode& decode);
     void onStageFinished(int slotUtc, int stage, int decodes, double startS, double doneS);
     void tick();
     void applyMyGrid();
@@ -186,7 +186,7 @@ private:
     void syncFilterChips();
     void updateBandOffList();
     void onDisplayChanged();
-    void applyWaterfallConfig(const Ft8PocConfig& cfg);
+    void applyWaterfallConfig(const Ft8ToolConfig& cfg);
     void flushSave();
     // The map's Display panel: age-out, which stations, callsign labels.
     QFrame* buildMapPanel();
@@ -212,20 +212,20 @@ private:
     // Logging: a QSO to log (the dialog, or straight to the log), what OK does, and the settings.
     void onLogQsoRequested(const AetherSDR::Ft8QsoComplete& qso, bool automatic);
     void startLogging(const AetherSDR::Ft8QsoComplete& qso, bool automatic);
-    void onQsoAccepted(const AetherSDR::Ft8LogQso& qso, const Ft8PocConfig::Logging::Remember& remember,
+    void onQsoAccepted(const AetherSDR::Ft8LogQso& qso, const Ft8ToolConfig::Logging::Remember& remember,
                        bool storeRemember, bool simulated = false);
     void applyLoggingConfig();
-    // The special operating activity (item 14): the header's indicator, and the contest log (File menu).
+    // The special operating activity: the header's indicator, and the contest log (File menu).
     void updateActivityIndicator();
     void showCabrilloLog();
     void exportCabrillo();
     void resetCabrillo();
-    // Fox (item 15)
+    // Fox
     void showFoxLog();
     void exportFoxLog();
     void resetFoxLog();
     void refreshFox();
-    void feedFox(const Ft8PocDecode& d);
+    void feedFox(const Ft8Decode& d);
 
     // Decode Lists settings: the tables' columns, font, rows and separators.
     void applyDisplayConfig();
@@ -244,7 +244,7 @@ private:
     void eraseQso();
     void onRxOffsetClicked(int hz);
     void updateRxSubtitle();
-    void addQsoHeader(const Ft8PocDecode& d);
+    void addQsoHeader(const Ft8Decode& d);
     void presentQsoHeaders();
     void keepTopSlotInView();
 
@@ -252,10 +252,10 @@ private:
     int endOfSlot(int slotUtc) const;
     int addRow(QTableWidget* table, int row, const QStringList& cells, const QColor& color, bool header,
                bool follow = true);
-    QStringList decodeCells(const Ft8PocDecode& d, const Ft8Message& msg) const;
+    QStringList decodeCells(const Ft8Decode& d, const Ft8Message& msg) const;
     // The Colors page: one classifier for the tables, the map and the waterfall labels.
-    Ft8HighlightContext highlightContext(const Ft8PocDecode& d) const;
-    Ft8Highlight highlightFor(const Ft8PocDecode& d) const;
+    Ft8HighlightContext highlightContext(const Ft8Decode& d) const;
+    Ft8Highlight highlightFor(const Ft8Decode& d) const;
     // The alert a decode earns is held until its stage ends (Ft8AlertGate), then played.
     void playAlert(const QString& category);
     void applyHighlight(QTableWidget* table, int row, const Ft8Highlight& hl);
@@ -264,14 +264,14 @@ private:
     // The Filters page: a hidden decode stays out of Band activity, the map and
     // the waterfall labels (not the Rx Frequency pane). As in WSJT-X, filters, colors and the log apply to
     // decodes as they arrive: a row already shown is never drawn again for a change of them.
-    bool filteredOut(const Ft8PocDecode& d) const;
-    bool listDropped(const Ft8PocDecode& d) const;
-    bool filteredForPicks(const Ft8PocDecode& d) const;
-    Ft8FilterContext filterContext(const Ft8PocDecode& d) const;
-    Ft8SeqDecode sequencerDecode(const Ft8PocDecode& d) const;
-    void noteDecode(const Ft8PocDecode& d, const Ft8Message& msg, const Ft8Highlight& hl, bool toMe);
+    bool filteredOut(const Ft8Decode& d) const;
+    bool listDropped(const Ft8Decode& d) const;
+    bool filteredForPicks(const Ft8Decode& d) const;
+    Ft8FilterContext filterContext(const Ft8Decode& d) const;
+    Ft8SeqDecode sequencerDecode(const Ft8Decode& d) const;
+    void noteDecode(const Ft8Decode& d, const Ft8Message& msg, const Ft8Highlight& hl, bool toMe);
 
-    Ft8Jt9PocModel* m_model{nullptr};
+    Ft8ReceiveModel* m_model{nullptr};
     DxccColorProvider* m_dxcc{nullptr};   // the cty.dat parser and the worked-before indexes
     const CtyDatParser* m_cty{nullptr};
     Ft8LotwUsers* m_lotw{nullptr};
@@ -299,7 +299,7 @@ private:
     bool m_splitRestored = false;     // positions applied once, after the first layout; nothing saved before
     // What the pending save writes: a copy, so a save at destruction never
     // touches the model, which MainWindow may already have destroyed.
-    Ft8PocConfig m_pendingSave;
+    Ft8ToolConfig m_pendingSave;
     bool m_syncing = false;           // the panel is being filled from the config
     QComboBox* m_palette{nullptr};
     QComboBox* m_levelMode{nullptr};
@@ -345,10 +345,10 @@ private:
     QLabel* m_activityTitle{nullptr};
     qint64 m_foxPeriodMs = 0;                    // the slot the Fox's decodes are in
     Ft8SpecOp activityNow() const;
-    Ft8FalseDecodeFilter::Context fdrContext(const Ft8PocDecode& d) const;   // what the false decode rules depend on
+    Ft8FalseDecodeFilter::Context fdrContext(const Ft8Decode& d) const;   // what the false decode rules depend on
     QLabel* m_specOpChip{nullptr};     // the header's activity indicator, shown while one is selected
     QList<Ft8ExternalHighlight> m_external;   // HighlightCallsign requests, the top-priority rule
-    QVector<Ft8PocDecode> m_kept;     // every shown-or-hidden decode of the last ~30 min, in arrival order
+    QVector<Ft8Decode> m_kept;     // every shown-or-hidden decode of the last ~30 min, in arrival order
     int m_subSlot = -1;               // the slot the Band activity subtitle counts
     Ft8FalseDecodeFilter m_fdr;       // "Reduce false decodes"
     QString m_lastBand;               // for "Erase decodes after band change"
@@ -393,11 +393,11 @@ private:
     };
     QHash<QString, Station> m_stations;   // by sender call
     // The last grid each station sent (a CQ or a reply that carries one), kept while the window is open: a station
-    // heard later without a grid is placed by it (Paul, 2026-12-11). Live decodes only, never simulated ones.
+    // heard later without a grid is placed by it. Live decodes only, never simulated ones.
     QHash<QString, QPair<double, double>> m_gridCache;
     qint64 m_liveSlotMs = -1;
     QStringList m_mapShown;     // the calls the map shows now (the snapshot's mapShown)   // Live: the slot whose decodes the map shows (the last one decoded to the end)
-    // A map double-click (Paul, 2026-12-11): the station whose marker the first press landed on, and when.
+    // A map double-click: the station whose marker the first press landed on, and when.
     QString m_mapPressCall;
     qint64 m_mapPressMs = 0;
     void onMapStationDoubleClicked(const QString& call);
@@ -406,7 +406,7 @@ private:
     QString m_mapBand;          // the band the map was last drawn for
     QString m_bandNoSlice;
 
-    // The map's two views (Ft8PocConfig::Map::view): "Heard" (decoded here) and "Sent" (PSK Reporter reports of my signal).
+    // The map's two views (Ft8ToolConfig::Map::view): "Heard" (decoded here) and "Sent" (PSK Reporter reports of my signal).
     bool heardByView() const;
     void setMapView(bool heardBy);
     void refreshHeardByMap();

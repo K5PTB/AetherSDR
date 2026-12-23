@@ -1,10 +1,10 @@
-// FT8 PoC "Import from WSJT-X" (item 18), the model (Ft8WsjtxImport): the checklist built from a synthetic WSJT-X.ini
+// FT8/FT4 tool "Import from WSJT-X", the model (Ft8WsjtxImport): the checklist built from a synthetic WSJT-X.ini
 // (tests/data/ft8_wsjtx_import/WSJT-X.ini plus the binary values of ft8_wsjtx_fixture.h). Defaults are not listed,
 // differences are, accept and skip work per row, a configuration is chosen, the binary values are parsed by hand, a
 // secret is masked and unchecked, and the source file is never touched.
 
 #include "ft8_wsjtx_fixture.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8WsjtxImport.h"
 
 #include <QCoreApplication>
@@ -55,7 +55,7 @@ void listsDifferencesOnly()
     QTemporaryDir dir;
     const QString path = Ft8WsjtxFixture::writeIni(dir, QStringLiteral(FT8_WSJTX_FIXTURE));
     check(!path.isEmpty(), "the fixture is written");
-    const Ft8PocConfig mine;
+    const Ft8ToolConfig mine;
     const auto scan = Ft8WsjtxImport::scan(path, QString(), mine, true);
     check(scan.ok && scan.configurations == QStringList({QStringLiteral("Default"), QStringLiteral("Second")})
               && scan.configuration == QLatin1String("Default"),
@@ -70,7 +70,7 @@ void listsDifferencesOnly()
     check(tx2qso && tx2qso->page == QLatin1String("Decode Lists"),
           "Tx2QSO=false (Tx messages to Rx frequency window off) differs from our default and is a row");
     if (tx2qso) {
-        Ft8PocConfig off = mine;
+        Ft8ToolConfig off = mine;
         Ft8WsjtxImport::apply(off, {*tx2qso});
         check(!off.display.txToRxPane, "... and accepting it turns the option off");
     }
@@ -128,7 +128,7 @@ void binaryValues()
 {
     QTemporaryDir dir;
     const QString path = Ft8WsjtxFixture::writeIni(dir, QStringLiteral(FT8_WSJTX_FIXTURE));
-    const Ft8PocConfig mine;
+    const Ft8ToolConfig mine;
     const auto scan = Ft8WsjtxImport::scan(path, QString(), mine, true);
 
     const Item* region = find(scan, "Configuration/Region");
@@ -143,7 +143,7 @@ void binaryValues()
         int plus = 0, minus = 0;
         for (const QString& d : freq->details) { plus += d.startsWith(QLatin1String("+ ")); minus += d.startsWith(QLatin1String("- ")); }
         check(plus == 2 && minus == 1, "its details are the 2 rows added and the 1 row dropped against WSJT-X's defaults");
-        Ft8PocConfig c;
+        Ft8ToolConfig c;
         Ft8WsjtxImport::apply(c, {*freq});
         c.normalize();
         check(c.frequencies.list.contains(added1) && c.frequencies.list.contains(added2) && !c.frequencies.list.contains(dropped),
@@ -162,7 +162,7 @@ void binaryValues()
               "a rule with both colors shows the color it takes (the background) and which it is");
         check(hl->details.value(0).contains(QLatin1String("#123456")) && hl->details.value(0).contains(QLatin1String("foreground")),
               "a rule with a foreground only takes the foreground");
-        Ft8PocConfig c;
+        Ft8ToolConfig c;
         const QString lotwBefore = [&] { for (const auto& r : c.highlight.rules) if (r.key == QLatin1String("lotw")) return r.color; return QString(); }();
         Ft8WsjtxImport::apply(c, {*hl});
         c.normalize();
@@ -180,7 +180,7 @@ void binaryValues()
               "applied: colors (background, else foreground) and enabled flags");
         check(lotw == lotwBefore, "a rule with no color in WSJT-X keeps ours");
         const int firstDecode = int(order.indexOf(QLatin1String("cq")));
-        check(firstDecode == 9 && order.value(10) == QLatin1String("myCall") && order.size() == Ft8PocConfig::Highlight::ruleKeys().size(),
+        check(firstDecode == 9 && order.value(10) == QLatin1String("myCall") && order.size() == Ft8ToolConfig::Highlight::ruleKeys().size(),
               "applied: WSJT-X's order, after the nine Filters rules, none lost");
     }
 
@@ -188,7 +188,7 @@ void binaryValues()
     check(st && st->readable && st->details.size() == 2 && st->details.value(1).contains(QLatin1String("116000000")),
           "Station Information is parsed (band, offset, antenna)");
     if (st) {
-        Ft8PocConfig c;
+        Ft8ToolConfig c;
         Ft8WsjtxImport::apply(c, {*st});
         check(c.frequencies.stations.size() == 2 && c.frequencies.stations.value(1).band == QLatin1String("2m")
                   && c.frequencies.stations.value(1).offsetHz == 116000000,
@@ -200,7 +200,7 @@ void secondConfiguration()
 {
     QTemporaryDir dir;
     const QString path = Ft8WsjtxFixture::writeIni(dir, QStringLiteral(FT8_WSJTX_FIXTURE));
-    const Ft8PocConfig mine;
+    const Ft8ToolConfig mine;
     const auto scan = Ft8WsjtxImport::scan(path, QStringLiteral("Second"), mine, true);
     check(scan.ok && scan.configuration == QLatin1String("Second"), "the second configuration can be scanned");
     const Item* call = find(scan, "Configuration/MyCall");
@@ -223,7 +223,7 @@ void secrets()
 {
     QTemporaryDir dir;
     const QString path = Ft8WsjtxFixture::writeIni(dir, QStringLiteral(FT8_WSJTX_FIXTURE));
-    const Ft8PocConfig mine;
+    const Ft8ToolConfig mine;
     {
         const auto scan = Ft8WsjtxImport::scan(path, QString(), mine, true);
         const Item* key = find(scan, "Configuration/CloudLogApiKey");
@@ -237,14 +237,14 @@ void secrets()
         check(key && pass && !key->wsjtxValue.contains(QRegularExpression(QStringLiteral("[0-9]")))
                   && !pass->wsjtxValue.contains(QRegularExpression(QStringLiteral("[0-9]"))),
               "...without even their length");
-        Ft8PocConfig c;
+        Ft8ToolConfig c;
         const auto secrets = Ft8WsjtxImport::apply(c, {*key, *pass});
         check(secrets.hasCloudlogApiKey && secrets.cloudlogApiKey == QLatin1String("FAKE-API-KEY-0000") && secrets.hasEqslPassword
                   && secrets.eqslPassword == QLatin1String("FAKE-EQSL-PASSWORD"),
               "accepted, they come back to the caller (for the keychain)...");
-        const QByteArray json = QJsonDocument(Ft8PocConfig::toDocument({}, c)).toJson(QJsonDocument::Compact);
+        const QByteArray json = QJsonDocument(Ft8ToolConfig::toDocument({}, c)).toJson(QJsonDocument::Compact);
         check(!json.contains("FAKE-"), "...and never reach the config's JSON");
-        Ft8PocConfig d;
+        Ft8ToolConfig d;
         const auto none = Ft8WsjtxImport::apply(d, {*find(scan, "Configuration/MyCall")});
         check(!none.hasCloudlogApiKey && !none.hasEqslPassword, "a skipped secret returns nothing");
     }
@@ -260,7 +260,7 @@ void applyingRows()
 {
     QTemporaryDir dir;
     const QString path = Ft8WsjtxFixture::writeIni(dir, QStringLiteral(FT8_WSJTX_FIXTURE));
-    Ft8PocConfig mine;
+    Ft8ToolConfig mine;
     mine.station.myCall = QStringLiteral("K9OLD");
     const auto scan = Ft8WsjtxImport::scan(path, QString(), mine, true);
 
@@ -272,7 +272,7 @@ void applyingRows()
             || i.id == QLatin1String("Common/RxFreq") || i.id == QLatin1String("Configuration/Macros"))
             accepted.append(i);
     check(accepted.size() == 6, "six rows picked");
-    Ft8PocConfig c = mine;
+    Ft8ToolConfig c = mine;
     Ft8WsjtxImport::apply(c, accepted);
     c.normalize();
     check(c.station.myGrid == QLatin1String("EM13AA") || c.station.myGrid == QLatin1String("EM13aa") || c.station.myGrid == QLatin1String("EM13"),
@@ -284,7 +284,7 @@ void applyingRows()
           "depth, Rx offset, Tx delay, UDP server and macros are applied");
 
     // Everything accepted: the other kinds land in their fields.
-    Ft8PocConfig all = mine;
+    Ft8ToolConfig all = mine;
     QList<Item> every;
     for (const Item& i : scan.items) if (i.checkedByDefault && i.readable) every.append(i);
     Ft8WsjtxImport::apply(all, every);
@@ -299,7 +299,7 @@ void applyingRows()
               && all.contest.cabrillo.contest == QLatin1String("FIXTURE-TEST") && all.logging.remember.saveComments
               && all.logging.remember.comments == QLatin1String("fixture comment"),
           "Fox, Cabrillo and the Log QSO dialog's memory are applied");
-    using W = Ft8PocConfig::Saving;
+    using W = Ft8ToolConfig::Saving;
     check(all.saving.wav == W::Wav::All && all.saving.allTxt == W::AllTxt::Yearly, "the save choices (several check marks) become one each");
     check(all.filters.hideListOn && all.filters.hideList == QStringList({QStringLiteral("K1ZZZ"), QStringLiteral("W2YYY")})
               && all.filters.hideContinents == QStringList({QStringLiteral("EU")}) && all.filters.cqOnly && all.filters.bypass,
@@ -324,7 +324,7 @@ void sourceUntouched()
     const QDateTime mtime = QFileInfo(path).lastModified();
     const qint64 size = QFileInfo(path).size();
     const QStringList filesBefore = QDir(dir.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot);
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     for (const QString& cfg : {QString(), QStringLiteral("Second")}) {
         const auto scan = Ft8WsjtxImport::scan(path, cfg, c, true);
         Ft8WsjtxImport::apply(c, scan.items);
@@ -336,18 +336,18 @@ void sourceUntouched()
 
     // A read-only file reads the same.
     QFile::setPermissions(path, QFile::ReadOwner);
-    const auto scan = Ft8WsjtxImport::scan(path, QString(), Ft8PocConfig(), true);
+    const auto scan = Ft8WsjtxImport::scan(path, QString(), Ft8ToolConfig(), true);
     check(scan.ok && !scan.items.isEmpty() && sha(path) == before, "a read-only file is read, and still unchanged");
     QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
 
-    const auto none = Ft8WsjtxImport::scan(dir.filePath(QStringLiteral("absent.ini")), QString(), Ft8PocConfig(), true);
+    const auto none = Ft8WsjtxImport::scan(dir.filePath(QStringLiteral("absent.ini")), QString(), Ft8ToolConfig(), true);
     check(!none.ok && !none.error.isEmpty() && Ft8WsjtxImport::configurations(dir.filePath(QStringLiteral("absent.ini"))).isEmpty(),
           "a file that is not there is an error, not a crash");
     QFile junk(dir.filePath(QStringLiteral("junk.ini")));
     junk.open(QIODevice::WriteOnly);
     junk.write("this is not an ini file\n\x01\x02\x03");
     junk.close();
-    const auto empty = Ft8WsjtxImport::scan(junk.fileName(), QString(), Ft8PocConfig(), true);
+    const auto empty = Ft8WsjtxImport::scan(junk.fileName(), QString(), Ft8ToolConfig(), true);
     check(!empty.ok || empty.items.isEmpty(), "a file that is no WSJT-X.ini lists nothing");
 }
 
@@ -360,7 +360,7 @@ void monitorOffIsDeclined()
     check(f.open(QIODevice::Append), "(the fixture copy is writable)");
     f.write("\n[Configuration]\nMonitorOFF=true\n");
     f.close();
-    const auto scan = Ft8WsjtxImport::scan(path, QString(), Ft8PocConfig(), true);
+    const auto scan = Ft8WsjtxImport::scan(path, QString(), Ft8ToolConfig(), true);
     check(scan.ok && find(scan, "Configuration/MonitorOFF") == nullptr, "MonitorOFF is not offered as a row");
     check(notImported(scan, "Configuration/MonitorOFF", "starts decoding"), "...it is listed as not imported, with the reason");
     check(!Ft8WsjtxImport::mappedKeys().contains(QStringLiteral("Configuration/MonitorOFF")), "...and it is not a mapped key");

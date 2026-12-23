@@ -53,7 +53,7 @@
 #include "core/RttyDecoder.h"
 #include "models/DecoderAudioModel.h"
 #include "models/TuningIndicatorModel.h"
-#include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8ReceiveModel.h"
 #include "models/Ft8TxController.h"
 #include "core/QsoRecorder.h"
 #include "RxPlaybackTransmitter.h"
@@ -217,7 +217,7 @@ class DxClusterDialog;
 class CallsignLookupDialog;
 class LiveCwContactsDialog;
 class Ax25HfPacketDecodeDialog;
-class Ft8PocDialog;
+class Ft8Window;
 class PskReporterClient;
 class PskReporterMapDialog;
 class GpsLocationDialog;
@@ -1281,8 +1281,8 @@ private:
     void showHelpGuide(const QString& title, const QString& resourcePath);
     void showAgcCalibrationDialog(int sliceId);
     void showAx25HfPacketDecodeDialog();
-    void showFt8PocDialog(); // FT8 PoC, Tools -> FT8/FT4
-    void tuneFt8Slice(double mhz, const QString& mode); // FT8 PoC band selector: tune + set the mode
+    void showFt8Window(); // FT8/FT4 tool, Tools -> FT8/FT4
+    void tuneFt8Slice(double mhz, const QString& mode); // FT8/FT4 tool band selector: tune + set the mode
     // Construct the AetherModem window hidden if it does not exist yet, and
     // return it. The window hosts the KISS TNC, the mailbox, and the terminal,
     // so the automation bridge has to be able to reach it on a headless box
@@ -1553,7 +1553,7 @@ private:
     CwRxModel         m_cwDecoder;
     std::unique_ptr<DecoderAudioModel> m_cwAudio;
     std::unique_ptr<TuningIndicatorModel> m_tuningIndicator; // #1494
-    std::unique_ptr<Ft8Jt9PocModel> m_ft8Poc; // FT8 PoC, created on first Tools -> FT8/FT4
+    std::unique_ptr<Ft8ReceiveModel> m_ft8Poc; // FT8/FT4 tool, created on first Tools -> FT8/FT4
     std::unique_ptr<Ft8TxController> m_ft8Tx; // its transmit engine; after m_ft8Poc, so it goes first
     QPointer<TuningIndicatorBar> m_tuningBarShown;
     QPointer<VfoWidget> m_zeroBeatFlag; // the active slice's flag, told why Zero Beat is dimmed
@@ -2002,7 +2002,7 @@ private:
     NetReminderBanner* m_netReminderBanner{nullptr};
     QSystemTrayIcon* m_trayIcon{nullptr};
     QPointer<Ax25HfPacketDecodeDialog> m_ax25HfPacketDecodeDialog;
-    QPointer<Ft8PocDialog> m_ft8PocDialog;
+    QPointer<Ft8Window> m_ft8Window;
     PskReporterClient* m_ft8HeardBy{nullptr};   // the FT8 tool's "Hear me" subscription (owned by this window)
 #ifdef AETHER_ASR_ENABLED
     QPointer<CopyAssistController> m_copyAssistController;

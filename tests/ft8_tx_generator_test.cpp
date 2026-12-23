@@ -1,4 +1,4 @@
-// FT8 PoC, transmit: the FT8 / FT4 audio source the paced pump drives (core/Ft8TxGenerator).
+// FT8/FT4 tool, transmit: the FT8 / FT4 audio source the paced pump drives (core/Ft8TxGenerator).
 // It makes WSJT-X's waveform one sample at a time; models/Ft8TxWaveform makes the same waveform
 // whole. The two are held to each other sample for sample here, so the on-the-fly arithmetic
 // cannot drift. Nothing is keyed: the pump test runs an AudioEngine with no radio and no device.

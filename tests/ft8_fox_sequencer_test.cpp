@@ -8,7 +8,7 @@
 
 #include <cstdio>
 
-// The Fox's queues and slots (sprint item 15), pure: Hounds heard, queued, called, answered, RR73'd and logged,
+// The Fox's queues and slots, pure: Hounds heard, queued, called, answered, RR73'd and logged,
 // against WSJT-X 3.0.2's mainwindow.cpp:14573-15030 (houndCallers, sortHoundCalls, selectHound, foxRxSequencer,
 // foxTxSequencer, doubleClickOnFoxQueue, doubleClickOnFoxInProgress, FoxReset) and lib/decoder.f90:1626-1700 (who
 // counts as a caller). Where ft8code is built, every message a Fox makes is packed with it. Nothing here touches a radio.

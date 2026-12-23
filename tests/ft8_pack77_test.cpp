@@ -1,4 +1,4 @@
-// FT8 PoC item 19: the in-process 77-bit packer (Ft8Pack77) against the golden corpus made by WSJT-X 3.0.2's own
+// FT8/FT4 tool: the in-process 77-bit packer (Ft8Pack77) against the golden corpus made by WSJT-X 3.0.2's own
 // ft8code (tests/data/ft8_pack77_golden.tsv). Every row must be bit-identical in i3.n3, type name, echo, the 77 bits,
 // the FT8 tones and the FT4 tones. A mismatch is a bug in the port, not a tolerance.
 #include "models/Ft4Encode.h"

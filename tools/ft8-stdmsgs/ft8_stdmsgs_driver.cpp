@@ -6,7 +6,7 @@
 // No radio, audio, jt9 or network is started; the settings home is private.
 #include "TestSettingsProfile.h"
 #include "gui/Ft8QsoPanel.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QApplication>
 #include <QJsonArray>
@@ -39,7 +39,7 @@ int main(int argc, char** argv)
     const QJsonArray cases = QJsonDocument::fromJson(in.readAll()).array();
     for (const QJsonValue& cv : cases) {
         const QJsonObject c = cv.toObject();
-        Ft8PocConfig cfg;
+        Ft8ToolConfig cfg;
         cfg.station.myCall = c.value("myCall").toString();
         cfg.station.myGrid = c.value("myGrid").toString();
         cfg.decoder.mode = c.value("mode").toString();

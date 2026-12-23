@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the input level meter, WSJT-X's signal meter (widgets/meterwidget.cpp,
+// FT8/FT4 tool: the input level meter, WSJT-X's signal meter (widgets/meterwidget.cpp,
 // signalmeter.cpp) drawn horizontally. It shows the level of the audio the decoder is fed: a bar from 0 to 90 dB, a
 // marker at the highest of the last 10 readings, and the reading as text. The bar is red when the peak may clip, yellow
 // when the level is too low and green otherwise.

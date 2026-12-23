@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), logging: the Cloudlog / Wavelog and eQSL.cc uploads of WSJT-X
+// FT8/FT4 tool, logging: the Cloudlog / Wavelog and eQSL.cc uploads of WSJT-X
 // 3.0.2 (Network/Cloudlog.cpp, Network/eqsl.cpp). Each upload happens only when the caller asks for it,
 // which the logger does only for an enabled group. Tests point them at a QTcpServer on 127.0.0.1.
 

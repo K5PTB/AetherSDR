@@ -2,8 +2,8 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the multithreaded FT8 decoder's settings,
-// in their own header so Ft8PocConfig.h can hold them without pulling in jt9's
+// FT8/FT4 tool: the multithreaded FT8 decoder's settings,
+// in their own header so Ft8ToolConfig.h can hold them without pulling in jt9's
 // shared-memory layout (Ft8StageSchedule.h, Ft8Jt9DecData.h).
 
 namespace AetherSDR {

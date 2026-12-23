@@ -25,7 +25,7 @@ QStringList words(const QString& s)
 
 } // namespace
 
-Action decide(const Ft8PocConfig::Logging& l, Ft8SpecOp op)
+Action decide(const Ft8ToolConfig::Logging& l, Ft8SpecOp op)
 {
     // logqso.cpp:352-358: Fox always logs by itself ("allowed to be a robot"), whatever the Logging page says
     // (foxTxSequencer calls on_logQSOButton_clicked directly, 14871); a contest does when Auto Log is on.
@@ -131,14 +131,14 @@ QString testLogFilePath(const QString& dir) { return QDir(dir).absoluteFilePath(
 // logqso.cpp:214-345 (call/grid 229-235, power 237, Rx freq 245, comments 253-262 and the activity's name
 // 296-349, mode 270, operator 280).
 Ft8LogQso initialQso(const Ft8QsoComplete& c, const QString& modeIn, quint64 dialHz, const QString& band,
-                     const QString& myCall, const QString& myGrid, const Ft8PocConfig::Logging& l,
-                     const Ft8PocConfig::Contest& contest)
+                     const QString& myCall, const QString& myGrid, const Ft8ToolConfig::Logging& l,
+                     const Ft8ToolConfig::Contest& contest)
 {
     Ft8LogQso q;
     q.call = c.dxCall;
     q.grid = l.log4DigitGrids ? c.dxGrid.left(4) : c.dxGrid;
     if (c.dxGrid.isEmpty() && l.zz00) q.grid = QStringLiteral("ZZ00");
-    const Ft8PocConfig::Logging::Remember& r = l.remember;
+    const Ft8ToolConfig::Logging::Remember& r = l.remember;
     q.txPower = r.saveTxPower ? r.txPower : QString();
     q.freqRx = r.saveFreqRx ? r.freqRx : QString();
     q.comments = r.saveComments ? r.comments : QString();
@@ -173,7 +173,7 @@ Ft8LogQso initialQso(const Ft8QsoComplete& c, const QString& modeIn, quint64 dia
 }
 
 // storeSettings (logqso.cpp:190-212); the satellite fields are cleared unless the propagation mode is SAT (:430): the values are kept always, the flags say whether they are used.
-void remember(Ft8PocConfig::Logging::Remember& r, const Ft8LogQso& q)
+void remember(Ft8ToolConfig::Logging::Remember& r, const Ft8LogQso& q)
 {
     r.txPower = q.txPower;
     r.freqRx = q.freqRx;

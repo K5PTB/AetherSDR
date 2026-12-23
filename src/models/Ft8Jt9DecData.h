@@ -1,7 +1,7 @@
 // FT8/FT4 tool. Derived from WSJT-X (GPL-3.0); WSJT-X and its modes are Copyright (C)
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
-// FT8 PoC (local branch poc/ft8-jt9; not for upstream as is).
+// FT8/FT4 tool.
 // dec_data_t copied verbatim from WSJT-X v3.0.0 (tag v3.0.0, ab976b1) commons.h.
 // GPL-3.0-or-later, (C) Joe Taylor K1JT and the WSJT Development Team. It MUST match
 // lib/jt9com.f90 of the jt9 it talks to: this is a private ABI, not a stable interface.

@@ -6578,14 +6578,14 @@ target_compile_definitions(pan_view_lock_wiring_test PRIVATE
     AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME pan_view_lock_wiring_test COMMAND pan_view_lock_wiring_test)
 
-# FT8 PoC settings document (Ft8PocConfig): defaults, round trip, clamping,
+# FT8/FT4 tool settings document (Ft8ToolConfig): defaults, round trip, clamping,
 # unknown keys and other sets surviving a save. Pure JSON, no AppSettings.
 add_executable(ft8_config_test tests/ft8_config_test.cpp)
 target_include_directories(ft8_config_test PRIVATE src)
 target_link_libraries(ft8_config_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_config_test COMMAND ft8_config_test)
 
-# FT8 PoC "Import from WSJT-X" (item 18): the checklist model, on a synthetic WSJT-X.ini
+# FT8/FT4 tool "Import from WSJT-X": the checklist model, on a synthetic WSJT-X.ini
 # (tests/data/ft8_wsjtx_import/WSJT-X.ini plus the binary values built in tests/ft8_wsjtx_fixture.h).
 add_executable(ft8_wsjtx_import_test tests/ft8_wsjtx_import_test.cpp)
 target_include_directories(ft8_wsjtx_import_test PRIVATE src tests)
@@ -6594,21 +6594,21 @@ target_compile_definitions(ft8_wsjtx_import_test PRIVATE
     FT8_WSJTX_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/ft8_wsjtx_import/WSJT-X.ini")
 add_test(NAME ft8_wsjtx_import_test COMMAND ft8_wsjtx_import_test)
 
-# FT8 PoC FT8/FT4 differences (Ft8Mode.h): the slot maths with half-second boundaries and nutc,
+# FT8/FT4 differences (Ft8Mode.h): the slot maths with half-second boundaries and nutc,
 # the constants jt9 is given, and jt9's decode line with its '~' or '+' mode column.
 add_executable(ft8_mode_test tests/ft8_mode_test.cpp)
 target_include_directories(ft8_mode_test PRIVATE src)
 target_link_libraries(ft8_mode_test PRIVATE Qt6::Core)
 add_test(NAME ft8_mode_test COMMAND ft8_mode_test)
 
-# FT8 PoC saving (Ft8Saver): the ALL.TXT line against WSJT-X's write_all, the
+# FT8/FT4 tool saving (Ft8Saver): the ALL.TXT line against WSJT-X's write_all, the
 # split names, the .wav bytes and the 30-day cleanup. Files in a temp dir.
 add_executable(ft8_saver_test tests/ft8_saver_test.cpp)
 target_include_directories(ft8_saver_test PRIVATE src)
 target_link_libraries(ft8_saver_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_saver_test COMMAND ft8_saver_test)
 
-# FT8 PoC WSJT-X UDP server (Ft8UdpMessages, Ft8UdpServer): each message against NetworkMessage.hpp's
+# FT8/FT4 tool WSJT-X UDP server (Ft8UdpMessages, Ft8UdpServer): each message against NetworkMessage.hpp's
 # layout, the requests accepted and refused, AetherSDR's WsjtxClient reading the output.
 # Localhost sockets only: nothing is sent to a multicast group or another host.
 add_executable(ft8_udp_test tests/ft8_udp_test.cpp)
@@ -6617,7 +6617,7 @@ target_link_libraries(ft8_udp_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Ne
 add_test(NAME ft8_udp_test COMMAND ft8_udp_test)
 set_tests_properties(ft8_udp_test PROPERTIES TIMEOUT 60)
 
-# FT8 PoC PSK Reporter spotting (Ft8PskReporterIpfix, Ft8PskReporterSpotter): the IPFIX packets against
+# FT8/FT4 tool PSK Reporter spotting (Ft8PskReporterIpfix, Ft8PskReporterSpotter): the IPFIX packets against
 # WSJT-X's templates, the spot rules, de-duplication, batching and timing with an injected clock.
 # LOCAL ONLY: localhost sockets, never report.pskreporter.info.
 add_executable(ft8_pskreporter_test tests/ft8_pskreporter_test.cpp)
@@ -6626,34 +6626,34 @@ target_link_libraries(ft8_pskreporter_test PRIVATE aethercore Qt6::Core Qt6::Gui
 add_test(NAME ft8_pskreporter_test COMMAND ft8_pskreporter_test)
 set_tests_properties(ft8_pskreporter_test PROPERTIES TIMEOUT 60)
 
-# FT8 PoC working-frequencies list (Ft8FrequencyList): the seeding from WSJT-X's
+# FT8/FT4 tool working-frequencies list (Ft8FrequencyList): the seeding from WSJT-X's
 # default list, the region / mode / date filters, the band selector's order, labels.
 add_executable(ft8_frequency_list_test tests/ft8_frequency_list_test.cpp)
 target_include_directories(ft8_frequency_list_test PRIVATE src)
 target_link_libraries(ft8_frequency_list_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_frequency_list_test COMMAND ft8_frequency_list_test)
 
-# FT8 PoC highlighting (Ft8Highlighter, Ft8LotwUsers): a case per rule, the
+# FT8/FT4 tool highlighting (Ft8Highlighter, Ft8LotwUsers): a case per rule, the
 # priority order, WSJT-X's colour composition and options. No network.
 add_executable(ft8_highlighter_test tests/ft8_highlighter_test.cpp)
 target_include_directories(ft8_highlighter_test PRIVATE src)
 target_link_libraries(ft8_highlighter_test PRIVATE aethercore Qt6::Core Qt6::Gui)
 add_test(NAME ft8_highlighter_test COMMAND ft8_highlighter_test)
 
-# FT8 PoC map station selection (Ft8MapSelection): the age-out and the Show filter. Header only.
+# FT8/FT4 tool map station selection (Ft8MapSelection): the age-out and the Show filter. Header only.
 add_executable(ft8_map_selection_test tests/ft8_map_selection_test.cpp)
 target_include_directories(ft8_map_selection_test PRIVATE src)
 target_link_libraries(ft8_map_selection_test PRIVATE Qt6::Core)
 add_test(NAME ft8_map_selection_test COMMAND ft8_map_selection_test)
 
-# FT8 PoC alerts (Ft8Alerts, Ft8AlertGate, Ft8AlertTones): the category of a message, the Wanted
+# FT8/FT4 tool alerts (Ft8Alerts, Ft8AlertGate, Ft8AlertTones): the category of a message, the Wanted
 # list, the Ignore List mute, priority, one alert per decode stage, and the tones. Pure: no sound.
 add_executable(ft8_alerts_test tests/ft8_alerts_test.cpp)
 target_include_directories(ft8_alerts_test PRIVATE src)
 target_link_libraries(ft8_alerts_test PRIVATE aethercore Qt6::Core Qt6::Gui)
 add_test(NAME ft8_alerts_test COMMAND ft8_alerts_test)
 
-# FT8 PoC Filters (Ft8DecodeFilter): every hide rule, always pass, show only,
+# FT8/FT4 tool Filters (Ft8DecodeFilter): every hide rule, always pass, show only,
 # calling station only, territories, CQ only and the highlight facts. Pure.
 add_executable(ft8_decode_filter_test tests/ft8_decode_filter_test.cpp)
 target_include_directories(ft8_decode_filter_test PRIVATE src)
@@ -6666,21 +6666,21 @@ target_include_directories(dxcc_color_provider_test PRIVATE src)
 target_link_libraries(dxcc_color_provider_test PRIVATE aethercore Qt6::Core)
 add_test(NAME dxcc_color_provider_test COMMAND dxcc_color_provider_test)
 
-# FT8 PoC "Reduce false decodes" rules (Ft8FalseDecodeFilter): each of WSJT-X's
+# FT8/FT4 tool "Reduce false decodes" rules (Ft8FalseDecodeFilter): each of WSJT-X's
 # rules and the ALLCALL7.TXT stage, on jt9 lines. Pure, no AppSettings.
 add_executable(ft8_false_decode_filter_test tests/ft8_false_decode_filter_test.cpp)
 target_include_directories(ft8_false_decode_filter_test PRIVATE src)
 target_link_libraries(ft8_false_decode_filter_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_false_decode_filter_test COMMAND ft8_false_decode_filter_test)
 
-# FT8 PoC Rx Frequency pane rule (Ft8RxPaneRule): for us, or within 10 Hz of
+# FT8/FT4 tool Rx Frequency pane rule (Ft8RxPaneRule): for us, or within 10 Hz of
 # the Rx offset. Pure, header only.
 add_executable(ft8_rx_pane_rule_test tests/ft8_rx_pane_rule_test.cpp)
 target_include_directories(ft8_rx_pane_rule_test PRIVATE src)
 target_link_libraries(ft8_rx_pane_rule_test PRIVATE Qt6::Core)
 add_test(NAME ft8_rx_pane_rule_test COMMAND ft8_rx_pane_rule_test)
 
-# FT8 PoC waterfall (Ft8WaterfallWidget): a click maps to the audio offset.
+# FT8/FT4 tool waterfall (Ft8WaterfallWidget): a click maps to the audio offset.
 add_executable(ft8_waterfall_click_test
     tests/ft8_waterfall_click_test.cpp
     src/gui/Ft8WaterfallWidget.cpp
@@ -6702,7 +6702,7 @@ target_include_directories(maidenhead_bearing_test PRIVATE src)
 target_link_libraries(maidenhead_bearing_test PRIVATE aethercore Qt6::Core)
 add_test(NAME maidenhead_bearing_test COMMAND maidenhead_bearing_test)
 
-# FT8 PoC transmit (item 12e): the pure helpers behind the QSO controls, and the QSO panel
+# FT8/FT4 tool transmit: the pure helpers behind the QSO controls, and the QSO panel
 # driven with a fake engine (no radio, no audio).
 add_executable(ft8_qso_helpers_test tests/ft8_qso_helpers_test.cpp)
 target_include_directories(ft8_qso_helpers_test PRIVATE src)
@@ -6723,7 +6723,7 @@ set_tests_properties(ft8_qso_panel_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 60)
 
-# FT8 PoC logging (sprint item 12f): the ADIF record, the logging decision, the dialog's defaults, the log file,
+# FT8/FT4 tool logging: the ADIF record, the logging decision, the dialog's defaults, the log file,
 # the logger's steps and the Cloudlog / eQSL requests against a fake HTTP server on 127.0.0.1, and the secrets.
 add_executable(ft8_log_test tests/ft8_log_test.cpp)
 target_include_directories(ft8_log_test PRIVATE src tests)
@@ -6731,7 +6731,7 @@ target_link_libraries(ft8_log_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME ft8_log_test COMMAND ft8_log_test)
 set_tests_properties(ft8_log_test PROPERTIES TIMEOUT 60)
 
-# FT8 PoC special operating activities (sprint item 14): the activity rules, the messages of each activity against
+# FT8/FT4 tool special operating activities: the activity rules, the messages of each activity against
 # WSJT-X's code paths (each one packed with ft8code where it is built), a sequencer transcript per activity with
 # the contest log line, the Cabrillo file, and the ADIF contest fields.
 add_executable(ft8_contest_test tests/ft8_contest_test.cpp)
@@ -6740,14 +6740,14 @@ target_link_libraries(ft8_contest_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_contest_test COMMAND ft8_contest_test)
 set_tests_properties(ft8_contest_test PROPERTIES TIMEOUT 120)
 
-# FT8 PoC Fox and Hound (sprint item 15): the Hound's sequencing against a simulated regular Fox.
+# FT8/FT4 tool Fox and Hound: the Hound's sequencing against a simulated regular Fox.
 add_executable(ft8_hound_test tests/ft8_hound_test.cpp)
 target_include_directories(ft8_hound_test PRIVATE src tests)
 target_link_libraries(ft8_hound_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_hound_test COMMAND ft8_hound_test)
 set_tests_properties(ft8_hound_test PROPERTIES TIMEOUT 60)
 
-# FT8 PoC Fox (item 15): the multi-signal waveform against WSJT-X's own foxgen (golden data from a Fortran harness).
+# FT8/FT4 tool Fox: the multi-signal waveform against WSJT-X's own foxgen (golden data from a Fortran harness).
 add_executable(ft8_fox_waveform_test tests/ft8_fox_waveform_test.cpp)
 target_include_directories(ft8_fox_waveform_test PRIVATE src tests)
 target_compile_definitions(ft8_fox_waveform_test PRIVATE FT8_FOXGEN_GOLDEN="${CMAKE_CURRENT_LIST_DIR}/ft8_foxgen_golden.txt")
@@ -6755,14 +6755,14 @@ target_link_libraries(ft8_fox_waveform_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_fox_waveform_test COMMAND ft8_fox_waveform_test)
 set_tests_properties(ft8_fox_waveform_test PROPERTIES TIMEOUT 120)
 
-# FT8 PoC Fox (item 15): the queues, the slots of an over, the Fox log.
+# FT8/FT4 tool Fox: the queues, the slots of an over, the Fox log.
 add_executable(ft8_fox_sequencer_test tests/ft8_fox_sequencer_test.cpp)
 target_include_directories(ft8_fox_sequencer_test PRIVATE src tests)
 target_link_libraries(ft8_fox_sequencer_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_fox_sequencer_test COMMAND ft8_fox_sequencer_test)
 set_tests_properties(ft8_fox_sequencer_test PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
-# FT8 PoC settings window (Ft8ConfigDialog) on CanonWindow: OK and Cancel,
+# FT8/FT4 tool settings window (Ft8ConfigDialog) on CanonWindow: OK and Cancel,
 # validation, the unbuilt controls, and the radio's suggestions.
 add_executable(ft8_config_dialog_test
     tests/ft8_config_dialog_test.cpp
@@ -6784,7 +6784,7 @@ set_tests_properties(ft8_config_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 60)
 
-# FT8 PoC logging (item 12f): the Log QSO dialog (Ft8LogQsoDialog) on CanonWindow.
+# FT8/FT4 tool logging: the Log QSO dialog (Ft8LogQsoDialog) on CanonWindow.
 add_executable(ft8_log_qso_dialog_test
     tests/ft8_log_qso_dialog_test.cpp
     src/gui/Ft8LogQsoDialog.cpp
@@ -6803,14 +6803,14 @@ set_tests_properties(ft8_log_qso_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 60)
 
-# FT8 PoC: the decode stage schedule and the multithreaded decoder's parameter block
+# FT8/FT4 tool: the decode stage schedule and the multithreaded decoder's parameter block
 # (WSJT-X 3.0.2 mainwindow.cpp). Pure header, no Qt objects.
 add_executable(ft8_stage_schedule_test tests/ft8_stage_schedule_test.cpp)
 target_include_directories(ft8_stage_schedule_test PRIVATE src)
 target_link_libraries(ft8_stage_schedule_test PRIVATE Qt6::Core)
 add_test(NAME ft8_stage_schedule_test COMMAND ft8_stage_schedule_test)
 
-# FT8 PoC transmit (sprint item 12a-c): the ft8code wrapper with the FT4 tone generator, the GFSK waveform (golden
+# FT8/FT4 tool transmit: the ft8code wrapper with the FT4 tone generator, the GFSK waveform (golden
 # samples from WSJT-X's Fortran generator plus a jt9 round trip; tool halves SKIP when the
 # tools are absent), standard messages, and the QSO sequencer. Pure: nothing keys a radio.
 add_executable(ft8_tx_encoder_test tests/ft8_tx_encoder_test.cpp)
@@ -6820,7 +6820,7 @@ add_test(NAME ft8_tx_encoder_test COMMAND ft8_tx_encoder_test)
 # Exit 77 (skipped) when WSJT-X's tools are not installed and nothing failed (RFC #8044).
 set_tests_properties(ft8_tx_encoder_test PROPERTIES SKIP_RETURN_CODE 77)
 
-# FT8 PoC item 19: the in-process 77-bit packer (Ft8Pack77, a port of packjt77's pack77/unpack77 and genft8) against a golden
+# FT8/FT4 tool: the in-process 77-bit packer (Ft8Pack77, a port of packjt77's pack77/unpack77 and genft8) against a golden
 # corpus made once with WSJT-X 3.0.2's ft8code (tests/data/ft8_pack77_golden.tsv): bit for bit.
 add_executable(ft8_pack77_test tests/ft8_pack77_test.cpp)
 target_include_directories(ft8_pack77_test PRIVATE src)
@@ -6848,18 +6848,18 @@ add_executable(ft8_qso_sequencer_test tests/ft8_qso_sequencer_test.cpp)
 target_include_directories(ft8_qso_sequencer_test PRIVATE src)
 target_link_libraries(ft8_qso_sequencer_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_qso_sequencer_test COMMAND ft8_qso_sequencer_test)
-# FT8 PoC transmit (item 12h): the respond combo's picks, Wait & Reply / Wait & Call, pounce and Best S+P.
+# FT8/FT4 tool transmit: the respond combo's picks, Wait & Reply / Wait & Call, pounce and Best S+P.
 add_executable(ft8_qso_respond_test tests/ft8_qso_respond_test.cpp)
 target_include_directories(ft8_qso_respond_test PRIVATE src)
 target_link_libraries(ft8_qso_respond_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_qso_respond_test COMMAND ft8_qso_respond_test)
 
-# FT8 PoC transmit engine (item 12d): WHEN to key (WSJT-X's slot, late-start, Tx delay and watchdog
+# FT8/FT4 tool transmit engine: WHEN to key (WSJT-X's slot, late-start, Tx delay and watchdog
 # rules, pure), the sample-at-a-time FT8/FT4 source held to the whole-waveform reference, and the
 # controller that keys. NOTHING here reaches a radio: the controller test drives the production
 # RadioModel / FlexBackend / TxCoordinator through an injected command sink behind the real
 # operation-fenced writer.
-# FT8 PoC transmit (item 12g): the Pwr slider's level mapping and the power memory by band.
+# FT8/FT4 tool transmit: the Pwr slider's level mapping and the power memory by band.
 add_executable(ft8_tx_level_test tests/ft8_tx_level_test.cpp)
 target_include_directories(ft8_tx_level_test PRIVATE src)
 target_link_libraries(ft8_tx_level_test PRIVATE aethercore Qt6::Core)
@@ -6878,10 +6878,10 @@ target_include_directories(ft8_tx_controller_test PRIVATE src tests)
 target_link_libraries(ft8_tx_controller_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME ft8_tx_controller_test COMMAND ft8_tx_controller_test)
 
-# FT8 PoC window (sprint item 17): a simulated decode in the real Ft8PocDialog, and the `get ft8` snapshot.
-add_executable(ft8_poc_dialog_test
-    tests/ft8_poc_dialog_test.cpp
-    src/gui/Ft8PocDialog.cpp
+# FT8/FT4 tool window: a simulated decode in the real Ft8Window, and the `get ft8` snapshot.
+add_executable(ft8_window_test
+    tests/ft8_window_test.cpp
+    src/gui/Ft8Window.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8InputMeter.cpp
     src/gui/Ft8FoxWidgets.cpp
@@ -6911,16 +6911,16 @@ add_executable(ft8_poc_dialog_test
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_resources>
 )
-target_include_directories(ft8_poc_dialog_test PRIVATE src tests)
-target_link_libraries(ft8_poc_dialog_test PRIVATE aetherdesktop_support qgeoview
+target_include_directories(ft8_window_test PRIVATE src tests)
+target_link_libraries(ft8_window_test PRIVATE aetherdesktop_support qgeoview
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Test Qt6::OpenGL Qt6::OpenGLWidgets)
-set_target_properties(ft8_poc_dialog_test PROPERTIES AUTOMOC ON)
-add_test(NAME ft8_poc_dialog_test COMMAND ft8_poc_dialog_test)
-set_tests_properties(ft8_poc_dialog_test PROPERTIES
+set_target_properties(ft8_window_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_window_test COMMAND ft8_window_test)
+set_tests_properties(ft8_window_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 120)
 
-# FT8 PoC automation support (sprint item 17): the `ft8` verb's arguments, replay of saved slot files through
+# FT8/FT4 tool automation support: the `ft8` verb's arguments, replay of saved slot files through
 # the model's receive path with WSJT-X's jt9 (two committed synthetic files), simulated decodes, the sinks a
 # decode may reach, and worked-before from our own log. Nothing keys a radio or reaches a real host.
 add_executable(ft8_automation_test
@@ -14253,7 +14253,7 @@ set(AETHER_SETTINGS_CONSUMERS
     dax_tx_ownership_test
     ft8_tx_controller_test
     ft8_automation_test
-    ft8_poc_dialog_test
+    ft8_window_test
     dax_tx_media_context_test
     dax_tx_applet_test
     bandstack_cat_controls_test
@@ -15392,7 +15392,7 @@ set_target_properties(ft8_logbook_driver PROPERTIES AUTOMOC ON)
 # Loopback only, private settings home. Not a ctest.
 add_executable(ft8_highlight_driver
     tools/ft8-highlight/ft8_highlight_driver.cpp
-    src/gui/Ft8PocDialog.cpp
+    src/gui/Ft8Window.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8InputMeter.cpp
     src/gui/Ft8FoxWidgets.cpp
@@ -15432,7 +15432,7 @@ set_target_properties(ft8_highlight_driver PROPERTIES AUTOMOC ON)
 # RX Frequency pane, for comparison with the independent WSJT-X port (tools/ft8-filters/compare.py). Private settings home. Not a ctest.
 add_executable(ft8_filters_driver
     tools/ft8-filters/ft8_filters_driver.cpp
-    src/gui/Ft8PocDialog.cpp
+    src/gui/Ft8Window.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8InputMeter.cpp
     src/gui/Ft8FoxWidgets.cpp

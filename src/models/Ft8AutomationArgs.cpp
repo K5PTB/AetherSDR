@@ -120,9 +120,9 @@ QJsonValue redacted(const QJsonValue& v, const QString& key)
 
 QJsonObject redactSecrets(const QJsonObject& object) { return redacted(object, QString()).toObject(); }
 
-QJsonObject configSnapshot(const Ft8PocConfig& config, bool cloudlogKeySet, bool eqslPasswordSet)
+QJsonObject configSnapshot(const Ft8ToolConfig& config, bool cloudlogKeySet, bool eqslPasswordSet)
 {
-    const QJsonObject doc = Ft8PocConfig::toDocument({}, config);
+    const QJsonObject doc = Ft8ToolConfig::toDocument({}, config);
     const QJsonObject set = doc.value(QStringLiteral("sets")).toObject()
                                 .value(doc.value(QStringLiteral("active")).toString()).toObject();
     QJsonObject out = redactSecrets(set);

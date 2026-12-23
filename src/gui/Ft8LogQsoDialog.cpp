@@ -92,12 +92,12 @@ QDateTimeEdit* timeEdit(const char* object, const QDateTime& t)
 
 const QList<QPair<QString, QString>>& Ft8LogQsoDialog::propModes() { return modes(); }
 
-Ft8LogQsoDialog::Ft8LogQsoDialog(const Ft8LogQso& q, const Ft8PocConfig::Logging::Remember& r,
+Ft8LogQsoDialog::Ft8LogQsoDialog(const Ft8LogQso& q, const Ft8ToolConfig::Logging::Remember& r,
                                  const QString& logPath, QWidget* parent, const QString& notice)
     : CanonWindow(QStringLiteral("Log QSO"), parent), m_initial(q)
 {
     setObjectName(QStringLiteral("Ft8LogQsoDialog"));
-    theme::setContainer(this, QStringLiteral("canon/ft8Poc"));
+    theme::setContainer(this, QStringLiteral("canon/ft8"));
     setGeometryKey(QStringLiteral("Ft8LogQsoDialogGeometry"));
     setAttribute(Qt::WA_DeleteOnClose);
     FramelessResizer::install(this);
@@ -106,8 +106,7 @@ Ft8LogQsoDialog::Ft8LogQsoDialog(const Ft8LogQso& q, const Ft8PocConfig::Logging
     applyCanonSheet(bodyWidget(), [] {
         return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
                + ft8ConfigRules() + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules()
-               // Compact fields (Paul, 2026-12-12: at the Dialog scale's padding 17 rows needed a window too tall to
-               // show their text): the FT8 window's compact rows' padding.
+               // Compact fields: the FT8 window's compact rows' padding.
                + QStringLiteral("QLineEdit, QComboBox, QDateTimeEdit { padding: 1px 6px; min-height: 0px; }");
     });
 
@@ -253,9 +252,9 @@ Ft8LogQso Ft8LogQsoDialog::qso() const
     return q;
 }
 
-Ft8PocConfig::Logging::Remember Ft8LogQsoDialog::remember() const
+Ft8ToolConfig::Logging::Remember Ft8LogQsoDialog::remember() const
 {
-    Ft8PocConfig::Logging::Remember r;
+    Ft8ToolConfig::Logging::Remember r;
     r.saveTxPower = m_saveTxPower->isChecked();
     r.saveComments = m_saveComments->isChecked();
     r.savePropMode = m_savePropMode->isChecked();

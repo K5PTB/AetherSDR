@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): which decodes WSJT-X's right-hand "Rx
+// FT8/FT4 tool: which decodes WSJT-X's right-hand "Rx
 // Frequency" window shows (mainwindow.cpp ~7268-7344, bDisplayRight): a message
 // addressed to us, or any decode within 10 Hz of the Rx audio offset. (Its
 // "<my call> <his call>" clause waits for a DX call; there is none yet.)

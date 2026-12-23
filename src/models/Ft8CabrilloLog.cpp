@@ -123,7 +123,7 @@ QString Ft8CabrilloLog::qsoLines(const QString& myCall) const
     return out;
 }
 
-QString Ft8CabrilloLog::exportText(const Ft8PocConfig::Contest::Cabrillo& h, const QString& myCall) const
+QString Ft8CabrilloLog::exportText(const Ft8ToolConfig::Contest::Cabrillo& h, const QString& myCall) const
 {
     QString out;
     out += QStringLiteral("START-OF-LOG:3.0\n");
@@ -146,7 +146,7 @@ QString Ft8CabrilloLog::exportText(const Ft8PocConfig::Contest::Cabrillo& h, con
     return out;
 }
 
-bool Ft8CabrilloLog::exportTo(const QString& path, const Ft8PocConfig::Contest::Cabrillo& header,
+bool Ft8CabrilloLog::exportTo(const QString& path, const Ft8ToolConfig::Contest::Cabrillo& header,
                               const QString& myCall, QString* error) const
 {
     QFile f(path);

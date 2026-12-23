@@ -3,7 +3,7 @@
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #include "Ft8PskReporterSpotter.h"
 
-#include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8ReceiveModel.h"
 #include "models/Ft8Message.h"
 
 #include <QDateTime>
@@ -14,7 +14,7 @@
 #include <QTimer>
 #include <QUdpSocket>
 
-Q_DECLARE_LOGGING_CATEGORY(lcFt8Poc)
+Q_DECLARE_LOGGING_CATEGORY(lcFt8)
 
 namespace AetherSDR {
 
@@ -37,7 +37,7 @@ qint64 Ft8PskReporterSpotter::now() const
     return m_clock();
 }
 
-void Ft8PskReporterSpotter::setConfig(const Ft8PocConfig::PskReporter& config)
+void Ft8PskReporterSpotter::setConfig(const Ft8ToolConfig::PskReporter& config)
 {
     const bool transportChanged = config.host != m_config.host || config.port != m_config.port
                                   || config.tcp != m_config.tcp;
@@ -96,7 +96,7 @@ void Ft8PskReporterSpotter::connectSocket()
     connect(m_socket, &QAbstractSocket::errorOccurred, this, [this](QAbstractSocket::SocketError e) {
         if (e == QAbstractSocket::RemoteHostClosedError || e == QAbstractSocket::TemporaryError) return;
         if (m_socket) {
-            qCWarning(lcFt8Poc) << "PSK Reporter socket error:" << m_socket->errorString();
+            qCWarning(lcFt8) << "PSK Reporter socket error:" << m_socket->errorString();
             emit error(tr("PSK Reporter: %1").arg(m_socket->errorString()));
         }
         m_spots.clear();
@@ -117,7 +117,7 @@ void Ft8PskReporterSpotter::closeSocket()
     m_socket = nullptr;
 }
 
-std::optional<Ft8PskIpfix::Spot> Ft8PskReporterSpotter::spotFor(const Ft8PocDecode& d, const QString& mode,
+std::optional<Ft8PskIpfix::Spot> Ft8PskReporterSpotter::spotFor(const Ft8Decode& d, const QString& mode,
                                                                 const QString& myBaseCall, const QString& myGrid)
 {
     // A decode with no slice has no dial to add the offset to; jt9 marks a low-confidence one with '?'.
@@ -149,7 +149,7 @@ QString Ft8PskReporterSpotter::antennaForBand(const QList<Ft8StationItem>& stati
     return {};
 }
 
-bool Ft8PskReporterSpotter::addDecode(const Ft8PocDecode& decode, const QString& mode)
+bool Ft8PskReporterSpotter::addDecode(const Ft8Decode& decode, const QString& mode)
 {
     // Never a false spot: a decode of a saved file (WSJT-X's pskPost returns on m_diskData,
     // mainwindow.cpp:7567; we also refuse it when WSJT-X would not) or an injected one.
@@ -219,7 +219,7 @@ void Ft8PskReporterSpotter::send(bool residue)
     for (const Ft8PskIpfix::Packet& p : packets) {
         m_socket->write(p.payload);
         m_sequence += quint32(p.spotCount);
-        qCInfo(lcFt8Poc) << "PSK Reporter: sent" << p.payload.size() << "bytes," << p.spotCount << "spots";
+        qCInfo(lcFt8) << "PSK Reporter: sent" << p.payload.size() << "bytes," << p.spotCount << "spots";
     }
 }
 

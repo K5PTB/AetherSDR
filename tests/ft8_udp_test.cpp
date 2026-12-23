@@ -1,11 +1,11 @@
-// FT8 PoC WSJT-X UDP server: each outgoing message against the layout in
+// FT8/FT4 tool WSJT-X UDP server: each outgoing message against the layout in
 // ~/wsjtx/Network/NetworkMessage.hpp (written byte by byte here, not with the encoder under test),
 // the requests it reads and the ones it refuses, AetherSDR's own WsjtxClient reading our output,
 // and a Replay. Sockets are on 127.0.0.1 only: nothing here is sent to a multicast group or to
 // any other host.
 
 #include "core/WsjtxClient.h"
-#include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8ReceiveModel.h"
 #include "models/Ft8Log.h"
 #include "models/Ft8UdpMessages.h"
 #include "models/Ft8UdpServer.h"
@@ -144,18 +144,18 @@ struct Peer {
     }
 };
 
-Ft8PocConfig::Network configFor(const Peer& p, bool accept)
+Ft8ToolConfig::Network configFor(const Peer& p, bool accept)
 {
-    Ft8PocConfig::Network n;
+    Ft8ToolConfig::Network n;
     n.udpServer = QStringLiteral("127.0.0.1");
     n.udpPort = p.port();
     n.acceptRequests = accept;
     return n;
 }
 
-Ft8PocDecode sampleDecode()
+Ft8Decode sampleDecode()
 {
-    Ft8PocDecode d;
+    Ft8Decode d;
     d.slotUtc = 152515;
     d.snr = -7;
     d.dt = 0.3;
@@ -169,8 +169,8 @@ Ft8PocDecode sampleDecode()
 
 void messageLayouts()
 {
-    check(Ft8Udp::heartbeat(QStringLiteral("AetherSDR-FT8"), 2, QStringLiteral("1.2.3"), QStringLiteral("FT8 PoC"))
-              == Raw(2, 0, "AetherSDR-FT8").u32(3).str("1.2.3").str("FT8 PoC").bytes,
+    check(Ft8Udp::heartbeat(QStringLiteral("AetherSDR-FT8"), 2, QStringLiteral("1.2.3"), QStringLiteral("FT8/FT4 tool"))
+              == Raw(2, 0, "AetherSDR-FT8").u32(3).str("1.2.3").str("FT8/FT4 tool").bytes,
           "Heartbeat: id, maximum schema 3, version, revision (schema 2 in the header until negotiated)");
 
     Ft8Udp::StatusFields s;
@@ -209,7 +209,7 @@ void messageLayouts()
               && f.message == QLatin1String("CQ DX K1ABC FN42") && !f.lowConfidence && !f.offAir
               && qAbs(f.deltaTime - 0.3) < 1e-6,
           "a model decode: time of the slot, snr, dt, df, mode ~, message");
-    Ft8PocDecode ft4 = sampleDecode();   // WSJT-X sends the decode line's mode character: '+' for FT4
+    Ft8Decode ft4 = sampleDecode();   // WSJT-X sends the decode line's mode character: '+' for FT4
     ft4.mode = QStringLiteral("FT4");
     ft4.slotUtc = 150007;
     ft4.raw = QStringLiteral("150007  -7  0.3 1172 +  CQ DX K1ABC FN42");
@@ -223,7 +223,7 @@ void messageLayouts()
                   != Ft8Udp::status(QStringLiteral("AetherSDR-FT8"), 3, Ft8Udp::StatusFields()),
               "the Status carries the mode name (FT4)");
     }
-    Ft8PocDecode low = sampleDecode();
+    Ft8Decode low = sampleDecode();
     low.message = QStringLiteral("CQ K1ABC FN42   ?");
     low.raw = QStringLiteral("152515  -7  0.3 1172 ~  CQ K1ABC FN42   ?");
     const Ft8Udp::DecodeFields lf = Ft8UdpServer::fieldsFor(low);
@@ -380,7 +380,7 @@ void settingsChangesSendNoClose()
     check(a.count(2) == 0 && b.count(0) == 0, "... nothing more to the old port, and no new Heartbeat (only the port changed)");
 
     Peer c{QHostAddress(QHostAddress::LocalHostIPv6)};
-    Ft8PocConfig::Network v6;
+    Ft8ToolConfig::Network v6;
     v6.udpServer = QStringLiteral("::1");
     v6.udpPort = c.port();
     server.setConfig(v6);
@@ -388,7 +388,7 @@ void settingsChangesSendNoClose()
     settle();
     check(a.count(6) == 0 && b.count(6) == 0 && c.count(6) == 0, "a server change sends no Close");
 
-    Ft8PocConfig::Network off = v6;
+    Ft8ToolConfig::Network off = v6;
     off.udpPort = 0;
     server.setConfig(off);
     settle();
@@ -399,7 +399,7 @@ void settingsChangesSendNoClose()
           "a server set again while the tool runs starts sending at once, with a Heartbeat");
     server.stop();
     check(waitFor([&] { return a.count(6) == 1; }), "stop() (the window closes) still sends Close");
-    Ft8PocConfig::Network again = configFor(b, false);
+    Ft8ToolConfig::Network again = configFor(b, false);
     server.setConfig(again);
     settle();
     check(!server.isRunning() && b.count(0) == 0, "after stop() a settings change starts nothing");
@@ -408,18 +408,18 @@ void settingsChangesSendNoClose()
 void notSentWhenOffOrBroadcast()
 {
     Ft8UdpServer server;
-    Ft8PocConfig::Network off;
+    Ft8ToolConfig::Network off;
     off.udpPort = 0;
     server.setConfig(off);
     check(!server.start() && !server.isRunning(), "port 0: nothing is sent");
-    Ft8PocConfig::Network empty;
+    Ft8ToolConfig::Network empty;
     empty.udpServer.clear();
     server.setConfig(empty);
     check(!server.start() && !server.isRunning(), "no server: nothing is sent");
 
     QString error;
     QObject::connect(&server, &Ft8UdpServer::error, [&](const QString& e) { error = e; });
-    Ft8PocConfig::Network broadcast;
+    Ft8ToolConfig::Network broadcast;
     broadcast.udpServer = QStringLiteral("255.255.255.255");
     server.setConfig(broadcast);
     server.start();
@@ -560,7 +560,7 @@ void actionableRequests()
     check(haltCount == 1, "with Accept UDP requests off, nothing is passed on");
 
     // The decode a Reply names: replyToCQ's search.
-    Ft8PocDecode d = sampleDecode();
+    Ft8Decode d = sampleDecode();
     Ft8Udp::Request r;
     Ft8Udp::parse(request(4, "AetherSDR-FT8", [](Raw& x) {
                       x.u32(55515000).i32(-7).f64(0.3).u32(1172).str("~").str("CQ DX K1ABC FN42").b(false).u8(0); }), &r);
@@ -621,7 +621,7 @@ void replay()
     server.setStatus(st);
     server.start();
     waitFor([&] { return peer.count(1) >= 1; });
-    Ft8PocDecode a = sampleDecode(), b = sampleDecode(), c = sampleDecode();
+    Ft8Decode a = sampleDecode(), b = sampleDecode(), c = sampleDecode();
     b.message = QStringLiteral("W1AW K1ABC -10");
     c.message = QStringLiteral("K1ABC W1AW R-12");
     server.postDecode(a);
@@ -680,7 +680,7 @@ void wsjtxClientReadsUs()
     QObject::connect(&client, &WsjtxClient::instanceClosed, [&](const QString& id) { closes.append(id); });
 
     Ft8UdpServer server;
-    Ft8PocConfig::Network n;
+    Ft8ToolConfig::Network n;
     n.udpServer = QStringLiteral("127.0.0.1");
     n.udpPort = port;
     server.setConfig(n);
@@ -702,7 +702,7 @@ void wsjtxClientReadsUs()
               && qAbs(spots[0].freqMhz - 14.075172) < 1e-6 && spots[0].comment == QLatin1String("CQ DX K1ABC FN42"),
           "... the caller, the SNR, dial + df as the frequency, the message");
 
-    Ft8PocDecode lowConf = sampleDecode();
+    Ft8Decode lowConf = sampleDecode();
     lowConf.message = QStringLiteral("CQ K2XYZ FN20 ?");
     lowConf.raw = QStringLiteral("152515  -7  0.3 1172 ~  CQ K2XYZ FN20 ?");
     server.postDecode(lowConf);
@@ -807,7 +807,7 @@ void receivePathFilters()
     server.receive(clear, QHostAddress(QHostAddress::LocalHost));
     check(clears == 1, "receive: ...the same from this machine is");
 
-    // The log (Paul's Windows log, 2026-12-20: "UDP datagram from  ignored" several times a second). A read with no
+    // The log. A read with no
     // sender is Windows' report of an unanswered send, not a message: dropped without a word. A stranger that keeps
     // sending is logged once a minute, not per datagram.
     static QStringList logged;

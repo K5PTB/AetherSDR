@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit: the FT8 / FT4 audio waveform
+// FT8/FT4 tool, transmit: the FT8 / FT4 audio waveform
 // for a list of channel tones. A port of WSJT-X 3.0.2's lib/ft8/gen_ft8wave.f90
 // and lib/ft4/gen_ft4wave.f90 (with lib/ft2/gfsk_pulse.f90). Pure: no Qt
 // objects, no state, nothing here touches a radio or an audio device.

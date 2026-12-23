@@ -2,12 +2,12 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the files the FT8 tool saves, in WSJT-X's
+// FT8/FT4 tool: the files the FT8 tool saves, in WSJT-X's
 // formats. Pure helpers (names, ALL.TXT lines, the .wav bytes, the cleanup's
 // choice of files) plus the file operations the model queues on its writer
 // thread; nothing here touches the GUI thread's state or AppSettings.
 
-#include "Ft8PocConfig.h"
+#include "Ft8ToolConfig.h"
 
 #include <QByteArray>
 #include <QDateTime>
@@ -19,7 +19,7 @@ namespace AetherSDR {
 
 class Ft8Saver {
 public:
-    using Saving = Ft8PocConfig::Saving;
+    using Saving = Ft8ToolConfig::Saving;
 
     static constexpr int kSampleRate = 12000;
     static constexpr int kRemoveAfterDays = 30;   // "Remove saved files after 30 days"

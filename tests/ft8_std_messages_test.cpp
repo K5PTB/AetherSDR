@@ -1,4 +1,4 @@
-// FT8 PoC: Tx1..Tx6 generation (Ft8StdMessages) against WSJT-X 3.0.2's
+// FT8/FT4 tool: Tx1..Tx6 generation (Ft8StdMessages) against WSJT-X 3.0.2's
 // MainWindow::genStdMsgs / genCQMsg (widgets/mainwindow.cpp). Each table row
 // was worked out by hand from the cited lines; where ft8code is built, every
 // non-empty message is also checked to pack and decode back unchanged.

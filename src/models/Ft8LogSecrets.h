@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), logging: the two secrets of the upload groups, the Cloudlog /
+// FT8/FT4 tool, logging: the two secrets of the upload groups, the Cloudlog /
 // Wavelog API key and the eQSL password. They live in the system keychain (service "AetherSDR", through the
 // same credential store the KiwiSDR passwords use) and never in the Ft8Config document. Builds without
 // QtKeychain keep them for the session only, as that store does. The store is injected, so a test never

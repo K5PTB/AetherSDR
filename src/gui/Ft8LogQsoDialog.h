@@ -2,14 +2,14 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), logging: the Log QSO dialog (WSJT-X widgets/logqso.cpp and
+// FT8/FT4 tool, logging: the Log QSO dialog (WSJT-X widgets/logqso.cpp and
 // logqso.ui). A short-lived CanonWindow styled like the settings window. It is not modal, as WSJT-X's is
 // not: the QSO goes on while it is open. OK emits qsoAccepted() and the owner does the rest (the log file,
 // UDP, uploads: Ft8QsoLogger); Cancel logs nothing.
 
 #include "CanonWindow.h"
 #include "models/Ft8Log.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 class QCheckBox;
 class QComboBox;
@@ -24,18 +24,18 @@ class Ft8LogQsoDialog : public CanonWindow {
 public:
     // `initial` is Ft8Log::initialQso's answer; `remember` holds the Retain boxes' state and values;
     // `logPath` is where OK appends the record (shown in the OK button's tooltip).
-    Ft8LogQsoDialog(const Ft8LogQso& initial, const Ft8PocConfig::Logging::Remember& remember,
+    Ft8LogQsoDialog(const Ft8LogQso& initial, const Ft8ToolConfig::Logging::Remember& remember,
                     const QString& logPath, QWidget* parent = nullptr, const QString& notice = QString());
 
     // What the fields hold now, and the Retain state to store after OK.
     Ft8LogQso qso() const;
-    Ft8PocConfig::Logging::Remember remember() const;
+    Ft8ToolConfig::Logging::Remember remember() const;
 
     // The ADIF propagation modes of the combo: id and name (logqso.cpp:26-48), the first is "none".
     static const QList<QPair<QString, QString>>& propModes();
 
 signals:
-    void qsoAccepted(const AetherSDR::Ft8LogQso& qso, const AetherSDR::Ft8PocConfig::Logging::Remember& remember);
+    void qsoAccepted(const AetherSDR::Ft8LogQso& qso, const AetherSDR::Ft8ToolConfig::Logging::Remember& remember);
 
 private:
     void accept() override;

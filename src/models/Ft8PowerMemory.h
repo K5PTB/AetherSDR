@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit (item 12g): "Remember power settings by band" for the Pwr
+// FT8/FT4 tool, transmit: "Remember power settings by band" for the Pwr
 // slider. A port of WSJT-X v3.0.2's rules, quirks included, as a pure class (no widgets, no radio):
 //   - a band change restores the Tx value (band_changed, mainwindow.cpp:12078-12086);
 //   - entering Tune saves the Tx value and loads the Tune value (on_tuneButton_clicked, :12237-12243);

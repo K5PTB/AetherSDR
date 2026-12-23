@@ -2129,7 +2129,7 @@
   "split": "",
   "confidence": "high"
  },
- "models/Ft8Jt9PocModel.h": {
+ "models/Ft8ReceiveModel.h": {
   "tag": "universal",
   "note": "The FT8/FT4 receive engine: drives WSJT-X's jt9 over shared memory, slot timing, decode parsing, saving and replay. Receive audio arrives through DecoderAudioModel, which carries its own Flex split.",
   "split": "",
@@ -2195,7 +2195,7 @@
   "split": "",
   "confidence": "high"
  },
- "models/Ft8PocConfig.h": {
+ "models/Ft8ToolConfig.h": {
   "tag": "ui-support",
   "note": "The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state.",
   "split": "",

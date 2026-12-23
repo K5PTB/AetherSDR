@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the FT8 tool's working-frequencies list
+// FT8/FT4 tool: the FT8 tool's working-frequencies list
 // and Station Information, and the pure rules the band selector uses. The
 // default list is WSJT-X v3.0.2's (models/FrequencyList.cpp
 // `default_frequency_list`), every row with its fields.

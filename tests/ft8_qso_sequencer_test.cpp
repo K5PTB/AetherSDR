@@ -81,7 +81,7 @@ struct Rig {
     }
 };
 
-// Paul's FT4 QSOs (KE2UK and WA4MAE, 2026-12-19): each answered a CQ and sent 73 after their RR73, and neither was
+// FT4 QSOs on the air (KE2UK and WA4MAE, 2026-12-19): each answered a CQ and sent 73 after their RR73, and neither was
 // reported (no Log QSO prompt) because an FT8 QSO earlier in the session already had been: the once-per-QSO guard
 // was cleared only by clearing the DX Call. Here a QSO where we called CQ, then two where we answered one, in FT4
 // on one sequencer: each is reported once.

@@ -7,7 +7,7 @@
 
 #include <cstdio>
 
-// FT8 Hound mode (sprint item 15), pure: a Hound calling a regular Fox, replayed as decodes. WSJT-X 3.0.2's
+// FT8 Hound mode, pure: a Hound calling a regular Fox, replayed as decodes. WSJT-X 3.0.2's
 // mainwindow.cpp:7385-7428 (the decode branch), 14261 (hound_reply), 7811-7840 and 7888-7892 (what the Tx start does),
 // 8321-8336 (the Hound watchdog), 8848, 8965, 9017, 9032 (what a double-click does). The messages are made by the
 // real Ft8QsoGen. Nothing here touches a radio.
@@ -272,7 +272,7 @@ void testNotAContest()
     CHECK(Ft8Contest::forMode(Ft8SpecOp::NaVhf, true) == Ft8SpecOp::NaVhf, "the contests are as they were");
     CHECK(Ft8Contest::nexpDecode(Ft8SpecOp::Fox, false) == 6 && Ft8Contest::nexpDecode(Ft8SpecOp::Hound, true) == 39,
           "jt9's nexp_decode 6 and 7 (+32 for single decode)");
-    Ft8PocConfig::Contest c;
+    Ft8ToolConfig::Contest c;
     c.enabled = true;
     c.selected = 7;
     CHECK(Ft8Contest::activity(c) == Ft8SpecOp::Hound, "id 7 is the Hound");

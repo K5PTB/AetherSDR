@@ -3,7 +3,7 @@
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #include "Ft8UdpServer.h"
 
-#include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8ReceiveModel.h"
 #include "models/Ft8Log.h"
 
 #include <QCoreApplication>
@@ -18,12 +18,12 @@
 
 #include <algorithm>
 
-Q_DECLARE_LOGGING_CATEGORY(lcFt8Poc)
+Q_DECLARE_LOGGING_CATEGORY(lcFt8)
 
 namespace AetherSDR {
 
 Ft8UdpServer::Ft8UdpServer(QObject* parent)
-    : QObject(parent), m_id(defaultId()), m_revision(QStringLiteral("FT8 PoC"))
+    : QObject(parent), m_id(defaultId()), m_revision(QStringLiteral("FT8/FT4 tool"))
 {
     m_version = QCoreApplication::applicationVersion().isEmpty() ? QStringLiteral("dev")
                                                                  : QCoreApplication::applicationVersion();
@@ -47,7 +47,7 @@ void Ft8UdpServer::setVersion(const QString& version, const QString& revision)
 
 quint16 Ft8UdpServer::localPort() const { return m_socket ? m_socket->localPort() : 0; }
 
-void Ft8UdpServer::setConfig(const Ft8PocConfig::Network& config)
+void Ft8UdpServer::setConfig(const Ft8ToolConfig::Network& config)
 {
     // WSJT-X sends Close only when its client goes away (MessageClient::impl::closedown from the destructor,
     // MessageClient.cpp:57, 452), never on a settings change. A new port is used from the next datagram on
@@ -223,7 +223,7 @@ void Ft8UdpServer::setStatus(const Ft8Udp::StatusFields& status)
     send(bytes);
 }
 
-Ft8Udp::DecodeFields Ft8UdpServer::fieldsFor(const Ft8PocDecode& d)
+Ft8Udp::DecodeFields Ft8UdpServer::fieldsFor(const Ft8Decode& d)
 {
     Ft8Udp::DecodeFields f;
     f.isNew = true;
@@ -258,7 +258,7 @@ QString replyText(QString text)
 }
 } // namespace
 
-bool Ft8UdpServer::replyMatches(const Ft8Udp::Request& r, const Ft8PocDecode& d)
+bool Ft8UdpServer::replyMatches(const Ft8Udp::Request& r, const Ft8Decode& d)
 {
     const Ft8Udp::DecodeFields f = fieldsFor(d);
     return r.replyTimeMs == f.timeMs && r.replySnr == f.snr && qRound(r.replyDeltaTime * 10) == qRound(d.dt * 10)
@@ -266,7 +266,7 @@ bool Ft8UdpServer::replyMatches(const Ft8Udp::Request& r, const Ft8PocDecode& d)
         && replyText(r.replyMessage) == replyText(d.message);
 }
 
-void Ft8UdpServer::postDecode(const Ft8PocDecode& decode)
+void Ft8UdpServer::postDecode(const Ft8Decode& decode)
 {
     if (!m_running) return;
     if (!decode.toUdpDecode()) return;   // an injected decode is never announced
@@ -342,7 +342,7 @@ void Ft8UdpServer::receive(const QByteArray& datagram, const QHostAddress& sende
 {
     // No sender: not a message. On Windows, with the server at 127.0.0.1 and no program listening there, the socket
     // reported reads with no sender, about one per message sent (by all signs the ICMP "port unreachable" each send
-    // provokes): the log filled with "UDP datagram from  ignored" several times a second (Paul, 2026-12-20).
+    // provokes): the log filled with "UDP datagram from  ignored" several times a second.
     if (sender.isNull()) return;
     QList<QNetworkAddressEntry> local;
     if (m_server.isMulticast()) {   // this machine's addresses and subnets, as they are now
@@ -355,7 +355,7 @@ void Ft8UdpServer::receive(const QByteArray& datagram, const QHostAddress& sende
         const auto last = m_ignoredLogged.constFind(who);
         if (last == m_ignoredLogged.cend() || now - *last >= 60000) {
             m_ignoredLogged.insert(who, now);
-            qCInfo(lcFt8Poc).noquote() << "UDP datagram from" << who
+            qCInfo(lcFt8).noquote() << "UDP datagram from" << who
                                        << "ignored: not this machine, the server or this network (logged once a minute)";
         }
         return;
@@ -379,17 +379,17 @@ void Ft8UdpServer::handle(const QByteArray& datagram)
     // (WSJT-X does not look at the id; ignoring other ids keeps a Clear meant for WSJT-X from
     // clearing us.)
     if (r.id != m_id) {
-        qCDebug(lcFt8Poc) << "UDP request" << Ft8Udp::typeName(r.rawType) << "for" << r.id << "is not for us";
+        qCDebug(lcFt8) << "UDP request" << Ft8Udp::typeName(r.rawType) << "for" << r.id << "is not for us";
         return;
     }
     if (!m_config.acceptRequests) {
-        qCInfo(lcFt8Poc) << "UDP request" << Ft8Udp::typeName(r.rawType) << "ignored: Accept UDP requests is off";
+        qCInfo(lcFt8) << "UDP request" << Ft8Udp::typeName(r.rawType) << "ignored: Accept UDP requests is off";
         return;
     }
     if (how == Disposition::Refuse) {
         const QString why = tr("%1 refused: this tool does not close or switch configurations on a request")
                                 .arg(Ft8Udp::typeName(r.rawType));
-        qCWarning(lcFt8Poc).noquote() << "UDP request" << why;
+        qCWarning(lcFt8).noquote() << "UDP request" << why;
         emit requestRefused(int(r.type), why);
         return;
     }
@@ -409,7 +409,7 @@ void Ft8UdpServer::handle(const QByteArray& datagram)
     case Ft8Udp::Location: {
         const QString grid = Ft8Udp::validLocation(r.location);
         if (grid.isEmpty()) {
-            qCInfo(lcFt8Poc) << "UDP Location ignored: not a grid:" << r.location;
+            qCInfo(lcFt8) << "UDP Location ignored: not a grid:" << r.location;
             return;
         }
         emit locationRequested(grid);
@@ -430,7 +430,7 @@ void Ft8UdpServer::handle(const QByteArray& datagram)
     default:
         return;
     }
-    qCInfo(lcFt8Poc) << "UDP request accepted:" << Ft8Udp::typeName(r.rawType);
+    qCInfo(lcFt8) << "UDP request accepted:" << Ft8Udp::typeName(r.rawType);
     emit requestAccepted(int(r.type));
 }
 

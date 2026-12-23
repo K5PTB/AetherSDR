@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): what differs between FT8 and FT4 for the receive
+// FT8/FT4 tool: what differs between FT8 and FT4 for the receive
 // side, from stock WSJT-X v3.0.2 (widgets/mainwindow.cpp on_actionFT4_triggered ~10909-10941,
 // decode() ~5375-5480, lib/decoder.f90:1828). Pure: constants, the slot maths for a time in
 // ms, and jt9's decode line. No state, no Qt objects beyond QString and QRegularExpression.

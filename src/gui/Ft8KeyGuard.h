@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit: in the FT8 window the app-wide Space (PTT hold) and T
+// FT8/FT4 tool, transmit: in the FT8 window the app-wide Space (PTT hold) and T
 // (MOX toggle) keys do nothing. MainWindow's application-level event filter keys PTT on Space for any
 // window, whatever has focus except a text box, and T is the MOX toggle; neither may reach the radio
 // from a window whose own Enable Tx and Tune are the ways to transmit.

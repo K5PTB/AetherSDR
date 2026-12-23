@@ -1,4 +1,4 @@
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QDateTime>
 #include <QTimeZone>
@@ -9,13 +9,13 @@
 #include <algorithm>
 #include <cstdio>
 
-// The FT8 PoC settings document, through its pure functions only (no
+// The FT8/FT4 tool settings document, through its pure functions only (no
 // AppSettings): defaults, a round trip, clamping and casing, that unknown keys
 // and other named sets survive a save, bad input, and a newer schema.
 
 namespace {
 
-using AetherSDR::Ft8PocConfig;
+using AetherSDR::Ft8ToolConfig;
 
 int fail(const char* message)
 {
@@ -30,8 +30,8 @@ QJsonObject parse(const char* json)
 
 int testDefaults()
 {
-    const Ft8PocConfig c = Ft8PocConfig::fromDocument({});
-    if (!(c == Ft8PocConfig{})) return fail("an empty document must give the defaults");
+    const Ft8ToolConfig c = Ft8ToolConfig::fromDocument({});
+    if (!(c == Ft8ToolConfig{})) return fail("an empty document must give the defaults");
     if (c.station.myCall != QString() || c.station.myGrid != QString() || c.station.autoGrid)
         return fail("station defaults");
     if (c.decoder.depth != 3 || c.decoder.enableAp || !c.decoder.jt9Path.isEmpty())
@@ -49,7 +49,7 @@ int testDefaults()
     // WSJT-X: RxFreq 1500 (mainwindow.cpp:1872), DisableClicksOnWaterfall false (:1999).
     if (c.decoder.rxOffsetHz != 1500 || c.decoder.disableWaterfallClicks) return fail("Rx offset defaults");
     if (c.decoder.rxGainDb != 0) return fail("Rx gain defaults to 0 dB (the audio as it comes)");
-    if (c.decoder.labelDoubleClick) return fail("the waterfall label double-click is off by default (Paul)");
+    if (c.decoder.labelDoubleClick) return fail("the waterfall label double-click is off by default");
     if (c.decoder.mode != QLatin1String("FT8")) return fail("the mode defaults to FT8");
     // WSJT-X v3.0.2's stored defaults (Configuration.cpp ~2468-2636).
     const auto& d = c.display;
@@ -64,8 +64,8 @@ int testDefaults()
 // (models/DecodeHighlightingModel.cpp, Configuration.cpp:1788-1797,2574-2583).
 int testHighlight()
 {
-    using H = Ft8PocConfig::Highlight;
-    const Ft8PocConfig d;
+    using H = Ft8ToolConfig::Highlight;
+    const Ft8ToolConfig d;
     const H& h = d.highlight;
     if (h.rules.size() != 25) return fail("16 WSJT-X rules and 9 Filters menu rules");
     if (H::ruleKeys().size() != 25) return fail("25 rule keys");
@@ -93,7 +93,7 @@ int testHighlight()
         if (!H::scheme2()[i].enabled) return fail("Default 2 enables every WSJT-X rule");
     if (H::ruleName("cq") != "CQ in message" || H::ruleName("lotw") != "LoTW User") return fail("rule names");
 
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.highlight.rules = H::scheme2();
     c.highlight.rules.move(3, 0);
     c.highlight.rules[0].color = "#123456";
@@ -104,11 +104,11 @@ int testHighlight()
     c.highlight.allFromStation = true;
     c.highlight.lotwUrl = "http://example.invalid/x.csv";
     c.highlight.lotwDays = 30;
-    if (!(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c)) == c)) return fail("highlight round trip");
+    if (!(Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c)) == c)) return fail("highlight round trip");
 
     // Repair: unknown ids and repeats dropped, missing rules added at Default 1 (Filters menu rules at the front), a bad color
     // replaced by the rule's Default 1 color.
-    Ft8PocConfig r = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"highlight":{
+    Ft8ToolConfig r = Ft8ToolConfig::fromDocument(parse(R"({"sets":{"Default":{"highlight":{
         "rules":[{"key":"cq","enabled":true,"color":"#ABCDEF"},
                  {"key":"cq","enabled":false},{"key":"nonsense","enabled":true},
                  {"key":"myCall","enabled":true,"color":"red"}],
@@ -121,9 +121,9 @@ int testHighlight()
         || r.highlight.rules[11].key != "continent")
         return fail("rule list repair");
     // A list saved before "worked" (any band) existed: it lands just after "worked before on band", wherever the
-    // user has put that, and the rest keep their order (Paul, 2026-12-20).
+    // user has put that, and the rest keep their order.
     {
-        Ft8PocConfig::Highlight older;
+        Ft8ToolConfig::Highlight older;
         older.rules.erase(std::remove_if(older.rules.begin(), older.rules.end(),
                                          [](const auto& x) { return x.key == QLatin1String("worked"); }),
                           older.rules.end());
@@ -132,9 +132,9 @@ int testHighlight()
         older.rules[9].enabled = true;
         QStringList before;
         for (const auto& x : older.rules) before << x.key;
-        Ft8PocConfig oc;
+        Ft8ToolConfig oc;
         oc.highlight = older;
-        const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, oc));
+        const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, oc));
         QStringList after, expected = before;
         for (const auto& x : back.highlight.rules) after << x.key;
         expected.insert(expected.indexOf(QStringLiteral("workedBand")) + 1, QStringLiteral("worked"));
@@ -142,14 +142,14 @@ int testHighlight()
             return fail("a rule list from before \"worked\": it is added after \"workedBand\", off");
     }
 
-    // Migration from the two-color format (sprint item 2): the background, else the
+    // Migration from the two-color format: the background, else the
     // foreground, else the default; "color" wins when present; fg/bg are not written back.
     const QJsonObject old = parse(R"({"sets":{"Default":{"highlight":{"rules":[
         {"key":"myCall","enabled":true,"foreground":"#010203","background":"#aabbcc"},
         {"key":"lotw","enabled":true,"foreground":"#112233","background":""},
         {"key":"dxcc","enabled":true,"foreground":"","background":""},
         {"key":"cq","enabled":true,"foreground":"#010203","background":"#aabbcc","color":"#445566"}]}}}})");
-    Ft8PocConfig m = Ft8PocConfig::fromDocument(old);
+    Ft8ToolConfig m = Ft8ToolConfig::fromDocument(old);
     const auto colorOf = [&m](const char* key) {
         for (const auto& x : m.highlight.rules) if (x.key == key) return x.color;
         return QString("none");
@@ -157,7 +157,7 @@ int testHighlight()
     if (colorOf("myCall") != "#aabbcc" || colorOf("lotw") != "#112233" || colorOf("dxcc") != "#ff00ff"
         || colorOf("cq") != "#445566")
         return fail("migration from foreground/background to one color");
-    const QJsonArray written = Ft8PocConfig::toDocument(old, m).value("sets").toObject().value("Default").toObject()
+    const QJsonArray written = Ft8ToolConfig::toDocument(old, m).value("sets").toObject().value("Default").toObject()
                                    .value("highlight").toObject().value("rules").toArray();
     for (const QJsonValue& v : written) {
         const QJsonObject o = v.toObject();
@@ -168,29 +168,29 @@ int testHighlight()
 
     // Unknown keys in the section survive a save.
     const QJsonObject existing = parse(R"({"sets":{"Default":{"highlight":{"future":7}}}})");
-    const QJsonObject out = Ft8PocConfig::toDocument(existing, c);
+    const QJsonObject out = Ft8ToolConfig::toDocument(existing, c);
     if (out.value("sets").toObject().value("Default").toObject().value("highlight").toObject().value("future").toInt()
         != 7)
         return fail("unknown key in the highlight section lost");
     // allFromStation is stored under highlight and read back from there.
-    Ft8PocConfig on;
+    Ft8ToolConfig on;
     on.highlight.allFromStation = true;
-    if (!Ft8PocConfig::toDocument({}, on).value("sets").toObject().value("Default").toObject()
+    if (!Ft8ToolConfig::toDocument({}, on).value("sets").toObject().value("Default").toObject()
              .value("highlight").toObject().value("allFromStation").toBool())
         return fail("allFromStation is written under highlight");
     // The map section keeps unknown keys too.
     const QJsonObject mapDoc = parse(R"({"sets":{"Default":{"map":{"future":9,"ageMinutes":5}}}})");
-    const QJsonObject mapOut = Ft8PocConfig::toDocument(mapDoc, Ft8PocConfig());
+    const QJsonObject mapOut = Ft8ToolConfig::toDocument(mapDoc, Ft8ToolConfig());
     const QJsonObject mapSec = mapOut.value("sets").toObject().value("Default").toObject().value("map").toObject();
     if (mapSec.value("future").toInt() != 9) return fail("unknown key in the map section lost");
     if (mapSec.value("ageMinutes").toInt() != 2) return fail("the map section is overwritten by the config");
-    if (Ft8PocConfig::fromDocument(mapDoc).map.ageMinutes != 5) return fail("map age read from the document");
+    if (Ft8ToolConfig::fromDocument(mapDoc).map.ageMinutes != 5) return fail("map age read from the document");
     return 0;
 }
 
 int testRoundTrip()
 {
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.station = {QStringLiteral("K5PTB"), QStringLiteral("EM13QC"), true};
     c.decoder = {2, true, QStringLiteral("/opt/wsjtx/jt9")};
     c.waterfall.startHz = 300;
@@ -225,21 +225,21 @@ int testRoundTrip()
     c.display = {true, false, false, false, true, true, true, true, true, true, false, false,
                  QStringLiteral("Courier"), 12};
 
-    const QJsonObject doc = Ft8PocConfig::toDocument({}, c);
-    if (doc.value("schema").toInt() != Ft8PocConfig::kSchema) return fail("schema not written");
+    const QJsonObject doc = Ft8ToolConfig::toDocument({}, c);
+    if (doc.value("schema").toInt() != Ft8ToolConfig::kSchema) return fail("schema not written");
     if (doc.value("active").toString() != "Default") return fail("active set not written");
-    if (!(Ft8PocConfig::fromDocument(doc) == c)) return fail("fromDocument(toDocument(x)) must equal x");
+    if (!(Ft8ToolConfig::fromDocument(doc) == c)) return fail("fromDocument(toDocument(x)) must equal x");
 
     // Through the stored string form as well.
     const QByteArray bytes = QJsonDocument(doc).toJson(QJsonDocument::Compact);
-    if (!(Ft8PocConfig::fromDocument(QJsonDocument::fromJson(bytes).object()) == c))
+    if (!(Ft8ToolConfig::fromDocument(QJsonDocument::fromJson(bytes).object()) == c))
         return fail("round trip through compact JSON");
     return 0;
 }
 
 int testNormalize()
 {
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.station.myCall = QStringLiteral("  k5ptb ");
     c.station.myGrid = QStringLiteral("em13qcxx");
     c.decoder.depth = 9;
@@ -261,7 +261,7 @@ int testNormalize()
     c.display.fontPt = 400;
     c.normalize();
     if (c.map.ageMinutes != 30 || c.map.show != "all") return fail("map age clamps to 30, unknown show falls back");
-    c.map.ageMinutes = 0;   // Live (Paul, 2026-12-11): a valid setting now
+    c.map.ageMinutes = 0;   // Live: a valid setting now
     c.map.show = QStringLiteral("highlighted");
     c.normalize();
     if (c.map.ageMinutes != 0 || c.map.show != "highlighted") return fail("map age 0 (Live) stays, a known show stays");
@@ -302,7 +302,7 @@ int testNormalize()
         || c.waterfall.manualRangeDb != 60 || c.waterfall.labelFontPx != 16)
         return fail("numeric fields clamp to their bounds");
 
-    Ft8PocConfig lo;
+    Ft8ToolConfig lo;
     lo.decoder.depth = 0;
     lo.waterfall.startHz = -50;
     lo.waterfall.endHz = 0;
@@ -321,7 +321,7 @@ int testNormalize()
         || lo.waterfall.labelFontPx != 8)
         return fail("lower and upper bounds");
 
-    Ft8PocConfig g;
+    Ft8ToolConfig g;
     g.station.myGrid = QStringLiteral("em1");
     g.normalize();
     if (!g.station.myGrid.isEmpty()) return fail("a grid under 4 characters is dropped");
@@ -329,7 +329,7 @@ int testNormalize()
     g.normalize();
     if (g.station.myGrid != "EM13") return fail("a 5 character grid is cut to 4");
 
-    Ft8PocConfig md;
+    Ft8ToolConfig md;
     md.decoder.mode = QStringLiteral("JT65");
     md.normalize();
     if (md.decoder.mode != QLatin1String("FT8")) return fail("a mode that is not FT8 or FT4 becomes FT8");
@@ -338,7 +338,7 @@ int testNormalize()
     if (md.decoder.mode != QLatin1String("FT4")) return fail("FT4 is kept");
 
     // The Rx offset stays inside the waterfall's range, whichever field moves.
-    Ft8PocConfig rx;
+    Ft8ToolConfig rx;
     rx.decoder.rxOffsetHz = 50;
     rx.normalize();
     if (rx.decoder.rxOffsetHz != 100) return fail("Rx offset clamps up to the waterfall start");
@@ -352,7 +352,7 @@ int testNormalize()
     if (rx.decoder.rxOffsetHz != 2000) return fail("a narrowed range pulls the Rx offset in");
 
     // fromDocument normalizes what it reads.
-    const Ft8PocConfig r = Ft8PocConfig::fromDocument(
+    const Ft8ToolConfig r = Ft8ToolConfig::fromDocument(
         parse(R"({"sets":{"Default":{"station":{"myCall":"w1aw"},"decoder":{"depth":0}}}})"));
     if (r.station.myCall != "W1AW" || r.decoder.depth != 1)
         return fail("fromDocument must normalize");
@@ -369,9 +369,9 @@ int testUnknownKeysSurvive()
                          "display": {"miles": true, "sparkle": 9} },
             "Contest": { "station": {"myCall": "N0CALL"} }
         }})");
-    Ft8PocConfig c = Ft8PocConfig::fromDocument(existing);
+    Ft8ToolConfig c = Ft8ToolConfig::fromDocument(existing);
     c.station.myCall = QStringLiteral("K5PTB");
-    const QJsonObject out = Ft8PocConfig::toDocument(existing, c);
+    const QJsonObject out = Ft8ToolConfig::toDocument(existing, c);
 
     if (out.value("future").toArray().size() != 2) return fail("unknown top-level key lost");
     const QJsonObject sets = out.value("sets").toObject();
@@ -386,7 +386,7 @@ int testUnknownKeysSurvive()
         return fail("unknown key in the waterfall section lost");
     if (def.value("display").toObject().value("sparkle").toInt() != 9)
         return fail("unknown key in the display section lost");
-    if (!def.value("display").toObject().value("miles").toBool() || !Ft8PocConfig::fromDocument(out).display.miles)
+    if (!def.value("display").toObject().value("miles").toBool() || !Ft8ToolConfig::fromDocument(out).display.miles)
         return fail("a stored display field was not kept");
     if (def.value("station").toObject().value("myCall").toString() != "K5PTB")
         return fail("the edited field was not written");
@@ -396,10 +396,10 @@ int testUnknownKeysSurvive()
     // The active set is the one read and written.
     const QJsonObject other = parse(R"({"active":"Contest","sets":{
         "Default":{"station":{"myCall":"AAA"}},"Contest":{"station":{"myCall":"bbb"}}}})");
-    Ft8PocConfig oc = Ft8PocConfig::fromDocument(other);
+    Ft8ToolConfig oc = Ft8ToolConfig::fromDocument(other);
     if (oc.station.myCall != "BBB") return fail("the active set is not the one read");
     oc.station.myCall = QStringLiteral("CCC");
-    const QJsonObject os = Ft8PocConfig::toDocument(other, oc).value("sets").toObject();
+    const QJsonObject os = Ft8ToolConfig::toDocument(other, oc).value("sets").toObject();
     if (os.value("Default").toObject().value("station").toObject().value("myCall").toString() != "AAA"
         || os.value("Contest").toObject().value("station").toObject().value("myCall").toString() != "CCC")
         return fail("the active set is not the one written");
@@ -409,18 +409,18 @@ int testUnknownKeysSurvive()
 int testBadInput()
 {
     // Not an object at all: QJsonDocument gives an empty object.
-    if (!(Ft8PocConfig::fromDocument(QJsonDocument::fromJson("garbage{").object()) == Ft8PocConfig{}))
+    if (!(Ft8ToolConfig::fromDocument(QJsonDocument::fromJson("garbage{").object()) == Ft8ToolConfig{}))
         return fail("a corrupt document must give the defaults");
 
     for (const char* json : {R"({"sets": 5})", R"({"sets": []})", R"({"sets": {"Default": 7}})",
                              R"({"sets": {"Default": {"station": "x", "decoder": [], "waterfall": 1}}})",
                              R"({"active": 3, "sets": null})"}) {
-        if (!(Ft8PocConfig::fromDocument(parse(json)) == Ft8PocConfig{}))
+        if (!(Ft8ToolConfig::fromDocument(parse(json)) == Ft8ToolConfig{}))
             return fail("a malformed sets structure must give the defaults");
     }
 
     // Wrong field types fall back per field.
-    const Ft8PocConfig c = Ft8PocConfig::fromDocument(parse(
+    const Ft8ToolConfig c = Ft8ToolConfig::fromDocument(parse(
         R"({"sets":{"Default":{"station":{"myCall":5,"autoGrid":"yes"},
             "decoder":{"depth":"deep","hideAp":"yes"},"display":{"miles":"x","showDxcc":0},
             "waterfall":{"startHz":"x","palette":"fire"}}}})"));
@@ -430,10 +430,10 @@ int testBadInput()
         return fail("a wrong-typed field must fall back alone");
 
     // Saving over a non-object sets still writes a usable document.
-    Ft8PocConfig s;
+    Ft8ToolConfig s;
     s.station.myCall = QStringLiteral("K5PTB");
-    const QJsonObject doc = Ft8PocConfig::toDocument(parse(R"({"sets": 5})"), s);
-    if (!(Ft8PocConfig::fromDocument(doc) == s)) return fail("toDocument over a bad sets value");
+    const QJsonObject doc = Ft8ToolConfig::toDocument(parse(R"({"sets": 5})"), s);
+    if (!(Ft8ToolConfig::fromDocument(doc) == s)) return fail("toDocument over a bad sets value");
     return 0;
 }
 
@@ -441,10 +441,10 @@ int testNewerSchema()
 {
     const QJsonObject newer = parse(R"({"schema": 7, "novel": {"a": 1},
         "sets": {"Default": {"decoder": {"depth": 1, "quantum": true}}}})");
-    Ft8PocConfig c = Ft8PocConfig::fromDocument(newer);
+    Ft8ToolConfig c = Ft8ToolConfig::fromDocument(newer);
     if (c.decoder.depth != 1) return fail("a newer schema is still read for known fields");
     c.decoder.depth = 2;
-    const QJsonObject out = Ft8PocConfig::toDocument(newer, c);
+    const QJsonObject out = Ft8ToolConfig::toDocument(newer, c);
     if (out.value("schema").toInt() != 7) return fail("a newer schema number must be kept");
     if (out.value("novel").toObject().value("a").toInt() != 1) return fail("a newer top-level key lost");
     const QJsonObject dc = out.value("sets").toObject().value("Default").toObject()
@@ -458,8 +458,8 @@ int testNewerSchema()
 // cleaning of the lists, and unknown keys surviving.
 int testFilters()
 {
-    using F = Ft8PocConfig::Filters;
-    const Ft8PocConfig d;
+    using F = Ft8ToolConfig::Filters;
+    const Ft8ToolConfig d;
     const F& f = d.filters;
     if (f.hideListOn || f.showOnlyOn || f.alwaysPassOn || f.callingOnly || f.twoDays || f.cqOnly
         || f.bypass || f.forWaitAndPounceOnly || f.ignoreWorkedBand || f.ignoreWorkedToday || f.ignoreIgnored   // WSJT-X: all off
@@ -469,7 +469,7 @@ int testFilters()
     for (size_t i = 0; i < 4; ++i)
         if (f.hideTerritory[i] || !f.territory[i].isEmpty()) return fail("territory defaults");
 
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     F& g = c.filters;
     g.hideListOn = true;
     g.hideList = {QStringLiteral("K1ABC"), QStringLiteral("TEST")};
@@ -487,11 +487,11 @@ int testFilters()
     g.cqOnly = true;
     g.bypass = true;
     g.forWaitAndPounceOnly = g.ignoreWorkedBand = g.ignoreWorkedToday = g.ignoreIgnored = true;
-    if (!(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c)) == c)) return fail("filters round trip");
+    if (!(Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c)) == c)) return fail("filters round trip");
 
     // Lists: trimmed, upper case, no empty or repeated entries, at most kMaxEntries; continents known
     // ones only, in the menu's order. Territories keep their case.
-    Ft8PocConfig n;
+    Ft8ToolConfig n;
     n.filters.hideList = {QStringLiteral(" k1abc "), QString(), QStringLiteral("K1ABC"), QStringLiteral("  ")};
     for (int i = 0; i < 150; ++i) n.filters.ignoreList.append(QStringLiteral("W%1AA").arg(i));
     n.filters.hideContinents = {QStringLiteral("AN"), QStringLiteral("XX"), QStringLiteral("EU"), QStringLiteral("EU")};
@@ -504,12 +504,12 @@ int testFilters()
     if (n.filters.territory[0] != "Fr.") return fail("territory keeps its case");
 
     // A damaged section gives the defaults for what is wrong; unknown keys survive a save.
-    const Ft8PocConfig bad = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"filters":{
+    const Ft8ToolConfig bad = Ft8ToolConfig::fromDocument(parse(R"({"sets":{"Default":{"filters":{
         "hideList":"nope","territory":[1,"Is."],"hideTerritory":["x",true],"cqOnly":"yes"}}}})"));
     if (bad.filters.cqOnly || !bad.filters.hideList.isEmpty() || !bad.filters.territory[0].isEmpty()
         || bad.filters.territory[1] != "Is." || bad.filters.hideTerritory[0] || !bad.filters.hideTerritory[1])
         return fail("damaged filters section");
-    const QJsonObject out = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"filters":{"future":3}}}})"), c);
+    const QJsonObject out = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"filters":{"future":3}}}})"), c);
     if (out.value("sets").toObject().value("Default").toObject().value("filters").toObject().value("future").toInt() != 3)
         return fail("unknown key in the filters section lost");
     return 0;
@@ -522,7 +522,7 @@ int testFilters()
 int testFrequencies()
 {
     using namespace AetherSDR;
-    const Ft8PocConfig d;
+    const Ft8ToolConfig d;
     if (d.station.iaruRegion != 0) return fail("IARU Region defaults to All");
     if (!(d.frequencies.list == Ft8FrequencyList::defaults()) || d.frequencies.list.size() != 168)
         return fail("the working list defaults to WSJT-X's 168 rows");
@@ -530,12 +530,12 @@ int testFrequencies()
     if (d.transmit.monitorLastUsed || d.transmit.lastDialHz != 0) return fail("Monitor returns defaults off (Configuration.cpp:2497)");
 
     // Unedited: the list is not stored; the section keeps only what is set.
-    const QJsonObject plain = Ft8PocConfig::toDocument({}, d);
+    const QJsonObject plain = Ft8ToolConfig::toDocument({}, d);
     const QJsonObject fq = plain["sets"].toObject()["Default"].toObject()["frequencies"].toObject();
     if (fq.contains("list")) return fail("an unedited list must not be stored");
-    if (!(Ft8PocConfig::fromDocument(plain) == d)) return fail("unedited round trip");
+    if (!(Ft8ToolConfig::fromDocument(plain) == d)) return fail("unedited round trip");
 
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.station.iaruRegion = 3;
     c.frequencies.list.removeFirst();
     Ft8FrequencyItem extra;
@@ -548,32 +548,32 @@ int testFrequencies()
     c.transmit.monitorLastUsed = true;
     c.transmit.lastDialHz = 1296174000;   // past 32 bits
     c.normalize();
-    const QJsonObject edited = Ft8PocConfig::toDocument({}, c);
+    const QJsonObject edited = Ft8ToolConfig::toDocument({}, c);
     if (!edited["sets"].toObject()["Default"].toObject()["frequencies"].toObject().contains("list"))
         return fail("an edited list is stored");
-    const Ft8PocConfig back = Ft8PocConfig::fromDocument(edited);
+    const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(edited);
     if (!(back == c)) return fail("an edited list, stations, region and monitor round trip");
     if (back.frequencies.list.last().description != "local" || back.transmit.lastDialHz != 1296174000
         || back.frequencies.list.last().end.time().second() != 15)
         return fail("trimmed text, a 64-bit dial and the date's seconds survive");
 
     // Reset: equal to the defaults again, so the stored list goes.
-    Ft8PocConfig reset = back;
+    Ft8ToolConfig reset = back;
     reset.frequencies.list = Ft8FrequencyList::defaults();
-    const QJsonObject again = Ft8PocConfig::toDocument(edited, reset);
+    const QJsonObject again = Ft8ToolConfig::toDocument(edited, reset);
     if (again["sets"].toObject()["Default"].toObject()["frequencies"].toObject().contains("list"))
         return fail("Reset to the defaults removes the stored list");
-    if (!(Ft8PocConfig::fromDocument(again).frequencies.list == Ft8FrequencyList::defaults()))
+    if (!(Ft8ToolConfig::fromDocument(again).frequencies.list == Ft8FrequencyList::defaults()))
         return fail("a reset document reads back as the defaults");
 
     // An explicitly emptied list stays empty (stored, not "absent").
-    Ft8PocConfig empty;
+    Ft8ToolConfig empty;
     empty.frequencies.list.clear();
-    if (!Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, empty)).frequencies.list.isEmpty())
+    if (!Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, empty)).frequencies.list.isEmpty())
         return fail("an emptied list stays empty");
 
     // Repair: insane rows, unknown modes, repeats and a bad region go; a bad stored region is clamped.
-    const Ft8PocConfig r = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{
+    const Ft8ToolConfig r = Ft8ToolConfig::fromDocument(parse(R"({"sets":{"Default":{
         "station":{"iaruRegion":9},
         "frequencies":{"list":[
             {"hz":7074000,"mode":"FT8","region":0,"preferred":true},
@@ -591,7 +591,7 @@ int testFrequencies()
         return fail("a station row without a band is dropped");
 
     // Unknown keys in the section survive a save.
-    const QJsonObject kept = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"frequencies":{"future":1}}}})"), d);
+    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"frequencies":{"future":1}}}})"), d);
     if (!kept["sets"].toObject()["Default"].toObject()["frequencies"].toObject().contains("future"))
         return fail("unknown keys in the frequencies section survive");
     return 0;
@@ -601,13 +601,13 @@ int testFrequencies()
 int testSaving()
 {
     using namespace AetherSDR;
-    using Saving = Ft8PocConfig::Saving;
-    const Ft8PocConfig d;
+    using Saving = Ft8ToolConfig::Saving;
+    const Ft8ToolConfig d;
     if (d.saving.wav != Saving::Wav::None || d.saving.removeOld || d.saving.allTxt != Saving::AllTxt::NoSplit
         || !d.saving.saveDir.isEmpty() || !d.saving.allTxtDir.isEmpty())
         return fail("Saving defaults: Save None, no cleanup, don't split, default directories");
 
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.saving.wav = Saving::Wav::Decoded;
     c.saving.removeOld = true;
     c.saving.allTxt = Saving::AllTxt::Monthly;
@@ -615,20 +615,20 @@ int testSaving()
     c.saving.allTxtDir = "/data/log";
     c.normalize();
     if (c.saving.saveDir != "/data/wav") return fail("a directory is trimmed");
-    const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c));
+    const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c));
     if (!(back == c)) return fail("the Saving section round trips");
     for (Saving::Wav w : {Saving::Wav::None, Saving::Wav::Decoded, Saving::Wav::All})
         for (Saving::AllTxt a : {Saving::AllTxt::NoSplit, Saving::AllTxt::Yearly, Saving::AllTxt::Monthly, Saving::AllTxt::Disabled}) {
-            Ft8PocConfig m;
+            Ft8ToolConfig m;
             m.saving.wav = w;
             m.saving.allTxt = a;
-            if (!(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, m)) == m)) return fail("every mode round trips");
+            if (!(Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, m)) == m)) return fail("every mode round trips");
         }
 
     // An unknown mode reads as the default; unknown keys in the section survive a save.
-    const Ft8PocConfig bad = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"saving":{"wav":"most","allTxt":7,"removeOld":"yes"}}}})"));
+    const Ft8ToolConfig bad = Ft8ToolConfig::fromDocument(parse(R"({"sets":{"Default":{"saving":{"wav":"most","allTxt":7,"removeOld":"yes"}}}})"));
     if (!(bad.saving == Saving())) return fail("an unknown mode or a wrong type reads as the default");
-    const QJsonObject kept = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"saving":{"future":1}}}})"), c);
+    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"saving":{"future":1}}}})"), c);
     if (kept["sets"].toObject()["Default"].toObject()["saving"].toObject()["future"].toInt() != 1)
         return fail("unknown keys in the saving section survive");
     return 0;
@@ -638,12 +638,12 @@ int testSaving()
 int testNetwork()
 {
     using namespace AetherSDR;
-    const Ft8PocConfig d;
+    const Ft8ToolConfig d;
     if (d.network.udpServer != "127.0.0.1" || d.network.udpPort != 2237 || !d.network.udpInterfaces.isEmpty()
         || d.network.udpTtl != 1 || d.network.acceptRequests || d.network.notify || d.network.restoreWindow)
         return fail("Network defaults: 127.0.0.1:2237, loopback, TTL 1, requests not accepted");
 
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.network.udpServer = "  224.0.0.1 ";
     c.network.udpPort = 70000;
     c.network.udpTtl = 400;
@@ -661,14 +661,14 @@ int testNetwork()
     if (c.network.udpPort != 0 || c.network.udpTtl != 0) return fail("negative values clamp to 0");
     c.network.udpPort = 2238;
     c.network.udpTtl = 3;
-    const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c));
+    const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c));
     if (!(back == c)) return fail("the Network section round trips");
 
-    const Ft8PocConfig bad = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"network":{"udpServer":5,"udpPort":"x","udpInterfaces":[1,"en1",null],"acceptRequests":"yes"}}}})"));
+    const Ft8ToolConfig bad = Ft8ToolConfig::fromDocument(parse(R"({"sets":{"Default":{"network":{"udpServer":5,"udpPort":"x","udpInterfaces":[1,"en1",null],"acceptRequests":"yes"}}}})"));
     if (bad.network.udpServer != "127.0.0.1" || bad.network.udpPort != 2237 || bad.network.acceptRequests)
         return fail("wrong types read as the defaults");
     if (bad.network.udpInterfaces != QStringList({"en1"})) return fail("only string interface names are read");
-    const QJsonObject kept = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"network":{"future":1}}}})"), c);
+    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"network":{"future":1}}}})"), c);
     if (kept["sets"].toObject()["Default"].toObject()["network"].toObject()["future"].toInt() != 1)
         return fail("unknown keys in the network section survive");
     return 0;
@@ -678,7 +678,7 @@ int testNetwork()
 int testLogging()
 {
     using namespace AetherSDR;
-    const Ft8PocConfig d;
+    const Ft8ToolConfig d;
     const auto& l = d.logging;
     if (l.promptToLog || !l.autoLog || !l.contestingOnly || !l.opCall.isEmpty() || l.logAsRtty || l.reportInComments
         || l.log4DigitGrids || l.zz00 || l.specOpInComments)
@@ -686,10 +686,10 @@ int testLogging()
     if (l.cloudlog || !l.cloudlogUrl.isEmpty() || l.cloudlogStationId != 1 || l.eqsl || !l.eqslUser.isEmpty()
         || !l.eqslNick.isEmpty() || l.n1mm || l.n1mmServer != "127.0.0.1" || l.n1mmPort != 2333)
         return fail("upload and secondary UDP defaults: off, station 1, 127.0.0.1:2333");
-    if (l.remember != Ft8PocConfig::Logging::Remember()) return fail("nothing is remembered at first");
-    if (!l.addToAppLog) return fail("a logged QSO is added to the app's ADIF log by default (Paul, 2026-12-11)");
+    if (l.remember != Ft8ToolConfig::Logging::Remember()) return fail("nothing is remembered at first");
+    if (!l.addToAppLog) return fail("a logged QSO is added to the app's ADIF log by default");
 
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.logging.promptToLog = true;
     c.logging.autoLog = false;
     c.logging.contestingOnly = false;
@@ -715,16 +715,16 @@ int testLogging()
         || c.logging.n1mmServer != "192.168.1.9")
         return fail("the URL, user, QTH and server are trimmed");
     if (c.logging.cloudlogStationId != 99999 || c.logging.n1mmPort != 65534) return fail("station id and port are clamped");
-    const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c));
+    const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c));
     if (!(back.logging == c.logging)) return fail("the Logging section round trips");
 
-    const Ft8PocConfig bad = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"logging":{"promptToLog":"yes","autoLog":3,"cloudlogStationId":"x","n1mmServer":5}}}})"));
-    if (bad.logging != Ft8PocConfig::Logging()) return fail("wrong types read as the defaults");
-    const QJsonObject kept = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"logging":{"future":1}}}})"), c);
+    const Ft8ToolConfig bad = Ft8ToolConfig::fromDocument(parse(R"({"sets":{"Default":{"logging":{"promptToLog":"yes","autoLog":3,"cloudlogStationId":"x","n1mmServer":5}}}})"));
+    if (bad.logging != Ft8ToolConfig::Logging()) return fail("wrong types read as the defaults");
+    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"logging":{"future":1}}}})"), c);
     if (kept["sets"].toObject()["Default"].toObject()["logging"].toObject()["future"].toInt() != 1)
         return fail("unknown keys in the logging section survive");
     // The two secrets have no field, so nothing of them can be written.
-    const QByteArray json = QJsonDocument(Ft8PocConfig::toDocument({}, c)).toJson();
+    const QByteArray json = QJsonDocument(Ft8ToolConfig::toDocument({}, c)).toJson();
     if (json.toLower().contains("apikey") || json.toLower().contains("password")) return fail("no secret key in the document");
     return 0;
 }
@@ -733,25 +733,25 @@ int testLogging()
 int testPskReporter()
 {
     using namespace AetherSDR;
-    const Ft8PocConfig d;
+    const Ft8ToolConfig d;
     if (d.pskReporter.enabled || d.pskReporter.tcp || d.pskReporter.host != "report.pskreporter.info"
         || d.pskReporter.port != 4739)
         return fail("PskReporter defaults: off, UDP, report.pskreporter.info:4739");
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.pskReporter.enabled = true;
     c.pskReporter.tcp = true;
     c.pskReporter.host = "127.0.0.1";
     c.pskReporter.port = 14739;
-    const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c));
+    const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c));
     if (!(back == c)) return fail("the PskReporter section round trips, hidden host and port included");
     c.pskReporter.host = "   ";
     c.pskReporter.port = 70000;
     c.normalize();
     if (c.pskReporter.host != "report.pskreporter.info" || c.pskReporter.port != 4739)
         return fail("an empty host or an impossible port normalizes to the defaults");
-    const Ft8PocConfig bad = Ft8PocConfig::fromDocument(parse(R"({"sets":{"Default":{"pskReporter":{"enabled":"yes","host":5,"port":"x"}}}})"));
-    if (bad.pskReporter != Ft8PocConfig::PskReporter()) return fail("wrong types read as the defaults");
-    const QJsonObject kept = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"pskReporter":{"future":1}}}})"), c);
+    const Ft8ToolConfig bad = Ft8ToolConfig::fromDocument(parse(R"({"sets":{"Default":{"pskReporter":{"enabled":"yes","host":5,"port":"x"}}}})"));
+    if (bad.pskReporter != Ft8ToolConfig::PskReporter()) return fail("wrong types read as the defaults");
+    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"pskReporter":{"future":1}}}})"), c);
     if (kept["sets"].toObject()["Default"].toObject()["pskReporter"].toObject()["future"].toInt() != 1)
         return fail("unknown keys in the pskReporter section survive");
     return 0;
@@ -761,8 +761,8 @@ int testPskReporter()
 int testAlerts()
 {
     using namespace AetherSDR;
-    using Alerts = Ft8PocConfig::Alerts;
-    const Ft8PocConfig d;
+    using Alerts = Ft8ToolConfig::Alerts;
+    const Ft8ToolConfig d;
     if (d.alerts.enabled || !d.alerts.categories.isEmpty() || !d.alerts.wanted.isEmpty())
         return fail("Alerts defaults: off, no category, no wanted entries");
     const QStringList& keys = Alerts::categoryKeys();
@@ -770,7 +770,7 @@ int testAlerts()
         || Alerts::categoryName("dxccBand") != "New DXCC on Band" || Alerts::categoryName("zzz") != "zzz")
         return fail("the category list and WSJT-X's labels");
 
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.alerts.enabled = true;
     c.alerts.categories = {"cq", "grid", "myCall", "bogus", "cq"};
     c.alerts.wanted = {" k1abc", "VP8;", "", "K1ABC", "em13"};
@@ -778,54 +778,54 @@ int testAlerts()
     if (c.alerts.categories != QStringList({"myCall", "grid", "cq"}))
         return fail("categories keep known keys, once each, in priority order");
     if (c.alerts.wanted != QStringList({"K1ABC", "VP8;", "EM13"})) return fail("wanted entries are trimmed, upper-cased and unique");
-    const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c));
+    const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c));
     if (!(back == c)) return fail("the Alerts section round trips");
-    Ft8PocConfig many;
+    Ft8ToolConfig many;
     for (int i = 0; i < 300; ++i) many.alerts.wanted.append(QString("K%1ABC").arg(i));
     many.normalize();
     if (many.alerts.wanted.size() != Alerts::kMaxWanted) return fail("the Wanted list is bounded");
 
-    const Ft8PocConfig bad = Ft8PocConfig::fromDocument(parse(
+    const Ft8ToolConfig bad = Ft8ToolConfig::fromDocument(parse(
         R"({"sets":{"Default":{"alerts":{"enabled":"yes","categories":[5,"cq",null],"wanted":"K1ABC"}}}})"));
     if (bad.alerts.enabled || bad.alerts.categories != QStringList({"cq"}) || !bad.alerts.wanted.isEmpty())
         return fail("wrong types read as the defaults, bad array items are skipped");
-    const QJsonObject kept = Ft8PocConfig::toDocument(parse(R"({"sets":{"Default":{"alerts":{"future":1,"voice":"x"}}}})"), c);
+    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"alerts":{"future":1,"voice":"x"}}}})"), c);
     const QJsonObject al = kept["sets"].toObject()["Default"].toObject()["alerts"].toObject();
     if (al["future"].toInt() != 1 || al["voice"].toString() != "x") return fail("unknown keys in the alerts section survive");
     return 0;
 }
 
-// The multithreaded decoder's settings (item 9): WSJT-X's defaults, a round trip,
+// The multithreaded decoder's settings: WSJT-X's defaults, a round trip,
 // clamping, and an unknown key in the nested object surviving a save.
 int testMultithread()
 {
-    const Ft8PocConfig d;
+    const Ft8ToolConfig d;
     const auto& m = d.decoder.multithread;
     if (m.enabled || m.threads != 0 || m.cycles != 3 || m.sensitivity != 3 || m.decoderStart != 3
         || m.rxFreqSensitivity != 3 || !m.wideDxSearch || !m.hideDupes)
         return fail("multithread defaults (WSJT-X mainwindow.cpp:1907-1955)");
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.decoder.multithread = {true, 6, 2, 1, 1, 2, false, false};
-    if (!(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c)) == c)) return fail("multithread round trip");
-    Ft8PocConfig bad;
+    if (!(Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c)) == c)) return fail("multithread round trip");
+    Ft8ToolConfig bad;
     bad.decoder.multithread = {true, 99, 0, 7, 9, -1, true, true};
     bad.normalize();
     const auto& b = bad.decoder.multithread;
     if (b.threads != 12 || b.cycles != 1 || b.sensitivity != 3 || b.decoderStart != 4 || b.rxFreqSensitivity != 1)
         return fail("multithread clamps");
     const QJsonObject withExtra = parse(R"({"sets":{"Default":{"decoder":{"multithread":{"enabled":true,"future":7}}}}})");
-    const QJsonObject out = Ft8PocConfig::toDocument(withExtra, Ft8PocConfig::fromDocument(withExtra));
+    const QJsonObject out = Ft8ToolConfig::toDocument(withExtra, Ft8ToolConfig::fromDocument(withExtra));
     const QJsonObject mo = out.value("sets").toObject().value("Default").toObject().value("decoder").toObject()
                                .value("multithread").toObject();
     if (mo.value("future").toInt() != 7 || !mo.value("enabled").toBool()) return fail("multithread keeps unknown keys");
     return 0;
 }
 
-// The Transmit page, the Tx Macros and the main window's persisted boxes (item 12e).
+// The Transmit page, the Tx Macros and the main window's persisted boxes.
 int testTransmit()
 {
-    using Tx = Ft8PocConfig::Transmit;
-    const Ft8PocConfig d;
+    using Tx = Ft8ToolConfig::Transmit;
+    const Ft8ToolConfig d;
     const Tx& t = d.transmit;
     // WSJT-X's stored defaults (Configuration.cpp:2486-2685, mainwindow.cpp:1714-1963).
     if (t.singleDecode || t.watchdogMinutes != 6 || !t.tuneWatchdog || t.tuneWatchdogS != 90
@@ -838,7 +838,7 @@ int testTransmit()
         || !t.pwrBandTxTable.isEmpty() || !t.pwrBandTuneTable.isEmpty())
         return fail("Transmit defaults are WSJT-X's");
 
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     Tx& x = c.transmit;
     x.singleDecode = x.forceCall1st = x.allowTxQsy = x.rxToTxAfterQso = true;
     x.clearDxCall = x.clearDxGrid = x.alternateBindings = true;
@@ -849,53 +849,53 @@ int testTransmit()
     x.tuneWatchdogS = 45;
     x.txDelayS = 0.4;
     x.autoSeq = x.holdTxFreq = x.txFirst = x.sendRR73 = true;
-    x.respondCq = 3;                           // "CQ: Max dB" (item 12h)
+    x.respondCq = 3;                           // "CQ: Max dB"
     x.waitFeatures = false;
     x.txOffsetHz = 2100;
     x.macros = {"73 GL", "QRZ?"};
-    x.serialNumber = 77;                       // the serial number box (item 14)
-    x.encoder = "both";                        // the encoder prototype (item 19)
-    x.outAttenuation = 123;                    // the Pwr slider and its memory by band (item 12g)
+    x.serialNumber = 77;                       // the serial number box
+    x.encoder = "both";                        // the encoder prototype
+    x.outAttenuation = 123;                    // the Pwr slider and its memory by band
     x.pwrBandTxMemory = x.pwrBandTuneMemory = true;
     x.pwrBandTxTable = {{"20m", 60}, {"40m", 0}};
     x.pwrBandTuneTable = {{"20m", 300}};
     c.normalize();
-    const QJsonObject doc = Ft8PocConfig::toDocument({}, c);
-    const Ft8PocConfig back = Ft8PocConfig::fromDocument(doc);
+    const QJsonObject doc = Ft8ToolConfig::toDocument({}, c);
+    const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(doc);
     if (!(back == c)) return fail("every Transmit field round-trips");
 
     // "Monitor off at startup" is gone: an old file that has the key still loads, and writing it again drops the key.
     {
         const QJsonObject old = QJsonDocument::fromJson(
             R"({"schema":1,"active":"Default","sets":{"Default":{"transmit":{"monitorOff":true,"watchdogMinutes":9}}}})").object();
-        const Ft8PocConfig loaded = Ft8PocConfig::fromDocument(old);
+        const Ft8ToolConfig loaded = Ft8ToolConfig::fromDocument(old);
         if (loaded.transmit.watchdogMinutes != 9) return fail("a file with the retired monitorOff key still loads");
-        const QJsonObject txo = Ft8PocConfig::toDocument(old, loaded)["sets"].toObject()["Default"].toObject()["transmit"].toObject();
+        const QJsonObject txo = Ft8ToolConfig::toDocument(old, loaded)["sets"].toObject()["Default"].toObject()["transmit"].toObject();
         if (txo.contains("monitorOff")) return fail("the retired monitorOff key is not written back");
     }
 
     // The respond combo: every item round-trips; a stored Call 1st of an earlier version reads as "CQ: First"
     // and is not written again; an index outside the list reads as None.
     for (int i = 0; i < 5; ++i) {
-        Ft8PocConfig r;
+        Ft8ToolConfig r;
         r.transmit.respondCq = i;
-        if (Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, r)).transmit.respondCq != i)
+        if (Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, r)).transmit.respondCq != i)
             return fail("RespondCQ index round-trips");
     }
     {
-        const Ft8PocConfig legacy = Ft8PocConfig::fromDocument(QJsonDocument::fromJson(
+        const Ft8ToolConfig legacy = Ft8ToolConfig::fromDocument(QJsonDocument::fromJson(
             R"({"schema":1,"active":"Default","sets":{"Default":{"transmit":{"call1st":true}}}})").object());
         if (legacy.transmit.respondCq != 1) return fail("an earlier Call 1st reads as CQ: First");
-        const QJsonObject rewritten = Ft8PocConfig::toDocument(
+        const QJsonObject rewritten = Ft8ToolConfig::toDocument(
             QJsonDocument::fromJson(R"({"schema":1,"active":"Default","sets":{"Default":{"transmit":{"call1st":true}}}})")
                 .object(),
             legacy);
         const QJsonObject txo = rewritten["sets"].toObject()["Default"].toObject()["transmit"].toObject();
         if (txo.contains("call1st") || txo["respond"].toInt() != 1) return fail("the old key is replaced by respond");
-        const Ft8PocConfig outside = Ft8PocConfig::fromDocument(QJsonDocument::fromJson(
+        const Ft8ToolConfig outside = Ft8ToolConfig::fromDocument(QJsonDocument::fromJson(
             R"({"schema":1,"active":"Default","sets":{"Default":{"transmit":{"respond":9,"call1st":true}}}})").object());
         if (outside.transmit.respondCq != 0) return fail("an index outside the list reads as CQ: None");
-        const Ft8PocConfig neg = Ft8PocConfig::fromDocument(QJsonDocument::fromJson(
+        const Ft8ToolConfig neg = Ft8ToolConfig::fromDocument(QJsonDocument::fromJson(
             R"({"schema":1,"active":"Default","sets":{"Default":{"transmit":{"respond":0,"call1st":true}}}})").object());
         if (neg.transmit.respondCq != 0) return fail("respond wins over the old key");
     }
@@ -909,19 +909,19 @@ int testTransmit()
     QJsonObject sets = nomacro["sets"].toObject();
     sets["Default"] = set;
     nomacro["sets"] = sets;
-    if (Ft8PocConfig::fromDocument(nomacro).transmit.macros != QStringList{"TNX 73 GL"})
+    if (Ft8ToolConfig::fromDocument(nomacro).transmit.macros != QStringList{"TNX 73 GL"})
         return fail("an absent macro list is WSJT-X's default");
-    Ft8PocConfig none;
+    Ft8ToolConfig none;
     none.transmit.macros.clear();
-    if (!Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, none)).transmit.macros.isEmpty())
+    if (!Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, none)).transmit.macros.isEmpty())
         return fail("a deleted macro list stays empty");
-    Ft8PocConfig messy;
+    Ft8ToolConfig messy;
     messy.transmit.macros = {"  tnx 73 ", "", "gl"};
     messy.normalize();
     if (messy.transmit.macros != QStringList{"TNX 73", "GL"}) return fail("macros are trimmed, upper case, no empty ones");
 
     // Clamps: the spin boxes' ranges.
-    Ft8PocConfig wild;
+    Ft8ToolConfig wild;
     wild.transmit.outAttenuation = 900;
     wild.transmit.pwrBandTxTable = {{"20m", -5}, {"40m", 9999}, {"  ", 10}};
     wild.transmit.watchdogMinutes = 500;
@@ -958,11 +958,11 @@ int testTransmit()
 int testFox()
 {
     using namespace AetherSDR;
-    const Ft8PocConfig d;
+    const Ft8ToolConfig d;
     if (d.fox.nSlots != 3 || d.fox.nList != 12 || d.fox.houndSort != 3 || d.fox.workDupes || d.fox.rxAll
         || !d.fox.freeText.isEmpty())
         return fail("Fox defaults: 3 slots, list 12, sort S/N, no dupes, no Rx All, no free text");
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.fox.nSlots = 9;
     c.fox.nList = 1;
     c.fox.houndSort = 12;
@@ -982,8 +982,8 @@ int testFox()
     sets.insert(QStringLiteral("Default"), def);
     existing.insert(QStringLiteral("sets"), sets);
     existing.insert(QStringLiteral("active"), QStringLiteral("Default"));
-    const QJsonObject doc = Ft8PocConfig::toDocument(existing, c);
-    const Ft8PocConfig back = Ft8PocConfig::fromDocument(doc);
+    const QJsonObject doc = Ft8ToolConfig::toDocument(existing, c);
+    const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(doc);
     if (!(back.fox == c.fox)) return fail("Fox: the options survive a round trip");
     const QJsonObject fx = doc.value(QStringLiteral("sets")).toObject().value(QStringLiteral("Default")).toObject()
                                .value(QStringLiteral("fox")).toObject();
@@ -994,13 +994,13 @@ int testFox()
 int testContest()
 {
     using namespace AetherSDR;
-    const Ft8PocConfig d;
+    const Ft8ToolConfig d;
     const auto& k = d.contest;
     if (k.enabled || k.selected != 1 || !k.fieldDayExchange.isEmpty() || !k.rttyExchange.isEmpty() || !k.contestName.isEmpty()
-        || k.individualContestName || k.nccc || !(k.cabrillo == Ft8PocConfig::Contest::Cabrillo()))
+        || k.individualContestName || k.nccc || !(k.cabrillo == Ft8ToolConfig::Contest::Cabrillo()))
         return fail("Contest defaults: off, NA VHF selected, the exchanges and names empty");
 
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.contest.enabled = true;
     c.contest.selected = 4;
     c.contest.fieldDayExchange = " 6a snj ";
@@ -1018,28 +1018,28 @@ int testContest()
     c.contest.cabrillo.categoryBand = "ALL";
     c.contest.cabrillo.claimedScore = "12";
     c.contest.cabrillo.operators = "K5PTB";
-    c.contest.cabrillo.club = "LAARK";
-    c.contest.cabrillo.name = "Paul";
+    c.contest.cabrillo.club = "EXAMPLE ARC";
+    c.contest.cabrillo.name = "Jo Ham";
     c.contest.cabrillo.address1 = "a";
     c.contest.cabrillo.address2 = "b";
     c.normalize();
     if (c.contest.fieldDayExchange != "6A SNJ" || c.contest.rttyExchange != "NJ" || c.contest.contestName != "SPRI"
         || c.contest.cabrillo.location != "SNJ")
         return fail("the exchanges are trimmed and upper case, the contest name is at most 4 characters");
-    const Ft8PocConfig back = Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c));
+    const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c));
     if (!(back.contest == c.contest)) return fail("the Contest section round trips, the Cabrillo fields too");
     // An id outside WSJT-X's range reads as NA VHF; Fox, Hound and Q65 Pileup are kept as stored.
     for (int id : {6, 7, 9}) {
-        Ft8PocConfig f;
+        Ft8ToolConfig f;
         f.contest.selected = id;
-        if (Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, f)).contest.selected != id)
+        if (Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, f)).contest.selected != id)
             return fail("a Fox, Hound or Q65 Pileup selection is kept");
     }
-    Ft8PocConfig wild;
+    Ft8ToolConfig wild;
     wild.contest.selected = 42;
     wild.normalize();
     if (wild.contest.selected != 1) return fail("an unknown activity id reads as the default");
-    const QJsonObject kept = Ft8PocConfig::toDocument(
+    const QJsonObject kept = Ft8ToolConfig::toDocument(
         QJsonDocument::fromJson(R"({"sets":{"Default":{"contest":{"future":1,"cabrillo":{"also":2}}}}})").object(), c);
     const QJsonObject ko = kept["sets"].toObject()["Default"].toObject()["contest"].toObject();
     if (ko["future"].toInt() != 1 || ko["cabrillo"].toObject()["also"].toInt() != 2)

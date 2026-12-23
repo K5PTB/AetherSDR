@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): when jt9 is asked to decode within a 15 s
+// FT8/FT4 tool: when jt9 is asked to decode within a 15 s
 // slot, and what changes per stage, for WSJT-X 3.0.2's standard and
 // multithreaded ("ft8md") FT8 decoders. Pure: no Qt objects, no state.
 //

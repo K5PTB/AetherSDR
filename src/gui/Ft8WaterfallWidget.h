@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the FT8 window's audio waterfall.
+// FT8/FT4 tool: the FT8 window's audio waterfall.
 // The configured range (default 100-3100 Hz) across, time running down (newest at the top), a dashed line and
 // the UTC time at each 15 s slot boundary, and each decoded sender's callsign
 // drawn on its signal once jt9 has decoded it. A busy slot has more calls than
@@ -14,7 +14,7 @@
 // left click sets Rx; Shift-click or a right click sets Tx; Ctrl-click sets both (WSJT-X's plotter).
 
 #include "models/Ft8Mode.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QColor>
 #include <QImage>
@@ -36,7 +36,7 @@ public:
 
     enum class LabelKind { Other, Cq, ToMe };
 
-    // One spectrum line from Ft8Jt9PocModel::spectrumLine (bins at binHz).
+    // One spectrum line from Ft8ReceiveModel::spectrumLine (bins at binHz).
     void addLine(qint64 utcMs, const QVector<float>& db, double binHz);
     // A decoded sender, drawn on its signal: the slot it was sent in and its
     // audio offset (the lowest tone; an FT8 signal is 50 Hz wide). `kind` only
@@ -46,7 +46,7 @@ public:
                   const QColor& color = QColor());
     // A label's color: the rule's, made readable on the label's box; with no rule, the decode tables' text color
     // (color.canon.ink), so a decode no rule matched reads alike in Band activity and here. It was cyan, which
-    // read as the default New Call color (#00ffff) for a station already worked (Paul, 2026-12-19).
+    // read as the default New Call color (#00ffff) for a station already worked.
     static QColor labelColor(const QColor& ruleColor);
     void clear();
     void clearLabels();   // the callsign labels only, the image stays
@@ -54,7 +54,7 @@ public:
     // or span clears the image (the labels stay). A palette recolors the whole
     // history at once (the image holds colormap indices); a levels change
     // applies to new rows only, as in WSJT-X.
-    void setConfig(const Ft8PocConfig::Waterfall& config);
+    void setConfig(const Ft8ToolConfig::Waterfall& config);
 
     // FT8 (15 s slots, a 50 Hz signal) or FT4 (7.5 s slots, 83 Hz): the slot lines, the labels'
     // band in the slot and the Rx bracket's width follow it. A new mode drops the labels.
@@ -78,8 +78,7 @@ public:
 
     // A double-click on a callsign label works its decode (Settings, default off).
     void setLabelDoubleClickEnabled(bool on) { m_labelDoubleClick = on; }
-    // A line was left out because we were transmitting (Paul, 2026-12-11: the waterfall pauses, as WSJT-X's does
-    // when no audio comes back). The time until the next line is cut out of the time scale, not drawn as blank rows,
+    // A line was left out because we were transmitting. The time until the next line is cut out of the time scale, not drawn as blank rows,
     // so the waterfall carries on where it stopped and slot lines, times and labels stay true.
     void pauseForTransmit() { m_pausePending = true; }
     // How far back from the newest row a time is drawn, in ms of the time scale (paused time left out).
@@ -94,7 +93,7 @@ signals:
     void rxOffsetClicked(int hz);
     void txOffsetClicked(int hz);
     void rxTxOffsetClicked(int hz);
-    // A callsign label was double-clicked with the mouse (Paul, 2026-12-11): the decode it names, by its slot, its
+    // A callsign label was double-clicked with the mouse: the decode it names, by its slot, its
     // sender and its offset - the very label under the pointer, so stacked labels are told apart.
     void labelDoubleClicked(qint64 slotStartMs, const QString& call, int hz);   // only while enabled (below)
 
@@ -118,7 +117,7 @@ private:
     static constexpr double kColumnHz = 3.125;
     static constexpr qint64 kRowMs = 160;
 
-    Ft8PocConfig::Waterfall m_cfg;
+    Ft8ToolConfig::Waterfall m_cfg;
     int m_lowHz = 100;
     int m_highHz = 3100;
     int m_rxHz = 1500;

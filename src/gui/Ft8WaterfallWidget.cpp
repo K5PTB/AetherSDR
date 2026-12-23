@@ -74,12 +74,12 @@ void Ft8WaterfallWidget::rebuildLut()
     m_image.setColorTable(QList<QRgb>(m_lut.begin(), m_lut.end()));
 }
 
-void Ft8WaterfallWidget::setConfig(const Ft8PocConfig::Waterfall& config)
+void Ft8WaterfallWidget::setConfig(const Ft8ToolConfig::Waterfall& config)
 {
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.waterfall = config;
     c.normalize();
-    const Ft8PocConfig::Waterfall& w = c.waterfall;
+    const Ft8ToolConfig::Waterfall& w = c.waterfall;
 
     const bool paletteChanged = w.palette != m_cfg.palette;
     const bool geometryChanged = w.startHz != m_lowHz || w.endHz != m_highHz
@@ -125,7 +125,7 @@ void Ft8WaterfallWidget::setTxOffset(int hz)
 
 // The press must be accepted for the release to come here: an ignored press goes
 // to the parent (the frameless window takes it to drag), and Qt then sends the
-// release to whoever took the press. Paul found clicks did nothing in the app.
+// release to whoever took the press. Without it, clicks did nothing in the app.
 // The right button is a Tx offset click, so it is accepted like the left one.
 void Ft8WaterfallWidget::mousePressEvent(QMouseEvent* event)
 {

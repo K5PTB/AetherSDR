@@ -2,14 +2,14 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit: the join between the QSO sequencer's Generator and
+// FT8/FT4 tool, transmit: the join between the QSO sequencer's Generator and
 // ft8GenStdMsgs. It owns what genStdMsgs reads from the main window besides the sequencer's own
 // inputs: My Call, My Grid, the CQ type (m_CQtype), the base call Tx5 was last made for
 // (m_lastCallsign, mainwindow.cpp:9712-9720) and whether Tx1 is elided (ui->tx1->isEnabled()).
 // Pure: no widgets, no radio.
 
 #include "models/Ft8Contest.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8QsoSequencer.h"
 
 #include <QString>
@@ -20,7 +20,7 @@ class Ft8QsoGen {
 public:
     void setStation(const QString& myCall, const QString& myGrid);
     // The Special Operating Activity page and the serial number box (sbSerialNumber).
-    void setContest(const Ft8PocConfig::Contest& contest);
+    void setContest(const Ft8ToolConfig::Contest& contest);
     // The activity in force (item 15: Fox and Hound are FT8 only, so in FT4 it is None whatever the page says).
     void setActivity(Ft8SpecOp op) { m_specOp = op; }
     void setSerial(int serial) { m_serial = serial; }

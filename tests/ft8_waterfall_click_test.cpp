@@ -2,7 +2,7 @@
 
 #include "core/ThemeManager.h"
 #include "models/Ft8Mode.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QApplication>
 #include <QImage>
@@ -44,7 +44,7 @@ private slots:
 
     // In the app the waterfall sits in a frameless window that takes ignored presses (to drag),
     // and Qt sends the release to whoever took the press: the waterfall must accept the press
-    // itself or it never sees the release (Paul: clicks did nothing). QTest::mouseClick sends the
+    // itself or it never sees the release. QTest::mouseClick sends the
     // release straight to the widget, so check the press's acceptance directly.
     void pressInsidePlotIsAccepted()
     {
@@ -74,7 +74,7 @@ private slots:
     }
 
     // A label no rule matched is drawn in the decode tables' text color, not cyan: cyan read as the New Call
-    // color for a station already worked, white in Band activity (Paul, 2026-12-19).
+    // color for a station already worked, white in Band activity.
     void unmatchedLabelUsesTheTableTextColor()
     {
         const QColor ink = AetherSDR::ThemeManager::instance().color(QStringLiteral("color.canon.ink"));
@@ -190,7 +190,7 @@ private slots:
         QCOMPARE(m_w->cursor().shape(), Qt::PointingHandCursor);
     }
 
-    // Paul (2026-12-11): a green line between slots, as WSJT-X's period boundary row (plotter.cpp:198), and each
+    // A green line between slots, as WSJT-X's period boundary row (plotter.cpp:198), and each
     // slot's band just above its time.
     void slotBoundaryIsGreenWithItsBand()
     {
@@ -210,14 +210,14 @@ private slots:
         QVERIFY2(found, "a slot boundary row is drawn in the green token");
     }
 
-    // Paul (2026-12-11): a double-click on a callsign works that decode; the very label under the pointer, so three
+    // A double-click on a callsign works that decode; the very label under the pointer, so three
     // stacked on one signal are told apart. A Settings option, default off; a mouse double-click only.
     void labelDoubleClickPicksTheLabelUnderThePointer()
     {
         QSignalSpy labels(m_w.get(), &Ft8WaterfallWidget::labelDoubleClicked);
         m_w->resize(1000, 900);   // a slot tall enough for three rows of labels
         m_w->setMode(AetherSDR::Ft8Mode::Ft8);
-        AetherSDR::Ft8PocConfig::Waterfall cfg;
+        AetherSDR::Ft8ToolConfig::Waterfall cfg;
         cfg.showLabels = true;
         m_w->setConfig(cfg);
         const QVector<float> line(400, -120.0f);
@@ -278,7 +278,7 @@ private slots:
         QCOMPARE(labels.count(), 3);
     }
 
-    // Paul (2026-12-11): the waterfall pauses while we transmit (what comes back is our own signal), as WSJT-X's does
+    // The waterfall pauses while we transmit (what comes back is our own signal), as WSJT-X's does
     // when no audio reaches it. The transmitted time is left out of the time scale: a transmit slot's lines come
     // close together (only its received seconds), receive slots keep their 15 s, and the rows are not blank-filled.
     void pausesWhileTransmitting()

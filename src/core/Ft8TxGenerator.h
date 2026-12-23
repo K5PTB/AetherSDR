@@ -48,7 +48,7 @@ public:
                int preRollFrames, int messageSkipFrames = 0);
     // A constant tone at f0Hz after preRollFrames of silence; never completes.
     void startTune(double f0Hz, float levelDb, int preRollFrames);
-    // A Fox over (item 15): a waveform made ahead of the over (Ft8FoxWaveform::wave24k, peak 1, so it plays at the
+    // A Fox over: a waveform made ahead of the over (Ft8FoxWaveform::wave24k, peak 1, so it plays at the
     // peak level one ordinary signal has at `levelDb`). `count` samples at 24 kHz, at most kMaxWaveSamples (an FT8
     // over); the audio thread plays them as they are. The samples are copied into one of three buffers taken in
     // turn, so a buffer is never written while the audio thread plays it (an over lasts 12.64 s, a start happens

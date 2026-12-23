@@ -59,7 +59,7 @@ Ft8QrzCard::Ft8QrzCard(QWidget* parent)
     text->addWidget(m_azLabel);   // the bottom line
     row->addLayout(text, 1);
 
-    // No photo (Paul, 2026-12-11): too small to read, and it made the card change size.
+    // No photo: too small to read, and it made the card change size.
     clear();
 }
 

@@ -197,7 +197,7 @@ void Ft8QsoPanel::build()
     lg->setContentsMargins(0, 0, 0, 0);
     lg->setHorizontalSpacing(4);
     lg->setVerticalSpacing(3);
-    // Every control is as wide as its own text, longest item or longest expected entry needs (Paul, 2026-12-11).
+    // Every control is as wide as its own text, longest item or longest expected entry needs.
     // Each row packs its controls to the left (a shared column grid made every column as wide as its widest
     // control, and the panel wider than before); the space the window gives beyond that is at the right.
     lg->setColumnStretch(0, 1);
@@ -255,7 +255,7 @@ void Ft8QsoPanel::build()
     m_rxOffset->setSuffix(tr(" Hz"));
     m_rxOffset->setKeyboardTracking(false);
     m_rxOffset->setToolTip(tr("Rx audio offset: the RX Frequency pane's center. A plain click on the waterfall sets it."));
-    // The DX Grid box has no place on screen (Paul, 2026-12-11: the QRZ card shows the grid). It is kept, hidden: a
+    // The DX Grid box has no place on screen. It is kept, hidden: a
     // decode fills it, and the card, the log and the sequencer read it.
     m_dxGrid->hide();
     // Rows 3-5: transmit controls and the sequencing boxes. (Pwr, the watchdog and the state live in the
@@ -359,7 +359,7 @@ void Ft8QsoPanel::build()
     pwrRow->addWidget(m_pwr);
     pwrRow->addWidget(m_pwrValue);
     m_watchdog->setParent(m_pwrBox);     // out of the way in a standalone panel; the window moves it
-    // Paul's order (layout v5, 2026-12-20), in a column whose rows all end at one right edge: the four buttons used
+    // The order, in a column whose rows all end at one right edge: the four buttons used
     // most, larger, two to a row; Reply, Pounce and Best S+P (FT4), compact, as they are used less; the station to
     // work and how to answer; Rx All Freqs / Tx# when the activity shows them; and the band and mode at the foot
     // (row 6, setStationControls). Auto Seq and the TX/RX group are at the column's right, level with Generate Std
@@ -374,12 +374,12 @@ void Ft8QsoPanel::build()
     addLeftRow(3, {m_waitCall, m_dxCall, m_respond});
     addLeftRow(4, {m_rxAll, m_serial});
     lg->setRowStretch(5, 1);
-    // The group at the right of the panel (Paul, 2026-12-11), top to bottom as WSJT-X's main window has them; each
-    // on the line of a Tx row (Paul, 2026-12-20). alignToTxRows sets its top margin and the heights.
+    // The group at the right of the panel, top to bottom as WSJT-X's main window has them; each
+    // on the line of a Tx row. alignToTxRows sets its top margin and the heights.
     m_groupBox = new QVBoxLayout;
     m_groupBox->setContentsMargins(0, 0, 0, 0);
     m_groupBox->setSpacing(0);   // the gaps are spacers, each sized from the Tx column (alignToTxRows)
-    // TX, RX and Report sit on the Tx4..Tx6 lines, so Report ends where the band and mode do (Paul, 2026-12-20); the
+    // TX, RX and Report sit on the Tx4..Tx6 lines, so Report ends where the band and mode do; the
     // Tx3 line beside them is left empty.
     m_groupGap = new QWidget(left);
     m_groupGap->setObjectName(QStringLiteral("ft8GroupGap"));
@@ -713,7 +713,7 @@ void Ft8QsoPanel::setPort(Ft8QsoPort* port)
     applyUsable();
 }
 
-void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, const QString& myGrid)
+void Ft8QsoPanel::setConfig(const Ft8ToolConfig& cfg, const QString& myCall, const QString& myGrid)
 {
     SyncGuard guard(m_syncing);
     m_tx = cfg.transmit;
@@ -725,7 +725,7 @@ void Ft8QsoPanel::setConfig(const Ft8PocConfig& cfg, const QString& myCall, cons
     m_miles = cfg.display.miles;
     refreshCard();
     m_gen.setStation(m_myCall, myGrid);
-    // The activity (item 14): the messages, the sequencer, the serial box and whether Tx1 is left out.
+    // The activity: the messages, the sequencer, the serial box and whether Tx1 is left out.
     m_contest = cfg.contest;
     m_fox = cfg.fox;
     // Fox and Hound are FT8 only (mainwindow.cpp:3674-3678): in FT4 the activity is none.
@@ -1316,7 +1316,7 @@ void Ft8QsoPanel::setTuning(bool on, const std::shared_ptr<TxController>& contro
     refreshState();
 }
 
-// ---- the Pwr slider and its memory by band (item 12g) -------------------------------------------------
+// ---- the Pwr slider and its memory by band -------------------------------------------------
 
 void Ft8QsoPanel::showPower()
 {
@@ -1398,7 +1398,7 @@ int Ft8QsoPanel::compactHeightCap() const
 
 void Ft8QsoPanel::setStationControls(QWidget* band, QWidget* mode)
 {
-    // As large as the four big buttons (Paul, 2026-12-11), after a gap: they set what everything else is on.
+    // As large as the four big buttons, after a gap: they set what everything else is on.
     for (QWidget* w : {band, mode}) {
         w->setProperty("compact", true);
         w->setProperty("big", true);
@@ -1437,7 +1437,7 @@ void Ft8QsoPanel::refitToFonts()
     if (m_refitting) return;
     m_refitting = true;
     const QFontMetrics fm(m_dxCall->font());
-    // Ten characters: a rare longer compound call scrolls in the box (Paul, 2026-12-11).
+    // Ten characters: a rare longer compound call scrolls in the box.
     m_dxCall->setFixedWidth(fm.horizontalAdvance(QStringLiteral("VK9/WW9WWW")) + 18);
     m_dxGrid->setFixedWidth(fm.horizontalAdvance(QStringLiteral("WW00WW00")) + 18);
     // TX, RX and Report are one width: the widest of the three (TX 3100 Hz), with this font and sheet.
@@ -1450,7 +1450,7 @@ void Ft8QsoPanel::refitToFonts()
     // The four large buttons: half as tall again as the compact ones.
     m_waitCall->ensurePolished();
     const int bigHeight = qRound(m_waitCall->sizeHint().height() * 1.5);
-    // One right edge for the column's rows (Paul, 2026-12-20): the column is as wide as its widest row at each
+    // One right edge for the column's rows: the column is as wide as its widest row at each
     // control's own width (the big pair, Reply/Pounce/Best S+P, DX Call/the call/the respond box, the band and mode),
     // and the others stretch to it: the big buttons two to a row, the respond box, the band box, the Reply row's
     // buttons. Fixed at that width, so a wider window leaves them as they are. A control's own width is its hint,
@@ -1506,8 +1506,7 @@ void Ft8QsoPanel::fitWaitRow()
     }
 }
 
-// Auto Seq level with Generate Std Msgs, TX even/1st and Hold TX Freq on the Tx1 and Tx2 lines, TX, RX and Report on Tx4..Tx6, and the QRZ card down to the foot of Tx6 (Paul,
-// 2026-12-20). Read from where the Tx column's grid has put its rows, each time it does: the rows' height comes from
+// Auto Seq level with Generate Std Msgs, TX even/1st and Hold TX Freq on the Tx1 and Tx2 lines, TX, RX and Report on Tx4..Tx6, and the QRZ card down to the foot of Tx6. Read from where the Tx column's grid has put its rows, each time it does: the rows' height comes from
 // the style (the Mac's adds layout margins), so it is measured, never assumed.
 void Ft8QsoPanel::alignToTxRows()
 {
@@ -1957,14 +1956,14 @@ void Ft8QsoPanel::onDecodeDoubleClicked(const Ft8SeqDecode& decode, Qt::Keyboard
 
 // ---- offsets -----------------------------------------------------------------------------------
 
-void Ft8QsoPanel::collect(Ft8PocConfig::Fox& f) const
+void Ft8QsoPanel::collect(Ft8ToolConfig::Fox& f) const
 {
     f.rxAll = m_rxAll->isChecked();
 }
 
 bool Ft8QsoPanel::rxAll() const { return m_rxAll->isChecked(); }
 
-void Ft8QsoPanel::collect(Ft8PocConfig::Transmit& t) const
+void Ft8QsoPanel::collect(Ft8ToolConfig::Transmit& t) const
 {
     t.autoSeq = m_autoSeq->isChecked();
     t.respondCq = m_respond->currentIndex();

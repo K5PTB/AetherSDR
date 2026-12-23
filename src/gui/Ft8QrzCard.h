@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the QRZ lookup card of the FT8 window, bottom right. It shows what
+// FT8/FT4 tool: the QRZ lookup card of the FT8 window, bottom right. It shows what
 // AetherSDR's CallsignLookupService knows of the QSO partner: call, name, location, grid, license class
 // and a link to the station's QRZ page. What the window itself knows fills the rest, with no QRZ record: the
 // country and continent from cty.dat, the DX Grid box's grid, and at the bottom the azimuth and distance from My

@@ -1,16 +1,16 @@
-// FT8 decode-filter interoperability driver (E2E-TEST-PLAN row "Filters and BP"). Builds an offscreen Ft8PocDialog, as
-// tests/ft8_poc_dialog_test.cpp does, gives it the Filters page of each case, My Call, cty.dat and an ADIF log, injects the
-// decode lines through `ft8 inject` (Ft8Jt9PocModel::injectDecode) and prints, per line, whether the line is a row of Band
+// FT8 decode-filter interoperability driver (E2E-TEST-PLAN row "Filters and BP"). Builds an offscreen Ft8Window, as
+// tests/ft8_window_test.cpp does, gives it the Filters page of each case, My Call, cty.dat and an ADIF log, injects the
+// decode lines through `ft8 inject` (Ft8ReceiveModel::injectDecode) and prints, per line, whether the line is a row of Band
 // activity and of the RX Frequency pane. `act` and `ignored` are not read from the window (the sequencer's inputs are not
-// exposed): they are computed with the same model calls Ft8PocDialog::sequencerDecode() makes, and so are a model-level check.
+// exposed): they are computed with the same model calls Ft8Window::sequencerDecode() makes, and so are a model-level check.
 //   ft8_filters_driver <input.json>      (written by tools/ft8-filters/make_cases.py)
 // Nothing leaves the process: the window gets a private settings home, and no radio, jt9 or network is started.
 #include "TestSettingsProfile.h"
 #include "core/DxccColorProvider.h"
-#include "gui/Ft8PocDialog.h"
+#include "gui/Ft8Window.h"
 #include "models/Ft8DecodeFilter.h"
 #include "models/Ft8FalseDecodeFilter.h"
-#include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8ReceiveModel.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 
@@ -96,19 +96,19 @@ int main(int argc, char** argv)
         const QJsonObject c = cv.toObject();
         const QJsonObject o = c.value("ours").toObject();
         const QJsonObject fo = o.value("filters").toObject();
-        Ft8PocConfig cfg;
+        Ft8ToolConfig cfg;
         cfg.station.myCall = doc.value("myCall").toString();
         cfg.station.myGrid = doc.value("myGrid").toString();
         cfg.decoder.rxOffsetHz = doc.value("rxOffset").toInt(1500);
         cfg.decoder.reduceFalseDecodes = o.value("reduceFalseDecodes").toBool();
         cfg.decoder.jt9Path = doc.value("jt9").toString();
         cfg.saving.allTxtDir = dir.filePath(QStringLiteral("txt"));
-        cfg.saving.wav = Ft8PocConfig::Saving::Wav::None;
+        cfg.saving.wav = Ft8ToolConfig::Saving::Wav::None;
         cfg.saving.removeOld = false;
         cfg.display.eraseOnBandChange = false;   // a slot start would otherwise clear Band activity under the read
         cfg.highlight.also73 = o.value("also73").toBool(true);
         cfg.highlight.byMode = o.value("byMode").toBool();
-        Ft8PocConfig::Filters& f = cfg.filters;
+        Ft8ToolConfig::Filters& f = cfg.filters;
         f.hideListOn = fo.value("hideListOn").toBool();
         f.hideList = strings(fo.value("hideList"));
         f.showOnlyOn = fo.value("showOnlyOn").toBool();
@@ -134,12 +134,12 @@ int main(int argc, char** argv)
         f.ignoreIgnored = fo.value("ignoreIgnored").toBool();
         cfg.normalize();
 
-        Ft8Jt9PocModel model(radio);
+        Ft8ReceiveModel model(radio);
         model.setConfig(cfg);
         SliceModel slice(0);
         slice.setFrequency(doc.value("dialMhz").toDouble(14.074));
         model.setSlice(&slice);
-        Ft8PocDialog dialog(&model, &dxcc);
+        Ft8Window dialog(&model, &dxcc);
         dialog.setMapBandWithoutSlice(doc.value("band").toString());
         dialog.show();
         settle(200);
@@ -159,7 +159,7 @@ int main(int argc, char** argv)
         QSet<QString> seen;
         for (const QJsonValue& lv : c.value("lines").toArray()) {
             const QString line = lv.toString();
-            Ft8Jt9PocModel::Injection inj;
+            Ft8ReceiveModel::Injection inj;
             inj.snr = line.mid(6, 4).trimmed().toInt();
             inj.dt = line.mid(10, 5).trimmed().toDouble();
             inj.hz = line.mid(15, 5).trimmed().toInt();
@@ -201,8 +201,8 @@ int main(int argc, char** argv)
                      (long long)inRx.size());
 
 
-        // The model calls Ft8PocDialog::sequencerDecode() / filteredForPicks() make.
-        Ft8PocConfig::Filters pf = cfg.filters;
+        // The model calls Ft8Window::sequencerDecode() / filteredForPicks() make.
+        Ft8ToolConfig::Filters pf = cfg.filters;
         pf.cqOnly = false;
         Ft8FilterContext ctx;
         ctx.band = doc.value("band").toString();
@@ -218,7 +218,7 @@ int main(int argc, char** argv)
             const QString key = keyOf(s.hz, s.message);
             const bool dropped = fdr.shouldDrop(QStringLiteral("120000%1").arg(s.raw.mid(6)), cfg.decoder.reduceFalseDecodes);
             const bool hiddenForPicks = Ft8DecodeFilter::hidden(s.message, pf, ctx);
-            // Ft8PocDialog::listDropped: a list hit with neither Bypass nor "W&P only" stops the sequencer before
+            // Ft8Window::listDropped: a list hit with neither Bypass nor "W&P only" stops the sequencer before
             // the picks and the Ignore items (mainwindow.cpp:6522 `return`), so it is neither acted on nor ignored.
             const bool listDropped = !pf.bypass && !pf.forWaitAndPounceOnly && Ft8DecodeFilter::hiddenByLists(s.message, pf, ctx);
             const QSet<QString> keys = Ft8DecodeFilter::highlightKeys(s.message, pf, ctx);

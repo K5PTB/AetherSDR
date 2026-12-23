@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), logging: what happens when a QSO is accepted (WSJT-X's
+// FT8/FT4 tool, logging: what happens when a QSO is accepted (WSJT-X's
 // MainWindow::acceptQSO, mainwindow.cpp:10619-10699), in WSJT-X's order:
 //   0 (an activity only) the contest log: LogQSO::accept adds the QSO to the Cabrillo log before anything else
 //     (logqso.cpp:417); when it cannot, nothing is logged. Then
@@ -14,7 +14,7 @@
 // No widgets; the UDP server, the worked-before sink and the secrets are injected.
 
 #include "models/Ft8Log.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QObject>
 
@@ -33,7 +33,7 @@ class Ft8QsoLogger : public QObject {
 public:
     explicit Ft8QsoLogger(QObject* parent = nullptr);
 
-    void setConfig(const Ft8PocConfig::Logging& logging) { m_cfg = logging; }
+    void setConfig(const Ft8ToolConfig::Logging& logging) { m_cfg = logging; }
     // The folder of the log file: the one ALL.TXT is in (Ft8Saver::allTxtDir), never WSJT-X's own.
     void setLogDir(const QString& dir) { m_dir = dir; }
     QString logPath() const { return Ft8Log::logFilePath(m_dir); }
@@ -65,7 +65,7 @@ signals:
     void warning(const QString& text);
 
 private:
-    Ft8PocConfig::Logging m_cfg;
+    Ft8ToolConfig::Logging m_cfg;
     QString m_dir;
     Ft8UdpServer* m_udp = nullptr;
     Ft8LogSecrets* m_secrets = nullptr;

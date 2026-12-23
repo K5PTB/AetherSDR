@@ -235,7 +235,7 @@ const DefaultHighlight kDefaultHighlights[] = {
     {"Tx", true, "", "#ffff00"},
 };
 
-// WSJT-X's highlight type -> our rule key (Ft8PocConfig::Highlight::ruleKeys()).
+// WSJT-X's highlight type -> our rule key (Ft8ToolConfig::Highlight::ruleKeys()).
 QString ruleKeyOf(const QString& type)
 {
     static const QList<QPair<QString, QString>> map = {
@@ -269,7 +269,7 @@ bool sameHighlight(const WsjtxHighlight& h, const DefaultHighlight& d)
 }
 
 // Our rules have ONE color: the WSJT-X background, or its foreground where there is no background
-// (Ft8PocConfig.h, Highlight; scheme2()).
+// (Ft8ToolConfig.h, Highlight; scheme2()).
 QString highlightColor(const WsjtxHighlight& h, QString* from)
 {
     if (h.hasBg) { *from = tr("background"); return h.bg.name(); }
@@ -289,16 +289,16 @@ struct Row {
     const char* page;       // our settings window's page
     const char* name;       // our setting's name
     const char* source;     // WSJT-X's file:line of the read and its default
-    std::function<void(Ft8PocConfig&, const QVariant&)> set;
-    std::function<QVariant(const Ft8PocConfig&)> get;
+    std::function<void(Ft8ToolConfig&, const QVariant&)> set;
+    std::function<QVariant(const Ft8ToolConfig&)> get;
     QString labels;         // an int's names, "a|b|c", the first one for `base`
     int base;
 };
 
 #define SIMPLE(path, kind, def, page, name, source, T, field, labels, base)                        \
     Row{path, kind, def, page, name, source,                                                       \
-        [](Ft8PocConfig& c, const QVariant& v) { c.field = v.value<T>(); },                        \
-        [](const Ft8PocConfig& c) { return QVariant::fromValue<T>(c.field); }, labels, base}
+        [](Ft8ToolConfig& c, const QVariant& v) { c.field = v.value<T>(); },                        \
+        [](const Ft8ToolConfig& c) { return QVariant::fromValue<T>(c.field); }, labels, base}
 
 const QList<Row>& rows()
 {
@@ -515,7 +515,7 @@ QString shownText(const Row& r, const QVariant& v)
 
 class Builder {
 public:
-    Builder(const Source& src, const Ft8PocConfig& current, bool secretsAvailable)
+    Builder(const Source& src, const Ft8ToolConfig& current, bool secretsAvailable)
         : m_src(src), m_cur(current), m_secretsAvailable(secretsAvailable) {}
 
     QList<Item> items;
@@ -605,7 +605,7 @@ private:
             Item i = item(path, QString::fromLatin1(r.page), QString::fromLatin1(r.name), QString::fromLatin1(r.source),
                           shownText(r, typed), shownText(r, r.get(m_cur)));
             auto set = r.set;
-            i.apply = [set, typed](Ft8PocConfig& c) { set(c, typed); };
+            i.apply = [set, typed](Ft8ToolConfig& c) { set(c, typed); };
             items.append(i);
         }
     }
@@ -625,7 +625,7 @@ private:
         if (region == 0) return;
         Item i = item(path, QStringLiteral("Station"), QStringLiteral("IARU Region"), QStringLiteral("Configuration.cpp:2511"),
                       Ft8FrequencyList::regionName(region), current);
-        i.apply = [region](Ft8PocConfig& c) { c.station.iaruRegion = region; };
+        i.apply = [region](Ft8ToolConfig& c) { c.station.iaruRegion = region; };
         items.append(i);
     }
 
@@ -639,7 +639,7 @@ private:
         if (mode == QLatin1String("FT4")) {
             Item i = item(path, QStringLiteral("Decoder"), QStringLiteral("Mode"), QStringLiteral("mainwindow.cpp:1736"),
                           mode, m_cur.decoder.mode);
-            i.apply = [](Ft8PocConfig& c) { c.decoder.mode = QStringLiteral("FT4"); };
+            i.apply = [](Ft8ToolConfig& c) { c.decoder.mode = QStringLiteral("FT4"); };
             items.append(i);
         } else if (mode != QLatin1String("FT8") && !mode.isEmpty()) {
             declined.append({path, tr("other mode (%1)").arg(mode)});
@@ -666,7 +666,7 @@ private:
         if (family == QLatin1String("Courier") && pt == 10) return;
         Item i = item(path, QStringLiteral("Decode Lists"), QStringLiteral("Decoded Text Font"),
                       QStringLiteral("Configuration.cpp:2468"), QStringLiteral("%1, %2").arg(family).arg(pt), current);
-        i.apply = [family, pt](Ft8PocConfig& c) { c.display.fontFamily = family; c.display.fontPt = std::clamp(pt, 6, 48); };
+        i.apply = [family, pt](Ft8ToolConfig& c) { c.display.fontFamily = family; c.display.fontPt = std::clamp(pt, 6, 48); };
         items.append(i);
     }
 
@@ -680,7 +680,7 @@ private:
         const QString source = QStringLiteral("Configuration.cpp:2571");
         const QString current = tr("%1 rules, %2 on").arg(m_cur.highlight.rules.size())
             .arg(std::count_if(m_cur.highlight.rules.cbegin(), m_cur.highlight.rules.cend(),
-                               [](const Ft8PocConfig::Highlight::Rule& r) { return r.enabled; }));
+                               [](const Ft8ToolConfig::Highlight::Rule& r) { return r.enabled; }));
         QByteArray bytes;
         QList<WsjtxHighlight> list;
         if (!blobOf(m_src.value(path), &bytes) || !parseHighlights(bytes, &list)) {
@@ -693,16 +693,16 @@ private:
         if (sameAsDefault) return;
 
         QStringList details;
-        QList<Ft8PocConfig::Highlight::Rule> imported;
+        QList<Ft8ToolConfig::Highlight::Rule> imported;
         for (const WsjtxHighlight& h : list) {
             const QString key = ruleKeyOf(h.type);
             if (key.isEmpty()) continue;
             QString from;
             const QString color = highlightColor(h, &from);
             details.append(tr("%1: %2, color %3 (WSJT-X %4)")
-                               .arg(Ft8PocConfig::Highlight::ruleName(key), onOff(h.enabled),
+                               .arg(Ft8ToolConfig::Highlight::ruleName(key), onOff(h.enabled),
                                     color.isEmpty() ? tr("unchanged") : color, from));
-            Ft8PocConfig::Highlight::Rule r;
+            Ft8ToolConfig::Highlight::Rule r;
             r.key = key;
             r.enabled = h.enabled;
             r.color = color;
@@ -711,15 +711,15 @@ private:
         Item i = item(path, page, name, source, tr("%1 rules, %2 on").arg(imported.size())
                           .arg(std::count_if(imported.cbegin(), imported.cend(), [](const auto& r) { return r.enabled; })), current);
         i.details = details;
-        i.apply = [imported](Ft8PocConfig& c) {
+        i.apply = [imported](Ft8ToolConfig& c) {
             // The Filters menu's rules stay first (they outrank decode highlighting); WSJT-X's rules follow in its order.
-            QList<Ft8PocConfig::Highlight::Rule> front, rest, result;
-            for (const auto& r : c.highlight.rules) (Ft8PocConfig::Highlight::isFilterRule(r.key) ? front : rest).append(r);
+            QList<Ft8ToolConfig::Highlight::Rule> front, rest, result;
+            for (const auto& r : c.highlight.rules) (Ft8ToolConfig::Highlight::isFilterRule(r.key) ? front : rest).append(r);
             QStringList done;
-            for (Ft8PocConfig::Highlight::Rule r : imported) {
+            for (Ft8ToolConfig::Highlight::Rule r : imported) {
                 if (r.color.isEmpty()) {
                     for (const auto& old : rest) if (old.key == r.key) r.color = old.color;
-                    if (r.color.isEmpty()) r.color = Ft8PocConfig::Highlight::defaultColor(r.key);
+                    if (r.color.isEmpty()) r.color = Ft8ToolConfig::Highlight::defaultColor(r.key);
                 }
                 result.append(r);
                 done.append(r.key);
@@ -737,12 +737,12 @@ private:
             const char* prefix;
             const char* name;
             const char* source;
-            QStringList Ft8PocConfig::Filters::*field;
+            QStringList Ft8ToolConfig::Filters::*field;
         };
         const L lists[] = {
-            {"Blacklist", "Hide messages containing: the list", "Configuration.cpp:2358", &Ft8PocConfig::Filters::hideList},
-            {"Whitelist", "Show only messages containing: the list", "Configuration.cpp:2370", &Ft8PocConfig::Filters::showOnly},
-            {"Pass", "Always pass messages with: the list", "Configuration.cpp:2382", &Ft8PocConfig::Filters::alwaysPass},
+            {"Blacklist", "Hide messages containing: the list", "Configuration.cpp:2358", &Ft8ToolConfig::Filters::hideList},
+            {"Whitelist", "Show only messages containing: the list", "Configuration.cpp:2370", &Ft8ToolConfig::Filters::showOnly},
+            {"Pass", "Always pass messages with: the list", "Configuration.cpp:2382", &Ft8ToolConfig::Filters::alwaysPass},
         };
         for (const L& l : lists) {
             QStringList entries;
@@ -758,7 +758,7 @@ private:
                           tr(l.name), QString::fromLatin1(l.source), entries.join(QStringLiteral(", ")),
                           (m_cur.filters.*field).join(QStringLiteral(", ")));
             i.details = entries;
-            i.apply = [field, entries](Ft8PocConfig& c) { c.filters.*field = entries; };
+            i.apply = [field, entries](Ft8ToolConfig& c) { c.filters.*field = entries; };
             items.append(i);
         }
     }
@@ -778,7 +778,7 @@ private:
             const QString code = c.first;
             Item i = item(path, QStringLiteral("Filters"), tr("Hide stations: %1").arg(c.second),
                           QStringLiteral("mainwindow.cpp:1858-1864"), onOff(true), onOff(m_cur.filters.hideContinents.contains(code)));
-            i.apply = [code](Ft8PocConfig& cfg) { if (!cfg.filters.hideContinents.contains(code)) cfg.filters.hideContinents.append(code); };
+            i.apply = [code](Ft8ToolConfig& cfg) { if (!cfg.filters.hideContinents.contains(code)) cfg.filters.hideContinents.append(code); };
             items.append(i);
         }
     }
@@ -805,7 +805,7 @@ private:
             bool now = false;
             for (const auto& r : m_cur.highlight.rules) if (r.key == rule) now = r.enabled;
             Item i = item(path, QStringLiteral("Colors"), QString::fromLatin1(h.name), QString::fromLatin1(h.source), onOff(true), onOff(now));
-            i.apply = [rule](Ft8PocConfig& c) { for (auto& r : c.highlight.rules) if (r.key == rule) r.enabled = true; };
+            i.apply = [rule](Ft8ToolConfig& c) { for (auto& r : c.highlight.rules) if (r.key == rule) r.enabled = true; };
             items.append(i);
         }
     }
@@ -827,10 +827,10 @@ private:
             use(path);
             if (!m_src.has(path) || !m_src.value(path).toBool()) continue;
             const QString category = QString::fromLatin1(a.category);
-            Item i = item(path, page, Ft8PocConfig::Alerts::categoryName(category),
+            Item i = item(path, page, Ft8ToolConfig::Alerts::categoryName(category),
                           QStringLiteral("Configuration.cpp:%1").arg(a.line), onOff(true),
                           onOff(m_cur.alerts.categories.contains(category)));
-            i.apply = [category](Ft8PocConfig& c) { if (!c.alerts.categories.contains(category)) c.alerts.categories.append(category); };
+            i.apply = [category](Ft8ToolConfig& c) { if (!c.alerts.categories.contains(category)) c.alerts.categories.append(category); };
             items.append(i);
         }
     }
@@ -849,7 +849,7 @@ private:
                           QStringLiteral("Configuration.cpp:%1").arg(QLatin1String(key) == QLatin1String("HighlightOrangeCallsigns") ? 2398 : 2399),
                           entries.join(QLatin1Char(' ')), m_cur.alerts.wanted.join(QLatin1Char(' ')));
             i.details = entries;
-            i.apply = [entries](Ft8PocConfig& c) { for (const QString& e : entries) if (!c.alerts.wanted.contains(e)) c.alerts.wanted.append(e); };
+            i.apply = [entries](Ft8ToolConfig& c) { for (const QString& e : entries) if (!c.alerts.wanted.contains(e)) c.alerts.wanted.append(e); };
             items.append(i);
         }
     }
@@ -905,7 +905,7 @@ private:
         Item it = item(path, page, name, QString::fromLatin1(source),
                        tr("%1 rows (%2 added, %3 removed against WSJT-X's defaults)").arg(mine.size()).arg(added).arg(removed), current);
         it.details = details;
-        it.apply = [mine](Ft8PocConfig& c) {
+        it.apply = [mine](Ft8ToolConfig& c) {
             QList<Ft8FrequencyItem> kept;
             for (const auto& i : c.frequencies.list) if (!inThisTool(i)) kept.append(i);
             kept += mine;
@@ -945,7 +945,7 @@ private:
                                .arg(s.antenna.isEmpty() ? QString() : QStringLiteral(", ") + s.antenna));
         Item i = item(path, page, name, QStringLiteral("Configuration.cpp:2569"), tr("%1 rows").arg(list.size()), current);
         i.details = details;
-        i.apply = [list](Ft8PocConfig& c) { c.frequencies.stations = list; };
+        i.apply = [list](Ft8ToolConfig& c) { c.frequencies.stations = list; };
         items.append(i);
     }
 
@@ -960,7 +960,7 @@ private:
         Item i = item(path, QStringLiteral("Tx Macros"), QStringLiteral("Free text macros"), QStringLiteral("Configuration.cpp:2509"),
                       tr("%1 macros").arg(list.size()), tr("%1 macros").arg(m_cur.transmit.macros.size()));
         i.details = list;
-        i.apply = [list](Ft8PocConfig& c) { c.transmit.macros = list; };
+        i.apply = [list](Ft8ToolConfig& c) { c.transmit.macros = list; };
         items.append(i);
     }
 
@@ -975,7 +975,7 @@ private:
         Item i = item(path, QStringLiteral("Network Services"), QStringLiteral("Outgoing interfaces"),
                       QStringLiteral("Configuration.cpp:2664"), list.join(QStringLiteral(", ")),
                       m_cur.network.udpInterfaces.join(QStringLiteral(", ")));
-        i.apply = [list](Ft8PocConfig& c) { c.network.udpInterfaces = list; };
+        i.apply = [list](Ft8ToolConfig& c) { c.network.udpInterfaces = list; };
         items.append(i);
     }
 
@@ -989,14 +989,14 @@ private:
             const QString p = QStringLiteral("Common/") + QLatin1String(k);
             return m_src.has(p) ? m_src.value(p).toBool() : def;
         };
-        using W = Ft8PocConfig::Saving::Wav;
-        using A = Ft8PocConfig::Saving::AllTxt;
+        using W = Ft8ToolConfig::Saving::Wav;
+        using A = Ft8ToolConfig::Saving::AllTxt;
         const W wav = flag("SaveAll", false) ? W::All : flag("SaveDecoded", false) ? W::Decoded : W::None;
         const QStringList wavNames = {tr("None"), tr("Save decoded"), tr("Save all")};
         if (wav != W::None) {
             Item i = item(QStringLiteral("Common/SaveNone"), QStringLiteral("Saving"), QStringLiteral("Save .wav files"),
                           QStringLiteral("mainwindow.cpp:1867-1869"), wavNames.value(int(wav)), wavNames.value(int(m_cur.saving.wav)));
-            i.apply = [wav](Ft8PocConfig& c) { c.saving.wav = wav; };
+            i.apply = [wav](Ft8ToolConfig& c) { c.saving.wav = wav; };
             items.append(i);
         }
         const A allTxt = flag("disableWritingOfAllTxt", false) ? A::Disabled
@@ -1006,7 +1006,7 @@ private:
         if (allTxt != A::NoSplit) {
             Item i = item(QStringLiteral("Common/actionDontSplitALLTXT"), QStringLiteral("Saving"), QStringLiteral("ALL.TXT"),
                           QStringLiteral("mainwindow.cpp:1832-1835"), allNames.value(int(allTxt)), allNames.value(int(m_cur.saving.allTxt)));
-            i.apply = [allTxt](Ft8PocConfig& c) { c.saving.allTxt = allTxt; };
+            i.apply = [allTxt](Ft8ToolConfig& c) { c.saving.allTxt = allTxt; };
             items.append(i);
         }
     }
@@ -1015,10 +1015,10 @@ private:
     // (the same names in the Configuration group are the two check boxes).
     void powerTables()
     {
-        struct T { const char* key; const char* name; int line; QMap<QString, int> Ft8PocConfig::Transmit::*field; };
+        struct T { const char* key; const char* name; int line; QMap<QString, int> Ft8ToolConfig::Transmit::*field; };
         const T tables[] = {
-            {"pwrBandTxMemory", "Remembered Pwr by band: Transmit", 1994, &Ft8PocConfig::Transmit::pwrBandTxTable},
-            {"pwrBandTuneMemory", "Remembered Pwr by band: Tune", 1995, &Ft8PocConfig::Transmit::pwrBandTuneTable},
+            {"pwrBandTxMemory", "Remembered Pwr by band: Transmit", 1994, &Ft8ToolConfig::Transmit::pwrBandTxTable},
+            {"pwrBandTuneMemory", "Remembered Pwr by band: Tune", 1995, &Ft8ToolConfig::Transmit::pwrBandTuneTable},
         };
         for (const T& t : tables) {
             const QString path = QStringLiteral("Common/") + QLatin1String(t.key);
@@ -1038,7 +1038,7 @@ private:
             Item i = item(path, QStringLiteral("Transmit"), tr(t.name), QStringLiteral("mainwindow.cpp:%1").arg(t.line),
                           tr("%1 bands").arg(table.size()), tr("%1 bands").arg((m_cur.transmit.*field).size()));
             i.details = details;
-            i.apply = [field, table](Ft8PocConfig& c) { c.transmit.*field = table; };
+            i.apply = [field, table](Ft8ToolConfig& c) { c.transmit.*field = table; };
             items.append(i);
         }
     }
@@ -1096,7 +1096,7 @@ private:
     }
 
     Source m_src;
-    Ft8PocConfig m_cur;
+    Ft8ToolConfig m_cur;
     bool m_secretsAvailable;
 };
 
@@ -1217,7 +1217,7 @@ QStringList Ft8WsjtxImport::configurations(const QString& path, QString* error)
     return configurationNames(s);
 }
 
-Ft8WsjtxImport::Scan Ft8WsjtxImport::scan(const QString& path, const QString& configuration, const Ft8PocConfig& current,
+Ft8WsjtxImport::Scan Ft8WsjtxImport::scan(const QString& path, const QString& configuration, const Ft8ToolConfig& current,
                                           bool secretsAvailable)
 {
     registerWireTypes();
@@ -1256,7 +1256,7 @@ Ft8WsjtxImport::Scan Ft8WsjtxImport::scan(const QString& path, const QString& co
     return out;
 }
 
-Ft8WsjtxImport::Secrets Ft8WsjtxImport::apply(Ft8PocConfig& config, const QList<Item>& accepted)
+Ft8WsjtxImport::Secrets Ft8WsjtxImport::apply(Ft8ToolConfig& config, const QList<Item>& accepted)
 {
     Secrets secrets;
     for (const Item& i : accepted) {

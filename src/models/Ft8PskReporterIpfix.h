@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the IPFIX packets PSK Reporter's collector reads, laid out as
+// FT8/FT4 tool: the IPFIX packets PSK Reporter's collector reads, laid out as
 // WSJT-X v3.0.2 writes them (~/wsjtx/Network/PSKReporterIPFIX.cpp): a sender-information template
 // (0x50e3) and a receiver-information options template (0x50e2) under enterprise number 30351, then
 // one receiver record and the spot records, split so a UDP datagram stays inside 952 bytes.

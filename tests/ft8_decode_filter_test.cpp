@@ -15,7 +15,7 @@
 // the Filters menu's highlight facts. Pure: a small cty.dat and a small log.
 
 using namespace AetherSDR;
-using F = Ft8PocConfig::Filters;
+using F = Ft8ToolConfig::Filters;
 
 namespace {
 

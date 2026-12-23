@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): plays an alert's tone (Ft8AlertTones) on the
+// FT8/FT4 tool: plays an alert's tone (Ft8AlertTones) on the
 // system's default audio output, as WSJT-X plays its alerts on the "default audio device".
 // Not for the radio's own sound path: the tones go to the speakers, never into a TX chain.
 

@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit: message to channel tones, by
+// FT8/FT4 tool, transmit: message to channel tones, by
 // running WSJT-X's own ft8code (the same folder as the jt9 in use), as the
 // decoder does with jt9. ft8code packs the message (pack77, the same for FT8
 // and FT4), adds the CRC and the LDPC parity and prints the FT8 tones; this

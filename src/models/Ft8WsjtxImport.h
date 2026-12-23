@@ -2,9 +2,9 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), item 18: "Import from WSJT-X". Reads a WSJT-X.ini (a COPY of it, in a
+// FT8/FT4 tool: "Import from WSJT-X". Reads a WSJT-X.ini (a COPY of it, in a
 // temp directory, through QSettings; the file itself is never written) and lists what the settings window could
-// bring in: every key with an Ft8PocConfig equivalent whose value is NOT at WSJT-X v3.0.2's own stored default.
+// bring in: every key with an Ft8ToolConfig equivalent whose value is NOT at WSJT-X v3.0.2's own stored default.
 // Pure model: no widgets. The settings window shows the list as a checklist and applies the accepted rows to its
 // pending values (apply()); nothing is stored here. Never imported: anything that would transmit or key, the
 // rig / CAT / PTT / audio settings, window geometry, the settings of other modes (notImported() says why).
@@ -17,7 +17,7 @@
 // operator<< layouts in WSJT-X's models/ (FrequencyList.cpp, DecodeHighlightingModel.cpp, StationList.cpp); a value
 // that fails to parse is listed as "could not be read", unchecked.
 
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QList>
 #include <QSet>
@@ -45,7 +45,7 @@ public:
         QString secretValue;     // the secret itself (never shown, never in the JSON)
         bool readable = true;    // false: "could not be read", unchecked, nothing to apply
         bool checkedByDefault = true;
-        std::function<void(Ft8PocConfig&)> apply;   // empty for a secret or an unreadable row
+        std::function<void(Ft8ToolConfig&)> apply;   // empty for a secret or an unreadable row
     };
 
     // A key of the chosen configuration that was not brought in, and why.
@@ -79,11 +79,11 @@ public:
 
     // The checklist for `configuration` (empty: the current one). `current` is the pending config, shown beside each
     // value. Without `secretsAvailable` (no keychain) the two secrets are not offered.
-    static Scan scan(const QString& path, const QString& configuration, const Ft8PocConfig& current,
+    static Scan scan(const QString& path, const QString& configuration, const Ft8ToolConfig& current,
                      bool secretsAvailable);
 
     // Applies the accepted rows to `config` in list order. The caller normalizes.
-    static Secrets apply(Ft8PocConfig& config, const QList<Item>& accepted);
+    static Secrets apply(Ft8ToolConfig& config, const QList<Item>& accepted);
 
     // Every WSJT-X key the table reads (group/key), for the tests and the report.
     static QStringList mappedKeys();

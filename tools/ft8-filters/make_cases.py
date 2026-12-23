@@ -3,9 +3,9 @@
 
 One abstract case (the switch values, in OUR key names) is turned into both
 sides' settings here: the WSJT-X names for the independent port
-(wsjtx_filters_port.py) and our Ft8PocConfig::Filters keys for
+(wsjtx_filters_port.py) and our Ft8ToolConfig::Filters keys for
 ft8_filters_driver.  Both sides get the same decode lines, built the way
-Ft8Jt9PocModel::deliverInjection builds jt9's line, and the same cty.dat, ADIF
+Ft8ReceiveModel::deliverInjection builds jt9's line, and the same cty.dat, ADIF
 log and tx log.
 
 Inputs: the 463 off-air messages (e2e-results/parity/ours-diskdat.tsv) plus
@@ -28,7 +28,7 @@ TIME = 120000
 
 
 def jt9_line(snr, dt, hz, msg):
-    """Ft8Jt9PocModel::deliverInjection's line (the message simplified, upper case)."""
+    """Ft8ReceiveModel::deliverInjection's line (the message simplified, upper case)."""
     # jt9 pads the message with spaces to the end of its 64-column line (the parity run's jt9-file.txt)
     return '%06d%4d%5.1f%5d ~  %-40s' % (TIME, snr, dt, hz, ' '.join(msg.split()).upper())
 

@@ -2,17 +2,17 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): spots decoded stations to PSK Reporter, as WSJT-X does
+// FT8/FT4 tool: spots decoded stations to PSK Reporter, as WSJT-X does
 // (~/wsjtx/Network/PSKReporter.cpp and MainWindow::pskPost/pskSetLocal). Decodes are queued, a
 // repeat of a call is dropped for five minutes below 49 MHz, and the queue goes out as IPFIX over
 // UDP (or TCP) 121 s after the connection starts and every 121 s after that, and when asked to
 // flush (a band change, a disable). The templates go with the first message and, over UDP, again
 // every hour. This is separate from core/PskReporterClient, which fetches reports of our own signal.
 //
-// Testing is local only: the host and port are Ft8PocConfig::PskReporter's hidden fields, and the
+// Testing is local only: the host and port are Ft8ToolConfig::PskReporter's hidden fields, and the
 // tests point them at a localhost socket. The clock is injectable, so timing is testable.
 
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8PskReporterIpfix.h"
 
 #include <QHash>
@@ -29,7 +29,7 @@ class QTimer;
 
 namespace AetherSDR {
 
-struct Ft8PocDecode;
+struct Ft8Decode;
 
 class Ft8PskReporterSpotter : public QObject {
     Q_OBJECT
@@ -49,8 +49,8 @@ public:
 
     void setClock(Clock clock) { m_clock = std::move(clock); }
     // Takes effect now when running (a changed host, port or transport reconnects).
-    void setConfig(const Ft8PocConfig::PskReporter& config);
-    const Ft8PocConfig::PskReporter& config() const { return m_config; }
+    void setConfig(const Ft8ToolConfig::PskReporter& config);
+    const Ft8ToolConfig::PskReporter& config() const { return m_config; }
     void setProgramInfo(const QString& info) { m_receiver.programInfo = info; }
     // The receiver's own details; the antenna is the Station Information entry for the band.
     void setLocalStation(const QString& call, const QString& grid, const QString& antenna, const QString& rig);
@@ -62,7 +62,7 @@ public:
     bool isRunning() const { return m_running; }
 
     // WSJT-X's pskPost: queues the decode when it is spottable. Returns true when queued.
-    bool addDecode(const Ft8PocDecode& decode, const QString& mode);
+    bool addDecode(const Ft8Decode& decode, const QString& mode);
     // WSJT-X's addRemoteStation, with its de-duplication. False when the queue overflowed.
     bool addSpot(const Ft8PskIpfix::Spot& spot);
     // Sends the queue now (WSJT-X sendReport()).
@@ -77,7 +77,7 @@ public:
 
     // The decode as a spot, or nothing: the rules of MainWindow::pskPost. `myBaseCall` and `myGrid`
     // are the receiver's, for the self-spot check.
-    static std::optional<Ft8PskIpfix::Spot> spotFor(const Ft8PocDecode& decode, const QString& mode,
+    static std::optional<Ft8PskIpfix::Spot> spotFor(const Ft8Decode& decode, const QString& mode,
                                                     const QString& myBaseCall, const QString& myGrid);
     // The Station Information antenna for a band ("20m"), as pskSetLocal: the first exact match.
     static QString antennaForBand(const QList<Ft8StationItem>& stations, const QString& band);
@@ -91,7 +91,7 @@ private:
     void send(bool residue);
     qint64 now() const;
 
-    Ft8PocConfig::PskReporter m_config;
+    Ft8ToolConfig::PskReporter m_config;
     Clock m_clock;
     QTimer* m_timer = nullptr;
     QAbstractSocket* m_socket = nullptr;

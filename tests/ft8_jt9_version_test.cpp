@@ -1,7 +1,7 @@
-// FT8 PoC: which WSJT-X release a jt9 came from (Ft8Jt9Version), the multithreaded decoder's
+// FT8/FT4 tool: which WSJT-X release a jt9 came from (Ft8Jt9Version), the multithreaded decoder's
 // gate on it (the model's half is in ft8_automation_test), and the stock install locations. Every source is a fixture: a throwaway folder
 // with a fake wsjtx_app_version script and a fake .app bundle. The real WSJT-X is never run.
-#include "models/Ft8Jt9PocModel.h"
+#include "models/Ft8ReceiveModel.h"
 #include "models/Ft8Jt9Version.h"
 
 #include <QCoreApplication>
@@ -173,7 +173,7 @@ int main(int argc, char** argv)
         writeFile(root + "/pick/c/jt9", "x", false);
         check(ft8PickJt9({root + "/pick/c/jt9", b}) == b, "pick: a non-executable file is skipped");
         check(ft8PickJt9({}).isEmpty(), "pick: no candidates");
-        check(!Ft8Jt9PocModel::defaultJt9Path().isEmpty(), "the model's default jt9 path is never empty");
+        check(!Ft8ReceiveModel::defaultJt9Path().isEmpty(), "the model's default jt9 path is never empty");
     }
 
     std::printf("%s\n", failures ? "FAILED" : "all passed");

@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), transmit: the QSO controls of the FT8 window. WSJT-X's main
+// FT8/FT4 tool, transmit: the QSO controls of the FT8 window. WSJT-X's main
 // window boxes (DX Call, DX Grid, Report, Tx1..Tx6 with Next / Now, Enable Tx, Halt Tx, Tune, Auto
 // Seq, the respond box, Pounce, Wait & Call, Best S+P, Hold Tx Freq, Tx even/1st, the Tx and Rx offsets), laid out for our window in three panels: the controls, the Tx1..Tx6
 // column, the QRZ card.
@@ -17,7 +17,7 @@
 #include "models/Ft8FoxSequencer.h"
 #include "models/Ft8Mode.h"
 #include "models/Ft8PowerMemory.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8QsoGen.h"
 #include "models/Ft8QsoSequencer.h"
 #include "models/Ft8TxController.h"
@@ -107,7 +107,7 @@ public:
     void setPort(Ft8QsoPort* port);
     // The tool's settings: the Transmit page, the mode, My Call, the waterfall range. Applied to the
     // sequencer and the boxes. The window's own checkboxes and offsets are taken from `cfg` too.
-    void setConfig(const Ft8PocConfig& cfg, const QString& myCall, const QString& myGrid);
+    void setConfig(const Ft8ToolConfig& cfg, const QString& myCall, const QString& myGrid);
     // Whether the transmit controls may be used at all (My Call set, an engine, a TX slice).
     void setTxAvailable(bool available, const QString& whyNot);
     // Clears the Reply button's arm (Wait & Reply): the window closing does, as a disconnect does (RFC #8044 cond. 2).
@@ -120,7 +120,7 @@ public:
     bool txOffsetEditable() const;
     int rxOffset() const;
     bool txFirst() const;
-    // The Pwr slider (item 12g), tenths of a dB below the beacon policy's level. The engine reads it with
+    // The Pwr slider, tenths of a dB below the beacon policy's level. The engine reads it with
     // the other settings at its next over or Tune. setBand() is the dial moving into a band (the power memory
     // by band, when it is on).
     int outAttenuation() const { return m_power.value(); }
@@ -136,12 +136,12 @@ public:
     QWidget* powerControl() const;
     QLabel* watchdogLabel() const;
     // The window's own persisted state, written into `t` (the other fields of `t` are left alone).
-    void collect(Ft8PocConfig::Transmit& t) const;
-    // The FT8 DXpedition options kept in the window (item 15): "Rx All Freqs" (a Hound's) / "Show Already Worked"
+    void collect(Ft8ToolConfig::Transmit& t) const;
+    // The FT8 DXpedition options kept in the window: "Rx All Freqs" (a Hound's) / "Show Already Worked"
     // (a Fox's).
-    void collect(Ft8PocConfig::Fox& f) const;
+    void collect(Ft8ToolConfig::Fox& f) const;
     bool rxAll() const;
-    // The special operating activity in force (item 14) and the serial number box, which WSJT-X shows only for
+    // The special operating activity in force and the serial number box, which WSJT-X shows only for
     // EU VHF and for FT Roundup with a "DX" or "#" exchange.
     Ft8SpecOp specOp() const { return m_specOp; }
     int serialNumber() const;
@@ -150,7 +150,7 @@ public:
     Ft8QsoSequencer& sequencer() { return m_seq; }
     const Ft8QsoSequencer& sequencer() const { return m_seq; }
 
-    // Fox (item 15). The decodes go to the Fox's queues, not to the sequencer; the callers list and the queues are
+    // Fox. The decodes go to the Fox's queues, not to the sequencer; the callers list and the queues are
     // read from here. `clock` is the wall clock in ms (the engine's own; a test drives one of its own).
     Ft8FoxSequencer& foxSequencer() { return m_foxSeq; }
     const Ft8FoxLog& foxLog() const { return m_foxLog; }
@@ -206,7 +206,7 @@ public:
     static constexpr int kLookupDebounceMs = 800;
     static constexpr int kTxRowSpacing = 1;  // between Tx rows, and between the group's lines beside them
     // The visible width of a Tx text box, in characters (layout v2): longer messages scroll.
-    static constexpr int kTxBoxChars = 22;   // longer messages scroll in the box (Paul, 2026-12-11: rare)
+    static constexpr int kTxBoxChars = 22;   // longer messages scroll in the box
     // Saved files are being decoded: Enable Tx and Tune are refused ("Replaying files"); Halt works.
     void setReplaying(bool on);
     bool isReplaying() const { return m_replaying; }
@@ -331,11 +331,11 @@ private:
     Ft8QsoSequencer m_seq;
     Ft8QsoGen m_gen;
     Ft8QsoPort* m_port = nullptr;
-    Ft8PocConfig::Transmit m_tx;       // the Transmit page's options in force
-    Ft8PocConfig::Logging m_log;       // the Logging page's options in force
+    Ft8ToolConfig::Transmit m_tx;       // the Transmit page's options in force
+    Ft8ToolConfig::Logging m_log;       // the Logging page's options in force
     Ft8Mode m_mode = Ft8Mode::Ft8;
-    Ft8PocConfig::Contest m_contest;   // the Special Operating Activity page's options in force
-    Ft8PocConfig::Fox m_fox;           // the DXpedition options in force
+    Ft8ToolConfig::Contest m_contest;   // the Special Operating Activity page's options in force
+    Ft8ToolConfig::Fox m_fox;           // the DXpedition options in force
     Ft8FoxSequencer m_foxSeq;
     Ft8FoxLog m_foxLog;
     Ft8FoxPage* m_foxPage{nullptr};

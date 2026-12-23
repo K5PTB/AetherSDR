@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the one classifier behind the Colors
+// FT8/FT4 tool: the one classifier behind the Colors
 // page. A decoded message, the band and the worked-before indexes go in; the
 // colors of its highlight come out, to be used by the decode tables, the map
 // markers and the waterfall labels alike.
@@ -32,10 +32,9 @@
 //    request for a word winning; a "last period only" request applies to that period's decodes;
 //  - a message to my call matches the "My Call" rule, one that mentions my call
 //    elsewhere the "Transmitted message" rule, judged by the rule order like
-//    the rest: no exception, so an enabled "worked before" beats My Call (Paul,
-//    2026-12-09).
+//    the rest: no exception, so an enabled "worked before" beats My Call.
 
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QColor>
 #include <QDate>
@@ -66,7 +65,7 @@ struct Ft8HighlightContext {
     const WorkedBefore* worked = nullptr;     // null: an empty log, everything is new
     const CtyDatParser* cty = nullptr;       // null: no entity is known, so none is new
     const Ft8LotwUsers* lotw = nullptr;
-    const Ft8PocConfig::Filters* filters = nullptr;   // the Filters menu's highlight rules; null: none apply
+    const Ft8ToolConfig::Filters* filters = nullptr;   // the Filters menu's highlight rules; null: none apply
     bool workedBeforeRules = true;           // Decode Lists "Show DXCC entity and worked before status"
     QDate today = QDate::currentDate();
     const QList<Ft8ExternalHighlight>* external = nullptr;   // null: none
@@ -75,7 +74,7 @@ struct Ft8HighlightContext {
 
 struct Ft8Highlight {
     bool matched = false;     // some enabled rule applied
-    QString key;              // the highest-priority rule that applied (Ft8PocConfig::Highlight::ruleKeys())
+    QString key;              // the highest-priority rule that applied (Ft8ToolConfig::Highlight::ruleKeys())
     int priority = -1;        // its index in the rule list; -1 when unmatched; kExternalPriority for a UDP request
     QString color;            // the winning rule's "#rrggbb"; empty when unmatched
     bool external = false;    // a UDP request decided: key is kExternalKey, priority kExternalPriority
@@ -97,13 +96,13 @@ public:
                               const QColor& background, const QColor& foreground, bool lastPeriodOnly,
                               qint64 slotStartMs);
 
-    static Ft8Highlight classify(const QString& message, const Ft8PocConfig::Highlight& cfg,
+    static Ft8Highlight classify(const QString& message, const Ft8ToolConfig::Highlight& cfg,
                                  const Ft8HighlightContext& ctx);
 
-    // Every rule key that applies to the message (Ft8PocConfig::Highlight::ruleKeys()), whether
+    // Every rule key that applies to the message (Ft8ToolConfig::Highlight::ruleKeys()), whether
     // or not its rule is enabled: classify() picks among them, and the alerts (Ft8Alerts) have
     // their own switches. A UDP HighlightCallsign request is not a key.
-    static QSet<QString> matchedKeys(const QString& message, const Ft8PocConfig::Highlight& cfg,
+    static QSet<QString> matchedKeys(const QString& message, const Ft8ToolConfig::Highlight& cfg,
                                      const Ft8HighlightContext& ctx);
 
     // The color as drawn on `background`: when its WCAG contrast ratio is below

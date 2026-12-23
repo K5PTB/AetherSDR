@@ -2,23 +2,23 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): decode the active slice's receive audio
+// FT8/FT4 tool: decode the active slice's receive audio
 // with WSJT-X's jt9, driven through jt9's shared-memory interface exactly as
 // WSJT-X 3.0.0 drives it (three staged decodes per 15 s slot). Receive only:
 // there is no transmit path here. Started and stopped from Tools -> FT8/FT4.
 //
 // Settings (call, grid, decoder depth/AP, jt9 path, decode range) come from
-// Ft8PocConfig, loaded at construction and replaced with setConfig(); each stage
+// Ft8ToolConfig, loaded at construction and replaced with setConfig(); each stage
 // reads the current config, the jt9 path only at start().
 //
 // Output, besides the signals: log category aether.ft8ft4, and decodes.tsv and
-// stages.tsv in $TMPDIR/aethersdr-ft8-poc/<start time>/ (same columns as
+// stages.tsv in $TMPDIR/aethersdr-ft8/<start time>/ (same columns as
 // ~/ft8-jt9-probe). Those two are the debugging record; the operator's own files
 // (the slots' .wav and ALL.TXT, config().saving) are written by Ft8Saver on a
 // writer thread of its own, so saving never waits for, or delays, a decode stage.
 
 #include "Ft8Mode.h"
-#include "Ft8PocConfig.h"
+#include "Ft8ToolConfig.h"
 
 #include <QMetaType>
 #include <QStringList>
@@ -37,7 +37,7 @@ struct Ft8DecodedMessage;
 struct Ft8DecoderSettings;
 struct Ft8DecoderSlot;
 
-struct Ft8PocDecode {
+struct Ft8Decode {
     QString mode = QStringLiteral("FT8");   // "FT8" or "FT4": the mode of the slot it was decoded in
     int slotUtc = 0;       // hhmmss of the slot start
     qint64 slotStartMs = 0;   // the slot start, ms since the epoch (UTC)
@@ -55,7 +55,7 @@ struct Ft8PocDecode {
     bool replayed = false;    // from a saved .wav (File > Open); never spotted
     bool simulated = false;   // injected by the automation bridge; reaches no file, spot, map or upload
 
-    // Where a decode may go. One table, so every sink asks the same question (item 17).
+    // Where a decode may go. One table, so every sink asks the same question.
     bool toAllTxt() const { return !simulated; }          // a replayed decode is written, with its file's stamp
     bool toPskReporter() const { return !simulated && !replayed; }
     bool toUdpDecode() const { return !simulated; }       // a replayed one goes as off-air and not new
@@ -89,7 +89,7 @@ struct Ft8SlotRecord {
     qint64 lagMs() const { return processedMs - captureMs; }
 };
 
-class Ft8Jt9PocModel final : public QObject {
+class Ft8ReceiveModel final : public QObject {
     Q_OBJECT
 public:
     // The waterfall's spectrum lines: 3840-point Hann FFTs of the 12 kHz audio
@@ -99,8 +99,8 @@ public:
     static constexpr double kSpecBinHz = 12000.0 / kSpecFft;   // 3.125 Hz
     static constexpr int kSpecBins = 1025;
 
-    explicit Ft8Jt9PocModel(RadioModel& radio, QObject* parent = nullptr);
-    ~Ft8Jt9PocModel() override;
+    explicit Ft8ReceiveModel(RadioModel& radio, QObject* parent = nullptr);
+    ~Ft8ReceiveModel() override;
 
     // Launch jt9 and start decoding the slice. Returns false (and emits a
     // status) when shared memory or jt9 cannot be brought up.
@@ -145,7 +145,7 @@ public:
     // A decode that is shown (the window calls it for every decode that passes "Reduce false
     // decodes", as WSJT-X writes ALL.TXT; a simulated decode is never written, whoever calls): appends its ALL.TXT line and counts it for the slot's
     // .wav under "Save decoded". The file work is queued on the writer thread.
-    void saveDecode(const Ft8PocDecode& decode);
+    void saveDecode(const Ft8Decode& decode);
     // A message sent, to ALL.TXT as WSJT-X writes it when the over is keyed (Ft8Saver::allTxtTxLine): the time is now.
     void saveTransmitted(const QString& message, int txHz, double dialMhz);
 
@@ -154,12 +154,12 @@ public:
     // When jt9 decodes in a slot under the current settings, in seconds from the slot
     // start (11.8, 13.5, 14.4 for the standard FT8 decoder, 6.05 for FT4; see Ft8StageSchedule.h).
     QVector<double> stageSeconds() const;
-    const Ft8PocConfig& config() const;
+    const Ft8ToolConfig& config() const;
     // Takes effect at the next stage (the jt9 path at the next start()). A new decoder.mode drops
     // the slot in progress and starts the next one in that mode; jt9 is not restarted.
-    void setConfig(const Ft8PocConfig& config);
+    void setConfig(const Ft8ToolConfig& config);
 
-    // ---- automation support (sprint item 17) ----
+    // ---- automation support ----
     // Decode saved slot .wav files through the receive path (stage schedule, jt9, everything after it)
     // as WSJT-X's File > Open does. The live audio is not decoded while it runs. Refused (false, `error`
     // says why) when the model is not running, a replay is already going, or the radio is transmitting.
@@ -183,7 +183,7 @@ public:
     // The input level of one block of samples, WSJT-X's symspec: *pxDb = 10 log10(mean square), *pxMaxDb =
     // 20 log10(peak), each 0 for silence. The model reports one block per kHsym (3456) samples.
     static void blockLevel(const qint16* x, int n, float* pxDb, float* pxMaxDb);
-    // The window's Rx gain (Ft8PocConfig::Decoder::rxGainDb) on live audio, in place: x times 10^(dB/20).
+    // The window's Rx gain (Ft8ToolConfig::Decoder::rxGainDb) on live audio, in place: x times 10^(dB/20).
     static void applyRxGain(float* x, int n, int gainDb);
 
 signals:
@@ -193,7 +193,7 @@ signals:
     void decodingChanged(bool decoding);
     void statusChanged(const QString& text);
     void slotStarted(int slotUtc, const QString& band, double dialMhz, bool decoding);
-    void decoded(const AetherSDR::Ft8PocDecode& decode);
+    void decoded(const AetherSDR::Ft8Decode& decode);
     void stageFinished(int slotUtc, int stage, int decodes, double startS, double doneS);
     // A slot's last decode pass is done: its decodes are final (the map's Live view switches to them).
     void slotDecodesFinal(qint64 slotStartMs);
@@ -225,4 +225,4 @@ private:
 
 } // namespace AetherSDR
 
-Q_DECLARE_METATYPE(AetherSDR::Ft8PocDecode)
+Q_DECLARE_METATYPE(AetherSDR::Ft8Decode)

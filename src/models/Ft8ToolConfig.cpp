@@ -1,7 +1,7 @@
 // FT8/FT4 tool. Derived from WSJT-X (GPL-3.0); WSJT-X and its modes are Copyright (C)
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
-#include "Ft8PocConfig.h"
+#include "Ft8ToolConfig.h"
 
 #include "core/AppSettings.h"
 
@@ -101,7 +101,7 @@ QStringList cleanList(const QStringList& raw)
     for (const QString& e : raw) {
         const QString t = e.trimmed().toUpper();
         if (!t.isEmpty() && !out.contains(t)) out.append(t);
-        if (out.size() >= Ft8PocConfig::Filters::kMaxEntries) break;
+        if (out.size() >= Ft8ToolConfig::Filters::kMaxEntries) break;
     }
     return out;
 }
@@ -139,7 +139,7 @@ constexpr RuleName kRuleNames[] = {
     // The Filters menu's highlight items (mainwindow.ui: "Highlight callsigns worked before
     // on band", ...). The default schemes put them before WSJT-X's 16, so they win.
     {"workedBand", "Worked before on band"},
-    {"worked", "Worked before on any band"},   // not in WSJT-X (Paul, 2026-12-20)
+    {"worked", "Worked before on any band"},   // not in WSJT-X
     {"workedToday", "Worked today or yesterday"},
     {"ignored", "Callsign on the Ignore List"},
     {"territory1", "Territory 1"},
@@ -149,7 +149,7 @@ constexpr RuleName kRuleNames[] = {
     {"whitelist", "Whitelist entry"},
 };
 
-using Rule = Ft8PocConfig::Highlight::Rule;
+using Rule = Ft8ToolConfig::Highlight::Rule;
 
 Rule rule(const char* key, bool enabled, const char* color)
 {
@@ -188,20 +188,20 @@ QList<Rule> rulesFromJson(const QJsonArray& a, const QList<Rule>& fallback)
 QString activeName(const QJsonObject& doc)
 {
     const QString a = doc.value(QStringLiteral("active")).toString();
-    return a.isEmpty() ? QString::fromLatin1(Ft8PocConfig::kDefaultSet) : a;
+    return a.isEmpty() ? QString::fromLatin1(Ft8ToolConfig::kDefaultSet) : a;
 }
 
 } // namespace
 
 // Each color is the WSJT-X background, or its foreground where there is none.
-QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme1()
+QList<Ft8ToolConfig::Highlight::Rule> Ft8ToolConfig::Highlight::scheme1()
 {
     return {
         // The Filters menu's highlight items first: WSJT-X applies them after its
-        // decode highlighting, so they win (Paul, 2026-12-09). Off by default, each
+        // decode highlighting, so they win. Off by default, each
         // in the background WSJT-X draws it with (mainwindow.cpp highlight_callsign).
         rule("workedBand", false, "#c3c3c3"),
-        rule("worked", false, "#969696"),   // not in WSJT-X: a grey between its two worked-before greys
+        rule("worked", false, "#969696"),   // not in WSJT-X: a gray between its two worked-before grays
         rule("workedToday", false, "#646464"),
         rule("ignored", false, "#550000"),
         rule("territory1", false, "#732bf5"),
@@ -228,14 +228,14 @@ QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme1()
     };
 }
 
-QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme2()
+QList<Ft8ToolConfig::Highlight::Rule> Ft8ToolConfig::Highlight::scheme2()
 {
     return {
         // The Filters menu's highlight items first: WSJT-X applies them after its
-        // decode highlighting, so they win (Paul, 2026-12-09). Off by default, each
+        // decode highlighting, so they win. Off by default, each
         // in the background WSJT-X draws it with (mainwindow.cpp highlight_callsign).
         rule("workedBand", false, "#c3c3c3"),
-        rule("worked", false, "#969696"),   // not in WSJT-X: a grey between its two worked-before greys
+        rule("worked", false, "#969696"),   // not in WSJT-X: a gray between its two worked-before grays
         rule("workedToday", false, "#646464"),
         rule("ignored", false, "#550000"),
         rule("territory1", false, "#732bf5"),
@@ -262,7 +262,7 @@ QList<Ft8PocConfig::Highlight::Rule> Ft8PocConfig::Highlight::scheme2()
     };
 }
 
-const QStringList& Ft8PocConfig::Highlight::ruleKeys()
+const QStringList& Ft8ToolConfig::Highlight::ruleKeys()
 {
     static const QStringList keys = [] {
         QStringList k;
@@ -272,7 +272,7 @@ const QStringList& Ft8PocConfig::Highlight::ruleKeys()
     return keys;
 }
 
-QString Ft8PocConfig::Highlight::ruleName(const QString& key)
+QString Ft8ToolConfig::Highlight::ruleName(const QString& key)
 {
     for (const RuleName& r : kRuleNames)
         if (key == QLatin1String(r.key)) return QObject::tr(r.name);
@@ -304,7 +304,7 @@ const AlertCategory kAlertCategories[] = {
 
 } // namespace
 
-const QStringList& Ft8PocConfig::Alerts::categoryKeys()
+const QStringList& Ft8ToolConfig::Alerts::categoryKeys()
 {
     static const QStringList keys = [] {
         QStringList k;
@@ -314,14 +314,14 @@ const QStringList& Ft8PocConfig::Alerts::categoryKeys()
     return keys;
 }
 
-QString Ft8PocConfig::Alerts::categoryName(const QString& key)
+QString Ft8ToolConfig::Alerts::categoryName(const QString& key)
 {
     for (const AlertCategory& c : kAlertCategories)
         if (key == QLatin1String(c.key)) return QObject::tr(c.name);
     return key;
 }
 
-bool Ft8PocConfig::Highlight::isFilterRule(const QString& key)
+bool Ft8ToolConfig::Highlight::isFilterRule(const QString& key)
 {
     static const QStringList keys = {
         QStringLiteral("workedBand"), QStringLiteral("worked"), QStringLiteral("workedToday"), QStringLiteral("ignored"),
@@ -330,14 +330,14 @@ bool Ft8PocConfig::Highlight::isFilterRule(const QString& key)
     return keys.contains(key);
 }
 
-QString Ft8PocConfig::Highlight::defaultColor(const QString& key)
+QString Ft8ToolConfig::Highlight::defaultColor(const QString& key)
 {
     for (const Rule& r : scheme1())
         if (r.key == key) return r.color;
     return QString();
 }
 
-const QStringList& Ft8PocConfig::Filters::continents()
+const QStringList& Ft8ToolConfig::Filters::continents()
 {
     static const QStringList c = {QStringLiteral("EU"), QStringLiteral("NA"), QStringLiteral("SA"),
                                   QStringLiteral("AS"), QStringLiteral("AF"), QStringLiteral("OC"),
@@ -345,7 +345,7 @@ const QStringList& Ft8PocConfig::Filters::continents()
     return c;
 }
 
-void Ft8PocConfig::normalize()
+void Ft8ToolConfig::normalize()
 {
     station.myCall = station.myCall.trimmed().toUpper();
     station.myGrid = normalizedGrid(station.myGrid);
@@ -563,9 +563,9 @@ void Ft8PocConfig::normalize()
     map.brightness = std::clamp(map.brightness, 20, 100);
 }
 
-Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
+Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
 {
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     const QJsonObject set =
         doc.value(QStringLiteral("sets")).toObject().value(activeName(doc)).toObject();
 
@@ -870,9 +870,9 @@ Ft8PocConfig Ft8PocConfig::fromDocument(const QJsonObject& doc)
     return c;
 }
 
-QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocConfig& cfg)
+QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8ToolConfig& cfg)
 {
-    Ft8PocConfig c = cfg;
+    Ft8ToolConfig c = cfg;
     c.normalize();
 
     QJsonObject doc = existing;
@@ -1199,21 +1199,19 @@ QJsonObject Ft8PocConfig::toDocument(const QJsonObject& existing, const Ft8PocCo
     return doc;
 }
 
-Ft8PocConfig Ft8PocConfig::load()
+Ft8ToolConfig Ft8ToolConfig::load()
 {
     auto& s = AppSettings::instance();
     const QString raw = s.value(QString::fromLatin1(kSettingsKey), QString()).toString();
     if (raw.isEmpty()) {
-        Ft8PocConfig c;
-        // The PoC kept only the grid, under its own key.
-        c.station.myGrid = s.value(QString::fromLatin1(kLegacyGridKey), QString()).toString();
+        Ft8ToolConfig c;
         c.normalize();
         return c;
     }
     return fromDocument(QJsonDocument::fromJson(raw.toUtf8()).object());
 }
 
-void Ft8PocConfig::save() const
+void Ft8ToolConfig::save() const
 {
     auto& s = AppSettings::instance();
     const QString key = QString::fromLatin1(kSettingsKey);
@@ -1221,8 +1219,6 @@ void Ft8PocConfig::save() const
         QJsonDocument::fromJson(s.value(key, QString()).toString().toUtf8()).object();
     s.setValue(key, QString::fromUtf8(
         QJsonDocument(toDocument(existing, *this)).toJson(QJsonDocument::Compact)));
-    if (s.contains(QString::fromLatin1(kLegacyGridKey)))
-        s.remove(QString::fromLatin1(kLegacyGridKey));
     s.save();
 }
 

@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the FT8 tool as a WSJT-X "client" on the UDP protocol that
+// FT8/FT4 tool: the FT8 tool as a WSJT-X "client" on the UDP protocol that
 // GridTracker, JTAlert and the like speak (~/wsjtx/Network/MessageClient.cpp is the reference).
 // Out: Heartbeat every 15 s, Status when it changes, Decode for each shown decode, Clear when
 // Band Activity is erased, Close when the tool stops. In (only with "Accept UDP requests"):
@@ -16,7 +16,7 @@
 // decodes show up there as panadapter spots: the client only reads Decode messages with the
 // "new" flag set, plus Status for the dial, and ignores Clear, so a Replay never spots twice.
 
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8UdpMessages.h"
 
 #include <QColor>
@@ -34,7 +34,7 @@ class QUdpSocket;
 
 namespace AetherSDR {
 
-struct Ft8PocDecode;
+struct Ft8Decode;
 
 class Ft8UdpServer : public QObject {
     Q_OBJECT
@@ -62,8 +62,8 @@ public:
     // Takes effect at once while the tool runs, as WSJT-X's MessageClient does: a new port is used from the next
     // datagram on; a new server is looked up and greeted with a Heartbeat; no server or port 0 stops sending; a
     // server set while there was none starts sending. Never a Close: WSJT-X sends that only when it exits.
-    void setConfig(const Ft8PocConfig::Network& config);
-    const Ft8PocConfig::Network& config() const { return m_config; }
+    void setConfig(const Ft8ToolConfig::Network& config);
+    const Ft8ToolConfig::Network& config() const { return m_config; }
 
     // Opens the socket and sends the first Heartbeat and the current Status. Returns false (and
     // emits error) when there is nowhere to send: no server, port 0, a broadcast address.
@@ -77,18 +77,18 @@ public:
     // Sent when it differs from the last Status.
     void setStatus(const Ft8Udp::StatusFields& status);
     // A decode that is shown: Decode (new), and kept for Replay.
-    void postDecode(const Ft8PocDecode& decode);
+    void postDecode(const Ft8Decode& decode);
     // A QSO was logged: QSO Logged and Logged ADIF go out (MessageClient::qso_logged, logged_ADIF).
     void postQsoLogged(const Ft8Udp::QsoLoggedFields& fields, const QByteArray& adifRecord);
     // Band Activity was erased: Clear, and the decodes kept for Replay are dropped.
     void postClear();
 
     // The Decode message for a model decode (public so the layout test can feed it).
-    static Ft8Udp::DecodeFields fieldsFor(const Ft8PocDecode& decode);
+    static Ft8Udp::DecodeFields fieldsFor(const Ft8Decode& decode);
     // Whether a Reply request names this decode (replyToCQ, mainwindow.cpp:13283-13322, which searches
     // the Band Activity text for the very line): the same time, SNR, DT (to a tenth, -0.0 as 0.0),
     // offset, mode character and message. A trailing "?" and an AP tag are not part of the message.
-    static bool replyMatches(const Ft8Udp::Request& reply, const Ft8PocDecode& decode);
+    static bool replyMatches(const Ft8Udp::Request& reply, const Ft8Decode& decode);
 
 signals:
     // Each accepted request, after it has been acted on if the server does it (Replay), else for
@@ -126,7 +126,7 @@ private:
     QString m_id;
     QString m_version;
     QString m_revision;
-    Ft8PocConfig::Network m_config;
+    Ft8ToolConfig::Network m_config;
     QUdpSocket* m_socket = nullptr;
     QTimer* m_heartbeat = nullptr;
     QHostAddress m_server;

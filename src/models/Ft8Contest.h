@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), item 14: the Special Operating Activities that use FT8 / FT4 messages and
+// FT8/FT4 tool: the Special Operating Activities that use FT8 / FT4 messages and
 // the rules around them, from WSJT-X 3.0.2: NA VHF, EU VHF, ARRL Field Day, FT Roundup messages (WSJT-X's "RTTY"),
 // WW Digi and ARRL Digi. Item 15 adds Fox and Hound (the FT8 DXpedition mode, regular, not SuperFox): they are
 // activities here but not contests (isContest()). SuperFox and Q65 Pileup are not activities here. Pure: no
@@ -17,7 +17,7 @@
 //   the comments text      logqso.cpp:296-345
 //   the exchange boxes     Configuration.cpp:227-293 (validators), 4732-4750 (editingFinished)
 
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QString>
 
@@ -33,7 +33,7 @@ namespace Ft8Contest {
 
 // Configuration::special_op_id (Configuration.cpp:1636): the activity, None while the group box is off. An id
 // that is not an activity here (Q65 Pileup, anything unknown) is None.
-Ft8SpecOp activity(const Ft8PocConfig::Contest& c);
+Ft8SpecOp activity(const Ft8ToolConfig::Contest& c);
 Ft8SpecOp fromId(int id);
 inline int id(Ft8SpecOp op) { return int(op); }
 // The ids of the contests, in the settings page's order (NA VHF, EU VHF, Field Day, FT Roundup, WW Digi, ARRL Digi).
@@ -94,7 +94,7 @@ bool finalizeQso(Ft8SpecOp op, Ft8LogQso& q, QString* error);
 
 // logqso.cpp:296-345: what the dialog's comments start with for the activity. `current` is what the dialog
 // would otherwise hold; it is returned unchanged unless the setting and the conditions say otherwise.
-QString commentsFor(Ft8SpecOp op, const Ft8PocConfig::Contest& c, const Ft8PocConfig::Logging& l,
+QString commentsFor(Ft8SpecOp op, const Ft8ToolConfig::Contest& c, const Ft8ToolConfig::Logging& l,
                     const QString& current);
 
 } // namespace Ft8Contest

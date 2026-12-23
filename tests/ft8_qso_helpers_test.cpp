@@ -1,4 +1,4 @@
-// FT8 PoC, transmit (item 12e): the pure pieces behind the QSO controls. The generator adapter that
+// FT8/FT4 tool, transmit: the pure pieces behind the QSO controls. The generator adapter that
 // joins the sequencer to ft8GenStdMsgs, WSJT-X's blind-QSY rule, the keyboard map and the Tx Macros
 // encode check. No widgets, no radio.
 #include "models/Ft8BlindQsy.h"

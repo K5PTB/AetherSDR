@@ -143,7 +143,7 @@ VARIANCES = [
     ("V1 My Call / Tx colors beat every other rule", "rule",
      lambda d: d.detail.get("oracle rule") in ("myCall", "tx"),
      "WSJT-X sets the My Call / Transmitted-message colors AFTER the worked-before and CQ colors, whatever the rule order "
-     "(widgets/displaytext.cpp:620-648 after :496-562). Ours judges them like every other rule, by list order (Paul 2026-12-09: "
+     "(widgets/displaytext.cpp:620-648 after :496-562). Ours judges them like every other rule, by list order ("
      "models/Ft8Highlighter.cpp matchedKeys, 'My call' block; pick() at :17)."),
     ("V2 foreground and background of two rules composed", "composed", lambda d: True,
      "WSJT-X draws the background of the highest rule that has one and the foreground of the highest that has one "
@@ -152,13 +152,13 @@ VARIANCES = [
     ("V6 the appended text of a continent / zone rule is the continent / zone", "appended",
      lambda d: ZONE_TEXT.match(d.detail["oracle"]) is not None,
      "When the top rule is a continent or zone rule WSJT-X appends 'OC', 'CQ Zone 3', 'ITU Zone 6' instead of the country "
-     "(widgets/displaytext.cpp:392-405). Ours always shows the country (gui/Ft8PocDialog.cpp decodeCells)."),
+     "(widgets/displaytext.cpp:392-405). Ours always shows the country (gui/Ft8Window.cpp decodeCells)."),
     ("V7 country names are not abbreviated", "appended",
      lambda d: d.detail["ours"] and wsjtx_abbreviate(d.detail["ours"], d.sw.get("includeWae", False)) == d.detail["oracle"],
      "WSJT-X shortens names (Islands -> Is., United States -> U.S.A., Fed. Rep. of Germany -> Germany ...) "
      "(widgets/displaytext.cpp:370-398, 441-466). Ours shows the cty.dat name (models/Ft8Highlighter.cpp countryName: only the WAE rule)."),
-    # V3, V4, V5, V9, V10 were FIXED 2026-12-11 (Paul: fix them; portable calls as WSJT-X), and V8 (country on 73 lines,
-    # Paul: as WSJT-X): any return of them fails.
+    # V3, V4, V5, V9, V10 were FIXED 2026-12-11, and V8 (country on 73 lines,
+    # as WSJT-X): any return of them fails.
 ]
 
 

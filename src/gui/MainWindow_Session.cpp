@@ -17,7 +17,7 @@
 #include "ExperimentalRadioSupport.h"
 #include "FloatingRestorePolicy.h"
 #include "FramelessMessageBox.h"
-#include "Ft8PocDialog.h"
+#include "Ft8Window.h"
 #include "MixerControlAvailability.h"
 #include "PcMicGain.h"
 #include "PhoneCwApplet.h"
@@ -3630,19 +3630,19 @@ bool MainWindow::startAutomationBridge(const QString& sockName)
         [this]() { return automationKiwiSdrSnapshot(); });
     // The FT8/FT4 tool's test support: all three ask the open window, none can key the transmitter.
     m_automation->setFt8SnapshotHandler([this](const QString& selector, int limit) -> QJsonObject {
-        if (!m_ft8PocDialog) {
+        if (!m_ft8Window) {
             return QJsonObject{{QStringLiteral("error"),
                                 QStringLiteral("the FT8/FT4 window is not open (Tools -> FT8/FT4)")}};
         }
-        return m_ft8PocDialog->automationSnapshot(selector, limit);
+        return m_ft8Window->automationSnapshot(selector, limit);
     });
     m_automation->setFt8ReplayHandler([this](const QString& path, bool all) -> QJsonObject {
-        if (!m_ft8PocDialog) {
+        if (!m_ft8Window) {
             return QJsonObject{{QStringLiteral("ok"), false},
                                {QStringLiteral("error"), QStringLiteral("the FT8/FT4 window is not open (Tools -> FT8/FT4)")}};
         }
         QString error;
-        if (!m_ft8PocDialog->replayFiles(path, all, &error)) {
+        if (!m_ft8Window->replayFiles(path, all, &error)) {
             return QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("refused: ") + error}};
         }
         return QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("started"), true},
@@ -3650,18 +3650,18 @@ bool MainWindow::startAutomationBridge(const QString& sockName)
     });
     m_automation->setFt8InjectHandler(
         [this](const QString& message, int snr, double dt, int hz, bool nextSlot) -> QJsonObject {
-            if (!m_ft8PocDialog) {
+            if (!m_ft8Window) {
                 return QJsonObject{{QStringLiteral("ok"), false},
                                    {QStringLiteral("error"), QStringLiteral("the FT8/FT4 window is not open (Tools -> FT8/FT4)")}};
             }
-            Ft8Jt9PocModel::Injection inj;
+            Ft8ReceiveModel::Injection inj;
             inj.message = message;
             inj.snr = snr;
             inj.dt = dt;
             inj.hz = hz;
             inj.nextSlot = nextSlot;
             QString error;
-            if (!m_ft8PocDialog->injectDecode(inj, &error)) {
+            if (!m_ft8Window->injectDecode(inj, &error)) {
                 return QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("refused: ") + error}};
             }
             return QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("simulated"), true},

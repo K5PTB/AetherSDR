@@ -160,7 +160,7 @@ def compare_all(args, ini):
             print("   %s %s" % (cfg, json.dumps(det, ensure_ascii=False)))
     print("\nCandidate variances (the lead decides):")
     print(" - I1: WSJT-X's rule has a foreground and a background (scheme 2); ours keeps one color per rule, the background, "
-          "else the foreground (models/Ft8PocConfig.h:108-114; models/Ft8WsjtxImport.cpp highlightColor). "
+          "else the foreground (models/Ft8ToolConfig.h:108-114; models/Ft8WsjtxImport.cpp highlightColor). "
           "WSJT-X draws both (models/DecodeHighlightingModel.cpp:44-61, widgets/displaytext.cpp:118-145).")
     print(" - I2: when a configuration stores no frequency list WSJT-X uses its built-in one, which has two 'All'-mode rows, QO-100 "
           "Uplink 2400.040 MHz and Downlink 10489.540 MHz (models/FrequencyList.cpp:367, :382); ours does not have them "

@@ -1,4 +1,4 @@
-// FT8 PoC logging (sprint item 12f): the ADIF record against WSJT-X's QSOToADIF (logbook.cpp:77-181, worked
+// FT8/FT4 tool logging: the ADIF record against WSJT-X's QSOToADIF (logbook.cpp:77-181, worked
 // out by hand below), the prompt / auto-log / neither decision, the Log QSO dialog's defaults, the log file,
 // worked-before, the logger's steps in WSJT-X's order, the Cloudlog / Wavelog and eQSL requests, and that no
 // secret reaches the saved config. Every socket is on 127.0.0.1; no real service is contacted and the real
@@ -11,7 +11,7 @@
 #include "models/Ft8Log.h"
 #include "models/Ft8LogSecrets.h"
 #include "models/Ft8LogUploads.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 #include "models/Ft8QsoLogger.h"
 #include "models/Ft8QsoSequencer.h"
 #include "models/Ft8UdpServer.h"
@@ -125,7 +125,7 @@ void adif()
 
 void decision()
 {
-    Ft8PocConfig::Logging l;
+    Ft8ToolConfig::Logging l;
     check(l.promptToLog == false && l.autoLog && l.contestingOnly,
           "the stored defaults are PromptToLog off, AutoLog on, ContestingOnly on (Configuration.cpp:2608-2610)");
     check(Ft8Log::decide(l) == Ft8Log::Action::Prompt,
@@ -149,7 +149,7 @@ void dialogDefaults()
     c.rptRcvd = QStringLiteral("-10");
     c.on = utc(2026, 12, 10, 15, 23, 45);
     c.off = utc(2026, 12, 10, 15, 24, 30);
-    Ft8PocConfig::Logging l;
+    Ft8ToolConfig::Logging l;
     auto make = [&] { return Ft8Log::initialQso(c, QStringLiteral("FT8"), 14075500, QStringLiteral("20m"),
                                                  QStringLiteral("K5PTB"), QStringLiteral("EM13"), l); };
     Ft8LogQso q = make();
@@ -192,7 +192,7 @@ void dialogDefaults()
     check(q.propMode.isEmpty() && q.satellite.isEmpty() && q.satMode.isEmpty(),
           "...the satellite fields are dropped when the propagation mode is not SAT (logqso.cpp:430)");
 
-    Ft8PocConfig::Logging::Remember r;
+    Ft8ToolConfig::Logging::Remember r;
     r.saveComments = false;
     q.comments = QStringLiteral("x");
     q.txPower = QStringLiteral("100");
@@ -260,7 +260,7 @@ void loggerSteps()
     secrets.setEqslPassword(QStringLiteral("pw&1+2"));
 
     Ft8UdpServer udp;
-    Ft8PocConfig::Network nw;
+    Ft8ToolConfig::Network nw;
     nw.udpServer = QStringLiteral("127.0.0.1");
     nw.udpPort = server.socket.localPort();
     udp.setConfig(nw);
@@ -280,7 +280,7 @@ void loggerSteps()
         fileAtWorked = QString::fromLatin1(f.readAll());
     });
 
-    Ft8PocConfig::Logging cfg;   // every group off
+    Ft8ToolConfig::Logging cfg;   // every group off
     logger.setConfig(cfg);
     const Ft8LogQso q = sampleQso();
     check(logger.accept(q), "accept: the QSO is logged");
@@ -422,7 +422,7 @@ void secretsStayOutOfTheConfig()
     check(!store->values.contains(QString::fromLatin1(Ft8LogSecrets::kEqslKey)), "an empty value deletes the entry");
     secrets.setEqslPassword(QStringLiteral("pa$$w0rd-XYZ"));
 
-    Ft8PocConfig c;
+    Ft8ToolConfig c;
     c.logging.cloudlog = true;
     c.logging.cloudlogUrl = QStringLiteral("https://log.example.org");
     c.logging.cloudlogStationId = 3;
@@ -430,12 +430,12 @@ void secretsStayOutOfTheConfig()
     c.logging.eqslUser = QStringLiteral("K5PTB");
     c.logging.eqslNick = QStringLiteral("Home");
     c.logging.remember.txPower = QStringLiteral("50");
-    const QByteArray json = QJsonDocument(Ft8PocConfig::toDocument({}, c)).toJson(QJsonDocument::Compact);
+    const QByteArray json = QJsonDocument(Ft8ToolConfig::toDocument({}, c)).toJson(QJsonDocument::Compact);
     check(!json.contains("SEKRET-KEY-123") && !json.contains("pa$$w0rd-XYZ") && !json.contains("stored-key"),
           "neither secret is in the saved JSON");
     check(json.contains("log.example.org") && json.contains("K5PTB") && json.contains("Home"),
           "...while the URL, station id, user and QTH are (the grep is not vacuous)");
-    check(Ft8PocConfig::fromDocument(Ft8PocConfig::toDocument({}, c)).logging == c.logging, "the logging section round-trips");
+    check(Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c)).logging == c.logging, "the logging section round-trips");
 }
 
 } // namespace
@@ -452,7 +452,7 @@ void simulatedQso()
     secrets.setCloudlogApiKey(QStringLiteral("cl-key-123"));
     secrets.setEqslPassword(QStringLiteral("pw"));
     Ft8UdpServer udp;
-    Ft8PocConfig::Network nw;
+    Ft8ToolConfig::Network nw;
     nw.udpServer = QStringLiteral("127.0.0.1");
     nw.udpPort = server.socket.localPort();
     udp.setConfig(nw);
@@ -466,7 +466,7 @@ void simulatedQso()
     logger.eqsl()->setEndpoint(QUrl(eqsl.url() + QStringLiteral("/qslcard/importADIF.cfm")));
     int worked = 0;
     logger.setWorkedSink([&](const Ft8LogQso&) { ++worked; });
-    Ft8PocConfig::Logging cfg;
+    Ft8ToolConfig::Logging cfg;
     cfg.n1mm = true;
     cfg.n1mmServer = QStringLiteral("127.0.0.1");
     cfg.n1mmPort = n1mm.socket.localPort();
@@ -521,7 +521,7 @@ void simulatedQso()
     check(QFileInfo::exists(logger.logPath()) && worked == 2, "...and the real log and worked-before");
 }
 
-// Not in WSJT-X (Paul, 2026-12-11): a QSO logged here is also appended to the app's ADIF log (the file chosen in
+// Not in WSJT-X: a QSO logged here is also appended to the app's ADIF log (the file chosen in
 // SpotHub > Display), which the provider watches, so the highlights and spot colors are current without a
 // re-export; the reload counts it once. Never for a simulated QSO, with the option off, twice into our own log,
 // or into a file that is not there.
@@ -569,7 +569,7 @@ void appLog()
     });
     QStringList warnings;
     QObject::connect(&logger, &Ft8QsoLogger::warning, [&](const QString& w) { warnings << w; });
-    Ft8PocConfig::Logging cfg;
+    Ft8ToolConfig::Logging cfg;
     logger.setConfig(cfg);
 
     const Ft8LogQso q = sampleQso();

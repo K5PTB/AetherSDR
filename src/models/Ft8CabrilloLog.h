@@ -2,12 +2,12 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), item 14: the contest (Cabrillo) log, WSJT-X 3.0.2's models/CabrilloLog.cpp and
+// FT8/FT4 tool: the contest (Cabrillo) log, WSJT-X 3.0.2's models/CabrilloLog.cpp and
 // widgets/ExportCabrillo.cpp. Every contest QSO that is logged is added (logqso.cpp:417); the log can be shown,
 // reset (mainwindow.cpp:11971) and exported (:11991). WSJT-X keeps it in its SQLite database; this one is a plain
 // tab-separated file in the FT8 data folder (next to our own ADIF log), never WSJT-X's. Pure: no widgets.
 
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QDateTime>
 #include <QList>
@@ -49,9 +49,9 @@ public:
     // export_qsos (CabrilloLog.cpp:253-278): "QSO: %1 DG %2 %3 %4 %5 %6" per QSO, oldest first.
     QString qsoLines(const QString& myCall) const;
     // ExportCabrillo::save_log (ExportCabrillo.cpp:77-128): the whole file.
-    QString exportText(const Ft8PocConfig::Contest::Cabrillo& header, const QString& myCall) const;
+    QString exportText(const Ft8ToolConfig::Contest::Cabrillo& header, const QString& myCall) const;
     // Writes it where the operator chose.
-    bool exportTo(const QString& path, const Ft8PocConfig::Contest::Cabrillo& header, const QString& myCall,
+    bool exportTo(const QString& path, const Ft8ToolConfig::Contest::Cabrillo& header, const QString& myCall,
                   QString* error = nullptr) const;
 
 private:

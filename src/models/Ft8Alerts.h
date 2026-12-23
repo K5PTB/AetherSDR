@@ -2,7 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9): the Alerts page's logic, pure so it is
+// FT8/FT4 tool: the Alerts page's logic, pure so it is
 // unit-tested without a sound card. Three parts:
 //  - Ft8Alerts::category(): which alert category a decoded message belongs to;
 //  - Ft8AlertGate: the rate limit, one alert per decode stage;
@@ -29,7 +29,7 @@
 // (MSK144's), and WSJT-X's recorded voices (Qt TextToSpeech is not in this build).
 
 #include "models/Ft8Highlighter.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 #include <QByteArray>
 #include <QList>
@@ -44,8 +44,8 @@ public:
     // The highest-priority enabled category the message belongs to; empty for none, or when
     // audio alerts are off. `ctx` is the one the highlighter is given (it needs `filters`
     // for the Ignore List).
-    static QString category(const QString& message, const Ft8PocConfig::Alerts& alerts,
-                            const Ft8PocConfig::Highlight& highlight, const Ft8HighlightContext& ctx);
+    static QString category(const QString& message, const Ft8ToolConfig::Alerts& alerts,
+                            const Ft8ToolConfig::Highlight& highlight, const Ft8HighlightContext& ctx);
 
     // The Wanted list against a message (see the header).
     static bool matchesWanted(const QString& message, const QStringList& wanted);

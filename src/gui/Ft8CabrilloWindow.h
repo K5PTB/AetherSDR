@@ -2,12 +2,12 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
-// FT8 PoC (local branch poc/ft8-jt9), item 14: the contest log window and the export dialog, WSJT-X 3.0.2's
+// FT8/FT4 tool: the contest log window and the export dialog, WSJT-X 3.0.2's
 // widgets/CabrilloLogWindow.* and widgets/ExportCabrillo.*, styled like the settings window. Reached from the
 // FT8 window's File menu. The log itself is Ft8CabrilloLog; the window only shows it.
 
 #include "CanonWindow.h"
-#include "models/Ft8PocConfig.h"
+#include "models/Ft8ToolConfig.h"
 
 class QLabel;
 class QLineEdit;
@@ -37,12 +37,12 @@ private:
 class Ft8CabrilloExportDialog : public CanonWindow {
     Q_OBJECT
 public:
-    explicit Ft8CabrilloExportDialog(const Ft8PocConfig::Contest::Cabrillo& header, QWidget* parent = nullptr);
-    Ft8PocConfig::Contest::Cabrillo header() const;
+    explicit Ft8CabrilloExportDialog(const Ft8ToolConfig::Contest::Cabrillo& header, QWidget* parent = nullptr);
+    Ft8ToolConfig::Contest::Cabrillo header() const;
 
 signals:
     // OK: the fields as they are, to be remembered and exported.
-    void exportRequested(const AetherSDR::Ft8PocConfig::Contest::Cabrillo& header);
+    void exportRequested(const AetherSDR::Ft8ToolConfig::Contest::Cabrillo& header);
 
 private:
     QLineEdit* m_location{nullptr};
@@ -63,4 +63,4 @@ private:
 
 } // namespace AetherSDR
 
-Q_DECLARE_METATYPE(AetherSDR::Ft8PocConfig::Contest::Cabrillo)
+Q_DECLARE_METATYPE(AetherSDR::Ft8ToolConfig::Contest::Cabrillo)

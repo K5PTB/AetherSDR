@@ -20,7 +20,7 @@ namespace AetherSDR {
 namespace {
 
 // The first enabled rule among `types`, in priority order, decides alone.
-void pick(const QList<Ft8PocConfig::Highlight::Rule>& rules, const QSet<QString>& types, Ft8Highlight& out)
+void pick(const QList<Ft8ToolConfig::Highlight::Rule>& rules, const QSet<QString>& types, Ft8Highlight& out)
 {
     for (int i = 0; i < rules.size(); ++i) {
         const auto& r = rules[i];
@@ -64,7 +64,7 @@ void Ft8Highlighter::applyExternal(QList<Ft8ExternalHighlight>& list, const QStr
     while (list.size() > kMaxExternal) list.removeFirst();
 }
 
-Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8PocConfig::Highlight& cfg,
+Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8ToolConfig::Highlight& cfg,
                                       const Ft8HighlightContext& ctx)
 {
     Ft8Highlight out;
@@ -88,7 +88,7 @@ Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8PocConfig
     return out;
 }
 
-QSet<QString> Ft8Highlighter::matchedKeys(const QString& message, const Ft8PocConfig::Highlight& cfg,
+QSet<QString> Ft8Highlighter::matchedKeys(const QString& message, const Ft8ToolConfig::Highlight& cfg,
                                           const Ft8HighlightContext& ctx)
 {
     const QStringList words = message.toUpper().split(QLatin1Char(' '), Qt::SkipEmptyParts);
@@ -162,7 +162,7 @@ QSet<QString> Ft8Highlighter::matchedKeys(const QString& message, const Ft8PocCo
     // My call (displaytext.cpp:620-648): a message to me is "My Call"; one that
     // only mentions me is "Transmitted message" (which, for a receive-only
     // tool, is not yet ever our own). They are ordinary matches, judged by the
-    // rule order like every other rule (Paul, 2026-12-09): a Filters menu rule
+    // rule order like every other rule: a Filters menu rule
     // placed above them, such as "worked before", wins even on a message to me.
     if (!ctx.myCall.isEmpty() && !words.isEmpty()) {
         const QString mine = ctx.myCall.toUpper();

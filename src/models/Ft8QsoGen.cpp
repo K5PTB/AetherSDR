@@ -13,7 +13,7 @@ void Ft8QsoGen::setStation(const QString& myCall, const QString& myGrid)
     m_myGrid = myGrid.trimmed().toUpper();
 }
 
-void Ft8QsoGen::setContest(const Ft8PocConfig::Contest& contest)
+void Ft8QsoGen::setContest(const Ft8ToolConfig::Contest& contest)
 {
     m_specOp = Ft8Contest::activity(contest);
     m_fieldDayExchange = contest.fieldDayExchange.trimmed().toUpper();

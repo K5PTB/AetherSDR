@@ -1,4 +1,4 @@
-// FT8 PoC: what differs between FT8 and FT4 (Ft8Mode.h) against WSJT-X 3.0.2: the slot maths on
+// FT8/FT4 tool: what differs between FT8 and FT4 (Ft8Mode.h) against WSJT-X 3.0.2: the slot maths on
 // times with half seconds, the constants jt9 is given, and jt9's decode line with its '~' (FT8) or
 // '+' (FT4) mode column.
 #include "models/Ft8Mode.h"
