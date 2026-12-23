@@ -1289,6 +1289,18 @@
   "split": "",
   "confidence": "medium"
  },
+ "models/Ft8CabrilloLog.h": {
+  "tag": "universal",
+  "note": "The FT8/FT4 contest log and its Cabrillo export: a file beside the ADIF log; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Contest.h": {
+  "tag": "universal",
+  "note": "The FT8/FT4 contests' names, exchanges and logging rules (WSJT-X's); radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8DecodeFilter.h": {
   "tag": "universal",
   "note": "WSJT-X decode filters (hide, show-only, CQ only, ignore lists) applied to decoded messages; radio-agnostic.",

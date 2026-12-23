@@ -5,6 +5,7 @@
 
 #include "BandSettings.h"
 #include "DecoderAudioModel.h"
+#include "Ft8Contest.h"
 #include "Ft8Jt9Decoder.h"
 #include "Ft8Message.h"
 #include "Ft8ReplayFile.h"
@@ -287,6 +288,7 @@ Ft8DecoderSettings Ft8ReceiveModel::decoderSettings() const
     s.highHz = c.waterfall.endHz;
     s.myCall = myCall();
     s.myGrid = myGrid();
+    s.expectedExchange = Ft8Contest::nexpDecode(Ft8Contest::activity(c.contest));
     s.multithread = c.decoder.multithread;
     return s;
 }

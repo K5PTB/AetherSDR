@@ -10,6 +10,7 @@
 #include "CanonScrollBarStyle.h"
 #include "CanonTableStyle.h"
 #include "FramelessResizer.h"
+#include "Ft8CabrilloWindow.h"
 #include "Ft8ConfigDialog.h"
 #include "Ft8LogQsoDialog.h"
 #include "Ft8QsoPanel.h"
@@ -27,6 +28,7 @@
 #include "GuardedSlider.h"
 #include "models/BandSettings.h"
 #include "models/Ft8AlertPlayer.h"
+#include "models/Ft8CabrilloLog.h"
 #include "models/Ft8Jt9Version.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8WsjtxCredit.h"
@@ -849,6 +851,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
 
     m_logger = new Ft8QsoLogger(this);
     m_logger->setUdp(m_udp);
+    m_contestLog = std::make_unique<Ft8CabrilloLog>();
+    m_logger->setContestLog(m_contestLog.get());
     m_logger->setAppLogSource([] {
         return AppSettings::instance().value(QStringLiteral("DxccAdifFilePath"), QString()).toString();
     });
@@ -1079,13 +1083,17 @@ void Ft8Window::applyLogging()
     m_logger->setConfig(m_model->config().logging);
     m_uploads->setConfig(m_model->config().logging);
     m_logger->setLogDir(Ft8Saver::allTxtDir(m_model->config().saving));
+    const QString contestPath = Ft8CabrilloLog::filePath(Ft8Saver::allTxtDir(m_model->config().saving));
+    if (m_contestLog->path() != contestPath) m_contestLog->setPath(contestPath);
+    updateContest();
     if (m_dxcc && m_logger->logPath() != before) m_dxcc->loadOwnLog(m_logger->logPath());
 }
 
 // The fields as they start, with what the window retained from the QSO before.
 Ft8LogQso Ft8Window::logEntry(const WaitingQso& w) const
 {
-    return Ft8Log::initialQso(w.qso, w.mode, w.freqHz, w.band, m_model->myCall(), m_model->myGrid(), m_model->config().logging);
+    return Ft8Log::initialQso(w.qso, w.mode, w.freqHz, w.band, m_model->myCall(), m_model->myGrid(), m_model->config().logging,
+                              m_model->config().contest);
 }
 
 void Ft8Window::onLogQsoRequested(const Ft8QsoComplete& complete, bool automatic)
@@ -1120,6 +1128,7 @@ QString Ft8Window::logQso(const Ft8LogQso& qso, const Ft8ToolConfig::Logging::Re
     m_loggedCall = qso.call.trimmed().toUpper();
     m_loggedBand = qso.band;
     m_qsoPanel->finishQso(qso.call);
+    if (m_contestWindow) m_contestWindow->refresh();
     if (remember != m_model->config().logging.remember) {
         Ft8ToolConfig cfg = m_model->config();
         cfg.logging.remember = remember;
@@ -1143,6 +1152,65 @@ void Ft8Window::openLogDialog()
     connect(m_logDialog, &QObject::destroyed, this, &Ft8Window::openLogDialog, Qt::QueuedConnection);
     m_logDialog->show();
     m_logDialog->raise();
+}
+
+// ---- the contest log ----------------------------------------------------------------
+
+Ft8SpecOp Ft8Window::contest() const { return Ft8Contest::activity(m_model->config().contest); }
+
+void Ft8Window::updateContest()
+{
+    m_contestChip->setText(Ft8Contest::shortName(contest()));
+    m_contestChip->setToolTip(tr("%1. Settings, Special Operating Activity, changes it.").arg(Ft8Contest::pageName(contest())));
+    m_contestChip->setVisible(contest() != Ft8SpecOp::None);
+    if (m_contestWindow) m_contestWindow->refresh();
+}
+
+void Ft8Window::showContestLog()
+{
+    if (!m_contestWindow) m_contestWindow = new Ft8CabrilloWindow(m_contestLog.get(), this);
+    m_contestWindow->refresh();
+    m_contestWindow->show();
+    m_contestWindow->raise();
+}
+
+void Ft8Window::exportCabrillo()
+{
+    Ft8ToolConfig::Contest::Cabrillo header = m_model->config().contest.cabrillo;
+    if (header.callsign.isEmpty()) header.callsign = m_model->myCall();
+    Ft8CabrilloExportDialog dlg(header, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    Ft8ToolConfig cfg = m_model->config();
+    cfg.contest.cabrillo = dlg.header();
+    m_model->setConfig(cfg);
+    saveSoon();
+    const QString path = QFileDialog::getSaveFileName(this, tr("Save Cabrillo log"), Ft8Saver::allTxtDir(cfg.saving),
+                                                      tr("Cabrillo log (*.cbr *.log)"));
+    if (path.isEmpty()) return;
+    QString error;
+    if (m_contestLog->exportTo(path, m_model->config().contest.cabrillo, m_model->myCall(), &error)) error = tr("Cabrillo log saved: %1").arg(path);
+    showWarning(error);
+}
+
+void Ft8Window::resetContestLog()
+{
+    CanonMessageBox box(tr("Reset contest log"), tr("Start an empty contest log?"), this);
+    box.setInformativeText(tr("Do this before a new contest. The old log is kept beside it under another name, and the "
+                              "QSOs stay in the ADIF log."));
+    QPushButton* cancel = box.addButton(tr("Cancel"), CanonMessageBox::Role::Reject);
+    QPushButton* reset = box.addButton(tr("Reset"), CanonMessageBox::Role::Accept);
+    box.setDefaultButton(cancel);
+    box.exec();
+    if (box.clickedButton() != reset) return;
+    QString kept, error;
+    if (!m_contestLog->reset(QDateTime::currentDateTimeUtc(), &kept, &error)) {
+        showWarning(error);
+        return;
+    }
+    // The serial numbers start again; not with the exchange SCC, whose numbers aren't serials (11979).
+    if (m_model->config().contest.rttyExchange != QLatin1String("SCC")) m_qsoPanel->setSerialNumber(1);
+    if (m_contestWindow) m_contestWindow->refresh();
+    if (!kept.isEmpty()) showWarning(tr("The old contest log is kept: %1").arg(kept));
 }
 
 // WSJT-X's keyPressEvent (mainwindow.cpp:3833), for a key no control in the window took. Escape is Halt Tx here, not
@@ -1212,6 +1280,10 @@ QWidget* Ft8Window::buildHeaderBar()
     m_warning = new WarningChip(bar);
     m_warning->setAccessibleName(tr("FT8 warning"));
     row->addWidget(m_warning);
+    m_contestChip = new QLabel(bar);   // labDXped (mainwindow.cpp:11111-11118)
+    m_contestChip->setObjectName(QStringLiteral("ft8ContestChip"));
+    m_contestChip->hide();
+    row->addWidget(m_contestChip);
     row->addStretch(1);
     row->addWidget(new WsjtxCreditButton(bar));   // right-justified, against the close button
     row->addSpacing(40);   // clear of the window's close button
@@ -1258,6 +1330,12 @@ void Ft8Window::buildStationControls()
             QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
         });
         logDir->setObjectName(QStringLiteral("ft8OpenLogDir"));
+        // WSJT-X's View > Contest Log, and File's export and reset (mainwindow.cpp:4870, 11991, 11971).
+        menu->addSeparator();
+        menu->addAction(tr("Contest log..."), this, &Ft8Window::showContestLog)->setObjectName(QStringLiteral("ft8ContestLog"));
+        menu->addAction(tr("Export Cabrillo log..."), this, &Ft8Window::exportCabrillo)->setObjectName(QStringLiteral("ft8ExportCabrillo"));
+        menu->addAction(tr("Reset contest log..."), this, &Ft8Window::resetContestLog)->setObjectName(QStringLiteral("ft8ResetContestLog"));
+        menu->addSeparator();
         // jt9's scratch folder for the slot in progress (not WSJT-X's: it has no such item).
         m_outputAction = menu->addAction(tr("Show jt9 working folder"), this, [this] {
             if (!m_model->outputDir().isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(m_model->outputDir()));
@@ -2834,6 +2912,7 @@ Ft8FalseDecodeFilter::Context Ft8Window::fdrContext(const Ft8Decode& d) const
     Ft8FalseDecodeFilter::Context c;
     c.reduceFalseDecodes = m_model->config().decoder.reduceFalseDecodes;
     c.mode = Ft8ModeInfo::fromName(d.mode);
+    c.specOpNone = contest() == Ft8SpecOp::None;
     const Ft8MultithreadSettings mt = m_model->effectiveMultithread();
     c.multithread = c.mode == Ft8Mode::Ft8 && mt.enabled;
     c.multithreadEarly = c.multithread && mt.decoderStart < 2;   // 2-Stage, 3-Stage (Ft8StageSchedule)
@@ -2989,6 +3068,7 @@ void Ft8Window::sendUdpStatus()
         s.transmitting = m_txCtl->isTransmitting();
         s.txMessage = m_txCtl->currentMessage();
     }
+    s.specialOp = quint8(contest());
     s.deCall = m_model->myCall();
     s.deGrid = m_model->myGrid();
     m_udp->setStatus(s);

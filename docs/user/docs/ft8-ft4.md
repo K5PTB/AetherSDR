@@ -105,7 +105,7 @@ Set the power at the radio as for any digital mode, then use **Pwr** at the bott
 
 One click is one contact. **Call CQ** stays lit while you call and through the contact, and goes dark as your last message starts: transmitting stops after it. Click again for the next contact. To stop earlier, click the lit button; a message on the air finishes.
 
-To call only some stations, choose or type a word in the field beside **Call CQ** first: `POTA` sends `CQ POTA`. It can be 1 to 4 letters or 3 digits. A new word joins the list, which you can edit on the **Transmit** page of the settings. The field is empty again when you close the window. It is off for a callsign such as `PJ4/K1ABC`, which leaves no room for one.
+To call only some stations, choose or type a word in the field beside **Call CQ** first: `POTA` sends `CQ POTA`. It can be 1 to 4 letters or 3 digits. A new word joins the list, which you can edit on the **Transmit** page of the settings. The field is empty again when you close the window. It is off in a contest, which has its own word, and for a callsign such as `PJ4/K1ABC`, which leaves no room for one.
 
 The message goes out in your own time slots: the even ones or the odd ones. The **TX even** button shows which, and a click changes it to **TX odd**. **Hold TX** keeps your transmit offset where it is when you pick a station.
 
@@ -183,7 +183,7 @@ When a contact is complete, the **Log QSO** window opens with what is known of i
 
 On the **Logging** page of the settings:
 
-- To log without the window, keep **Log automatically** on and turn **Contesting only** off.
+- To log every contact without the window, keep **Log automatically** on and turn **Contesting only** off.
 - To log only when you ask, turn off both **Prompt me to log QSO** and **Log automatically**.
 
 The **Transmit** page can clear the station or move the receive offset after a contact is logged.
@@ -201,6 +201,31 @@ The API key and the password are kept in the system keychain, not in the setting
 
 If the log can't be written, the window stays open and says why. The contact is not lost or sent anywhere until it is in the file.
 
+## Contests
+
+Choose the contest on the **Special Operating Activity** page of the settings. Its name then shows at the top of the window. These are here: NA VHF, EU VHF, ARRL Field Day, FT Roundup, WW Digi and ARRL Digi. Choose **None** when the contest is over.
+
+| Contest | What you send | What to fill in first |
+|---------|---------------|-----------------------|
+| NA VHF, WW Digi, ARRL Digi | Your 4-character grid | **My Grid** |
+| EU VHF | Report, serial number and 6-character grid | **My Grid**, with 6 characters |
+| ARRL Field Day | Class and section, like `6A SNJ` | **Field Day** |
+| FT Roundup | Report and state or province; with `DX`, a serial number | **FT Roundup** |
+
+- The CQ says `CQ TEST`, `CQ FD`, `CQ RU` or `CQ WW`. For another contest with the same exchange, turn on **CQ with individual contest name** and enter up to four letters.
+- Except in EU VHF, a contact starts with the exchange, so **Tx1** is left out.
+- **Tx#** is the next serial number. It goes up by one with each contact you log. You can change it.
+- With the settings of a new installation, contest contacts are logged at once, without the **Log QSO** window. If an exchange is missing, the window opens so that you can fill it in.
+- **DX Call** can't wait for a station in a contest. **Reply** and **Pounce** can.
+
+### Contest log and Cabrillo file
+
+Contest contacts go in the ADIF log like any other, and also in a contest log. In the **File** menu:
+
+1. **Reset contest log...** before each contest. The old log is kept beside the new one, under a name with the date.
+2. **Contest log...** shows the contacts.
+3. **Export Cabrillo log...** asks for the header lines and where to save the file. Check the file against the contest's rules before you send it: the window doesn't work out the score, and every contact is in it, duplicates too.
+
 ## Reference
 
 ### File menu
@@ -209,6 +234,7 @@ If the log can't be written, the window stays open and says why. The contact is 
 |------|--------------|
 | **Open...**, **Decode remaining files in directory...**, **Open folder...** | Decode saved slot `.wav` files. |
 | **Open log directory** | The folder with `ALL.TXT` and `wsjtx_log.adi`. |
+| **Contest log...**, **Export Cabrillo log...**, **Reset contest log...** | The contest log. See [Contests](#contests). |
 | **Show jt9 working folder** | `jt9`'s scratch folder while decoding. |
 | **About FT8/FT4...** | What the tool is, and WSJT-X's copyright notice. |
 

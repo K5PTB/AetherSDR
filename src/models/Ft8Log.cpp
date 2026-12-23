@@ -28,10 +28,10 @@ QByteArray fileHeader(const QDateTime& created, const QString& version)
 
 } // namespace
 
-Action decide(const Ft8ToolConfig::Logging& l)
+Action decide(const Ft8ToolConfig::Logging& l, Ft8SpecOp contest)
 {
     if (!l.promptToLog && !l.autoLog) return Action::None;
-    return l.autoLog && !l.contestingOnly ? Action::Auto : Action::Prompt;
+    return l.autoLog && (contest != Ft8SpecOp::None || !l.contestingOnly) ? Action::Auto : Action::Prompt;
 }
 
 QByteArray qsoToAdif(const Ft8LogQso& q)
@@ -59,6 +59,23 @@ QByteArray qsoToAdif(const Ft8LogQso& q)
     };
     for (const auto& [name, value] : optional) {
         if (!value->isEmpty()) t += field(name, *value);
+    }
+    // logbook.cpp:119-181. The serial number is the last word ("579 0012"), or follows the report ("570012 JO65AB").
+    const auto serial = [](const QStringList& w) {
+        if (w.size() < 2) return QString();
+        if (w.last().toUInt() > 0) return w.last();
+        return w.first().toUInt() > 0 && w.first().size() > 3 ? w.first().mid(2) : QString();
+    };
+    const QStringList sent = q.xSent.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const QStringList rcvd = q.xRcvd.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (const QString n = serial(sent); !n.isEmpty()) t += field("stx", n);
+    if (const QString n = serial(rcvd); !n.isEmpty()) {
+        t += field("srx", n);
+    } else if (rcvd.size() == 2 && q.contest == Ft8SpecOp::FieldDay) {
+        t += field("contest_id", QStringLiteral("ARRL-FIELD-DAY")) + field("SRX_STRING", q.xRcvd)
+             + field("class", rcvd.first()) + field("arrl_sect", rcvd.last());
+    } else if (rcvd.size() == 2 && q.contest == Ft8SpecOp::Rtty) {
+        t += field("state", rcvd.last());
     }
     return t.toLatin1();
 }
@@ -95,7 +112,8 @@ bool appendToLog(const QString& path, const QByteArray& record, const QDateTime&
 QString logFilePath(const QString& dir) { return QDir(dir).absoluteFilePath(QStringLiteral("wsjtx_log.adi")); }
 
 Ft8LogQso initialQso(const Ft8QsoComplete& c, const QString& mode, quint64 freqHz, const QString& band,
-                     const QString& myCall, const QString& myGrid, const Ft8ToolConfig::Logging& l)
+                     const QString& myCall, const QString& myGrid, const Ft8ToolConfig::Logging& l,
+                     const Ft8ToolConfig::Contest& contest)
 {
     const Ft8ToolConfig::Logging::Remember& r = l.remember;
     Ft8LogQso q;
@@ -120,6 +138,10 @@ Ft8LogQso initialQso(const Ft8QsoComplete& c, const QString& mode, quint64 freqH
         if (!c.rptSent.isEmpty()) q.comments += QStringLiteral("  Sent: ") + c.rptSent;
         if (!c.rptRcvd.isEmpty()) q.comments += QStringLiteral("  Rcvd: ") + c.rptRcvd;
     }
+    q.contest = Ft8Contest::activity(contest);
+    q.xSent = c.xSent;
+    q.xRcvd = c.xRcvd;
+    q.comments = Ft8Contest::commentsFor(q.contest, contest, l, q.comments);
     if (r.savePropMode) q.propMode = r.propMode;
     if (q.propMode == QLatin1String("SAT")) {
         if (r.saveSatellite) q.satellite = r.satellite;

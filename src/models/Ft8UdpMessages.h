@@ -67,7 +67,7 @@ struct DecodeFields {
 };
 
 // QSO Logged (NetworkMessage.hpp:296, and MessageClient::qso_logged, which adds the satellite fields and the Rx
-// frequency). The exchange fields are a contest's; they go out empty.
+// frequency). The exchange fields are a contest's.
 struct QsoLoggedFields {
     QDateTime timeOff;           // UTC
     QString dxCall;

@@ -3,8 +3,7 @@
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #pragma once
 // FT8/FT4 tool, transmit: the standard messages Tx1 to Tx6 for a QSO, as WSJT-X 3.0.2's MainWindow::genStdMsgs and
-// genCQMsg make them for FT8 and FT4 (widgets/mainwindow.cpp:9564-9783, 9466-9527). The contest activities are not
-// here yet.
+// genCQMsg make them for FT8 and FT4 (widgets/mainwindow.cpp:9564-9783, 9466-9527), with the contests' exchanges.
 //
 // Tx1 reply with grid        Tx2 report        Tx3 R+report
 // Tx4 RR73 (or RRR)          Tx5 73            Tx6 CQ
@@ -17,6 +16,8 @@
 // send compound calls as type 4 messages with a <hashed> call.
 //
 // One deliberate difference: with an empty My Call every message is empty. WSJT-X would make texts with a blank call.
+
+#include "models/Ft8Contest.h"
 
 #include <QRegularExpression>
 #include <QString>
@@ -36,6 +37,13 @@ struct Ft8StdMsgInput {
     // changes, or when there was none (lines 9712-9720).
     bool unconditional = false;
     QString lastCallsign;           // base call Tx5 was last generated for
+    // The contest. `myGrid` is then the whole grid: EU VHF sends 6 characters.
+    Ft8SpecOp contest = Ft8SpecOp::None;
+    QString fieldDayExchange;       // "6A SNJ"
+    QString rttyExchange;           // "NJ", "DX", "#"
+    int serial = 1;                 // EU VHF, and FT Roundup with "DX" or "#"
+    QString cqName;                 // after CQ in place of the contest's own word; empty: that word
+    bool tuMessage = false;         // FT Roundup in FT4: "TU; " before Tx3 (9657-9666); the sequencer knows when
 };
 
 struct Ft8StdMsgs {

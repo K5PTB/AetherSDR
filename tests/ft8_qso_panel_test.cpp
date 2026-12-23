@@ -1580,6 +1580,66 @@ void logging()
     check(g.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && g.w<QLineEdit>("ft8DxGrid")->text().isEmpty(), "Clear DX Grid clears only the grid");
 }
 
+void contests()
+{
+    Ft8ToolConfig cfg = config();
+    cfg.station.myGrid = QStringLiteral("EM10KL");
+    cfg.transmit.serialNumber = 12;
+    {
+        Rig r(cfg);
+        check(!r.w<QSpinBox>("ft8Serial")->isVisible(), "no serial number outside a contest");
+        r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+        r.panel.finishQso(QStringLiteral("W1AW"));
+        Ft8ToolConfig::Transmit t;
+        r.panel.collect(t);
+        check(t.serialNumber == 12, "...and logging a QSO doesn't count one");
+        QSignalSpy said(&r.panel, &Ft8QsoPanel::status);
+        r.panel.onDecode(dec(QStringLiteral("W5XYZ W1AW 3A CT"), -8, 1000));
+        check(said.size() == 1 && said.first().first().toString().contains(QLatin1String("ARRL Field Day")), "a contest's exchange outside it: the operator is told");
+    }
+    cfg.contest.enabled = true;
+    cfg.contest.selected = int(Ft8SpecOp::Rtty);
+    cfg.contest.rttyExchange = QStringLiteral("DX");
+    cfg.transmit.sendRR73 = true;
+    Rig r(cfg);
+    auto* serial = r.w<QSpinBox>("ft8Serial");
+    check(serial->isVisible() && serial->value() == 12, "FT Roundup with DX shows the number");
+    check(!r.w<QLineEdit>("ft8Tx1Text")->isEnabled() && r.tx(6) == QLatin1String("CQ RU W5XYZ EM10"), "Tx1 is left out and Tx6 says CQ RU");
+    QSignalSpy asked(&r.panel, &Ft8QsoPanel::logQsoRequested);
+    QSignalSpy kept(&r.panel, &Ft8QsoPanel::sequencingChanged);
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ RU W1AW FN31"), -8, 1000), Qt::NoModifier);
+    check(r.next() == 2 && r.tx(2) == QLatin1String("W1AW W5XYZ 549 0012"), "a double-click starts with Tx2, the exchange");
+    QTest::mouseDClick(r.w<QRadioButton>("ft8TxNext1"), Qt::LeftButton);
+    check(!r.w<QLineEdit>("ft8Tx1Text")->isEnabled(), "...and Tx1 can't be put back");
+    r.overStarts();
+    r.overEnds();
+    r.panel.onDecode(dec(QStringLiteral("W5XYZ W1AW R 579 CT"), -12, 1000));
+    r.overStarts();
+    check(asked.size() == 1 && asked.first().at(1).toBool(), "with RR73 for Tx4 a contest QSO is logged as it goes out, without the window");
+    const Ft8QsoComplete q = asked.isEmpty() ? Ft8QsoComplete{} : asked.first().first().value<Ft8QsoComplete>();
+    check(q.xSent == QLatin1String("549 0012") && q.xRcvd == QLatin1String("579 CT"), "...with both exchanges");
+    kept.clear();
+    r.panel.finishQso(QStringLiteral("K1ABC"));
+    check(serial->value() == 13 && kept.size() == 1 && r.tx(2).endsWith(QLatin1String("0012")),
+          "an earlier QSO logged late counts, and the QSO in progress keeps its number");
+    r.panel.finishQso(QStringLiteral("W1AW"));
+    Ft8ToolConfig::Transmit t;
+    r.panel.collect(t);
+    check(serial->value() == 14 && t.serialNumber == 14, "each logged QSO counts one, and it is kept");
+    serial->setValue(20);
+    check(r.tx(2).endsWith(QLatin1String("0020")), "a number the operator types is in the messages at once");
+    r.panel.setSerialNumber(1);
+    check(serial->value() == 1, "the reset starts again at 1");
+
+    cfg.contest.selected = int(Ft8SpecOp::EuVhf);
+    r.panel.setConfig(cfg, cfg.station.myCall, cfg.station.myGrid);
+    check(r.w<QLineEdit>("ft8Tx1Text")->isEnabled() && serial->isVisible() && serial->maximum() == 2047,
+          "EU VHF has Tx1 back, and numbers as far as its message goes");
+    cfg.contest.enabled = false;
+    r.panel.setConfig(cfg, cfg.station.myCall, cfg.station.myGrid);
+    check(!serial->isVisible() && r.tx(6) == QLatin1String("CQ W5XYZ EM10"), "without the contest everything is as before");
+}
+
 // The field beside Call CQ, as an operator leaves it: typed, then Return.
 void typeCq(Rig& r, const QString& word)
 {
@@ -1667,6 +1727,12 @@ void callCq()
                   && r.tx(6) == QLatin1String("CQ PJ4/W5XYZ"), "a call that leaves no room for a word calls a plain CQ");
         r.panel.setConfig(cfg, cfg.station.myCall, QString());
         check(!r.w<QPushButton>("ft8CallCq")->isEnabled(), "no grid: no CQ to call");
+        cfg.contest.enabled = true;
+        cfg.contest.selected = int(Ft8SpecOp::Rtty);
+        cfg.contest.rttyExchange = QStringLiteral("TX");
+        r.panel.setConfig(cfg, cfg.station.myCall, cfg.station.myGrid);
+        check(!r.w<QComboBox>("ft8CqField")->isEnabled() && r.tx(6) == QLatin1String("CQ RU W5XYZ EM10") && r.w<QPushButton>("ft8CallCq")->isEnabled(),
+              "a contest sends its own word");
         r.panel.setTxAvailable(false, QStringLiteral("no slice"));
         check(!r.w<QPushButton>("ft8CallCq")->isEnabled() && r.w<QPushButton>("ft8CallCq")->toolTip() == QLatin1String("no slice"), "no transmit: it says why");
     }
@@ -1689,6 +1755,12 @@ void messageSettings()
     Ft8ToolConfig::Transmit t = cfg.transmit;
     r.panel.collect(t);
     check(!t.skipTx1 && r.w<QLineEdit>("ft8Tx1Text")->isEnabled(), "a double-click on Tx1 puts it back, and that is what is saved");
+    cfg.contest.enabled = true;
+    cfg.contest.selected = int(Ft8SpecOp::Rtty);
+    cfg.contest.rttyExchange = QStringLiteral("TX");
+    Rig c(cfg);
+    c.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ RU W1AW FN31"), -8, 1000), Qt::NoModifier);
+    check(c.tx(5) == QLatin1String("W1AW W5XYZ 73"), "a contest sends 73");
 }
 
 int main(int argc, char** argv)
@@ -1720,6 +1792,7 @@ int main(int argc, char** argv)
     waitFeatures();
     replyButton();
     logging();
+    contests();
     everyStopClearsEveryArm();
     callCq();
     callCqLight();

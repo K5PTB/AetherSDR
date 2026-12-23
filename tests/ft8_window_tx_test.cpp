@@ -14,6 +14,7 @@
 #include "core/PskReporterClient.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/RadioConnection.h"
+#include "core/Ft8TxGenerator.h"
 #include "gui/Ft8LogQsoDialog.h"
 #include "gui/Ft8QsoPanel.h"
 #include "gui/Ft8WaterfallWidget.h"
@@ -31,6 +32,7 @@
 #include <QGeoView/QGVMapQGView.h>
 #include <QGeoView/QGVProjection.h>
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -38,6 +40,7 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QPushButton>
@@ -46,6 +49,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThreadPool>
+#include <QTimer>
 #include <QTimeZone>
 
 #include <functional>
@@ -189,6 +193,25 @@ struct Rig {
             clock = t;
             engine->tick();
         }
+    }
+    // The transmission keyNextSlot() began, to its end.
+    void playOver()
+    {
+        const qint64 slot = clock - clock % 15000;
+        const auto echo = [this](bool on) {
+            FlexStatusTestPeer::status(radio, QStringLiteral("interlock"),
+                {{QStringLiteral("state"), on ? QStringLiteral("TRANSMITTING") : QStringLiteral("READY")},
+                 {QStringLiteral("tx_client_handle"), on ? QStringLiteral("0x12345678") : QStringLiteral("0x00000000")}});
+            radio.transmitModel().setTransmitting(on);
+        };
+        echo(true);
+        std::vector<float> block(8192);
+        for (int left = 12000 + 303360; left > 0; left -= int(block.size())) audio.ft8TxGenerator()->process(block.data(), int(block.size()), 1);
+        for (int ms : {13140, 13340}) {
+            clock = slot + ms;
+            engine->tick();
+        }
+        echo(false);
     }
     bool keyed() const { return !xmits.isEmpty() && xmits.last() == QLatin1String("xmit 1"); }
 };
@@ -630,6 +653,67 @@ void logQso(const QString& dir)
 }
 
 // A logged QSO is uploaded: here to a server on 127.0.0.1, with a password from a keychain in memory.
+// A contest from the settings to the contest log.
+void contestQso(const QString& dir)
+{
+    const auto file = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    const auto action = [](Rig& r, const char* name) {
+        for (QAction* a : r.w<QPushButton>("ft8FileBtn")->menu()->actions()) {
+            if (a->objectName() == QLatin1String(name)) { return a; }
+        }
+        return static_cast<QAction*>(nullptr);
+    };
+    const QString path = dir + QStringLiteral("/cabrillo_log.tsv");
+    const auto fieldDay = [](Ft8ToolConfig& c) {
+        c.contest = {};
+        c.contest.enabled = true;
+        c.contest.selected = int(Ft8SpecOp::FieldDay);
+        c.contest.fieldDayExchange = QStringLiteral("6A SNJ");
+        c.logging = {};
+        c.transmit.serialNumber = 5;
+        c.transmit.sendRR73 = true;
+    };
+    Rig r(fieldDay);
+    check(r.w<QLabel>("ft8ContestChip")->isVisible() && r.w<QLabel>("ft8ContestChip")->text() == QLatin1String("Field Day"), "the header names the contest");
+    check(r.decoder->settings.expectedExchange == 3, "the decoder is told which exchange to try");
+    r.decoder->decode("CQ FD W1AW FN31", -8, 1000);
+    r.doubleClick("CQ FD W1AW FN31");
+    r.keyNextSlot();
+    check(r.keyed() && r.engine->currentMessage() == QLatin1String("W1AW K1ABC 6A SNJ"), "a double-click sends the exchange");
+    r.playOver();
+    r.decoder->decode("K1ABC W1AW R 3A CT", -9, 1000);
+    r.released();
+    r.keyNextSlot();
+    check(r.keyed() && r.engine->currentMessage() == QLatin1String("W1AW K1ABC RR73"), "their R and exchange get RR73");
+    settle(50);
+    check(!r.window->findChild<Ft8LogQsoDialog*>() && file(path).contains("\tW1AW\t6A SNJ\t3A CT\n"), "the QSO is in the contest log, without a window");
+    check(file(dir + QStringLiteral("/wsjtx_log.adi")).contains("<class:2>3A <arrl_sect:2>CT"), "...and in the ADIF log");
+    action(r, "ft8ContestLog")->trigger();
+    auto* log = r.window->findChild<QTableWidget*>(QStringLiteral("ft8CabrilloTable"));
+    check(log && log->rowCount() == 1 && log->item(0, 3)->text() == QLatin1String("W1AW"), "Contest log shows it");
+
+    // The reset asks first.
+    const auto answer = [&r, &action](const char* button) {
+        QTimer::singleShot(0, [button] {
+            for (QPushButton* b : QApplication::activeModalWidget()->findChildren<QPushButton*>()) {
+                if (b->text() == QLatin1String(button)) { b->click(); }
+            }
+        });
+        action(r, "ft8ResetContestLog")->trigger();
+    };
+    answer("Cancel");
+    check(file(path).contains("W1AW") && log->rowCount() == 1, "Reset contest log asks, and Cancel leaves it");
+    answer("Reset");
+    check(file(path).isEmpty() && log->rowCount() == 0 && r.window->warningText().contains(QLatin1String("cabrillo_log_")), "Reset empties it, and says where the old one is");
+    check(r.w<QSpinBox>("ft8Serial")->value() == 1, "...and the numbers start again");
+    Ft8ToolConfig none = r.model->config();
+    none.contest.enabled = false;
+    none.save();   // for the rigs after this one
+}
+
 void uploads()
 {
     Ft8Fake::HttpServer eqsl;
@@ -637,6 +721,7 @@ void uploads()
     Ft8LogSecrets secrets(std::make_shared<Ft8Fake::MemoryStore>());
     secrets.setEqslPassword(QStringLiteral("pw"));
     Rig r([](Ft8ToolConfig& c) {
+        c.contest.enabled = false;   // the contest log refuses a QSO without an exchange
         c.logging.contestingOnly = false;
         c.logging.eqsl = true;
         c.logging.eqslUser = QStringLiteral("K1ABC");
@@ -743,6 +828,7 @@ void nextTransmission()
     Rig r([](Ft8ToolConfig& c) {   // the settings are the ones the tests before left
         c.decoder.mode = QStringLiteral("FT8");
         c.transmit.txFirst = true;
+        c.contest.enabled = false;
     });
     auto* next = r.w<QLabel>("ft8NextTx");
     r.window->qsoPanel()->refreshState();
@@ -813,6 +899,7 @@ int main(int argc, char** argv)
     labels();
     waterfallStopsForSilentOver();
     logQso(logs.path());
+    contestQso(logs.path());
     uploads();
     size();
     controlsLayout();

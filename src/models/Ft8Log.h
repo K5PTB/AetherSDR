@@ -8,6 +8,7 @@
 //   the first values  widgets/logqso.cpp:214-345 (initLogQSO)
 //   dialog or not     mainwindow.cpp:8113, logqso.cpp:353-354
 
+#include "models/Ft8Contest.h"
 #include "models/Ft8ToolConfig.h"
 
 #include <QByteArray>
@@ -39,15 +40,18 @@ struct Ft8LogQso {
     QString satellite;         // both only with propMode SAT
     QString satMode;
     QString freqRx;            // MHz, when it is not the Tx frequency
+    Ft8SpecOp contest = Ft8SpecOp::None;
+    QString xSent;             // the contest exchanges, "579 NJ"
+    QString xRcvd;
 };
 
 namespace Ft8Log {
 
 enum class Action { None, Prompt, Auto };
 
-// What happens when a QSO is complete. With WSJT-X's defaults (AutoLog and ContestingOnly on) a QSO outside a contest
-// opens the window. The Log QSO button always opens it.
-Action decide(const Ft8ToolConfig::Logging& l);
+// What happens when a QSO is complete. With WSJT-X's defaults (AutoLog and ContestingOnly on) a contest QSO is logged at
+// once and any other opens the window. The Log QSO button always opens it.
+Action decide(const Ft8ToolConfig::Logging& l, Ft8SpecOp contest);
 
 // The ADIF record, without <eor>. Lengths are in characters and the text is Latin-1, as WSJT-X writes it.
 QByteArray qsoToAdif(const Ft8LogQso& q);
@@ -62,7 +66,8 @@ QString logFilePath(const QString& dir);   // wsjtx_log.adi
 
 // What the Log QSO window starts with.
 Ft8LogQso initialQso(const Ft8QsoComplete& complete, const QString& mode, quint64 freqHz, const QString& band,
-                     const QString& myCall, const QString& myGrid, const Ft8ToolConfig::Logging& l);
+                     const QString& myCall, const QString& myGrid, const Ft8ToolConfig::Logging& l,
+                     const Ft8ToolConfig::Contest& contest);
 // The window's memory after a QSO was logged (LogQSO::storeSettings, logqso.cpp:190-212).
 void remember(Ft8ToolConfig::Logging::Remember& r, const Ft8LogQso& q);
 

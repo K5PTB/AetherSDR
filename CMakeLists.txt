@@ -1742,6 +1742,8 @@ set(MODEL_SOURCES
     src/models/Ft8UdpMessages.cpp
     src/models/Ft8UdpServer.cpp
     src/models/Ft8Pack77.cpp
+    src/models/Ft8CabrilloLog.cpp
+    src/models/Ft8Contest.cpp
     src/models/Ft8Log.cpp
     src/models/Ft8LogSecrets.cpp
     src/models/Ft8LogUploads.cpp
@@ -1963,6 +1965,7 @@ set(GUI_SOURCES
     src/gui/Ft8LogQsoDialog.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8QrzCard.cpp
+    src/gui/Ft8CabrilloWindow.cpp
     src/gui/Ft8ConfigDialog.cpp
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/AprsSymbolIcons.cpp

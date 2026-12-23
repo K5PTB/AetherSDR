@@ -510,7 +510,7 @@ void Ft8Jt9Decoder::startStage(int stage)
     pr.n2pass = 2;
     pr.nranera = 6;
     pr.naggressive = 0;
-    pr.nexp_decode = 0;
+    pr.nexp_decode = m_settings.expectedExchange;
     pr.b_even_seq = (m_nutc % 10) == 0;
     pr.b_superfox = false;
     // The replay's yymmdd is the file name's (:5565 area, read_wav_file).

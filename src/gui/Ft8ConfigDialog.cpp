@@ -13,6 +13,7 @@
 #include "core/CtyDatParser.h"
 #include "core/DxccColorProvider.h"
 #include "core/ThemeManager.h"
+#include "models/Ft8Contest.h"
 #include "models/Ft8AlertPlayer.h"
 #include "models/Ft8Alerts.h"
 #include "models/Ft8DecodeFilter.h"
@@ -454,6 +455,9 @@ void Ft8ConfigDialog::buildPages()
             QStringLiteral("transmit tx watchdog tune sequencing delay power monitor last used frequency"),
             buildTransmitPage());
     addPage(operating, tr("Tx Macros"), QStringLiteral("macro message free text tx5 73"), buildMacrosPage());
+    m_contestPage = addPage(operating, tr("Special Operating Activity"),
+                            QStringLiteral("special activity contest field day roundup na vhf eu vhf ww digi arrl digi cabrillo exchange serial name"),
+                            buildContestPage());
     m_savingPage = addPage(reporting, tr("Saving"),
                            QStringLiteral("save saving wav audio all.txt directory folder files remove split yearly monthly"),
                            buildSavingPage());
@@ -1615,10 +1619,13 @@ QWidget* Ft8ConfigDialog::buildLoggingPage()
     v->addWidget(formRow(tr("Op Call:"), m_opCall));
     m_dbComments = check(tr("dB reports to comments"), "ft8CfgLogDbComments", lg.reportInComments,
                          tr("The mode and both reports go in the comments."));
+    m_contestComments = check(tr("Special operating activity to comments"), "ft8CfgLogContestComments", lg.contestInComments,
+                              tr("In a contest, its name goes in the comments. Not with \"dB reports to comments\" or "
+                                 "retained comments."));
     m_log4 = check(tr("Log 4-digit grids"), "ft8CfgLog4", lg.log4DigitGrids, tr("A 6-digit grid is shortened."));
     m_zz00 = check(tr("Fill missing grids with 'ZZ00'"), "ft8CfgLogZz00", lg.zz00,
                    tr("Logs 'ZZ00' when the other station sent no grid."));
-    for (QCheckBox* c : {m_dbComments, m_log4, m_zz00}) v->addWidget(c);
+    for (QCheckBox* c : {m_dbComments, m_contestComments, m_log4, m_zz00}) v->addWidget(c);
     v->addWidget(hint(tr("QSOs are appended to wsjtx_log.adi in the folder ALL.TXT is in (Saving page), "
                          "never to WSJT-X's own log.")));
 
@@ -1815,6 +1822,77 @@ QWidget* Ft8ConfigDialog::buildNetworkPage()
     return scrollPage({udp, psk});
 }
 
+// WSJT-X's Settings > Advanced > Special operating activity, for the contests that are here.
+QWidget* Ft8ConfigDialog::buildContestPage()
+{
+    const Ft8ToolConfig::Contest& k = m_result.contest;
+    QVBoxLayout* v = nullptr;
+    QGroupBox* activity = makeGroup(tr("Activity"), &v);
+    m_activity = new QButtonGroup(this);
+    const auto radio = [&](Ft8SpecOp op, const QString& text) {
+        auto* r = new QRadioButton(text);
+        r->setObjectName(QStringLiteral("ft8CfgActivity%1").arg(int(op)));
+        m_activity->addButton(r, int(op));
+        v->addWidget(r);
+    };
+    radio(Ft8SpecOp::None, tr("None"));
+    for (Ft8SpecOp op : Ft8Contest::all()) radio(op, Ft8Contest::pageName(op));
+    m_activity->button(int(Ft8Contest::activity(k)))->setChecked(true);
+    v->addWidget(hint(tr("A contest changes the CQ, the exchange in Tx2 and Tx3, and what is logged. Its log and the "
+                         "Cabrillo export are in the FT8 window's File menu.")));
+    m_contestNote = errorLabel("ft8CfgContestNote");
+    v->addWidget(m_contestNote);
+
+    const auto edit = [](const char* object, const QString& text, const QString& sample, const QString& tip) {
+        auto* e = new QLineEdit(text);
+        e->setObjectName(QLatin1String(object));
+        e->setMinimumWidth(140);
+        e->setPlaceholderText(sample);
+        e->setToolTip(tip);
+        return e;
+    };
+    QVBoxLayout* ev = nullptr;
+    QGroupBox* exchanges = makeGroup(tr("Exchange"), &ev);
+    m_fdExchange = edit("ft8CfgFdExchange", k.fieldDayExchange, QStringLiteral("6A SNJ"),
+                        tr("The number of transmitters, the class, and the ARRL or RAC section, or DX."));
+    ev->addWidget(formRow(tr("Field Day:"), m_fdExchange));
+    m_rttyExchange = edit("ft8CfgRttyExchange", k.rttyExchange, QStringLiteral("NJ"),
+                          tr("Your US state or Canadian province. DX sends a serial number, which the FT8 window shows as Tx#."));
+    ev->addWidget(formRow(tr("FT Roundup:"), m_rttyExchange));
+    m_contestError = errorLabel("ft8CfgContestError");
+    ev->addWidget(m_contestError);
+
+    QVBoxLayout* nv = nullptr;
+    QGroupBox* name = makeGroup(tr("Contest name"), &nv);
+    m_ownContestName = new QCheckBox(tr("CQ with individual contest name"));
+    m_ownContestName->setObjectName(QStringLiteral("ft8CfgOwnContestName"));
+    m_ownContestName->setChecked(k.individualContestName);
+    m_ownContestName->setToolTip(tr("The name below follows CQ and goes in the comments, in place of the activity's own."));
+    nv->addWidget(m_ownContestName);
+    m_contestName = edit("ft8CfgContestName", k.contestName, QString(), tr("One to four letters."));
+    m_contestName->setMaxLength(4);
+    m_contestName->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[A-Za-z]{0,4}")), m_contestName));
+    nv->addWidget(formRow(tr("Name:"), m_contestName));
+
+    connect(m_activity, &QButtonGroup::idToggled, this, &Ft8ConfigDialog::syncContestControls);
+    connect(m_ownContestName, &QCheckBox::toggled, this, &Ft8ConfigDialog::syncContestControls);
+    connect(m_myGrid, &QLineEdit::textChanged, this, &Ft8ConfigDialog::syncContestControls);
+    syncContestControls();
+    return scrollPage({activity, exchanges, name});
+}
+
+// check_visibility (Configuration.cpp:4640-4690).
+void Ft8ConfigDialog::syncContestControls()
+{
+    const auto op = Ft8SpecOp(m_activity->checkedId());
+    m_fdExchange->setEnabled(op == Ft8SpecOp::FieldDay);
+    m_rttyExchange->setEnabled(op == Ft8SpecOp::Rtty);
+    m_ownContestName->setEnabled(op != Ft8SpecOp::None);
+    m_contestName->setEnabled(op != Ft8SpecOp::None && m_ownContestName->isChecked());
+    m_contestNote->setText(op == Ft8SpecOp::EuVhf && m_myGrid->text().trimmed().size() < 6   // mainwindow.cpp:3670
+                               ? tr("EU VHF messages need your 6-character grid (Station page).") : QString());
+}
+
 // The interfaces and the hop count are for a multicast group; the two window options need requests.
 void Ft8ConfigDialog::syncNetworkControls()
 {
@@ -1961,7 +2039,7 @@ QWidget* Ft8ConfigDialog::buildTransmitPage()
     m_tx5Choice = new QComboBox;
     m_tx5Choice->setObjectName(QStringLiteral("ft8CfgTx5"));
     m_tx5Choice->setToolTip(tr("The sign-off. The Tx Macros page adds to this list: a macro of at most 13 characters with the "
-                               "word 73 in it, which is how Auto knows the QSO is over."));
+                               "word 73 in it, which is how Auto knows the QSO is over. Contests send 73."));
     fillTx5Choice(t.macros, t.tx5Text);
     v->addWidget(formRow(tr("Tx5:"), m_tx5Choice));
     m_cqWords = new QLineEdit(t.cqWords.join(QLatin1Char(' ')));
@@ -2268,6 +2346,7 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
     lg.contestingOnly = m_contestingOnly->isChecked();
     lg.opCall = m_opCall->text();
     lg.reportInComments = m_dbComments->isChecked();
+    lg.contestInComments = m_contestComments->isChecked();
     lg.log4DigitGrids = m_log4->isChecked();
     lg.zz00 = m_zz00->isChecked();
     lg.cloudlog = m_cloudEnabled->isChecked();
@@ -2279,6 +2358,13 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
     lg.n1mm = m_n1mmEnabled->isChecked();
     lg.n1mmServer = m_n1mmServer->text();
     lg.n1mmPort = m_n1mmPort->value();
+    Ft8ToolConfig::Contest& ct = c.contest;
+    ct.enabled = m_activity->checkedId() > 0;
+    if (ct.enabled) ct.selected = m_activity->checkedId();   // else the last one stays, as in WSJT-X
+    ct.fieldDayExchange = m_fdExchange->text();
+    ct.rttyExchange = m_rttyExchange->text();
+    ct.individualContestName = m_ownContestName->isChecked();
+    ct.contestName = m_contestName->text();
     tx.watchdogMinutes = m_txWatchdog->value();
     tx.tuneWatchdog = m_tuneWatchdog->isChecked();
     tx.tuneWatchdogS = m_tuneWatchdogS->value();
@@ -2402,7 +2488,7 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
 void Ft8ConfigDialog::onOk()
 {
     for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError, m_networkError,
-                      m_loggingError}) e->clear();
+                      m_loggingError, m_contestError}) e->clear();
 
     const QString call = m_myCall->text().trimmed().toUpper();
     const QString grid = m_myGrid->text().trimmed().toUpper();
@@ -2429,6 +2515,17 @@ void Ft8ConfigDialog::onOk()
 
     // The UDP server: an address or a host name, empty for none; never the IPv4 broadcast address
     // (WSJT-X: "IPv4 broadcast not supported").
+    // Configuration.cpp:3380-3420: the exchange the contest sends, when it is one of these.
+    if (m_activity->checkedId() == int(Ft8SpecOp::FieldDay)
+        && !Ft8Contest::validFieldDayExchange(Ft8Contest::normalizeFieldDayExchange(m_fdExchange->text().trimmed()))) {
+        fail(m_contestPage, m_contestError, tr("A Field Day exchange is like 6A SNJ: transmitters, class and section"), m_fdExchange);
+        return;
+    }
+    if (m_activity->checkedId() == int(Ft8SpecOp::Rtty) && !Ft8Contest::validRttyExchange(m_rttyExchange->text().trimmed())) {
+        fail(m_contestPage, m_contestError, tr("An FT Roundup exchange is a state or province, like NJ, or DX for a serial number"),
+             m_rttyExchange);
+        return;
+    }
     if (m_cloudEnabled->isChecked() && !Ft8LogUploads::validAddress(m_cloudUrl->text())) {
         fail(m_loggingPage, m_loggingError, tr("Cloudlog's address must start with https:// or http://"), m_cloudUrl);
         return;
