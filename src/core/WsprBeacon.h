@@ -37,55 +37,36 @@ public:
 
     static constexpr int64_t framesForElapsedNanoseconds(int64_t nanoseconds)
     {
-        return nanoseconds * kSampleRate / 1000000000LL;
+        return GeneratedTxSource::framesForElapsedNanoseconds(nanoseconds, kSampleRate);
     }
 
+    // The shared rules (GeneratedTxSource.h) with this frame's minimum.
     static constexpr bool isInterlockTimeoutSufficient(int timeoutMs)
     {
-        return timeoutMs == 0 || timeoutMs >= kMinimumInterlockTimeoutMs;
+        return generatedtx::isInterlockTimeoutSufficient(timeoutMs, kMinimumInterlockTimeoutMs);
     }
-
-    // The host transmit time-out (RFC #7021, TxTimeoutSettings) stops any over
-    // longer than timeoutS, so a frame needs the same minimum from it.
     static constexpr bool isHostTimeoutSufficient(bool enabled, int timeoutS)
     {
-        return !enabled || static_cast<int64_t>(timeoutS) * 1000 >= kMinimumInterlockTimeoutMs;
+        return generatedtx::isHostTimeoutSufficient(enabled, timeoutS, kMinimumInterlockTimeoutMs);
     }
-
-    // An active latch blocks the next frame even with sufficient durations.
-    enum class TimeoutShortfall { None, HostLatched, Radio, Host };
+    using TimeoutShortfall = generatedtx::TimeoutShortfall;
     static constexpr TimeoutShortfall timeoutShortfall(int radioTimeoutMs, bool hostEnabled,
                                                        int hostTimeoutS, bool hostLatched)
     {
-        if (hostLatched) { return TimeoutShortfall::HostLatched; }
-        if (!isInterlockTimeoutSufficient(radioTimeoutMs)) { return TimeoutShortfall::Radio; }
-        if (!isHostTimeoutSufficient(hostEnabled, hostTimeoutS)) { return TimeoutShortfall::Host; }
-        return TimeoutShortfall::None;
+        return generatedtx::timeoutShortfall(radioTimeoutMs, hostEnabled, hostTimeoutS, hostLatched,
+                                             kMinimumInterlockTimeoutMs);
     }
-
-    // The slot-boundary preflight. A busy transmitter is waited out first: a
-    // refusal restores the borrowed TX filter, which must not reach the radio
-    // during another producer's over.
-    enum class SlotDecision { Key, Defer, StopBusy, StopTimeout };
+    using SlotDecision = generatedtx::SlotDecision;
     static constexpr SlotDecision slotDecision(bool transmitterBusy, bool deferralsLeft,
                                                bool timeoutsSufficient)
     {
-        if (transmitterBusy) { return deferralsLeft ? SlotDecision::Defer : SlotDecision::StopBusy; }
-        if (!timeoutsSufficient) { return SlotDecision::StopTimeout; }
-        return SlotDecision::Key;
+        return generatedtx::slotDecision(transmitterBusy, deferralsLeft, timeoutsSufficient);
     }
-
-    // A beacon whose request is no longer valid. Its own over stops at once;
-    // otherwise nothing borrowed is restored until the transmitter is idle.
-    // A time-out names the latch only while the latch still holds.
-    enum class InvalidatedRequest { Stop, WaitForReceive, StopLatched, StopTimedOut };
+    using InvalidatedRequest = generatedtx::InvalidatedRequest;
     static constexpr InvalidatedRequest invalidatedRequest(bool beaconKeyed, bool transmitterBusy,
                                                            bool timedOut, bool hostLatched)
     {
-        if (beaconKeyed) { return InvalidatedRequest::Stop; }
-        if (transmitterBusy) { return InvalidatedRequest::WaitForReceive; }
-        if (!timedOut) { return InvalidatedRequest::Stop; }
-        return hostLatched ? InvalidatedRequest::StopLatched : InvalidatedRequest::StopTimedOut;
+        return generatedtx::invalidatedRequest(beaconKeyed, transmitterBusy, timedOut, hostLatched);
     }
 
     using Symbols = std::array<uint8_t, kSymbolCount>;

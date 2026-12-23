@@ -8787,6 +8787,22 @@ target_include_directories(ft8_qso_respond_test PRIVATE src)
 target_link_libraries(ft8_qso_respond_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_qso_respond_test COMMAND ft8_qso_respond_test)
 
+# FT8/FT4 transmit: when to key, the audio source on the generated-audio pump, and the controller that keys. Nothing
+# here reaches a radio: the controller drives the production RadioModel, FlexBackend and TxCoordinator, with a recorder
+# in place of the connection.
+add_executable(ft8_tx_timing_test tests/ft8_tx_timing_test.cpp)
+target_include_directories(ft8_tx_timing_test PRIVATE src tests)
+target_link_libraries(ft8_tx_timing_test PRIVATE Qt6::Core)
+add_test(NAME ft8_tx_timing_test COMMAND ft8_tx_timing_test)
+add_executable(ft8_tx_generator_test tests/ft8_tx_generator_test.cpp)
+target_include_directories(ft8_tx_generator_test PRIVATE src tests)
+target_link_libraries(ft8_tx_generator_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_tx_generator_test COMMAND ft8_tx_generator_test)
+add_executable(ft8_tx_controller_test tests/ft8_tx_controller_test.cpp)
+target_include_directories(ft8_tx_controller_test PRIVATE src tests)
+target_link_libraries(ft8_tx_controller_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME ft8_tx_controller_test COMMAND ft8_tx_controller_test)
+
 # Packs messages for tools/ft8-encoder (see its README). Not in the default build.
 add_executable(ft8_encode EXCLUDE_FROM_ALL tools/ft8-encoder/ft8_encode.cpp)
 target_include_directories(ft8_encode PRIVATE src)
@@ -14142,6 +14158,7 @@ set(AETHER_SETTINGS_CONSUMERS
     audio_control_routing_test
     dax_tx_backend_test
     dax_tx_ownership_test
+    ft8_tx_controller_test
     dax_tx_media_context_test
     dax_tx_applet_test
     bandstack_cat_controls_test

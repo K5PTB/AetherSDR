@@ -23,6 +23,7 @@
 #include "ClientTxTestTone.h"
 #include "ClientQuindarTone.h"
 #include "WsprBeacon.h"
+#include "Ft8TxGenerator.h"
 #include "QuindarLocalSink.h"
 #include "CwSidetoneGenerator.h"
 #include "CwSidetoneQAudioSink.h"
@@ -1837,6 +1838,7 @@ AudioEngine::AudioEngine(QObject* parent)
     , m_clientFinalLimiterTx(std::make_unique<ClientFinalLimiter>())
     , m_clientTxTestTone(std::make_unique<ClientTxTestTone>())
     , m_wsprBeacon(std::make_unique<WsprBeacon>())
+    , m_ft8Tx(std::make_unique<Ft8TxGenerator>())
     , m_clientQuindarTone(std::make_unique<ClientQuindarTone>())
     , m_txVoiceProcessor(std::make_unique<TxVoiceProcessor>())
 {
@@ -10687,7 +10689,7 @@ void AudioEngine::feedTciTxAudio(const QByteArray& inPcm, const TxCoordinator::C
     // Only a frame its over admits opens the window, the same rule as
     // m_tciAudioTimer: a frame still queued after its over closed is dropped
     // downstream as no_tx_context and must not hold the bridge off.
-    if (!inPcm.isEmpty() && !(m_wsprBeacon && m_wsprBeacon->isActive())
+    if (!inPcm.isEmpty() && !generatedSourceActive()
         && context.permitsDispatch(TxCoordinator::monotonicMs())) {
         m_tciTxSourceTimer.start();
     }
@@ -10712,13 +10714,14 @@ void AudioEngine::feedDaxTxAudio(const QByteArray& inPcm, const TxCoordinator::C
 
 void AudioEngine::feedExternalTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
 {
-    // The built-in WSPR source owns the DAX TX stream for its one-shot frame.
-    // Ignore concurrent external DAX/TCI samples instead of interleaving two
-    // unrelated packet producers.
-    if (m_wsprBeacon && m_wsprBeacon->isActive()) {
+    // The built-in WSPR and FT8/FT4 sources own the DAX TX stream for their
+    // frame. Ignore concurrent external DAX/TCI samples instead of interleaving
+    // two unrelated packet producers.
+    if (generatedSourceActive()) {
         if (!inPcm.isEmpty()) {
             m_daxTxFeed.noteBlock();
-            noteDaxTxFeedDrop(DaxTxFeedDrop::WsprActive);
+            noteDaxTxFeedDrop(m_wsprBeacon && m_wsprBeacon->isActive()
+                                  ? DaxTxFeedDrop::WsprActive : DaxTxFeedDrop::Ft8Active);
         }
         return;
     }
@@ -10919,9 +10922,15 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
     }
 }
 
-void AudioEngine::startWsprPump(const TxCoordinator::Context& context)
+bool AudioEngine::generatedSourceActive() const
 {
-    startGeneratedPump(m_wsprBeacon.get(), context);
+    return (m_wsprBeacon && m_wsprBeacon->isActive())
+        || (m_ft8Tx && m_ft8Tx->isActive());
+}
+
+bool AudioEngine::startWsprPump(const TxCoordinator::Context& context)
+{
+    return startGeneratedPump(m_wsprBeacon.get(), context);
 }
 
 void AudioEngine::stopWsprPumpIfCurrent(const TxCoordinator::Context& context)
@@ -10937,16 +10946,21 @@ void AudioEngine::stopWsprPump()
     }
 }
 
-void AudioEngine::startGeneratedPump(GeneratedTxSource* source, const TxCoordinator::Context& context)
+bool AudioEngine::startFt8Pump(const TxCoordinator::Context& context)
+{
+    return startGeneratedPump(m_ft8Tx.get(), context);
+}
+
+bool AudioEngine::startGeneratedPump(GeneratedTxSource* source, const TxCoordinator::Context& context)
 {
     if (source == nullptr || !context.permitsDispatch(TxCoordinator::monotonicMs())) {
-        return;
+        return false;
     }
     // One pump, one source: a different source asking while another is being
     // pumped is refused, so two generators can never interleave on one stream.
     if (m_generatedSource != nullptr && m_generatedSource != source
         && m_generatedPumpTimer->isActive()) {
-        return;
+        return false;
     }
     m_generatedSource = source;
     m_generatedContext = context;
@@ -10967,6 +10981,7 @@ void AudioEngine::startGeneratedPump(GeneratedTxSource* source, const TxCoordina
     m_generatedPumpedFrames = 0;
     m_generatedPumpClock.start();
     m_generatedPumpTimer->start();
+    return true;
 }
 
 void AudioEngine::stopGeneratedPumpIfCurrent(const TxCoordinator::Context& context)
@@ -11049,8 +11064,8 @@ void AudioEngine::pumpGeneratedSource()
     m_generatedFloatScratch.fill('\0');
     source->process(
         reinterpret_cast<float*>(m_generatedFloatScratch.data()), frames, 2);
-    // The one EngineGenerated source in the tree: a WSPR frame keys for 111.6 s
-    // with nobody at the microphone, so the mic slider must not move it.
+    // The only EngineGenerated audio in the tree: a WSPR frame or an FT8/FT4 over
+    // keys with nobody at the microphone, so the mic slider must not move it.
     feedDaxTxAudioInternal(m_generatedFloatScratch, false, true,
                            TxAudioSource::EngineGenerated, m_generatedContext);
     m_generatedPumpedFrames += frames;

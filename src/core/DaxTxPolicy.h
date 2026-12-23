@@ -12,6 +12,7 @@ enum class DaxTxRequestReason {
     RadeModemTx,
     AetherModemAx25Tx,
     WsprBeacon,
+    Ft8,
     RxPlaybackTx,
     ClientVoiceKeyerTx,
     ExternalDaxRouteOnly,
@@ -53,6 +54,7 @@ inline QString daxTxRequestReasonName(DaxTxRequestReason reason)
     case DaxTxRequestReason::RadeModemTx:         return QStringLiteral("rade_modem_tx");
     case DaxTxRequestReason::AetherModemAx25Tx:   return QStringLiteral("aethermodem_ax25_tx");
     case DaxTxRequestReason::WsprBeacon:           return QStringLiteral("wspr_beacon");
+    case DaxTxRequestReason::Ft8:                  return QStringLiteral("ft8");
     case DaxTxRequestReason::RxPlaybackTx:         return QStringLiteral("rx_playback_tx");
     case DaxTxRequestReason::ClientVoiceKeyerTx:   return QStringLiteral("client_voice_keyer_tx");
     case DaxTxRequestReason::ExternalDaxRouteOnly:return QStringLiteral("external_dax_route_only");
@@ -171,6 +173,12 @@ inline DaxTxPolicyDecision evaluateDaxTxPolicy(const DaxTxPolicyContext& context
         // directly. It does not claim an OS DAX audio device, so it needs its
         // own client-owned dax_tx stream on every platform.
         return {true, QStringLiteral("wspr_sends_vita49_directly")};
+
+    case DaxTxRequestReason::Ft8:
+        // The built-in FT8/FT4 transmitter generates its waveform and VITA-49
+        // payload directly, like the WSPR beacon: no OS DAX audio device, so it
+        // needs its own client-owned dax_tx stream on every platform.
+        return {true, QStringLiteral("ft8_sends_vita49_directly")};
 
     case DaxTxRequestReason::RxPlaybackTx:
         // AetherRX's "TX Playback" decodes a Client-Side QSO recording and
