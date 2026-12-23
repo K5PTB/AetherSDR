@@ -9225,11 +9225,36 @@ target_include_directories(ft8_tx_level_test PRIVATE src)
 target_link_libraries(ft8_tx_level_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_tx_level_test COMMAND ft8_tx_level_test)
 
+# FT8/FT4 logging: the ADIF record, the log file, and where a logged QSO goes.
+add_executable(ft8_log_test tests/ft8_log_test.cpp)
+target_include_directories(ft8_log_test PRIVATE src)
+target_link_libraries(ft8_log_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME ft8_log_test COMMAND ft8_log_test)
+set_tests_properties(ft8_log_test PROPERTIES TIMEOUT 60)
+
+add_executable(ft8_log_qso_dialog_test
+    tests/ft8_log_qso_dialog_test.cpp
+    src/gui/Ft8LogQsoDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_log_qso_dialog_test PRIVATE src tests)
+target_link_libraries(ft8_log_qso_dialog_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ft8_log_qso_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_log_qso_dialog_test COMMAND ft8_log_qso_dialog_test)
+set_tests_properties(ft8_log_qso_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
 # FT8/FT4 window: it decodes while it is open, also across the switch to the globe, and only then.
 add_executable(ft8_window_test
     tests/ft8_window_test.cpp
     src/gui/Ft8Window.cpp
     src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8LogQsoDialog.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
@@ -9273,6 +9298,7 @@ add_executable(ft8_window_tx_test
     tests/ft8_window_tx_test.cpp
     src/gui/Ft8Window.cpp
     src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8LogQsoDialog.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
@@ -9317,6 +9343,7 @@ add_executable(ft8_window_driver EXCLUDE_FROM_ALL
     tools/ft8-wsjtx-compare/ft8_window_driver.cpp
     src/gui/Ft8Window.cpp
     src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8LogQsoDialog.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp

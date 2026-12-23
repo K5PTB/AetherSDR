@@ -230,6 +230,9 @@ struct Ft8ToolConfig {
         bool waitFeatures = true;       // "WaitFeaturesEnabled" (Configuration.cpp:2633)
         bool holdTxFreq = false;        // "HoldTxFreq"
         bool txFirst = false;           // "TxFirst": Tx even/1st
+        bool rxToTxAfterQso = false;    // "set_RXtoTX": these three act when a QSO is logged
+        bool clearDxCall = false;       // "clear_DXcall": clears DX Call, and the messages made for it
+        bool clearDxGrid = false;       // "clear_DXgrid": clears DX Grid only
         bool sendRR73 = false;          // "RR73"
         int txOffsetHz = 1500;          // "TxFreq"
         QStringList macros = {QStringLiteral("TNX 73 GL")};   // "Macros" (:2509)
@@ -273,6 +276,40 @@ struct Ft8ToolConfig {
     // Stored defaults are WSJT-X v3.0.2's (Configuration.cpp:2663-2672): 127.0.0.1 port 2237, the
     // loopback interface, a hop count of 1, requests not accepted. Set the server to a multicast
     // group such as 224.0.0.1 to reach other listeners (and AetherSDR's own WSJT-X spot listener).
+    // The Logging page (WSJT-X's Reporting tab) and what the Log QSO window remembers.
+    struct Logging {
+        bool promptToLog = false;       // "PromptToLog" (:2608)
+        bool autoLog = true;            // "AutoLog" (:2609)
+        bool contestingOnly = true;     // "ContestingOnly" (:2610): log automatically in a contest only
+        QString opCall;                 // "OpCall" (:2662): the operator, when not the station call
+        bool reportInComments = false;  // "dBtoComments" (:2586)
+        bool log4DigitGrids = false;    // "Log4digitGrids" (:2612)
+        bool zz00 = false;              // "ZZ00" (:2611): log ZZ00 for a missing grid
+        // Ours: a logged QSO also goes to the app's ADIF log (SpotHub > Display), which the spot colors and these
+        // highlights read, so it is current without exporting it again.
+        bool addToAppLog = true;
+        bool n1mm = false;              // "BroadcastToN1MM" (:2669): the secondary UDP server
+        QString n1mmServer = QStringLiteral("127.0.0.1");   // "N1MMServer" (:2667): an address
+        int n1mmPort = 2333;            // "N1MMServerPort" (:2668)
+        // logqso.cpp's loadSettings and storeSettings: what is kept, and whether it is used again.
+        struct Remember {
+            bool saveTxPower = false;
+            bool saveComments = false;
+            bool savePropMode = false;
+            bool saveSatellite = false;
+            bool saveSatMode = false;
+            bool saveFreqRx = false;
+            QString txPower;
+            QString comments;
+            QString propMode;           // an ADIF id, "SAT"
+            QString satellite;
+            QString satMode;
+            QString freqRx;
+            bool operator==(const Remember&) const = default;
+        } remember;
+        bool operator==(const Logging&) const = default;
+    } logging;
+
     struct Network {
         QString udpServer = QStringLiteral("127.0.0.1");   // "UDPServer": an address or a host name; empty: off
         int udpPort = 2237;                // "UDPServerPort": 0 sends nothing

@@ -3,6 +3,7 @@
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #include "Ft8UdpServer.h"
 
+#include "models/Ft8Log.h"
 #include "models/Ft8ReceiveModel.h"
 
 #include <QCoreApplication>
@@ -290,6 +291,13 @@ void Ft8UdpServer::postDecode(const Ft8Decode& decode)
     m_decodes.append(f);
     if (m_decodes.size() > kMaxKeptDecodes) m_decodes.removeFirst();
     send(Ft8Udp::decode(m_id, m_schema, f));
+}
+
+void Ft8UdpServer::postQsoLogged(const Ft8Udp::QsoLoggedFields& fields, const QByteArray& adifRecord)
+{
+    if (!m_running) return;
+    send(Ft8Udp::qsoLogged(m_id, m_schema, fields));
+    send(Ft8Udp::loggedAdif(m_id, m_schema, Ft8Log::loggedAdifText(adifRecord)));
 }
 
 void Ft8UdpServer::postClear()

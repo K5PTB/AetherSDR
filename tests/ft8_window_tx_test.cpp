@@ -11,6 +11,7 @@
 #include "core/AudioEngine.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/RadioConnection.h"
+#include "gui/Ft8LogQsoDialog.h"
 #include "gui/Ft8QsoPanel.h"
 #include "gui/Ft8WaterfallWidget.h"
 #include "gui/Ft8Window.h"
@@ -27,6 +28,7 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QSlider>
 #include <QSpinBox>
@@ -442,6 +444,74 @@ void picks()
     check(r.engine->isEnabled() && r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW"), "...and it answers the next one that is not filtered");
 }
 
+// From the last over to the log: the window, the file, worked-before and the "after QSO" settings.
+void logQso(const QString& dir)
+{
+    const auto dialog = [](Rig& r) { settle(50); return r.window->findChild<Ft8LogQsoDialog*>(); };
+    const QString path = dir + QStringLiteral("/wsjtx_log.adi");
+    const auto log = [&path] {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    {
+        Rig r([](Ft8ToolConfig& c) { c.transmit.clearDxCall = true; });
+        r.decoder->decode("CQ W1AW FN31", -8, 1000);
+        r.doubleClick("CQ W1AW FN31");
+        r.w<QPushButton>("ft8LogQso")->click();
+        r.w<QPushButton>("ft8LogQso")->click();
+        Ft8LogQsoDialog* d = dialog(r);
+        check(d && r.window->findChildren<Ft8LogQsoDialog*>().size() == 1, "Log QSO opens one window");
+        if (!d) { return; }
+        check(d->qso().freqHz == 14075000 && d->qso().band == QLatin1String("20m") && d->qso().myCall == QLatin1String("K1ABC"),
+              "...with the dial plus the Tx offset, the band and My Call");
+        // Another QSO ends meanwhile.
+        Ft8QsoComplete next;
+        next.dxCall = QStringLiteral("N5OTH");
+        next.rptSent = QStringLiteral("-14");
+        next.on = next.off = QDateTime::currentDateTimeUtc();
+        emit r.window->qsoPanel()->logQsoRequested(next, false);
+        settle(20);
+        check(r.window->findChildren<Ft8LogQsoDialog*>().size() == 1, "a second QSO waits");
+        d->findChild<QCheckBox*>(QStringLiteral("ft8LogSaveTxPower"))->setChecked(true);
+        d->findChild<QLineEdit*>(QStringLiteral("ft8LogTxPower"))->setText(QStringLiteral("50"));
+        d->findChild<QPushButton*>(QStringLiteral("ft8LogOk"))->click();
+        check(log().contains("<call:4>W1AW") && log().contains("<tx_pwr:2>50") && r.w<QLineEdit>("ft8DxCall")->text().isEmpty(),
+              "OK writes the QSO beside ALL.TXT, and Clear DX Call acts");
+        QPointer<Ft8LogQsoDialog> second = dialog(r);
+        check(second && second->qso().call == QLatin1String("N5OTH") && second->qso().txPower == QLatin1String("50"),
+              "...then the second QSO gets its window, with the retained power");
+        if (second) { second->findChild<QPushButton*>(QStringLiteral("ft8LogCancel"))->click(); }
+        check(!dialog(r) && !log().contains("N5OTH"), "Cancel logs nothing");
+    }
+    {
+        Rig r([](Ft8ToolConfig& c) { c.logging.contestingOnly = false; });
+        Ft8QsoComplete done;
+        done.dxCall = QStringLiteral("K9AUTO");
+        done.on = done.off = QDateTime::currentDateTimeUtc();
+        emit r.window->qsoPanel()->logQsoRequested(done, true);
+        check(!dialog(r) && log().contains("<call:6>K9AUTO"), "an automatic log needs no window");
+        // The band-wide search for DX Call: not for a station just logged on this band.
+        const auto searched = [&r](const char* call) {
+            r.w<QLineEdit>("ft8DxCall")->setText(QLatin1String(call));
+            emit r.w<QLineEdit>("ft8DxCall")->textEdited(QLatin1String(call));
+            return r.decoder->qso().searchBand;
+        };
+        check(searched("N5OTH") && !searched("K9AUTO"), "...and the decoder no longer searches the band for that station");
+        r.tune(7.074);
+        check(searched("K9AUTO"), "...until the band changes");
+        r.tune(14.074);
+        QFile::remove(path);
+        check(QDir().mkdir(path), "(the log cannot be written)");
+        emit r.window->qsoPanel()->logQsoRequested(done, true);
+        Ft8LogQsoDialog* d = dialog(r);
+        check(d && d->findChild<QLabel*>(QStringLiteral("ft8LogError"))->text().contains(QLatin1String("Not logged")),
+              "...unless the log cannot be written: then the window opens and says so");
+        QDir().rmdir(path);
+        if (d) { d->findChild<QPushButton*>(QStringLiteral("ft8LogOk"))->click(); }
+        check(log().contains("<call:6>K9AUTO") && !dialog(r), "...and OK logs it once it can be");
+    }
+}
+
 void labels()
 {
     Rig r;
@@ -484,7 +554,7 @@ void controlsLayout()
         w->resize(size);
         settle(100);
         const QRect enable = box("ft8EnableTx"), halt = box("ft8HaltTx");
-        for (const char* name : {"ft8EnableTx", "ft8HaltTx", "ft8Tune", "ft8CallCq", "ft8Reply", "ft8Pounce", "ft8AutoSeq", "ft8HoldTx", "ft8TxFirst"}) {
+        for (const char* name : {"ft8EnableTx", "ft8HaltTx", "ft8Tune", "ft8LogQso", "ft8CallCq", "ft8Reply", "ft8Pounce", "ft8AutoSeq", "ft8HoldTx", "ft8TxFirst"}) {
             const auto* b = r.w<QPushButton>(name);
             check(b->height() >= b->fontMetrics().height() + 4 && b->width() >= b->fontMetrics().horizontalAdvance(b->text()) + 4
                       && b->height() >= b->minimumSizeHint().height(), "a button has room for its text");
@@ -598,6 +668,7 @@ int main(int argc, char** argv)
     picks();
     labels();
     waterfallStopsForSilentOver();
+    logQso(logs.path());
     size();
     controlsLayout();
     nextTransmission();

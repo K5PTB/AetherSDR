@@ -11,6 +11,7 @@
 #include "CanonTableStyle.h"
 #include "FramelessResizer.h"
 #include "Ft8ConfigDialog.h"
+#include "Ft8LogQsoDialog.h"
 #include "Ft8QsoPanel.h"
 #include "KeyboardKeyingGuard.h"
 #include "Ft8InputMeter.h"
@@ -30,6 +31,7 @@
 #include "models/Ft8WsjtxCredit.h"
 #include "models/Ft8MapSelection.h"
 #include "models/Ft8PskReporterSpotter.h"
+#include "models/Ft8QsoLogger.h"
 #include "models/Ft8TxController.h"
 #include "models/Ft8ReceiveModel.h"
 #include "models/Ft8UdpServer.h"
@@ -735,6 +737,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     connect(m_qsoPanel, &Ft8QsoPanel::txOffsetChanged, this, &Ft8Window::onPanelTxOffset);
     connect(m_qsoPanel, &Ft8QsoPanel::rxOffsetChanged, this, &Ft8Window::onPanelRxOffset);
     connect(m_qsoPanel, &Ft8QsoPanel::engineSettingsChanged, this, &Ft8Window::pushTxSettings);
+    connect(m_qsoPanel, &Ft8QsoPanel::logQsoRequested, this, &Ft8Window::onLogQsoRequested);
     connect(m_qsoPanel, &Ft8QsoPanel::settingsRequested, this, &Ft8Window::openSettings);
     connect(m_qsoPanel, &Ft8QsoPanel::status, this, &Ft8Window::showWarning);
     connect(m_qsoPanel, &Ft8QsoPanel::stateChanged, this,
@@ -826,6 +829,25 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     const QString version = QCoreApplication::applicationVersion();
     m_psk->setProgramInfo(QStringLiteral("AetherSDR %1 FT8").arg(version.isEmpty() ? QStringLiteral("dev") : version));
     connect(m_psk, &Ft8PskReporterSpotter::error, this, &Ft8Window::showWarning);
+
+    m_logger = new Ft8QsoLogger(this);
+    m_logger->setUdp(m_udp);
+    m_logger->setAppLogSource([] {
+        return AppSettings::instance().value(QStringLiteral("DxccAdifFilePath"), QString()).toString();
+    });
+    m_logger->setWorkedSink([this](const Ft8LogQso& q) {
+        if (!m_dxcc) return;
+        QsoRecord r;   // what AdifParser reads from the record
+        r.callsign = q.call;
+        r.band = q.band.toLower();
+        r.modeGroup = QStringLiteral("DATA");
+        r.mode = q.mode.toUpper();
+        r.gridsquare = q.grid.left(4);
+        r.qsoDate = q.on.toUTC().date();
+        m_dxcc->addQso(r);
+    });
+    connect(m_logger, &Ft8QsoLogger::warning, this, &Ft8Window::showWarning);
+    applyLogging();
 
     m_timer = new QTimer(this);
     m_timer->setInterval(250);
@@ -944,7 +966,11 @@ Ft8QsoState Ft8Window::qsoState()
     q.progress = int(seq.progress());
     q.txOffsetHz = m_qsoPanel->txOffset();
     q.lastTxMs = m_lastTxMs;
-    q.searchBand = !enabled;                                // mainwindow.cpp:5591
+    // Not for a station just logged, until the band changes (mainwindow.cpp:5591, 10631, 12121).
+    const SliceModel* slice = m_model->slice();
+    const bool logged = q.dxCall == m_loggedCall && slice
+        && BandSettings::bandForFrequency(slice->frequency()) == m_loggedBand;
+    q.searchBand = !enabled && !logged;
     return q;
 }
 
@@ -1017,6 +1043,80 @@ void Ft8Window::onLabelDoubleClicked(qint64 slotStartMs, const QString& call, in
             return;
         }
     }
+}
+
+// ---- logging --------------------------------------------------------------------
+
+// The log is beside ALL.TXT. The one in a newly chosen folder counts as worked before too.
+void Ft8Window::applyLogging()
+{
+    const QString before = m_logger->logPath();
+    m_logger->setConfig(m_model->config().logging);
+    m_logger->setLogDir(Ft8Saver::allTxtDir(m_model->config().saving));
+    if (m_dxcc && m_logger->logPath() != before) m_dxcc->loadOwnLog(m_logger->logPath());
+}
+
+// The fields as they start, with what the window retained from the QSO before.
+Ft8LogQso Ft8Window::logEntry(const WaitingQso& w) const
+{
+    return Ft8Log::initialQso(w.qso, w.mode, w.freqHz, w.band, m_model->myCall(), m_model->myGrid(), m_model->config().logging);
+}
+
+void Ft8Window::onLogQsoRequested(const Ft8QsoComplete& complete, bool automatic)
+{
+    WaitingQso w{complete, Ft8ModeInfo::name(m_model->mode()), {}, 0, {}};
+    if (const SliceModel* s = m_model->slice()) {
+        w.band = BandSettings::bandForFrequency(s->frequency());
+        // The dial plus the Tx offset (mainwindow.cpp:10594).
+        w.freqHz = quint64(std::llround(s->frequency() * 1.0e6)) + quint64(std::max(complete.txFreq, 0));
+    }
+    if (automatic) {
+        w.error = logQso(logEntry(w), m_model->config().logging.remember);
+        if (w.error.isEmpty()) return;
+    }
+    // Asked for twice (the button, after the window opened by itself): the one window.
+    const auto same = [&w](const QString& call, const QString& band, const QString& mode) {
+        return call == w.qso.dxCall && band == w.band && mode == w.mode;
+    };
+    const bool asked = (m_logDialog && same(m_logDialog->initial().call, m_logDialog->initial().band, m_logDialog->initial().mode))
+                       || std::any_of(m_logQueue.cbegin(), m_logQueue.cend(),
+                                      [&](const WaitingQso& q) { return same(q.qso.dxCall, q.band, q.mode); });
+    // WSJT-X drops a QSO that ends while its window is open (logqso.cpp:216); here it waits its turn.
+    if (!asked) m_logQueue.append(w);
+    QTimer::singleShot(0, this, &Ft8Window::openLogDialog);
+}
+
+// Empty when it was logged. Then the "after QSO" settings act.
+QString Ft8Window::logQso(const Ft8LogQso& qso, const Ft8ToolConfig::Logging::Remember& remember)
+{
+    QString error;
+    if (!m_logger->log(qso, &error)) return error;
+    m_loggedCall = qso.call.trimmed().toUpper();
+    m_loggedBand = qso.band;
+    m_qsoPanel->finishQso(qso.call);
+    if (remember != m_model->config().logging.remember) {
+        Ft8ToolConfig cfg = m_model->config();
+        cfg.logging.remember = remember;
+        m_model->setConfig(cfg);
+        saveSoon();
+    }
+    return {};
+}
+
+void Ft8Window::openLogDialog()
+{
+    if (m_logDialog) {
+        m_logDialog->raise();
+        return;
+    }
+    if (m_logQueue.isEmpty()) return;
+    const WaitingQso w = m_logQueue.takeFirst();
+    m_logDialog = new Ft8LogQsoDialog(
+        logEntry(w), m_model->config().logging.remember,
+        [this](const Ft8LogQso& q, const Ft8ToolConfig::Logging::Remember& r) { return logQso(q, r); }, w.error, this);
+    connect(m_logDialog, &QObject::destroyed, this, &Ft8Window::openLogDialog, Qt::QueuedConnection);
+    m_logDialog->show();
+    m_logDialog->raise();
 }
 
 // WSJT-X's keyPressEvent (mainwindow.cpp:3833), for a key no control in the window took. Escape is Halt Tx here, not
@@ -1381,6 +1481,7 @@ void Ft8Window::openSettings()
     pushTxSettings();                        // a new call halts transmit
     rebuildBandCombo();                      // the Frequencies page and the IARU region
     m_udp->setConfig(m_model->config().network);
+    applyLogging();
     m_psk->setConfig(m_model->config().pskReporter);
     updatePskStation(m_lastBand);            // a new call, grid or antenna
     tick();

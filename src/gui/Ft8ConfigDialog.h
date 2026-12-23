@@ -81,6 +81,7 @@ private:
     // The table as a list; false (and the reason) when a cell cannot be read.
     bool readFrequencies(QList<Ft8FrequencyItem>* out, QString* error) const;
     void addStationRow(const Ft8StationItem& item);
+    QWidget* buildLoggingPage();
     QWidget* buildNetworkPage();
     void syncNetworkControls();
     void updateTerritoryCounts();
@@ -108,6 +109,7 @@ private:
     QTreeWidgetItem* m_colorsPage{nullptr};
     QTreeWidgetItem* m_filtersPage{nullptr};
     QTreeWidgetItem* m_alertsPage{nullptr};
+    QTreeWidgetItem* m_loggingPage{nullptr};
     QTreeWidgetItem* m_networkPage{nullptr};
     QTreeWidgetItem* m_frequenciesPage{nullptr};
     QTreeWidgetItem* m_savingPage{nullptr};
@@ -189,6 +191,9 @@ private:
     QCheckBox* m_forceCall1st{nullptr};
     QCheckBox* m_allowTxQsy{nullptr};
     QCheckBox* m_monitorLast{nullptr};
+    QCheckBox* m_rxToTx{nullptr};
+    QCheckBox* m_clearDxCall{nullptr};
+    QCheckBox* m_clearDxGrid{nullptr};
     QCheckBox* m_waitFeatures{nullptr};
     QCheckBox* m_progressRed{nullptr};
     QCheckBox* m_altBindings{nullptr};
@@ -252,6 +257,19 @@ private:
     QString m_pskHost;    // the hidden PSK Reporter host and port, passed through
     int m_pskPort = 0;
     QLabel* m_networkError{nullptr};
+
+    QCheckBox* m_addToAppLog{nullptr};
+    QCheckBox* m_promptLog{nullptr};
+    QCheckBox* m_autoLog{nullptr};
+    QCheckBox* m_contestingOnly{nullptr};
+    QLineEdit* m_opCall{nullptr};
+    QCheckBox* m_dbComments{nullptr};
+    QCheckBox* m_log4{nullptr};
+    QCheckBox* m_zz00{nullptr};
+    QCheckBox* m_n1mmEnabled{nullptr};
+    QLineEdit* m_n1mmServer{nullptr};
+    QSpinBox* m_n1mmPort{nullptr};
+    QLabel* m_loggingError{nullptr};
 };
 
 } // namespace AetherSDR

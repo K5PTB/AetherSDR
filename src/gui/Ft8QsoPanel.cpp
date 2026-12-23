@@ -8,6 +8,7 @@
 #include "core/MaidenheadLocator.h"
 #include "core/TxKeyingMarker.h"
 #include "models/Ft8KeyMap.h"
+#include "models/Ft8Log.h"
 #include "models/Ft8Message.h"
 #include "models/Ft8Respond.h"
 #include "models/Ft8StdMessages.h"
@@ -198,6 +199,8 @@ void Ft8QsoPanel::build()
                             "It turns itself off after 73, on Halt, and when the Tx watchdog runs out."));
     m_halt = plainButton(tr("Halt TX"), "ft8HaltTx", this);
     m_halt->setToolTip(tr("Stop transmitting now and turn Enable Tx off (Alt+H, Esc)"));
+    m_logQso = plainButton(tr("Log QSO"), "ft8LogQso", this);
+    m_logQso->setToolTip(tr("Log this QSO (Alt+Q)"));
     m_tune = plainButton(tr("Tune"), "ft8Tune", this);
     m_tune->setCheckable(true);
     m_tune->setToolTip(tr("A steady carrier at the Tx offset, for the tuner (Alt+T). It stops by itself "
@@ -251,7 +254,7 @@ void Ft8QsoPanel::build()
     m_watchdog->setObjectName(QStringLiteral("ft8TxWatchdog"));
     m_watchdog->setToolTip(tr("Minutes until the Tx watchdog turns Enable Tx off. Any key or click in this window resets it."));
     for (QWidget* w : std::initializer_list<QWidget*>{m_waitCall, m_genStd, m_enable, m_reply, m_pounce, m_halt,
-                                                       m_tune, m_callCq, m_autoSeq, m_hold, m_txFirst}) {
+                                                       m_tune, m_logQso, m_callCq, m_autoSeq, m_hold, m_txFirst}) {
         w->setProperty("compact", true);
     }
     // One height for every control of the left grid: the window's sheet trims their padding, and a combo or
@@ -300,12 +303,12 @@ void Ft8QsoPanel::build()
     // A column whose rows all end at one right edge: the band and mode (row 0, setStationControls); the buttons used most,
     // larger; how you transmit; then the three ways to a QSO, each a button with what it works from beside it: Call CQ
     // and who it is for, Pounce and how to choose among the CQs, Wait & Call and the station (with Reply).
-    for (QPushButton* b : {m_enable, m_halt, m_tune}) {
+    for (QPushButton* b : {m_enable, m_halt, m_tune, m_logQso}) {
         b->setProperty("big", true);
         b->setAttribute(Qt::WA_LayoutUsesWidgetRect);   // fixed: their width at the window's smallest (refitToFonts)
     }
     addLeftRow(1, {m_enable, m_halt});
-    addLeftRow(2, {m_tune});
+    addLeftRow(2, {m_tune, m_logQso});
     addLeftRow(3, {m_autoSeq, m_hold, m_txFirst});
     addLeftRow(4, {m_callCq, m_cqField});
     addLeftRow(5, {m_pounce, m_respond});
@@ -400,6 +403,7 @@ void Ft8QsoPanel::build()
     connect(m_enable, &QPushButton::clicked, this, &Ft8QsoPanel::onEnableClicked);
     connect(m_halt, &QPushButton::clicked, this, [this] { doHalt(); });
     connect(m_tune, &QPushButton::clicked, this, &Ft8QsoPanel::onTuneClicked);
+    connect(m_logQso, &QPushButton::clicked, this, &Ft8QsoPanel::onLogQsoClicked);
     for (QPushButton* c : {m_autoSeq, m_hold, m_txFirst}) {
         connect(c, &QPushButton::toggled, this, [this] { onSequencingToggled(); });
     }
@@ -585,6 +589,7 @@ void Ft8QsoPanel::setConfig(const Ft8ToolConfig& cfg, const QString& myCall, con
 {
     SyncGuard guard(m_syncing);
     m_tx = cfg.transmit;
+    m_log = cfg.logging;
     const Ft8Mode mode = Ft8ModeInfo::fromName(cfg.decoder.mode);
     const QString call = myCall.trimmed().toUpper();
     // Another mode or another call of mine is not what the operator armed for (RFC #8044, condition 2).
@@ -753,6 +758,31 @@ void Ft8QsoPanel::refreshReplyButton(const Ft8SeqUpdate& u)
     } else {
         m_reply->setToolTip(tr("Wait & Reply: needs Enable Tx off, a DX Call and Enable Wait features (Settings)"));
     }
+}
+
+void Ft8QsoPanel::finishQso(const QString& call)
+{
+    if (Ft8Message::baseCall(call) != Ft8Message::baseCall(m_seq.dxCall())) return;
+    m_seq.clearQsoStart();
+    if (m_tx.clearDxCall) {
+        applyUpdate(m_seq.onClearDx());
+    } else if (m_tx.clearDxGrid) {
+        SyncGuard guard(m_syncing);
+        m_dxGrid->clear();
+        m_seq.setDxGrid(QString());
+        refreshCard();
+    }
+    if (m_tx.rxToTxAfterQso) setRxOffset(m_txOffset->value());
+}
+
+// on_logQSOButton_clicked (mainwindow.cpp:10530-10600). With Auto Seq, Enable Tx goes off first
+// (cease_auto_Tx_after_QSO). An empty DX Call is said, and the window opens anyway.
+void Ft8QsoPanel::onLogQsoClicked()
+{
+    if (m_autoSeq->isChecked()) setEnabledTx(false, nullptr);
+    if (m_seq.dxCall().isEmpty()) emit status(tr("DX Call is empty: fill it in to log a QSO"));
+    m_seq.onLogQsoOpened();
+    emit logQsoRequested(m_seq.currentQso(), false);
 }
 
 void Ft8QsoPanel::dropArms()
@@ -942,7 +972,11 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
     if (u.qsoComplete) {
         qCInfo(lcFt8Qso) << "QSO complete:" << u.qsoComplete->dxCall << u.qsoComplete->dxGrid
                          << "sent" << u.qsoComplete->rptSent << "rcvd" << u.qsoComplete->rptRcvd;
-        emit qsoComplete(*u.qsoComplete);
+        const Ft8Log::Action action = Ft8Log::decide(m_log);
+        if (action != Ft8Log::Action::None) {
+            m_seq.onLogQsoOpened();
+            emit logQsoRequested(*u.qsoComplete, action == Ft8Log::Action::Auto);
+        }
         // One click of Call CQ is one QSO, with Auto off too: the next CQ takes another click.
         if (m_cqArmed && m_port && m_port->isEnabled()) setEnabledTx(false, nullptr);
     }
@@ -1229,15 +1263,15 @@ void Ft8QsoPanel::refitToFonts()
     const int evenOddWidth = ownWidth(m_txFirst) - m_txFirst->fontMetrics().horizontalAdvance(m_txFirst->text())
         + std::max(m_txFirst->fontMetrics().horizontalAdvance(tr("TX even")), m_txFirst->fontMetrics().horizontalAdvance(tr("TX odd")));
     int bigOwn = 0;
-    for (QPushButton* b : {m_enable, m_halt, m_tune}) bigOwn = std::max(bigOwn, ownWidth(b));
+    for (QPushButton* b : {m_enable, m_halt, m_tune, m_logQso}) bigOwn = std::max(bigOwn, ownWidth(b));
     m_columnWidth = std::max({2 * bigOwn + gap, rowWidth({m_waitCall, m_dxCall, m_reply}), rowWidth({m_pounce, m_respond}),
                               rowWidth(m_bigCombos), 3 * ownWidth(m_autoSeq) + 2 * gap, 3 * ownWidth(m_hold) + 2 * gap,
                               3 * evenOddWidth + 2 * gap});
     const int leftBig = (m_columnWidth - gap) / 2;
-    for (QPushButton* b : {m_enable, m_halt, m_tune}) b->setFixedHeight(bigHeight);
-    m_enable->setFixedWidth(leftBig);
-    m_halt->setFixedWidth(m_columnWidth - gap - leftBig);
-    m_tune->setFixedWidth(m_columnWidth);
+    for (QPushButton* b : {m_enable, m_halt, m_tune, m_logQso}) {
+        b->setFixedHeight(bigHeight);
+        b->setFixedWidth(b == m_enable || b == m_tune ? leftBig : m_columnWidth - gap - leftBig);
+    }
     // Three of one width, the last taking the odd pixels.
     const int third = (m_columnWidth - 2 * gap) / 3;
     m_autoSeq->setFixedWidth(third);
@@ -1867,6 +1901,9 @@ bool Ft8QsoPanel::handleKey(QKeyEvent* e)
         applyUpdate(m_seq.onAbortQso());
         return true;
     }
+    case Ft8Key::LogQso:
+        onLogQsoClicked();
+        return true;
     case Ft8Key::ClearDx:
         applyUpdate(m_seq.onClearDx());
         m_dxCall->setFocus();

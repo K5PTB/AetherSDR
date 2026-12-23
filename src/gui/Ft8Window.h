@@ -16,6 +16,7 @@
 #include "models/Ft8DecodeFilter.h"
 #include "models/Ft8FalseDecodeFilter.h"
 #include "models/Ft8Highlighter.h"
+#include "models/Ft8Log.h"
 #include "models/Ft8QsoSequencer.h"
 #include "models/Ft8ReceiveModel.h"
 #include "models/Ft8ToolConfig.h"
@@ -54,6 +55,8 @@ class DxccColorProvider;
 class Ft8AlertPlayer;
 class Ft8LotwUsers;
 class Ft8PskReporterSpotter;
+class Ft8LogQsoDialog;
+class Ft8QsoLogger;
 class Ft8QsoPanel;
 class Ft8TxController;
 class Ft8TxControllerPort;
@@ -145,6 +148,11 @@ private:
     void onDecodeDoubleClicked(QTableWidget* table, int row, const std::shared_ptr<TxController>& controller);
     void onLabelDoubleClicked(qint64 slotStartMs, const QString& call, int hz);
     void rememberDial();
+    // Logging. A completed QSO is logged at once, or waits its turn for the Log QSO window: only one is open.
+    void applyLogging();
+    void onLogQsoRequested(const Ft8QsoComplete& qso, bool automatic);
+    QString logQso(const Ft8LogQso& qso, const Ft8ToolConfig::Logging::Remember& remember);
+    void openLogDialog();
     Ft8SeqDecode sequencerDecode(const Ft8Decode& d) const;
     void saveSoon();
     void openReplayFile(bool all);
@@ -230,8 +238,22 @@ private:
     Ft8FalseDecodeFilter m_fdr;           // "Reduce false decodes"
     Ft8UdpServer* m_udp{nullptr};
     Ft8QsoPanel* m_qsoPanel{nullptr};
+    Ft8QsoLogger* m_logger{nullptr};
+    QPointer<Ft8LogQsoDialog> m_logDialog;
+    // A completed QSO with what the radio was on then, and why it was not logged automatically.
+    struct WaitingQso {
+        Ft8QsoComplete qso;
+        QString mode;
+        QString band;
+        quint64 freqHz = 0;
+        QString error;
+    };
+    Ft8LogQso logEntry(const WaitingQso& w) const;
+    QList<WaitingQso> m_logQueue;   // for the Log QSO window, one at a time
     QPointer<Ft8TxController> m_txCtl;
     std::unique_ptr<Ft8TxControllerPort> m_txPort;
+    QString m_loggedCall;                     // the last QSO logged, for the decoder
+    QString m_loggedBand;
     qint64 m_lastTxMs{0};                     // UTC: Enable Tx, Tune or an over was last on
     Ft8PskReporterSpotter* m_psk{nullptr};
     QList<Ft8ExternalHighlight> m_external;   // HighlightCallsign requests, for this run

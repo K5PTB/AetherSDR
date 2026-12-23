@@ -378,6 +378,12 @@ void Ft8ToolConfig::normalize()
         }
         frequencies.stations = stations;
     }
+    logging.opCall = logging.opCall.trimmed().toUpper();
+    logging.n1mmServer = logging.n1mmServer.trimmed();
+    logging.n1mmPort = std::clamp(logging.n1mmPort, 0, 65534);   // WSJT-X's spin box maximum
+    logging.remember.txPower = logging.remember.txPower.trimmed();
+    logging.remember.freqRx = logging.remember.freqRx.trimmed();
+
     network.udpServer = network.udpServer.trimmed();
     network.udpPort = std::clamp(network.udpPort, 0, 65534);   // WSJT-X's spin box maximum
     network.udpTtl = std::clamp(network.udpTtl, 0, 255);
@@ -588,6 +594,36 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     c.saving.saveDir = stringOr(sv, "saveDir", c.saving.saveDir);
     c.saving.allTxtDir = stringOr(sv, "allTxtDir", c.saving.allTxtDir);
 
+    {
+        const QJsonObject lg = set.value(QStringLiteral("logging")).toObject();
+        Logging& l = c.logging;
+        l.promptToLog = boolOr(lg, "promptToLog", l.promptToLog);
+        l.autoLog = boolOr(lg, "autoLog", l.autoLog);
+        l.contestingOnly = boolOr(lg, "contestingOnly", l.contestingOnly);
+        l.opCall = stringOr(lg, "opCall", l.opCall);
+        l.reportInComments = boolOr(lg, "reportInComments", l.reportInComments);
+        l.log4DigitGrids = boolOr(lg, "log4DigitGrids", l.log4DigitGrids);
+        l.zz00 = boolOr(lg, "zz00", l.zz00);
+        l.addToAppLog = boolOr(lg, "addToAppLog", l.addToAppLog);
+        l.n1mm = boolOr(lg, "n1mm", l.n1mm);
+        l.n1mmServer = stringOr(lg, "n1mmServer", l.n1mmServer);
+        l.n1mmPort = intOr(lg, "n1mmPort", l.n1mmPort);
+        const QJsonObject rm = lg.value(QStringLiteral("remember")).toObject();
+        Logging::Remember& r = l.remember;
+        r.saveTxPower = boolOr(rm, "saveTxPower", r.saveTxPower);
+        r.saveComments = boolOr(rm, "saveComments", r.saveComments);
+        r.savePropMode = boolOr(rm, "savePropMode", r.savePropMode);
+        r.saveSatellite = boolOr(rm, "saveSatellite", r.saveSatellite);
+        r.saveSatMode = boolOr(rm, "saveSatMode", r.saveSatMode);
+        r.saveFreqRx = boolOr(rm, "saveFreqRx", r.saveFreqRx);
+        r.txPower = stringOr(rm, "txPower", r.txPower);
+        r.comments = stringOr(rm, "comments", r.comments);
+        r.propMode = stringOr(rm, "propMode", r.propMode);
+        r.satellite = stringOr(rm, "satellite", r.satellite);
+        r.satMode = stringOr(rm, "satMode", r.satMode);
+        r.freqRx = stringOr(rm, "freqRx", r.freqRx);
+    }
+
     const QJsonObject nw = set.value(QStringLiteral("network")).toObject();
     c.network.udpServer = stringOr(nw, "udpServer", c.network.udpServer);
     c.network.udpPort = intOr(nw, "udpPort", c.network.udpPort);
@@ -621,6 +657,9 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
         t.holdTxFreq = boolOr(tx, "holdTxFreq", t.holdTxFreq);
         t.txFirst = boolOr(tx, "txFirst", t.txFirst);
         t.sendRR73 = boolOr(tx, "sendRR73", t.sendRR73);
+        t.rxToTxAfterQso = boolOr(tx, "rxToTxAfterQso", t.rxToTxAfterQso);
+        t.clearDxCall = boolOr(tx, "clearDxCall", t.clearDxCall);
+        t.clearDxGrid = boolOr(tx, "clearDxGrid", t.clearDxGrid);
         t.txOffsetHz = intOr(tx, "txOffsetHz", t.txOffsetHz);
         t.outAttenuation = intOr(tx, "outAttenuation", t.outAttenuation);
         t.pwrBandTxMemory = boolOr(tx, "pwrBandTxMemory", t.pwrBandTxMemory);
@@ -825,6 +864,38 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     sv.insert(QStringLiteral("allTxtDir"), c.saving.allTxtDir);
     set.insert(QStringLiteral("saving"), sv);
 
+    {
+        const Logging& l = c.logging;
+        QJsonObject lg = set.value(QStringLiteral("logging")).toObject();
+        lg.insert(QStringLiteral("promptToLog"), l.promptToLog);
+        lg.insert(QStringLiteral("autoLog"), l.autoLog);
+        lg.insert(QStringLiteral("contestingOnly"), l.contestingOnly);
+        lg.insert(QStringLiteral("opCall"), l.opCall);
+        lg.insert(QStringLiteral("reportInComments"), l.reportInComments);
+        lg.insert(QStringLiteral("log4DigitGrids"), l.log4DigitGrids);
+        lg.insert(QStringLiteral("zz00"), l.zz00);
+        lg.insert(QStringLiteral("addToAppLog"), l.addToAppLog);
+        lg.insert(QStringLiteral("n1mm"), l.n1mm);
+        lg.insert(QStringLiteral("n1mmServer"), l.n1mmServer);
+        lg.insert(QStringLiteral("n1mmPort"), l.n1mmPort);
+        QJsonObject rm = lg.value(QStringLiteral("remember")).toObject();
+        const Logging::Remember& r = l.remember;
+        rm.insert(QStringLiteral("saveTxPower"), r.saveTxPower);
+        rm.insert(QStringLiteral("saveComments"), r.saveComments);
+        rm.insert(QStringLiteral("savePropMode"), r.savePropMode);
+        rm.insert(QStringLiteral("saveSatellite"), r.saveSatellite);
+        rm.insert(QStringLiteral("saveSatMode"), r.saveSatMode);
+        rm.insert(QStringLiteral("saveFreqRx"), r.saveFreqRx);
+        rm.insert(QStringLiteral("txPower"), r.txPower);
+        rm.insert(QStringLiteral("comments"), r.comments);
+        rm.insert(QStringLiteral("propMode"), r.propMode);
+        rm.insert(QStringLiteral("satellite"), r.satellite);
+        rm.insert(QStringLiteral("satMode"), r.satMode);
+        rm.insert(QStringLiteral("freqRx"), r.freqRx);
+        lg.insert(QStringLiteral("remember"), rm);
+        set.insert(QStringLiteral("logging"), lg);
+    }
+
     QJsonObject nw = set.value(QStringLiteral("network")).toObject();
     nw.insert(QStringLiteral("udpServer"), c.network.udpServer);
     nw.insert(QStringLiteral("udpPort"), c.network.udpPort);
@@ -856,6 +927,9 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
         tx.insert(QStringLiteral("holdTxFreq"), t.holdTxFreq);
         tx.insert(QStringLiteral("txFirst"), t.txFirst);
         tx.insert(QStringLiteral("sendRR73"), t.sendRR73);
+        tx.insert(QStringLiteral("rxToTxAfterQso"), t.rxToTxAfterQso);
+        tx.insert(QStringLiteral("clearDxCall"), t.clearDxCall);
+        tx.insert(QStringLiteral("clearDxGrid"), t.clearDxGrid);
         tx.insert(QStringLiteral("txOffsetHz"), t.txOffsetHz);
         tx.insert(QStringLiteral("macros"), toJson(t.macros));
         tx.insert(QStringLiteral("skipTx1"), t.skipTx1);

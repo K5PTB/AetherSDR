@@ -10,7 +10,7 @@
 // Not ported: the help windows (F1, F3, F5), file decoding (F6, Shift+F6, Ctrl+O), the dial
 // nudges (Ctrl+Shift+F11/F12), Alt+D / Shift+D decode again, Alt+O change operator, Ctrl+I /
 // Ctrl+L (lookup and the ignore list), Alt+M / Alt+S monitor, Alt+E erase, QMAP.
-// Alt+Q (Log QSO) comes with logging. Ctrl+F (edit the free text) is left out because AetherSDR's View menu owns Ctrl+F.
+// Ctrl+F (edit the free text) is left out because AetherSDR's View menu owns Ctrl+F.
 
 #include <Qt>
 
@@ -32,6 +32,7 @@ enum class Ft8Key {
     TxOdd,           // Shift+E: off
     Rr73,            // Alt+R: Tx4 RR73
     Rrr,             // Ctrl+R: Tx4 RRR
+    LogQso,          // Alt+Q
     OpenSettings,    // F2 (not in the alternate bindings)
     RxShift,         // F11 / F12: `n` is -1 / +1 Hz on Rx
     RxTxShift,       // Ctrl+F11 / Ctrl+F12: Rx and Tx together
@@ -94,6 +95,7 @@ inline Ft8KeyCommand ft8KeyCommand(int key, Qt::KeyboardModifiers mod, bool alte
     case Qt::Key_G: return alt ? Ft8KeyCommand{Ft8Key::GenStdMsgs, 0, false} : Ft8KeyCommand{};
     case Qt::Key_H: return alt ? Ft8KeyCommand{Ft8Key::HaltTx, 0, false} : Ft8KeyCommand{};
     case Qt::Key_N: return alt ? Ft8KeyCommand{Ft8Key::ToggleEnableTx, 0, false} : Ft8KeyCommand{};
+    case Qt::Key_Q: return alt ? Ft8KeyCommand{Ft8Key::LogQso, 0, false} : Ft8KeyCommand{};
     case Qt::Key_T: return alt ? Ft8KeyCommand{Ft8Key::ToggleTune, 0, false} : Ft8KeyCommand{};
     case Qt::Key_R:
         if (alt) {

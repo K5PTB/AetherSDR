@@ -80,6 +80,29 @@ QByteArray close(const QString& id, quint32 schema)
     return out;
 }
 
+// The order of MessageClient::qso_logged's stream (MessageClient.cpp:658-663).
+QByteArray qsoLogged(const QString& id, quint32 schema, const QsoLoggedFields& q)
+{
+    QByteArray out;
+    QDataStream ds(&out, QIODevice::WriteOnly);
+    header(ds, QsoLogged, id, schema);
+    ds << q.timeOff << utf8(q.dxCall) << utf8(q.dxGrid) << q.txFrequencyHz << utf8(q.mode)
+       << utf8(q.reportSent) << utf8(q.reportReceived) << utf8(q.txPower) << utf8(q.comments)
+       << utf8(q.name) << q.timeOn << utf8(q.operatorCall) << utf8(q.myCall) << utf8(q.myGrid)
+       << utf8(q.exchangeSent) << utf8(q.exchangeReceived) << utf8(q.propMode) << utf8(q.satellite)
+       << utf8(q.satMode) << utf8(q.freqRx);
+    return out;
+}
+
+QByteArray loggedAdif(const QString& id, quint32 schema, const QByteArray& text)
+{
+    QByteArray out;
+    QDataStream ds(&out, QIODevice::WriteOnly);
+    header(ds, LoggedAdif, id, schema);
+    ds << text;
+    return out;
+}
+
 bool parse(const QByteArray& datagram, Request* out)
 {
     QDataStream ds(datagram);

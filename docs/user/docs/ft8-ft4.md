@@ -13,7 +13,7 @@ platforms: ["Linux", "macOS", "Windows"]
 
 :::
 
-The **FT8/FT4** window decodes the active slice's audio and shows the stations in two lists, on a waterfall and on a map. It takes the audio straight from the radio, so it needs no virtual audio device and no CAT link. It also transmits: you can call CQ and make contacts from the same window. It doesn't log contacts yet.
+The **FT8/FT4** window decodes the active slice's audio and shows the stations in two lists, on a waterfall and on a map. It takes the audio straight from the radio, so it needs no virtual audio device and no CAT link. It also transmits: you can call CQ, make contacts and log them from the same window.
 
 Press Space on a focused warning to dismiss it. Decoder version checks run in the background.
 
@@ -167,9 +167,27 @@ The speech processor, compander, VOX and transmit equalizer are off from your fi
 | **Ctrl+1** to **Ctrl+6** | Send that message next |
 | **Alt+G** | Make the standard messages |
 | **Alt+B** | **Pounce** with **CQ: New Ones** on or off |
+| **Alt+Q** | Log the contact |
 | **F4** | Clear the station |
 | **F11**, **F12** | Receive offset down or up 1 Hz; with Ctrl, both offsets |
 | **Shift+F11**, **Shift+F12** | Transmit offset down or up 60 Hz (90 Hz in FT4) |
+
+## Logging
+
+When a contact is complete, the **Log QSO** window opens with what is known of it. Check it, add what you like, and click **OK**. **Log QSO** in the main window, or **Alt+Q**, opens it at any time. **Retain** keeps a value for the next contact. If another contact ends while the window is open, its own window follows.
+
+- **Where contacts go:** `wsjtx_log.adi`, an ADIF file in the same folder as `ALL.TXT` (**File → Open log directory**). WSJT-X's own log is never touched.
+- **Your ADIF log:** if you chose one in **SpotHub → Display**, each contact is added to it too, so the colors stay current. To stop that, turn off **Add QSOs logged here to this ADIF log** on the **Colors** page of the settings.
+- **Other programs:** the UDP server announces each logged contact, as WSJT-X does.
+
+On the **Logging** page of the settings:
+
+- To log without the window, keep **Log automatically** on and turn **Contesting only** off.
+- To log only when you ask, turn off both **Prompt me to log QSO** and **Log automatically**.
+
+The **Transmit** page can clear the station or move the receive offset after a contact is logged.
+
+If the log can't be written, the window stays open and says why. The contact is not lost or sent anywhere until it is in the file.
 
 ## Reference
 
@@ -178,7 +196,7 @@ The speech processor, compander, VOX and transmit equalizer are off from your fi
 | Item | What it does |
 |------|--------------|
 | **Open...**, **Decode remaining files in directory...**, **Open folder...** | Decode saved slot `.wav` files. |
-| **Open log directory** | The folder with `ALL.TXT`. |
+| **Open log directory** | The folder with `ALL.TXT` and `wsjtx_log.adi`. |
 | **Show jt9 working folder** | `jt9`'s scratch folder while decoding. |
 | **About FT8/FT4...** | What the tool is, and WSJT-X's copyright notice. |
 

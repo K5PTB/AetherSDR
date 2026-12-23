@@ -4,7 +4,7 @@
 #pragma once
 // FT8/FT4 tool: a WSJT-X "client" on the UDP protocol that GridTracker, JTAlert and the like speak
 // (WSJT-X's Network/MessageClient.cpp). Out: Heartbeat every 15 s, Status when it changes, Decode for each
-// shown decode, Clear when Band activity is erased, Close when the tool stops. In (only with "Accept UDP
+// shown decode, Clear when Band activity is erased, QSO Logged and Logged ADIF for each logged QSO, Close when the tool stops. In (only with "Accept UDP
 // requests"): Replay, Clear, HighlightCallsign, Location, Reply, HaltTx, FreeText and Configure. The last four, which
 // can transmit or reconfigure, are only signals here: the window does them as the clicks they stand for. Close and
 // SwitchConfiguration are refused with a log line.
@@ -76,6 +76,8 @@ public:
     void setStatus(const Ft8Udp::StatusFields& status);
     // A decode that is shown: Decode (new), and kept for Replay.
     void postDecode(const Ft8Decode& decode);
+    // A QSO was logged: QSO Logged, then Logged ADIF.
+    void postQsoLogged(const Ft8Udp::QsoLoggedFields& fields, const QByteArray& adifRecord);
     // Band Activity was erased: Clear, and the decodes kept for Replay are dropped.
     void postClear();
 
