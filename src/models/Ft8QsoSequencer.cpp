@@ -7,6 +7,7 @@
 #include "models/Ft8Pack77.h"
 #include "models/Ft8StdMessages.h"
 
+#include <QRandomGenerator>
 #include <QRegularExpression>
 
 #include <cmath>
@@ -199,7 +200,7 @@ Ft8QsoSequencer::Parsed Ft8QsoSequencer::parse(const Ft8SeqDecode& d) const
 void Ft8QsoSequencer::setSettings(const Ft8SeqSettings& settings)
 {
     if (settings.ft4 != m_s.ft4 || settings.myCall.trimmed().toUpper() != m_s.myCall.trimmed().toUpper()
-        || settings.contest != m_s.contest || !settings.waitFeatures) {
+        || settings.contest != m_s.contest || settings.hound != m_s.hound || !settings.waitFeatures) {
         disarmAll();
     }
     if (settings.contest != m_s.contest) clearExchange();
@@ -234,7 +235,7 @@ void Ft8QsoSequencer::setTxEnabled(bool on)
 
 QString Ft8QsoSequencer::txMessage() const
 {
-    return m_tx.tx[m_ntx - 1];
+    return m_tx.tx[messageNumber() - 1];
 }
 
 Ft8SeqUpdate Ft8QsoSequencer::snapshot(Ft8SeqUpdate u) const
@@ -347,6 +348,7 @@ void Ft8QsoSequencer::setTxEnabledInternal(bool on, Ft8SeqUpdate& u)
     m_replyEnds = QDateTime();                          // stopWRTimer.stop() (3779)
     if (on) {
         disarmReply();                                  // used up
+        m_enabledAt = now();
         if (!m_txEnabled) u.enableTx = true;
         m_txEnabled = true;
         if (m_pounce) m_pounceEnds = now().addMSecs(3000);   // "ensure to select only CQ messages" (3789)
@@ -385,6 +387,10 @@ void Ft8QsoSequencer::clearDx()
     m_qsoLogged = false;
     resetPoints();                      // 9816
     regenerate();
+    if (m_s.hound) {                    // 9831: calling again
+        setNtx(1);
+        setProgress(P::Calling);
+    }
 }
 
 void Ft8QsoSequencer::setTxFreqOut(int hz, Ft8SeqUpdate& u)
@@ -441,6 +447,7 @@ bool Ft8QsoSequencer::processMessage(const Ft8SeqDecode& d, Ft8SeqModifiers mod,
     const bool ctrl = mod.ctrl;
     const Parsed p = parse(d);
     if (p.msg.isEmpty() || m_s.myCall.isEmpty()) return false;     // 8924-8926; no call, no QSO
+    if (m_s.hound && d.slotSeconds % 30 != 0) return false;        // 8848: the Fox has the first slot, Hounds the second
     const QString base = baseCall();
     const int frequency = d.hz;
 
@@ -452,7 +459,7 @@ bool Ft8QsoSequencer::processMessage(const Ft8SeqDecode& d, Ft8SeqModifiers mod,
 
     // Tx even/1st from the decode's slot (8960-8964)
     const int nmod = int(std::fmod(double(d.slotSeconds), 2.0 * trPeriod()));
-    m_txFirst = nmod != 0;
+    m_txFirst = nmod != 0 && !m_s.hound;                           // 8965
     u.txFirst = m_txFirst;
 
     if (p.words.size() < 3) return false;                         // 8967
@@ -493,7 +500,7 @@ bool Ft8QsoSequencer::processMessage(const Ft8SeqDecode& d, Ft8SeqModifiers mod,
     if ((isCallsign(firstcall) && firstcall != m_s.myCall && firstcall != base
          && firstcall != QLatin1String("DE"))
         || firstcall == QLatin1String("CQ") || firstcall == QLatin1String("QRZ") || ctrl || shift) {
-        if (!m_s.holdTxFreq || shift || ctrl) setTxFreqOut(frequency, u);
+        if (!m_s.hound && (!m_s.holdTxFreq || shift || ctrl)) setTxFreqOut(frequency, u);   // 9032
     }
 
     const QString partnerBase = ft8BaseCallsign(m_dxCall);            // 9040
@@ -881,7 +888,8 @@ Ft8SeqUpdate Ft8QsoSequencer::onDecode(const Ft8SeqDecode& decode)
 
     pickRespond(decode, p, u);                                     // 7018-7125
 
-    autoSequence(decode, 25, 50, u);                               // 7434
+    if (m_s.hound) houndDecode(decode, u);                         // 7385
+    else autoSequence(decode, 25, 50, u);                          // 7434
     captureReport(p);                                              // 7436
     return snapshot(u);
 }
@@ -980,6 +988,11 @@ Ft8SeqUpdate Ft8QsoSequencer::onTick()
         }
         m_noWaitAndCall = false;
     }
+    if (houndMinutesLeft() == 0) {
+        setTxEnabledInternal(false, u);
+        u.houndExpired = true;
+    }
+    if (messageNumber() != 3) houndTxFreq(u);                      // the operator may have moved it down
     return snapshot(u);
 }
 
@@ -1013,6 +1026,7 @@ Ft8SeqUpdate Ft8QsoSequencer::onSelectTx(int n, bool now_)
         setDateTimeQso(-1);
         break;
     }
+    if (m_s.hound && m_ntx != 3) setNtx(1);
     if (m_transmitting) u.restartTx = true;
     return snapshot(u);
 }
@@ -1021,6 +1035,7 @@ Ft8SeqUpdate Ft8QsoSequencer::onEnableTx(bool on)
 {
     Ft8SeqUpdate u;
     setTxEnabledInternal(on, u);
+    houndTxFreq(u);
     return snapshot(u);
 }
 
@@ -1036,6 +1051,7 @@ Ft8SeqUpdate Ft8QsoSequencer::onTxStarted()
         u.autoSeqForcedOn = true;
     }
     m_transmitting = true;
+    if (m_s.hound && m_ntx == 3) ++m_tx3Sent;
     if (m_s.ft4) m_ft4OverAt = now();                              // 12673
     const QString cur = txMessage();
     if (m_s.contest != Ft8SpecOp::None && (m_ntx == 2 || m_ntx == 3)) {   // 8055-8066
@@ -1082,7 +1098,75 @@ Ft8SeqUpdate Ft8QsoSequencer::onTxFinished()
 {
     Ft8SeqUpdate u;
     m_transmitting = false;
+    houndTxFreq(u);
     return snapshot(u);
+}
+
+// ---------------------------------------------------------------- Hound
+
+int Ft8QsoSequencer::houndMinutesLeft() const
+{
+    if (!m_s.hound || !m_txEnabled || messageNumber() != 1 || !m_enabledAt.isValid()) return -1;
+    const qint64 left = 300 - m_enabledAt.secsTo(now());
+    return left > 120 ? -1 : int(std::max<qint64>(0, (left + 59) / 60));
+}
+
+// Where a Hound transmits (7820-7840). WSJT-X sets it at the key; here between overs, so that the engine has it. Calling:
+// above 1000 Hz, since the Fox does not listen below. Answering: on the Fox's frequency; from the second try on 300 Hz
+// beside it.
+void Ft8QsoSequencer::houndTxFreq(Ft8SeqUpdate& u)
+{
+    if (!m_s.hound || !m_txEnabled || m_transmitting) return;
+    int hz = m_txFreq;
+    if (messageNumber() != 3) {
+        if (hz < 999) hz = QRandomGenerator::global()->bounded(1000, 2999);
+    } else if (m_foxHz > 0) {
+        hz = m_tx3Sent == 0 ? m_foxHz : m_foxHz > 600 ? m_foxHz - 300 : m_foxHz + 300;
+    }
+    if (hz != m_txFreq) setTxFreqOut(hz, u);
+}
+
+void Ft8QsoSequencer::houndDecode(const Ft8SeqDecode& d, Ft8SeqUpdate& u)
+{
+    if (d.isTx || m_dxCall.isEmpty() || m_tx.tx[2].isEmpty()) return;
+    const QStringList w = stripBrackets(d.message.trimmed()).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const auto me = [&](const QString& s) { return s == m_s.myCall || s == baseCall(); };
+    const auto fox = [&](const QString& s) { return s == m_dxCall || s == ft8BaseCallsign(m_dxCall); };
+    // "<Hound> RR73; <Hound> <Fox> -08", or "<Hound> <Fox> RR73", or "<Hound> <Fox> -08".
+    const bool two = w.value(1) == QLatin1String("RR73;");
+    if (w.size() < (two ? 5 : 3) || !fox(w.at(two ? 3 : 1))) return;
+    const bool done = me(w.at(0)) && (two || w.at(2) == QLatin1String("RR73"));
+    const QString report = two ? (me(w.at(2)) ? w.at(4) : QString()) : (me(w.at(0)) ? w.at(2) : QString());
+
+    if (done && m_progress == P::RogerReport) {
+        halt(u);
+        u.haltReason = QObject::tr("%1 confirmed the QSO").arg(m_dxCall);
+        emitQsoComplete(u);
+        setNtx(1);                                                 // 14052
+        setProgress(P::Calling);
+        u.processed = true;
+        return;
+    }
+    bool number = false;
+    const int db = report.toInt(&number);
+    if (!number || !inReportRange(db) || !(report.startsWith(QLatin1Char('+')) || report.startsWith(QLatin1Char('-')))) return;
+
+    // hound_reply (14261): R and our report of the Fox, on its frequency, for 11 periods at most.
+    const bool again = m_progress == P::RogerReport;
+    setNtx(3);
+    setProgress(P::Report);                                        // a QSO of its own, to be logged
+    setProgress(P::RogerReport);
+    m_rptRcvd = report;
+    m_report = qBound(-50, d.snr, 49);
+    m_rptSent = ft8FormatReport(m_report);
+    m_foxHz = d.hz;
+    if (!again) m_tx3Sent = 0;
+    regenerate();
+    if (!m_txEnabled && m_replyArmed && !d.simulated) setTxEnabledInternal(true, u);
+    if (!again) m_replyEnds = now().addMSecs(qint64(11000.0 * trPeriod()));
+    houndTxFreq(u);
+    u.messagesChanged = true;
+    u.processed = true;
 }
 
 Ft8SeqUpdate Ft8QsoSequencer::onHalt()

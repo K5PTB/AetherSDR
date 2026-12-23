@@ -48,6 +48,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThreadPool>
+#include <QToolButton>
 #include <QTimer>
 #include <QTimeZone>
 
@@ -687,6 +688,67 @@ void contestQso(const QString& dir)
     none.save();   // for the rigs after this one
 }
 
+// A Fox in the window: its callers, an over with its messages, and the logs.
+void foxQso(const QString& dir)
+{
+    const auto as = [](Ft8FoxHound mode) {
+        return [mode](Ft8ToolConfig& c) {
+            c.contest.enabled = true;
+            c.contest.selected = int(mode);
+            c.logging = {};
+            c.fox = {};
+        };
+    };
+    {
+        Rig r(as(Ft8FoxHound::Hound));
+        auto* all = r.w<QToolButton>("ft8RxAllChip");
+        check(r.w<QLabel>("ft8ContestChip")->text() == QLatin1String("Hound") && all->isVisible() && r.decoder->settings.expectedExchange == 7
+                  && r.decoder->settings.highHz == 1000, "Hound: decodes below 1000 Hz");
+        all->click();
+        check(r.decoder->settings.highHz == r.model->config().waterfall.endHz && r.model->config().fox.rxAll, "...or everything, with Rx All");
+    }
+    Rig r(as(Ft8FoxHound::Fox));
+    auto* callers = r.w<QTableWidget>("ft8FoxCallers");
+    check(r.w<QLabel>("ft8ContestChip")->text() == QLatin1String("Fox") && callers->isVisible() && !r.band()->isVisible() && !r.w<QToolButton>("ft8RxAllChip")->isVisible(),
+          "Fox: the stations calling are in place of Band activity");
+    check(!r.engine->enableTx() && r.window->warningText().contains(QLatin1String("3 kHz")), "it can't transmit on an FT8 frequency, and the window says why");
+    r.tune(14.090);
+    r.window->refreshSlice();
+    r.decoder->slot.band = QStringLiteral("20m");
+    r.decoder->decode("K1ABC W1AW FN31", -8, 1500);
+    r.decoder->decode("K1ABC N5OTH EM12", 3, 1700);
+    r.decoder->finish(2);
+    settle(50);
+    check(callers->rowCount() == 2 && callers->item(0, 0)->text() == QLatin1String("N5OTH"), "two Hounds call, the stronger first");
+    emit callers->cellDoubleClicked(1, 0);
+    emit callers->cellDoubleClicked(0, 0);
+    check(callers->rowCount() == 0 && r.w<QTableWidget>("ft8FoxQueue")->rowCount() == 2, "double-clicks put them in the queue");
+    check(!r.engine->isEnabled(), "...and turn nothing on");
+    r.w<QPushButton>("ft8EnableTx")->click();
+    const int rows = r.rx()->rowCount();
+    r.keyNextSlot();
+    check(r.keyed() && r.engine->currentMessage() == QLatin1String("W1AW K1ABC -08|N5OTH K1ABC +03"), "one over answers both");
+    check(r.rx()->rowCount() == rows + 2 && r.rx()->item(rows + 1, 3)->text() == QLatin1String("560"), "each signal has its line and its offset");
+    const QByteArray sent = allTxt(dir);
+    check(sent.contains("W1AW K1ABC -08") && sent.contains("N5OTH K1ABC +03") && !sent.contains('|'), "...and in ALL.TXT");
+    r.playOver();
+    r.released();
+    r.decoder->decode("K1ABC W1AW R-11", -9, 500);
+    r.keyNextSlot();
+    settle(50);
+    QFile adif(dir + QStringLiteral("/wsjtx_log.adi"));
+    check(adif.open(QIODevice::ReadOnly) && adif.readAll().contains("<call:4>W1AW <gridsquare:4>FN31 <mode:3>FT8 <rst_sent:3>-08 <rst_rcvd:3>-11"),
+          "their R and report: the QSO is logged as RR73 goes out");
+    QFile fox(dir + QStringLiteral("/fox_log.tsv"));
+    check(fox.open(QIODevice::ReadOnly) && fox.readAll().contains("\tW1AW\tFN31\t-08\t-11\t20m"), "...in the Fox log too");
+    check(!r.window->findChild<Ft8LogQsoDialog*>() && r.engine->isEnabled(), "...without a window, and the Fox goes on");
+    r.w<QPushButton>("ft8HaltTx")->click();
+    check(!r.keyed(), "Halt Tx unkeys a Fox as well");
+    Ft8ToolConfig none = r.model->config();
+    none.contest.enabled = false;
+    none.save();   // for the rigs after this one
+}
+
 void uploads()
 {
     Ft8Fake::HttpServer eqsl;
@@ -855,6 +917,7 @@ int main(int argc, char** argv)
     labels();
     logQso(logs.path());
     contestQso(logs.path());
+    foxQso(logs.path());
     uploads();
     size();
     controlsLayout();

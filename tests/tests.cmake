@@ -8640,8 +8640,14 @@ add_test(NAME ft8_jt9_version_test COMMAND ft8_jt9_version_test)
 # FT8/FT4 QSO controls: the panel against a stand-in engine, every way it can arm and every way it is disarmed.
 add_executable(ft8_qso_panel_test
     tests/ft8_qso_panel_test.cpp
+    src/gui/Ft8FoxWidgets.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8QrzCard.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(ft8_qso_panel_test PRIVATE src)
 target_link_libraries(ft8_qso_panel_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
@@ -8664,6 +8670,13 @@ target_include_directories(ft8_contest_test PRIVATE src)
 target_link_libraries(ft8_contest_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_contest_test COMMAND ft8_contest_test)
 set_tests_properties(ft8_contest_test PROPERTIES TIMEOUT 60)
+
+# FT8 DXpedition mode: a Fox and its Hounds working each other, the Fox's waveform and its log.
+add_executable(ft8_fox_hound_test tests/ft8_fox_hound_test.cpp)
+target_include_directories(ft8_fox_hound_test PRIVATE src)
+target_link_libraries(ft8_fox_hound_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_fox_hound_test COMMAND ft8_fox_hound_test)
+set_tests_properties(ft8_fox_hound_test PROPERTIES TIMEOUT 60)
 
 add_executable(ft8_log_test tests/ft8_log_test.cpp)
 target_include_directories(ft8_log_test PRIVATE src)
@@ -8702,6 +8715,7 @@ add_executable(ft8_window_test
     src/gui/Ft8InputMeter.cpp
     src/gui/Ft8CabrilloWindow.cpp
     src/gui/Ft8LogQsoDialog.cpp
+    src/gui/Ft8FoxWidgets.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
@@ -8746,6 +8760,7 @@ add_executable(ft8_window_tx_test
     src/gui/Ft8InputMeter.cpp
     src/gui/Ft8CabrilloWindow.cpp
     src/gui/Ft8LogQsoDialog.cpp
+    src/gui/Ft8FoxWidgets.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
@@ -8790,6 +8805,7 @@ add_executable(ft8_window_driver EXCLUDE_FROM_ALL
     src/gui/Ft8InputMeter.cpp
     src/gui/Ft8CabrilloWindow.cpp
     src/gui/Ft8LogQsoDialog.cpp
+    src/gui/Ft8FoxWidgets.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp

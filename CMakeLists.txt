@@ -1366,6 +1366,8 @@ set(MODEL_SOURCES
     src/models/DecoderAudioModel.cpp
     src/models/Ax25ReceiveModel.cpp
     src/models/TuningIndicatorModel.cpp # CW tuning indicator (#1494)
+    src/models/Ft8FoxLog.cpp
+    src/models/Ft8FoxSequencer.cpp
     src/models/Ft8FrequencyList.cpp
     src/models/Ft8ToolConfig.cpp
     src/models/Ft8FalseDecodeFilter.cpp
@@ -1568,6 +1570,7 @@ set(GUI_SOURCES
     src/gui/HfGatewayPage.cpp
     src/gui/AprsMessagesDialog.cpp
     src/gui/Ft8Window.cpp
+    src/gui/Ft8FoxWidgets.cpp
     src/gui/Ft8InputMeter.cpp
     src/gui/Ft8LogQsoDialog.cpp
     src/gui/Ft8QsoPanel.cpp

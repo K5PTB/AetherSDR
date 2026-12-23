@@ -2,8 +2,10 @@
 // a FAKE engine behind Ft8QsoPort: no radio, no audio, no Ft8TxController. Each claim about what the
 // operator sees is read off the widgets, and each claim about transmit off the fake's call log.
 #include "core/TxKeyingMarker.h"
+#include "gui/Ft8FoxWidgets.h"
 #include "gui/Ft8QrzCard.h"
 #include "gui/Ft8QsoPanel.h"
+#include "models/Ft8FoxLog.h"
 #include "core/MaidenheadLocator.h"
 #include "models/RadioModel.h"
 #include "models/Ft8Respond.h"
@@ -22,6 +24,7 @@
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QSlider>
 #include <QMouseEvent>
@@ -1469,6 +1472,126 @@ void logging()
     check(g.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && g.w<QLineEdit>("ft8DxGrid")->text().isEmpty(), "Clear DX Grid clears only the grid");
 }
 
+void houndControls()
+{
+    Ft8ToolConfig cfg = config();
+    cfg.contest.enabled = true;
+    cfg.contest.selected = int(Ft8FoxHound::Hound);
+    cfg.transmit.txFirst = true;
+    cfg.transmit.respondCq = 1;
+    Rig r(cfg);
+    const auto now = [&r](int n) { return r.w<QPushButton>(QStringLiteral("ft8TxNow%1").arg(n).toLatin1().constData())->isEnabled(); };
+    check(now(1) && !now(2) && now(3) && !now(4) && !now(5) && !now(6), "Hound: only Tx1 and Tx3 can be sent");
+    check(!r.w<QPushButton>("ft8TxFirst")->isChecked() && !r.w<QPushButton>("ft8TxFirst")->isEnabled() && r.w<QPushButton>("ft8HoldTx")->isChecked()
+              && !r.w<QPushButton>("ft8AutoSeq")->isEnabled() && !r.w<QComboBox>("ft8Respond")->isEnabled() && !r.w<QPushButton>("ft8Pounce")->isEnabled(),
+          "...in the second slot, with the offset held, and no picks");
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ KH7Z AJ10"), -8, 500, 30), Qt::NoModifier);
+    check(r.port.enabled && r.panel.nextMessage() == QLatin1String("KH7Z W5XYZ EM10") && r.panel.txOffset() >= 1000, "a double-click on the Fox calls it, above 1000 Hz");
+    auto* watchdog = r.w<QLabel>("ft8TxWatchdog");
+    r.panel.refreshState();
+    check(watchdog->text().contains(QLatin1String(" WD:")), "the Tx watchdog's minutes");
+    r.panel.sequencer().setClock([] { return QDateTime::currentDateTimeUtc().addSecs(200); });
+    r.panel.refreshState();
+    check(watchdog->text() == QLatin1String(" HWD:2m "), "...and the Hound's own, when they are nearly over");
+    r.panel.sequencer().setClock({});
+    r.panel.onDecode(dec(QStringLiteral("W5XYZ KH7Z -12"), -9, 512, 60));
+    check(r.panel.nextMessage() == QLatin1String("KH7Z W5XYZ R-09") && r.panel.txOffset() == 512, "its report is answered where it was");
+    r.overStarts();
+    r.overEnds();
+    QSignalSpy asked(&r.panel, &Ft8QsoPanel::logQsoRequested);
+    r.panel.onDecode(dec(QStringLiteral("W5XYZ KH7Z RR73"), -9, 512, 90));
+    check(asked.size() == 1 && !r.port.enabled, "its RR73 logs the QSO and ends the calling");
+    Ft8ToolConfig::Transmit t = cfg.transmit;
+    r.panel.collect(t);
+    check(t.txFirst && !t.holdTxFreq && t.txOffsetHz == cfg.transmit.txOffsetHz, "what the mode sets is not kept as the operator's choice");
+    cfg.contest.enabled = false;
+    r.panel.setConfig(cfg, cfg.station.myCall, cfg.station.myGrid);
+    check(r.w<QPushButton>("ft8TxFirst")->isChecked() && r.w<QPushButton>("ft8TxFirst")->isEnabled() && !r.w<QPushButton>("ft8HoldTx")->isChecked() && now(2),
+          "without it everything is as before");
+}
+
+void foxControls()
+{
+    QTemporaryDir dir;
+    Ft8FoxLog log;
+    log.setPath(Ft8FoxLog::filePath(dir.path()));
+    Ft8ToolConfig cfg = config();
+    cfg.contest.enabled = true;
+    cfg.contest.selected = int(Ft8FoxHound::Fox);
+    cfg.fox.maxSignals = 2;
+    cfg.logging.autoLog = false;   // a Fox logs all the same
+    Rig r(cfg);
+    r.panel.setFoxLog(&log);
+    r.panel.setBand(QStringLiteral("20m"));
+    check(r.w<QWidget>("ft8FoxPage")->isVisible() && !r.w<QLineEdit>("ft8Tx1Text")->isVisible(), "Fox: its page is in place of Tx1 to Tx6");
+    check(r.w<QPushButton>("ft8TxFirst")->isChecked() && !r.w<QPushButton>("ft8TxFirst")->isEnabled() && r.panel.txOffset() == 500
+              && r.w<QSpinBox>("ft8TxOffset")->maximum() == 900 && !r.w<QPushButton>("ft8WaitCall")->isEnabled(),
+          "...in the first slot, at 500 Hz and never above 900");
+    check(r.panel.nextMessage() == QLatin1String("CQ W5XYZ EM10"), "with no Hound it calls CQ");
+    const qint64 slot = 1797000015000;
+    r.panel.onFoxDecode(QStringLiteral("W5XYZ K1AA FN42"), -9, 1500, slot);
+    r.panel.onFoxDecode(QStringLiteral("W5XYZ K2AA FN42"), -3, 1700, slot);
+    r.panel.onFoxSlotDone(slot);
+    r.panel.onDecode(dec(QStringLiteral("W5XYZ K9ZZ FN42"), -8, 1000));
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    check(r.port.enableCalls == 0 && r.w<QLineEdit>("ft8DxCall")->text().isEmpty(), "a decode starts no QSO of the other kind");
+    r.panel.enqueueHound(QStringLiteral("K1AA"), false);
+    r.panel.enqueueHound(QStringLiteral("K2AA"), true);
+    QSignalSpy said(&r.panel, &Ft8QsoPanel::status);
+    r.panel.enqueueHound(QStringLiteral("K7NO"), false);
+    check(said.size() == 1, "one that isn't calling is refused, and it says so");
+    auto* queue = r.w<QTableWidget>("ft8FoxQueue");
+    auto* progress = r.w<QTableWidget>("ft8FoxInProgress");
+    check(queue->rowCount() == 2 && queue->item(0, 0)->text() == QLatin1String("K2AA") && queue->item(0, 1)->text() == QLatin1String("-03"), "the queue shows them");
+    const auto altDoubleClick = [queue](int row, Qt::KeyboardModifiers keys) {
+        const QPoint at = queue->visualItemRect(queue->item(row, 0)).center();
+        QTest::mouseClick(queue->viewport(), Qt::LeftButton, keys, at);
+        QTest::mouseDClick(queue->viewport(), Qt::LeftButton, keys, at);
+    };
+    altDoubleClick(1, Qt::AltModifier);
+    check(queue->rowCount() == 2 && queue->item(0, 0)->text() == QLatin1String("K1AA"), "Alt and a double-click: to the front");
+    altDoubleClick(0, Qt::NoModifier);
+    check(queue->rowCount() == 1 && queue->item(0, 0)->text() == QLatin1String("K2AA"), "a double-click takes one out");
+    r.panel.enqueueHound(QStringLiteral("K1AA"), false);
+    r.overStarts();
+    check(queue->rowCount() == 0 && progress->rowCount() == 2, "the over starts: they are in progress");
+    r.overEnds();
+    r.panel.onFoxDecode(QStringLiteral("W5XYZ K1AA R-07"), -9, 500, slot + 30000);
+    QSignalSpy asked(&r.panel, &Ft8QsoPanel::logQsoRequested);
+    r.overStarts();
+    check(asked.size() == 1 && asked.first().at(1).toBool() && asked.first().first().value<Ft8QsoComplete>().dxCall == QLatin1String("K1AA")
+              && asked.first().first().value<Ft8QsoComplete>().rptRcvd == QLatin1String("-07") && log.worked(QStringLiteral("K1AA"), QStringLiteral("20m")),
+          "its RR73 goes out: the QSO is logged without asking, in the Fox log too");
+    r.overEnds();
+    emit progress->cellDoubleClicked(0, 0);
+    check(progress->item(0, 1)->text().contains(QLatin1String("waiting")), "a double-click gives a Hound up");
+    QSignalSpy options(&r.panel, &Ft8QsoPanel::foxOptionsChanged);
+    r.w<QSpinBox>("ft8FoxSignals")->setValue(4);
+    r.w<QLineEdit>("ft8FoxText")->setText(QStringLiteral("QRX 5 MIN"));
+    emit r.w<QLineEdit>("ft8FoxText")->editingFinished();
+    r.w<QCheckBox>("ft8FoxSendText")->setChecked(true);
+    Ft8ToolConfig::Fox kept;
+    r.panel.collect(kept);
+    const auto* page = r.panel.findChild<Ft8FoxPage*>();
+    check(!page->settings().moreCqs, "More CQs is off at first");
+    r.w<QCheckBox>("ft8FoxMoreCqs")->setChecked(true);
+    check(page->settings().moreCqs && options.size() == 4, "...and on when checked");
+    r.w<QCheckBox>("ft8FoxMoreCqs")->setChecked(false);
+    check(options.size() == 5 && kept.maxSignals == 4 && kept.text == QLatin1String("QRX 5 MIN"), "the options are kept");
+    check(r.panel.nextMessage().startsWith(QLatin1String("QRX 5 MIN|")), "...and act on the next over");
+    r.panel.setBand(QStringLiteral("40m"));
+    check(progress->rowCount() == 0 && r.panel.fox().callersHeard() == 0, "another band: the Hounds are gone");
+    cfg.decoder.mode = QStringLiteral("FT4");
+    r.panel.setConfig(cfg, cfg.station.myCall, cfg.station.myGrid);
+    check(!r.w<QWidget>("ft8FoxPage")->isVisible() && r.panel.nextMessage() == QLatin1String("CQ W5XYZ EM10"), "in FT4 there is no Fox");
+
+    Ft8FoxCallers callers;
+    callers.show({{QStringLiteral("K3AA"), QString(), -5, 1200}, {QStringLiteral("K4AA"), QString(), -7, 1300}}, false);
+    QSignalSpy picked(&callers, &Ft8FoxCallers::activated);
+    QTest::keyClick(&callers, Qt::Key_Return);
+    check(picked.size() == 1 && picked.first().first().toString() == QLatin1String("K3AA") && !picked.first().at(1).toBool(), "Return takes the top caller");
+}
+
 void contests()
 {
     Ft8ToolConfig cfg = config();
@@ -1677,6 +1800,8 @@ int main(int argc, char** argv)
     replyButton();
     logging();
     contests();
+    houndControls();
+    foxControls();
     everyStopClearsEveryArm();
     callCq();
     messageSettings();

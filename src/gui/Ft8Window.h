@@ -44,6 +44,7 @@ class QShowEvent;
 class QSlider;
 class QSpinBox;
 class QSplitter;
+class QStackedWidget;
 class QTableWidget;
 class QTimer;
 class QToolButton;
@@ -56,6 +57,9 @@ class Ft8AlertPlayer;
 class Ft8LotwUsers;
 class Ft8PskReporterSpotter;
 class Ft8CabrilloLog;
+class Ft8FoxCallers;
+class Ft8FoxLog;
+class Ft8FoxLogWindow;
 class Ft8CabrilloWindow;
 class Ft8LogQsoDialog;
 class Ft8LogSecrets;
@@ -122,6 +126,13 @@ private:
     void showContestLog();
     void exportCabrillo();
     void resetContestLog();
+    // Fox and Hound.
+    Ft8FoxHound foxHound() const { return ft8FoxHound(m_model->config().contest, m_model->mode()); }
+    void refreshFox();
+    void showFoxLog();
+    void resetFoxLog();
+    // Asks, then empties a log; true when it did. `kept` is where the old one is.
+    bool confirmReset(const QString& title, const QString& question, const QString& details);
     void buildStationControls();
     QWidget* buildBottomStrip();
     // A problem for the header's chip (and the log); an empty text clears it.
@@ -152,7 +163,7 @@ private:
     void onReplayChanged(bool on, const QString& text);
     // Transmit: on the air or tuning, by the radio's report or the engine's own state (which is earlier).
     bool txBusy() const;
-    void noteTransmitted(const QString& message);
+    void noteTransmitted(const QString& message, int txHz);
     void pushTxSettings();
     void onPanelSequencingChanged();
     void onPanelTxOffset(int hz);
@@ -340,6 +351,12 @@ private:
     QLabel* m_contestChip{nullptr};    // the contest that is on
     std::unique_ptr<Ft8CabrilloLog> m_contestLog;
     QPointer<Ft8CabrilloWindow> m_contestWindow;
+    std::unique_ptr<Ft8FoxLog> m_foxLog;
+    QPointer<Ft8FoxLogWindow> m_foxLogWindow;
+    QStackedWidget* m_activityStack{nullptr};   // Band activity, or a Fox's callers
+    Ft8FoxCallers* m_foxCallers{nullptr};
+    QLabel* m_activityTitle{nullptr};
+    QToolButton* m_rxAllChip{nullptr};         // a Hound's "Rx All Freqs"
     QPushButton* m_settingsBtn{nullptr};
     QAction* m_outputAction{nullptr};  // File > Show output folder
     QTimer* m_timer{nullptr};

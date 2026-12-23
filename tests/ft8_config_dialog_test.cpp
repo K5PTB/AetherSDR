@@ -962,13 +962,13 @@ void txMacrosPage()
 void contestPageRoundTrip()
 {
     Ft8ToolConfig start = configured();
-    start.contest.selected = 7;   // an activity that isn't here, from another program
+    start.contest.selected = 9;   // Q65 Pileup, which isn't here, from another program
     start.contest.enabled = true;
     {
         Ft8ConfigDialog d(start, QString(), QString());
         check(find<QRadioButton>(d, "ft8CfgActivity0")->isChecked(), "an activity that isn't here shows as None");
         find<QPushButton>(d, "ft8CfgOk")->click();
-        check(d.result() == QDialog::Accepted && !d.config().contest.enabled && d.config().contest.selected == 7, "...and is off, but not forgotten");
+        check(d.result() == QDialog::Accepted && !d.config().contest.enabled && d.config().contest.selected == 9, "...and is off, but not forgotten");
     }
     Ft8ConfigDialog d(configured(), QString(), QString());
     auto* fieldDay = find<QLineEdit>(d, "ft8CfgFdExchange");
@@ -980,6 +980,8 @@ void contestPageRoundTrip()
     auto* ok = find<QPushButton>(d, "ft8CfgOk");
     const auto choose = [&d](Ft8SpecOp op) { find<QRadioButton>(d, QStringLiteral("ft8CfgActivity%1").arg(int(op)).toLatin1().constData())->click(); };
     check(!fieldDay->isEnabled() && !rtty->isEnabled() && !own->isEnabled() && !name->isEnabled(), "no contest: no exchange to fill in");
+    find<QRadioButton>(d, "ft8CfgActivity7")->click();
+    check(!own->isEnabled() && !fieldDay->isEnabled(), "Hound has no exchange either");
     find<QLineEdit>(d, "ft8CfgMyGrid")->setText(QStringLiteral("EM13"));
     choose(Ft8SpecOp::EuVhf);
     check(note->text().contains(QLatin1String("6-character")) && !fieldDay->isEnabled() && own->isEnabled(), "EU VHF asks for a 6-character grid");

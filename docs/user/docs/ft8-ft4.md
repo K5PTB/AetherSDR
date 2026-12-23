@@ -217,6 +217,31 @@ Contest contacts go in the ADIF log like any other, and also in a contest log. I
 2. **Contest log...** shows the contacts.
 3. **Export Cabrillo log...** asks for the header lines and where to save the file. Check the file against the contest's rules before you send it: the window doesn't work out the score, and every contact is in it, duplicates too.
 
+## Fox and Hound
+
+This is FT8's DXpedition mode, for FT8 only: one station, the Fox, answers up to five callers, the Hounds, at once. Choose **Fox** or **Hound** on the **Special Operating Activity** page of the settings, and **None** afterwards. **SuperFox** isn't supported: use WSJT-X for it.
+
+### Calling a DXpedition (Hound)
+
+1. Choose **Hound**, and tune to the frequency the DXpedition announced.
+2. Double-click one of the Fox's messages. You call it above 1000 Hz, in the second half of each half-minute.
+3. When the Fox sends you a report, the window answers on the Fox's frequency. The Fox's **RR73** ends the contact and logs it.
+
+- A Hound calls for five minutes, then **Enable TX** goes off. Click it again to go on.
+- The window decodes only below 1000 Hz, where the Fox is. **Rx All** above the list shows the other Hounds too.
+
+### Being the Fox
+
+Only for a DXpedition that has announced it. A Fox can't transmit within 3 kHz of the usual FT8 frequencies, or on the WSPR ones.
+
+1. Choose **Fox**. The callers take the place of **Band activity**, and the Fox's controls that of **Tx1** to **Tx6**.
+2. Double-click callers to put them in the queue; with Alt, at its front. **Return** takes the top one.
+3. Click **Enable TX**. Each transmission answers up to as many Hounds as **Signals** says. They share your power, so more signals means weaker ones.
+
+- A contact is logged by itself when its **RR73** goes out. **File → Fox log...** shows them and the rate.
+- A Hound that doesn't answer three calls is dropped. Double-click one under **In progress** to give it up sooner.
+- With nobody in the queue the Fox calls CQ. **Enable TX** still goes off after six minutes without a key press or click.
+
 ## Reference
 
 ### File menu
@@ -226,6 +251,7 @@ Contest contacts go in the ADIF log like any other, and also in a contest log. I
 | **Open...**, **Decode remaining files in directory...**, **Open folder...** | Decode saved slot `.wav` files. |
 | **Open log directory** | The folder with `ALL.TXT` and `wsjtx_log.adi`. |
 | **Contest log...**, **Export Cabrillo log...**, **Reset contest log...** | The contest log. See [Contests](#contests). |
+| **Fox log...** | The Fox's contacts and its rate. See [Fox and Hound](#fox-and-hound). |
 | **Show jt9 working folder** | `jt9`'s scratch folder while decoding. |
 | **About FT8/FT4...** | What the tool is, and WSJT-X's copyright notice. |
 

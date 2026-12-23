@@ -1163,6 +1163,18 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8FoxLog.h": {
+  "tag": "universal",
+  "note": "The Fox's log in FT8 DXpedition mode: who was worked on a band, and the rate; a file beside the ADIF log; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8FoxSequencer.h": {
+  "tag": "universal",
+  "note": "The Fox of FT8 DXpedition mode: decodes and the operator's queue in, the next transmission's messages out. It keys nothing itself; no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8FrequencyList.h": {
   "tag": "universal",
   "note": "FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties.",
@@ -1322,6 +1334,12 @@
  "models/Ft8TxTiming.h": {
   "tag": "universal",
   "note": "When an FT8/FT4 over keys and unkeys in its UTC slot, and the Tx watchdog; pure time arithmetic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8TxWaveform.h": {
+  "tag": "universal",
+  "note": "FT8/FT4 channel tones as audio samples, one signal or a Fox's several; radio-agnostic.",
   "split": "",
   "confidence": "high"
  },

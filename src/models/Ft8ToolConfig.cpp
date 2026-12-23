@@ -473,6 +473,10 @@ void Ft8ToolConfig::normalize()
         frequencies.stations = stations;
     }
     transmit.serialNumber = std::clamp(transmit.serialNumber, 1, 4095);
+    fox.maxSignals = std::clamp(fox.maxSignals, 1, 5);
+    fox.maxCallers = std::clamp(fox.maxCallers, 5, 100);
+    if (fox.sort < 0 || fox.sort > 6) fox.sort = Fox{}.sort;
+    fox.text = fox.text.simplified().toUpper().left(13);
     contest.fieldDayExchange = Ft8Contest::normalizeFieldDayExchange(contest.fieldDayExchange.trimmed());
     contest.rttyExchange = contest.rttyExchange.trimmed().toUpper();
     contest.contestName = contest.contestName.trimmed().toUpper().left(4);
@@ -747,6 +751,14 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
         const QJsonObject cb = ct.value(QStringLiteral("cabrillo")).toObject();
         for (const auto& [key, field] : kCabrilloFields) k.cabrillo.*field = stringOr(cb, key, k.cabrillo.*field);
     }
+
+    const QJsonObject fx = set.value(QStringLiteral("fox")).toObject();
+    c.fox.maxSignals = intOr(fx, "maxSignals", c.fox.maxSignals);
+    c.fox.maxCallers = intOr(fx, "maxCallers", c.fox.maxCallers);
+    c.fox.sort = intOr(fx, "sort", c.fox.sort);
+    c.fox.workedOnlyNow = boolOr(fx, "workedOnlyNow", c.fox.workedOnlyNow);
+    c.fox.text = stringOr(fx, "text", c.fox.text);
+    c.fox.rxAll = boolOr(fx, "rxAll", c.fox.rxAll);
 
     const QJsonObject nw = set.value(QStringLiteral("network")).toObject();
     c.network.udpServer = stringOr(nw, "udpServer", c.network.udpServer);
@@ -1043,6 +1055,15 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
         ct.insert(QStringLiteral("cabrillo"), cb);
         set.insert(QStringLiteral("contest"), ct);
     }
+
+    QJsonObject fx = set.value(QStringLiteral("fox")).toObject();
+    fx.insert(QStringLiteral("maxSignals"), c.fox.maxSignals);
+    fx.insert(QStringLiteral("maxCallers"), c.fox.maxCallers);
+    fx.insert(QStringLiteral("sort"), c.fox.sort);
+    fx.insert(QStringLiteral("workedOnlyNow"), c.fox.workedOnlyNow);
+    fx.insert(QStringLiteral("text"), c.fox.text);
+    fx.insert(QStringLiteral("rxAll"), c.fox.rxAll);
+    set.insert(QStringLiteral("fox"), fx);
 
     QJsonObject nw = set.value(QStringLiteral("network")).toObject();
     nw.insert(QStringLiteral("udpServer"), c.network.udpServer);
