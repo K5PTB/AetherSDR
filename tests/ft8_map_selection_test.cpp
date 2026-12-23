@@ -35,10 +35,14 @@ int main()
     check(Ft8MapSelection::expired(now - 29 * min - 1, now, 1) && !Ft8MapSelection::expired(now - 29 * min, now, 30),
           "the bounds 1 and 30 minutes");
 
-    check(Ft8MapSelection::shown(QStringLiteral("all"), false), "all: every station is shown");
-    check(!Ft8MapSelection::shown(QStringLiteral("cq"), false), "cq: a station whose last message was no CQ is hidden");
-    check(Ft8MapSelection::shown(QStringLiteral("cq"), true), "cq: a CQ is shown");
-    check(Ft8MapSelection::shown(QStringLiteral("nonsense"), false), "an unknown value shows all");
-    std::printf(failures ? "FAILED\n" : "PASSED\n");
-    return failures ? 1 : 0;
+    check(Ft8MapSelection::shown(QStringLiteral("all"), false, false), "all: a plain station is shown");
+    check(!Ft8MapSelection::shown(QStringLiteral("highlighted"), false, true),
+          "highlighted: an unmatched CQ is hidden");
+    check(Ft8MapSelection::shown(QStringLiteral("highlighted"), true, false),
+          "highlighted: a matched station is shown, CQ or not");
+    check(!Ft8MapSelection::shown(QStringLiteral("cq"), true, false), "cq: a matched non-CQ is hidden");
+    check(Ft8MapSelection::shown(QStringLiteral("cq"), false, true), "cq: an unmatched CQ is shown");
+    check(Ft8MapSelection::shown(QStringLiteral("nonsense"), false, false), "an unknown value shows all");
+
+    return failures == 0 ? 0 : 1;
 }

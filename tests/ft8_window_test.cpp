@@ -7,6 +7,7 @@
 #include "gui/Ft8Window.h"
 #include "models/BandSettings.h"
 #include "models/Ft8Decoder.h"
+#include "models/Ft8LotwUsers.h"
 #include "models/Ft8ReceiveModel.h"
 #include "models/Ft8WsjtxCredit.h"
 #include "models/RadioModel.h"
@@ -17,7 +18,9 @@
 #include <QCheckBox>
 #include <QApplication>
 #include <QComboBox>
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QHeaderView>
 #include <QLabel>
 #include <QSignalSpy>
@@ -80,7 +83,7 @@ public:
         m.snr = snr;
         m.hz = hz;
         m.message = QString::fromLatin1(message);
-        m.line = m.message;
+        m.line = QString::asprintf("120000%4d%5.1f%5d ~  %s", snr, 0.1, hz, message);   // as jt9 prints it
         emit decoded(slot, 50, m);
     }
     void finish(int decodes) { emit passFinished(slot, 50, decodes, true); emit idle(); }
@@ -125,6 +128,11 @@ int main(int argc, char** argv)
         c.station.myGrid = QStringLiteral("FN42");
         c.saving.allTxt = Ft8ToolConfig::Saving::AllTxt::Disabled;
         c.save();
+        // A LoTW list of today: the window doesn't download one.
+        QFile lotw(Ft8LotwUsers::cachePath());
+        check(QDir().mkpath(QFileInfo(lotw).absolutePath()) && lotw.open(QIODevice::WriteOnly)
+                  && lotw.write("W1AW," + QDate::currentDate().toString(Qt::ISODate).toLatin1() + ",12:00:00\n") > 0,
+              "(a LoTW list is in place)");
     }
     DxccColorProvider dxcc;
     check(dxcc.loadCtyDat(QStringLiteral(AETHER_SOURCE_DIR "/resources/cty.dat")), "(cty.dat loads)");
@@ -206,6 +214,70 @@ int main(int argc, char** argv)
         check(waterfall && waterfall->rxOffset() == 1500, "the waterfall shows the Rx offset");
         check(mapSub && mapSub->text().startsWith(QLatin1String("2 stations")),
               "the map has the two stations that sent a grid, and not the one that didn't");
+
+        // Colors: the default rules, over an empty log.
+        const auto ink = [](const QTableWidget* table, int row) {
+            return row < 0 ? QColor() : table->item(row, 4)->foreground().color();
+        };
+        const QColor mine = ink(rx, rowOf(rx, "K1ABC G3ABC -12"));
+        check(mine.isValid() && mine == ink(band, rowOf(band, "K1ABC G3ABC -12")) && mine != ink(band, rowOf(band, "CQ W1AW FN31")),
+              "a message to me has its own color, the same in both lists");
+        check(rx->item(rowOf(rx, "K1ABC G3ABC -12"), 4)->font().bold(), "...and is bold");
+        bool legend = false;
+        for (const QLabel* l : window.findChildren<QLabel*>()) {
+            legend = legend || l->text().contains(QStringLiteral("color:%1;\">&#9679;</span> %2").arg(
+                Ft8Window::mapMarkerColor(QColor(Ft8ToolConfig::Highlight::defaultColor(QStringLiteral("continent")))).name(),
+                Ft8ToolConfig::Highlight::ruleName(QStringLiteral("continent")).toHtmlEscaped()));
+        }
+        check(legend, "the map's legend names the rule of its stations, in the color of their dots");
+
+        // Filters apply from the next decode on; the rows shown stay.
+        const int shown = band->rowCount();
+        auto* cqOnly = window.findChild<QToolButton*>(QStringLiteral("ft8CqOnlyChip"));
+        cqOnly->click();
+        check(band->rowCount() == shown, "CQ only leaves the rows already shown");
+        decoder->decode("W9XYZ N5OTH -08", -8, 1800);
+        decoder->decode("CQ N5OTH EM12", -8, 1800);
+        decoder->decode("W9XYZ W5ABC EM13", -8, 1850);
+        check(rowOf(band, "W9XYZ N5OTH -08") < 0 && rowOf(band, "CQ N5OTH EM12") > 0, "...and hides the next decode that is no CQ");
+        decoder->finish(3);
+        settle();
+        check(mapSub && mapSub->text().startsWith(QLatin1String("3 stations")), "...from the map as well");
+        cqOnly->click();
+        {
+            Ft8ToolConfig cfg = model.config();
+            cfg.filters.hideListOn = true;
+            cfg.filters.hideList = {QStringLiteral("N5OTH")};
+            model.setConfig(cfg);
+            decoder->decode("K1ABC N5OTH R-08", -8, 1800);
+            check(rowOf(band, "K1ABC N5OTH R-08") < 0 && rowOf(rx, "K1ABC N5OTH R-08") < 0,
+                  "the hide list keeps a decode out of both lists, even one to me");
+            auto* bypass = window.findChild<QToolButton*>(QStringLiteral("ft8BypassChip"));
+            bypass->click();
+            decoder->decode("K1ABC N5OTH R-09", -8, 1800);
+            check(rowOf(band, "K1ABC N5OTH R-09") > 0, "Bypass shows it");
+            bypass->click();
+        }
+
+        {
+            Ft8ToolConfig cfg = model.config();
+            cfg.filters = {};
+            model.setConfig(cfg);
+            decoder->decode("CQ TA1XYZ KN41", -8, 1900);
+            check(country("CQ TA1XYZ KN41") == QLatin1String("Turkey"), "European Turkey shows as the DXCC entity, Turkey");
+            cfg.highlight.includeWae = true;
+            model.setConfig(cfg);
+            decoder->decode("CQ TA1ABC KN41", -8, 1950);
+            decoder->decode("CQ IT9ABC JM68", -8, 2000);
+            check(country("CQ TA1ABC KN41") == QLatin1String("European Turkey") && country("CQ IT9ABC JM68") == QLatin1String("Sicily"),
+                  "...and under its own name with WAE entities included, as Sicily");
+            cfg.highlight.includeWae = false;
+            model.setConfig(cfg);
+        }
+
+        // Two hashed calls below -12 dB: WSJT-X takes them for a false decode.
+        decoder->decode("<K1ABC> <W9XYZ> -13", -13, 1510);
+        check(rowOf(band, "<K1ABC> <W9XYZ> -13") < 0 && rowOf(rx, "<K1ABC> <W9XYZ> -13") < 0, "a likely false decode goes nowhere");
 
         // The mode: the decoder's next slot is FT4.
         auto* mode = window.findChild<QComboBox*>(QStringLiteral("ft8Mode"));
