@@ -94,6 +94,22 @@ public:
         client.m_cacheDirty = false;
     }
 
+    static QString httpQuery(const PskReporterClient& client)
+    {
+        return client.httpQuery().toString();
+    }
+
+    static QStringList mqttTopics(const PskReporterClient& client)
+    {
+        return client.mqttTopics();
+    }
+
+    static void handleMqttMessage(PskReporterClient& client,
+                                  const QByteArray& payload)
+    {
+        client.handleMqttMessage(QString(), payload);
+    }
+
     static void setCacheDirectory(PskReporterClient& client,
                                   const QString& directory)
     {
@@ -287,6 +303,65 @@ int main(int argc, char** argv)
                 "clearing a live callsign immediately restores the cached "
                 "global snapshot");
     PskReporterClientTestAccess::discardPendingCacheWrite(parserClient);
+
+    // Everyone's client for a call: both directions live, everyone over HTTP.
+    PskReporterClient sentClient;
+    PskReporterClientTestAccess::setCacheDirectory(
+        sentClient, cacheDirectory.path());
+    sentClient.setCallsign(QStringLiteral("VP2E/W1AW"));
+    PskReporterClientTestAccess::setInterval(
+        sentClient, PskReporterClient::kLiveMqtt);
+    ok &= check(PskReporterClientTestAccess::mqttTopics(sentClient)
+                    == QStringList({QStringLiteral("pskr/filter/v2/+/+/VP2E.W1AW/#"),
+                                    QStringLiteral("pskr/filter/v2/+/+/+/VP2E.W1AW/#")}),
+                "a live topic writes a callsign's slash as a dot");
+    ok &= check(PskReporterClientTestAccess::httpQuery(sentClient)
+                    == QStringLiteral("rptlimit=2000&appcontact=ki6bcj@aethersdr.com"
+                                      "&flowStartSeconds=-3600"),
+                "the live callsign client backfills from the global snapshot");
+    const QString bothWaysCache =
+        PskReporterClientTestAccess::cacheFilePath(sentClient);
+
+    // Only the reports of the call's own signal.
+    sentClient.setSentReportsOnly(true);
+    sentClient.setLookbackSeconds(1800);
+    ok &= check(PskReporterClientTestAccess::mqttTopics(sentClient)
+                    == QStringList({QStringLiteral("pskr/filter/v2/+/+/VP2E.W1AW/#")}),
+                "sent reports only: one live topic, the call as sender");
+    ok &= check(PskReporterClientTestAccess::httpQuery(sentClient)
+                    == QStringLiteral("senderCallsign=VP2E/W1AW&rronly=1&noactive=1"
+                                      "&appcontact=ki6bcj@aethersdr.com"
+                                      "&flowStartSeconds=-1800"),
+                "sent reports only: HTTP asks for the call as sender, live too");
+    ok &= check(PskReporterClientTestAccess::cacheFilePath(sentClient)
+                    != bothWaysCache,
+                "sent reports only: the map's cache of the call is left alone");
+    PskReporterClientTestAccess::handleMqttMessage(
+        sentClient,
+        QStringLiteral("{\"f\":14075528,\"md\":\"FT8\",\"rp\":4,\"t\":%1,"
+                       "\"t_tx\":%2,\"sc\":\"VP2E/W1AW\",\"rc\":\"N9EAT\","
+                       "\"rl\":\"EN41WT\"}").arg(now).arg(now - 14).toUtf8());
+    PskReporterClientTestAccess::handleMqttMessage(
+        sentClient,
+        QStringLiteral("{\"f\":14075528,\"md\":\"FT8\",\"t\":%1,"
+                       "\"sc\":\"VP2E/W1AW\",\"rc\":\"K9AN\"}").arg(now).toUtf8());
+    ok &= check(sentClient.spots().size() == 2
+                    && sentClient.spots().at(0).flowStartSeconds == now
+                    && sentClient.spots().at(0).txStartSeconds == now - 14
+                    && sentClient.spots().at(1).txStartSeconds == 0,
+                "a live report keeps the start of the transmission when it has one");
+    QByteArray sentXml("<receptionReports><lastSequenceNumber value='77'/>");
+    sentXml += QStringLiteral(
+        "<receptionReport receiverCallsign='R1' receiverLocator='FN42' "
+        "senderCallsign='VP2E/W1AW' mode='FT8' frequency='14074000' "
+        "flowStartSeconds='%1'/></receptionReports>").arg(now).toUtf8();
+    PskReporterClientTestAccess::handleQueryReply(
+        sentClient, sentXml, PskReporterClientTestAccess::httpQueryScope(sentClient));
+    ok &= check(sentClient.spots().size() == 3
+                    && PskReporterClientTestAccess::httpQuery(sentClient)
+                           .endsWith(QStringLiteral("&lastseqno=77")),
+                "sent reports only: the backfill is kept, the next one asks for what is new");
+    PskReporterClientTestAccess::discardPendingCacheWrite(sentClient);
 
     constexpr double worldWidth = 360.0;
     ok &= check(std::abs(MapPathGeometry::unwrapX(

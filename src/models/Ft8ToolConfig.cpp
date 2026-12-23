@@ -542,6 +542,7 @@ void Ft8ToolConfig::normalize()
 
     map.ageMinutes = std::clamp(map.ageMinutes, 0, 30);   // 0: Live
     if (!kMapShows.contains(map.show)) map.show = QStringLiteral("all");
+    if (map.view != QLatin1String("heardBy")) map.view = QStringLiteral("hear");
     map.brightness = std::clamp(map.brightness, 20, 100);
 }
 
@@ -793,6 +794,7 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     w.labelFontPx = intOr(wf, "labelFontPx", w.labelFontPx);
 
     const QJsonObject mp = set.value(QStringLiteral("map")).toObject();
+    c.map.view = stringOr(mp, "view", c.map.view);
     c.map.ageMinutes = intOr(mp, "ageMinutes", c.map.ageMinutes);
     c.map.show = stringOr(mp, "show", c.map.show);
     c.map.labels = boolOr(mp, "labels", c.map.labels);
@@ -1068,6 +1070,7 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     set.insert(QStringLiteral("waterfall"), wf);
 
     QJsonObject mp = set.value(QStringLiteral("map")).toObject();
+    mp.insert(QStringLiteral("view"), c.map.view);
     mp.insert(QStringLiteral("ageMinutes"), c.map.ageMinutes);
     mp.insert(QStringLiteral("show"), c.map.show);
     mp.insert(QStringLiteral("labels"), c.map.labels);

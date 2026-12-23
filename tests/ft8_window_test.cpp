@@ -3,8 +3,11 @@
 // No radio, audio device or jt9; the UDP server talks to a loopback socket.
 #include "core/AppSettings.h"
 #include "core/DxccColorProvider.h"
+#include "core/PskReporterClient.h"
 #include "gui/Ft8WaterfallWidget.h"
 #include "gui/Ft8Window.h"
+#include "gui/map/MapDisplayWidget.h"
+#include "core/ThemeManager.h"
 #include "models/BandSettings.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8WsjtxCredit.h"
@@ -19,15 +22,168 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QHeaderView>
 #include <QLabel>
 #include <QSignalSpy>
 #include <QSplitter>
+#include <QTemporaryDir>
 #include <QToolButton>
 
 #include <cstdio>
 
+namespace AetherSDR {
+// Never on the network: start() runs, and reports come from the test.
+class PskReporterClientTestAccess {
+public:
+    static void offline(PskReporterClient& c, const QString& cacheDir)
+    {
+        c.m_offline = true;
+        c.m_cacheDirectoryOverride = cacheDir;
+    }
+    static void live(PskReporterClient& c, const QByteArray& json) { c.handleMqttMessage(QString(), json); }
+    static bool sentOnly(const PskReporterClient& c) { return c.m_sentOnly; }
+};
+} // namespace AetherSDR
+
 using namespace AetherSDR;
+
+namespace {
+
+struct Report {
+    const char* receiver;
+    const char* locator;
+    const char* sender;
+    const char* mode;
+    qint64 hz;
+    int snr;           // -999: none
+    qint64 at;
+    qint64 txStart = 0;
+};
+
+QByteArray json(const Report& r)
+{
+    QJsonObject o{{QStringLiteral("f"), double(r.hz)}, {QStringLiteral("md"), QLatin1String(r.mode)},
+                  {QStringLiteral("t"), double(r.at)}, {QStringLiteral("sc"), QLatin1String(r.sender)},
+                  {QStringLiteral("rc"), QLatin1String(r.receiver)}, {QStringLiteral("rl"), QLatin1String(r.locator)}};
+    if (r.snr != -999) { o.insert(QStringLiteral("rp"), r.snr); }
+    if (r.txStart > 0) { o.insert(QStringLiteral("t_tx"), double(r.txStart)); }
+    return QJsonDocument(o).toJson(QJsonDocument::Compact);
+}
+
+QLabel* mapSummary(QWidget& w)
+{
+    for (QLabel* l : w.findChildren<QLabel*>()) {
+        if (l->accessibleName() == QLatin1String("FT8 map summary")) { return l; }
+    }
+    return nullptr;
+}
+
+// The Sent view: whose reports, on which band and mode, how old, and when the client runs.
+void sentView(Ft8ReceiveModel& model, DxccColorProvider& dxcc)
+{
+    QTemporaryDir cache;
+    PskReporterClient client;
+    PskReporterClientTestAccess::offline(client, cache.path());
+    Ft8ToolConfig c = model.config();
+    c.map = {};
+    c.decoder.mode = QStringLiteral("FT8");
+    c.map.ageMinutes = 30;
+    c.station.myCall = QStringLiteral("VP2E/K1ABC");
+    model.setConfig(c);
+    Ft8Window window(&model, &dxcc);
+    window.setMapBandWithoutSlice(QStringLiteral("20m"));
+    window.setHeardByClient(&client);
+    check(!client.isRunning(), "Sent: nothing is asked of PSK Reporter before the window opens");
+    window.show();
+    window.startMonitoringAtOpen();
+    check(client.isRunning() && client.callsign() == QLatin1String("VP2E/K1ABC") && PskReporterClientTestAccess::sentOnly(client)
+              && client.lookbackSeconds() == 1800,
+          "Sent: with the window open, the reports of my whole call are asked for, 30 minutes back, and no others");
+
+    auto* chip = window.findChild<QToolButton*>(QStringLiteral("ft8MapViewBtn"));
+    auto* map = window.findChild<MapDisplayWidget*>();
+    QLabel* sub = mapSummary(window);
+    QVector<MapDisplayWidget::Marker> shown;
+    const auto calls = [&] {
+        settle(320);   // a tick
+        shown = map->markers();
+        QStringList out;
+        for (const auto& m : shown) { out.append(m.id); }
+        return out;
+    };
+    check(chip && chip->text() == QLatin1String("Heard"), "the map starts with the stations heard");
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    for (const Report& r : std::initializer_list<Report>{
+             {"G3AAA", "IO91", "VP2E/K1ABC", "FT8", 14074600, -12, now - 120},
+             {"G3AAA", "IO91", "VP2E/K1ABC", "FT8", 14074600, -3, now - 30},
+             {"DL1BBB", "JO62", "VP2E/K1ABC", "FT8", 14074600, -22, now - 60},
+             {"LA1GGG", "JO59", "VP2E/K1ABC", "FT8", 14074600, -999, now - 60},
+             {"F1CCC", "JN18", "W1AW", "FT8", 14074600, -5, now - 60},
+             {"I1DDD", "JN45", "VP2E/K1ABC", "FT8", 7074500, -5, now - 60},
+             {"OH1EEE", "KP20", "VP2E/K1ABC", "FT4", 14080000, -5, now - 60},
+             {"SM1FFF", "", "VP2E/K1ABC", "FT8", 14074600, -5, now - 60},
+             {"<b>EA1</b>", "IN73", "VP2E/K1ABC", "FT8", 14074600, -5, now - 600}}) {
+        PskReporterClientTestAccess::live(client, json(r));
+    }
+    check(calls().isEmpty(), "...and a report does not put one there");
+    chip->click();
+    check(chip->text() == QLatin1String("Sent") && model.config().map.view == QLatin1String("heardBy"), "a click shows Sent, and it is kept");
+    check(calls() == QStringList({QStringLiteral("BEA1/B"), QStringLiteral("DL1BBB"), QStringLiteral("G3AAA"), QStringLiteral("LA1GGG")}),
+          "Sent: the stations that reported my signal on this band and in this mode, with a locator; no markup from a name");
+    check(sub && sub->text() == QLatin1String("4 stations, last 30 min"), "...counted above the map");
+    check(shown.value(2).tooltip.startsWith(QLatin1String("G3AAA  -3 dB\nheard me on 14.075 MHz")), "...each with its latest report");
+    check(shown.value(3).tooltip.contains(QLatin1String("SNR not reported")), "...or none");
+    const auto token = [](const char* t) { return ThemeManager::instance().color(QString::fromLatin1(t)); };
+    check(shown.value(2).color == token("color.map.snr.good") && shown.value(1).color == token("color.map.snr.faint"),
+          "...in the color of its SNR");
+    window.setMapBandWithoutSlice(QStringLiteral("40m"));
+    check(calls() == QStringList(QStringLiteral("I1DDD")), "a change of band shows that band's reports at once");
+    window.setMapBandWithoutSlice(QStringLiteral("20m"));
+    c = model.config();
+    c.map.ageMinutes = 5;
+    c.map.paths = true;
+    model.setConfig(c);
+    PskReporterClientTestAccess::live(client, json({"DL1BBB", "JO62", "VP2E/K1ABC", "FT8", 14074600, -8, now}));
+    check(calls() == QStringList({QStringLiteral("DL1BBB"), QStringLiteral("G3AAA"), QStringLiteral("LA1GGG")}),
+          "a report older than the stay is not shown");
+    check(shown.value(0).tooltip.contains(QLatin1String("-8 dB")) && shown.value(0).hasPathOrigin, "a new report replaces the station's old one, with a path");
+    c.map.ageMinutes = 0;
+    model.setConfig(c);
+    window.setMapBandWithoutSlice(QStringLiteral("40m"));
+    window.setMapBandWithoutSlice(QStringLiteral("20m"));
+    check(calls().isEmpty() && sub->text() == QLatin1String("0 stations, Live"), "Live, before my first over: none");
+    auto* mode = window.findChild<QComboBox*>(QStringLiteral("ft8Mode"));
+    c.map.ageMinutes = 30;
+    model.setConfig(c);
+    mode->setCurrentText(QStringLiteral("FT4"));
+    emit mode->activated(mode->currentIndex());
+    check(calls() == QStringList(QStringLiteral("OH1EEE")), "a change of mode shows that mode's reports");
+    mode->setCurrentText(QStringLiteral("FT8"));
+    emit mode->activated(mode->currentIndex());
+
+    c = model.config();
+    c.station.myCall = QStringLiteral("K1ABC");
+    model.setConfig(c);
+    check(calls().isEmpty() && client.isRunning() && client.callsign() == QLatin1String("K1ABC"), "a new My Call: its reports, not the old call's");
+    c.station.myCall.clear();
+    model.setConfig(c);
+    check(calls().isEmpty() && !client.isRunning() && sub->text() == QLatin1String("My Call is not set"),
+          "no My Call: nothing is asked for, and the map says why");
+    c.station.myCall = QStringLiteral("K1ABC");
+    model.setConfig(c);
+    settle(320);
+    chip->click();
+    check(chip->text() == QLatin1String("Heard") && client.isRunning() && sub->text().contains(QLatin1String("station")),
+          "back to Heard: the client goes on, for the next click");
+    window.close();
+    check(!client.isRunning(), "closing the window stops it");
+    settle(320);
+    check(!client.isRunning(), "...for good");
+}
+
+} // namespace
 
 int main(int argc, char** argv)
 {
@@ -248,6 +404,7 @@ int main(int argc, char** argv)
               "the layout is one JSON object");
         again.hide();
     }
+    sentView(model, dxcc);
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

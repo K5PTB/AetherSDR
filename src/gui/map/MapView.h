@@ -61,6 +61,7 @@ public:
         QString pathGroup;       // non-empty groups related hover paths
         bool    hoverShowsPathGroup{false};
         QString clickInfo;      // rich text shown on click (empty = none)
+        QString id;             // the owner's own key for it, never shown
     };
 
     explicit MapView(
@@ -100,6 +101,8 @@ public:
     // its look (the FT8 window asks: its callsigns match their dots and paths).
     void setColoredMarkerLabels(bool colored, const QColor& homeLabel = {});
     bool coloredMarkerLabels() const { return m_coloredMarkerLabels; }
+    // On: a double-click with a mouse on a marker emits markerDoubleClicked, and is not the map's own. Off by default.
+    void setMarkerDoubleClickEnabled(bool enabled) { m_markerDoubleClick = enabled; }
     void setBasemapBrightness(int percent);
     void setCityLightsBrightness(int percent);
     void setRadarSites(const QVector<RadarSite>& sites, bool visible);
@@ -132,6 +135,7 @@ public:
 signals:
     void imageOverlayViewChanged();
     void markerClicked(const MapView::Marker& marker);
+    void markerDoubleClicked(const MapView::Marker& marker);
     void weatherRadarProvidersChanged(int providers);
     void weatherRadarFrameLoaded(const QDateTime& frameTime);
     void weatherRadarPlaybackPresented(quint64 presentationSequence);
@@ -211,6 +215,7 @@ private:
     int m_hoverMarkerIndex{-1};
     QLabel* m_hoverCard{nullptr};
     MapMarkerBatchItem* m_markerBatch{nullptr};
+    bool m_markerDoubleClick{false};
     bool m_coloredMarkerLabels{false};
     QColor m_homeLabelColor;   // the station's own label when the labels are colored
     QColor markerLabelHalo() const;   // invalid: no outline

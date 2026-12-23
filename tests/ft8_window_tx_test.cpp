@@ -9,6 +9,8 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/MaidenheadLocator.h"
+#include "core/PskReporterClient.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/RadioConnection.h"
 #include "gui/Ft8LogQsoDialog.h"
@@ -16,12 +18,17 @@
 #include "gui/Ft8WaterfallWidget.h"
 #include "gui/Ft8Window.h"
 #include "gui/KeyboardKeyingGuard.h"
+#include "gui/map/MapDisplayWidget.h"
 #include "models/Ft8LogSecrets.h"
 #include "models/Ft8LogUploads.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8TxController.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
+
+#include <QGeoView/QGVMap.h>
+#include <QGeoView/QGVMapQGView.h>
+#include <QGeoView/QGVProjection.h>
 
 #include <QApplication>
 #include <QCheckBox>
@@ -30,6 +37,7 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QPushButton>
 #include <QSlider>
@@ -52,6 +60,15 @@ public:
         connection.m_state.store(ConnectionState::Connected);
     }
     static void drop(RadioConnection& connection) { connection.m_state.store(ConnectionState::Disconnected); }
+};
+class PskReporterClientTestAccess {   // never on the network
+public:
+    static void offline(PskReporterClient& c, const QString& cacheDir)
+    {
+        c.m_offline = true;
+        c.m_cacheDirectoryOverride = cacheDir;
+    }
+    static void live(PskReporterClient& c, const QString& json) { c.handleMqttMessage(QString(), json.toUtf8()); }
 };
 } // namespace AetherSDR
 
@@ -342,6 +359,102 @@ void replayedDecodes()
     r.doubleClick("CQ W1AW FN31");
     check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && !r.engine->isEnabled(),
           "a double-click on one chooses the station and does not turn Enable Tx on");
+}
+
+// The flat map as a mouse finds it.
+struct FlatMap {
+    QGVMap* map;
+    explicit FlatMap(Rig& r) : map(r.w<MapDisplayWidget>("ft8Map")->findChild<QGVMap*>()) {}
+    QPoint at(double lat, double lon) const
+    {
+        return map->geoView()->mapFromScene(map->getProjection()->geoToProj(QGV::GeoPos(lat, lon)));
+    }
+    void doubleClick(QPoint p) const { QTest::mouseDClick(map->geoView()->viewport(), Qt::LeftButton, Qt::NoModifier, p); }
+};
+
+// A double-click on a station's dot on the map: its last decode is worked, if the option is on.
+void mapPicks()
+{
+    const auto on = [](Ft8ToolConfig& c) {   // every setting: a rig starts with what the one before it saved
+        c.decoder.labelDoubleClick = true;
+        c.decoder.disableWaterfallClicks = false;
+        c.map = {};
+    };
+    const auto hear = [](Rig& r) {
+        r.decoder->decode("CQ W1AW FN31", -8, 1000);
+        r.decoder->decode("G3AAA W1AW FN31", -9, 1200);
+        r.decoder->finish(2);
+        settle(200);
+    };
+    const auto dx = [](Rig& r) { return r.w<QLineEdit>("ft8DxCall")->text(); };
+    {
+        Rig r(on);
+        hear(r);
+        const auto markers = r.w<MapDisplayWidget>("ft8Map")->markers();
+        check(markers.size() == 1 && markers.first().id == QLatin1String("W1AW"), "(the station is on the map)");
+        if (markers.isEmpty()) { return; }
+        const FlatMap m(r);
+        const QPoint dot = m.at(markers.first().lat, markers.first().lon);
+        const QPointF p(dot);
+        QMouseEvent made(QEvent::MouseButtonDblClick, p, m.map->geoView()->viewport()->mapToGlobal(p), Qt::LeftButton, Qt::LeftButton,
+                         Qt::NoModifier);
+        QCoreApplication::sendEvent(m.map->geoView()->viewport(), &made);
+        check(dx(r).isEmpty() && !r.engine->isEnabled(), "a double-click no mouse made calls nobody");
+        m.doubleClick(dot + QPoint(60, 60));
+        check(dx(r).isEmpty(), "...nor does one beside the station");
+        m.doubleClick(dot);
+        check(dx(r) == QLatin1String("W1AW") && r.engine->isEnabled(), "a double-click on a station on the map is one on its line");
+        check(r.w<QSpinBox>("ft8RxOffset")->value() == 1200, "...the line of its last decode");
+    }
+    const auto callsNobody = [&](const std::function<void(Ft8ToolConfig&)>& change, const char* what) {
+        Rig r(change);
+        hear(r);
+        const FlatMap m(r);
+        double lat = 0, lon = 0;
+        MaidenheadLocator::toLatLon(QStringLiteral("FN31"), lat, lon);
+        m.doubleClick(m.at(lat, lon));
+        check(dx(r).isEmpty() && !r.engine->isEnabled(), what);
+    };
+    callsNobody([&](Ft8ToolConfig& c) { on(c); c.decoder.labelDoubleClick = false; }, "with the option off a double-click on a station calls nobody");
+    callsNobody([&](Ft8ToolConfig& c) { on(c); c.decoder.disableWaterfallClicks = true; }, "...and with the clicks disabled");
+}
+
+// Sent, Live: the reports of my latest over, and of no other.
+void sentLive()
+{
+    QTemporaryDir cache;
+    PskReporterClient client;
+    PskReporterClientTestAccess::offline(client, cache.path());
+    Rig r([](Ft8ToolConfig& c) {
+        c.map.view = QStringLiteral("heardBy");
+        c.map.ageMinutes = 0;
+        c.decoder.labelDoubleClick = true;
+        c.decoder.disableWaterfallClicks = false;
+    });
+    r.window->setHeardByClient(&client);
+    r.decoder->decode("CQ W1AW FN31", -8, 1000);
+    r.decoder->decode("CQ W2AAA FN20", -8, 1400);
+    r.doubleClick("CQ W1AW FN31");
+    r.keyNextSlot();
+    check(r.keyed(), "(an over is on the air)");
+    const qint64 slotS = (r.clock - r.clock % 15000) / 1000;
+    const auto report = [&](const char* call, qint64 at, qint64 txStart) {
+        PskReporterClientTestAccess::live(client, QStringLiteral("{\"f\":14075000,\"md\":\"FT8\",\"rp\":-5,\"t\":%1,\"t_tx\":%2,"
+            "\"sc\":\"K1ABC\",\"rc\":\"%3\",\"rl\":\"FN20\"}").arg(at).arg(txStart).arg(QLatin1String(call)));
+    };
+    report("W2AAA", slotS + 40, slotS);        // sent late, but it names the over
+    report("W2BBB", slotS - 16, slotS - 30);   // the over before
+    report("K2CCC", slotS + 16, 0);            // the time of decoding only
+    settle(320);
+    QStringList shown;
+    const auto markers = r.w<MapDisplayWidget>("ft8Map")->markers();
+    for (const auto& m : markers) { shown.append(m.id); }
+    check(shown == QStringList({QStringLiteral("K2CCC"), QStringLiteral("W2AAA")}), "Sent, Live: the stations that reported this over, not the one before");
+    // Both dots are at one place; the nearest is the last, W2AAA, which was decoded here too.
+    const FlatMap m(r);
+    if (!markers.isEmpty()) { m.doubleClick(m.at(markers.last().lat, markers.last().lon)); }
+    check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW"), "Sent: a double-click on a station that reported me calls nobody");
+    r.window->setHeardByClient(nullptr);
 }
 
 void keysAndSettings()
@@ -647,6 +760,8 @@ int main(int argc, char** argv)
     retuning();
     replaying();
     replayedDecodes();
+    mapPicks();
+    sentLive();
     keysAndSettings();
     networkRequests(peer);
     refusedNetworkRequests(peer);
