@@ -9309,6 +9309,20 @@ target_compile_definitions(ft8_encoder_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_C
 add_test(NAME ft8_encoder_test COMMAND ft8_encoder_test)
 set_tests_properties(ft8_encoder_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
+# FT8/FT4 transmit: the messages of a QSO, the sequencer that chooses the next one, and what may turn Enable Tx on.
+add_executable(ft8_std_messages_test tests/ft8_std_messages_test.cpp)
+target_include_directories(ft8_std_messages_test PRIVATE src)
+target_link_libraries(ft8_std_messages_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_std_messages_test COMMAND ft8_std_messages_test)
+add_executable(ft8_qso_sequencer_test tests/ft8_qso_sequencer_test.cpp)
+target_include_directories(ft8_qso_sequencer_test PRIVATE src)
+target_link_libraries(ft8_qso_sequencer_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_qso_sequencer_test COMMAND ft8_qso_sequencer_test)
+add_executable(ft8_qso_respond_test tests/ft8_qso_respond_test.cpp)
+target_include_directories(ft8_qso_respond_test PRIVATE src)
+target_link_libraries(ft8_qso_respond_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_qso_respond_test COMMAND ft8_qso_respond_test)
+
 # Packs messages for tools/ft8-encoder (see its README). Not in the default build.
 add_executable(ft8_encode EXCLUDE_FROM_ALL tools/ft8-encoder/ft8_encode.cpp)
 target_include_directories(ft8_encode PRIVATE src)

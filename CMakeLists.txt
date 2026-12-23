@@ -1741,6 +1741,9 @@ set(MODEL_SOURCES
     src/models/Ft8UdpMessages.cpp
     src/models/Ft8UdpServer.cpp
     src/models/Ft8Pack77.cpp
+    src/models/Ft8QsoGen.cpp
+    src/models/Ft8QsoSequencer.cpp
+    src/models/Ft8StdMessages.cpp
     src/models/Ft8TxEncoder.cpp
     src/models/Ft8TxWaveform.cpp
     src/models/Ft8Saver.cpp
