@@ -81,12 +81,13 @@ struct Ft8Message {
     }
 
     // The call the sender is known by, without a /P or a prefix: what to
-    // compare with the operator's own call. "W1/K1ABC/P" -> "K1ABC".
+    // compare with the operator's own call. "W1/K1ABC/P" -> "K1ABC". Of two parts as long, the
+    // later one, as in WSJT-X (Radio::base_callsign): "VP2E/W1AW" -> "W1AW".
     static QString baseCall(const QString& call)
     {
         QString best;
         for (const QString& part : call.split(QLatin1Char('/'), Qt::SkipEmptyParts))
-            if (looksLikeCall(part) && part.size() > best.size()) best = part;
+            if (looksLikeCall(part) && part.size() >= best.size()) best = part;
         return best.isEmpty() ? call : best;
     }
 };

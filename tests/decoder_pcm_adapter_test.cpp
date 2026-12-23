@@ -490,6 +490,49 @@ void captureTime()
     }
     check(worst <= 7, "capture: within the delivery jitter");
 
+    // 1 s of audio lost without a discontinuity, as Flex DAX packets are: the positions run on, the
+    // stamps move 1 s and stay there. Taken over once 5 s of audio have passed, and not before:
+    // until then it could be a stall.
+    PcmProducer loss;
+    loss.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 15, 18);
+    DecoderPcmAdapter lossy;
+    lossy.selectRoute(Lane::NativeSlice, 4);
+    std::vector<qint64> error;
+    for (int i = 0; i < 1200; ++i) {
+        const qint64 heard = kT0 + 10 * i + (i >= 100 ? 1000 : 0);
+        error.push_back(lossy.accept(*loss.produce(tenMs, std::nullopt, false, heard + 10))->captureMs - heard);
+    }
+    check(error[99] == 0 && error[100] == -1000 && error[590] == -1000,
+          "capture: a shift is not taken over while it could be a stall");
+    check(std::all_of(error.begin() + 610, error.end(), [](qint64 e) { return e == 0; }),
+          "capture: lost audio is made up for after 5 s of audio");
+
+    // Steady loss: one 10 ms frame in 100. It must not add up.
+    PcmProducer drip;
+    drip.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 16, 19);
+    DecoderPcmAdapter dripping;
+    dripping.selectRoute(Lane::NativeSlice, 4);
+    qint64 worstDrip = 0;
+    for (int i = 0; i < 12000; ++i) {
+        if (i % 100 == 99) continue;
+        const auto block = dripping.accept(*drip.produce(tenMs, std::nullopt, false, kT0 + 10 * (i + 1)));
+        worstDrip = std::max<qint64>(worstDrip, std::llabs(block->captureMs - (kT0 + 10 * i)));
+    }
+    check(worstDrip <= 60, "capture: steady loss does not add up");
+
+    // A sample clock 500 ppm slow, for 10 minutes: 300 ms if it were not followed.
+    PcmProducer slow;
+    slow.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 17, 20);
+    DecoderPcmAdapter slowly;
+    slowly.selectRoute(Lane::NativeSlice, 4);
+    qint64 worstSlow = 0;
+    for (int i = 0; i < 60000; ++i) {
+        const auto end = [](int frames) { return kT0 + qint64(std::llround(frames * 10.005)); };
+        const auto block = slowly.accept(*slow.produce(tenMs, std::nullopt, false, end(i + 1)));
+        worstSlow = std::max<qint64>(worstSlow, std::llabs(block->captureMs - end(i)));
+    }
+    check(worstSlow <= 5, "capture: a slow sample clock is followed");
+
     // A discontinuity (a gap of 1 s of audio) re-anchors on the next stamp instead of extrapolating.
     PcmProducer gap;
     gap.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 11, 14);

@@ -7,6 +7,7 @@
 
 namespace {
 
+using AetherSDR::Ft8Message;
 using AetherSDR::Ft8RxPaneRule;
 
 int fail(const char* message)
@@ -46,6 +47,10 @@ int main()
     CHECK(Ft8RxPaneRule::forUs(QStringLiteral("W1/K5PTB W1AW -10"), compound), "compound call, whole");
     CHECK(!Ft8RxPaneRule::forUs(QStringLiteral("K5PTB W1AW -10"), compound), "compound call, base only");
     CHECK(!Ft8RxPaneRule::forUs(QStringLiteral("W2/K5PTB W1AW -10"), compound), "another prefix");
+
+    // The base call is the later of two parts as long, as in WSJT-X.
+    CHECK(Ft8Message::baseCall(QStringLiteral("VP2E/W1AW")) == QStringLiteral("W1AW"), "a prefix as long as the call");
+    CHECK(Ft8Message::baseCall(QStringLiteral("W1/K5PTB/P")) == me, "a short prefix and a suffix");
 
     // A Hound's pane takes only what is for it; a Fox's only the Hounds' reports (7306-7309).
     return 0;

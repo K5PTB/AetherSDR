@@ -130,6 +130,8 @@ void baseCalls()
     check(Callsigns::baseCall("K1ABC") == "K1ABC" && Callsigns::baseCall("W1/K1ABC/P") == "K1ABC"
               && Callsigns::baseCall("K1ABC/QRP") == "K1ABC" && Callsigns::baseCall("PJ4/W1AW") == "W1AW"
               && Callsigns::baseCall("KH6/4") == "KH6", "base call: the longest part that is a call");
+    check(Callsigns::baseCall("VP2E/W1AW") == "W1AW" && Callsigns::baseCall("VP2E/W1AW/P") == "W1AW",
+          "base call: the call, not a prefix as long as it");
     check(Callsigns::baseCall("CQ") == "CQ" && Callsigns::baseCall("").isEmpty(), "base call: anything else as it is");
 }
 
