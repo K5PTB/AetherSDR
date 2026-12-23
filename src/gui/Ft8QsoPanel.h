@@ -103,6 +103,9 @@ public:
     // condition 2).
     void dropArms();
     void clearCqWord();   // the CQ field empty again, and a plain CQ in Tx6
+    // The QSO with `call` was logged: the "after QSO" settings (acceptQSO, mainwindow.cpp:10666-10699). Nothing changes
+    // when another station is in DX Call by now.
+    void finishQso(const QString& call);
 
     // The sequencer's next message: the engine asks for it when an over is planned and at the key.
     QString nextMessage() const;
@@ -202,8 +205,9 @@ signals:
     void rxOffsetChanged(int hz);
     // Settings the engine reads at its next over changed (the Tx offset, Tx even/1st).
     void engineSettingsChanged();
-    // The sequencer says the QSO is complete, once per QSO.
-    void qsoComplete(const AetherSDR::Ft8QsoComplete& qso);
+    // Log this QSO: `automatic` without the Log QSO window. Once per completed QSO, as the Logging page says, and for
+    // the Log QSO button (never automatic).
+    void logQsoRequested(const AetherSDR::Ft8QsoComplete& qso, bool automatic);
     void settingsRequested();
     void status(const QString& text);
 
@@ -244,6 +248,7 @@ private:
     void onPounceClicked(bool on);
     void onReplyClicked(bool on);
     void onWaitCallClicked(bool on);
+    void onLogQsoClicked();
     void setPounce(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge);
     void setReply(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge);
     void refreshReplyButton(const Ft8SeqUpdate& u);
@@ -272,6 +277,7 @@ private:
     Ft8QsoGen m_gen;
     Ft8QsoPort* m_port = nullptr;
     Ft8ToolConfig::Transmit m_tx;       // the Transmit page's options in force
+    Ft8ToolConfig::Logging m_log;       // the Logging page's
     Ft8Mode m_mode = Ft8Mode::Ft8;
     QString m_myCall;
     QString m_myGrid;
@@ -314,6 +320,7 @@ private:
     QPushButton* m_enable{nullptr};
     QPushButton* m_halt{nullptr};
     QPushButton* m_tune{nullptr};
+    QPushButton* m_logQso{nullptr};
     QPushButton* m_autoSeq{nullptr};
     QComboBox* m_respond{nullptr};       // the respond box: CQ: None, First, Max Dist, Max dB, Min dB, New Ones
     QPushButton* m_reply{nullptr};       // Wait & Reply, armed only by this button (RFC #8044 condition 2)

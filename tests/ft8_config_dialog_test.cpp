@@ -955,6 +955,39 @@ void txMacrosPage()
     }
 }
 
+void loggingPageRoundTrip()
+{
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* prompt = find<QCheckBox>(d, "ft8CfgLogPrompt");
+        auto* automatic = find<QCheckBox>(d, "ft8CfgLogAuto");
+        auto* contests = find<QCheckBox>(d, "ft8CfgLogContestingOnly");
+        check(!prompt->isChecked() && automatic->isChecked() && contests->isChecked() && contests->isEnabled(), "the Logging defaults show");
+        prompt->click();
+        check(!automatic->isChecked() && !contests->isEnabled(), "Prompt and Log automatically exclude each other");
+        automatic->click();
+        check(!prompt->isChecked() && contests->isEnabled(), "...both ways");
+        prompt->click();
+        find<QLineEdit>(d, "ft8CfgLogOpCall")->setText(QStringLiteral("k5abc"));
+        for (const char* n : {"ft8CfgLogDbComments", "ft8CfgLog4", "ft8CfgLogZz00", "ft8CfgN1mm", "ft8CfgRxToTx", "ft8CfgClearDxCall",
+                              "ft8CfgClearDxGrid"})
+            find<QCheckBox>(d, n)->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgAddToAppLog")->setChecked(false);
+        find<QSpinBox>(d, "ft8CfgN1mmPort")->setValue(2444);
+        find<QLineEdit>(d, "ft8CfgN1mmServer")->setText(QStringLiteral("logger.example.org"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgLoggingError")->text().isEmpty(), "the secondary server is an IP address");
+        find<QLineEdit>(d, "ft8CfgN1mmServer")->setText(QStringLiteral("192.168.1.5"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8ToolConfig::Logging& l = d.config().logging;
+        const Ft8ToolConfig::Transmit& t = d.config().transmit;
+        check(d.result() == QDialog::Accepted && l.promptToLog && !l.autoLog && l.contestingOnly && l.opCall == QLatin1String("K5ABC")
+                  && l.reportInComments && l.log4DigitGrids && l.zz00 && !l.addToAppLog && l.n1mm && l.n1mmPort == 2444
+                  && l.n1mmServer == QLatin1String("192.168.1.5") && t.rxToTxAfterQso && t.clearDxCall && t.clearDxGrid,
+              "every edited logging setting comes back");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -981,6 +1014,7 @@ int main(int argc, char** argv)
     networkPageRoundTrip();
     transmitPageRoundTrip();
     txMacrosPage();
+    loggingPageRoundTrip();
 
     return g_failures ? 1 : 0;
 }

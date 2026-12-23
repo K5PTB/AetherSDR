@@ -6,10 +6,11 @@
 // (no sockets), so a test can pin each message against WSJT-X's Network/NetworkMessage.hpp.
 // Big-endian QDataStream, Qt 5.4 format (schema 3, or 2 until a server negotiates up), strings as
 // length-prefixed UTF-8 byte arrays. We write the messages a client sends (Heartbeat, Status, Decode,
-// Clear, Close) and read the requests a server may send back.
+// Clear, Close, QSO Logged, Logged ADIF) and read the requests a server may send back.
 
 #include <QByteArray>
 #include <QColor>
+#include <QDateTime>
 #include <QString>
 
 namespace AetherSDR::Ft8Udp {
@@ -65,12 +66,39 @@ struct DecodeFields {
     bool offAir = false;
 };
 
+// QSO Logged (NetworkMessage.hpp:296, and MessageClient::qso_logged, which adds the satellite fields and the Rx
+// frequency). The exchange fields are a contest's; they go out empty.
+struct QsoLoggedFields {
+    QDateTime timeOff;           // UTC
+    QString dxCall;
+    QString dxGrid;
+    quint64 txFrequencyHz = 0;   // the dial plus the Tx offset
+    QString mode;
+    QString reportSent;
+    QString reportReceived;
+    QString txPower;
+    QString comments;
+    QString name;
+    QDateTime timeOn;            // UTC
+    QString operatorCall;
+    QString myCall;
+    QString myGrid;
+    QString exchangeSent;
+    QString exchangeReceived;
+    QString propMode;
+    QString satellite;
+    QString satMode;
+    QString freqRx;
+};
+
 // Messages we send. `schema` is the one in use (kFirstSchema until negotiated).
 QByteArray heartbeat(const QString& id, quint32 schema, const QString& version, const QString& revision);
 QByteArray status(const QString& id, quint32 schema, const StatusFields& s);
 QByteArray decode(const QString& id, quint32 schema, const DecodeFields& d);
 QByteArray clear(const QString& id, quint32 schema);   // "all prior Decode messages are discarded"
 QByteArray close(const QString& id, quint32 schema);
+QByteArray qsoLogged(const QString& id, quint32 schema, const QsoLoggedFields& q);
+QByteArray loggedAdif(const QString& id, quint32 schema, const QByteArray& text);   // Ft8Log::loggedAdifText
 
 // A datagram we received. The fields below belong to the types that name them and stay
 // empty for the rest.

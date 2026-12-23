@@ -1,5 +1,4 @@
 #include "DxccColorProvider.h"
-#include "AdifParser.h"
 #include "ShutdownTrace.h"
 
 #include <QFileInfo>
@@ -124,6 +123,64 @@ void DxccColorProvider::enableWorkedBefore()
     }
 }
 
+QString DxccColorProvider::qsoKey(const QsoRecord& r)
+{
+    return QStringLiteral("%1|%2|%3|%4").arg(r.callsign.toUpper(), r.band.toLower(), r.mode.toUpper(),
+                                              r.qsoDate.toString(Qt::ISODate));
+}
+
+void DxccColorProvider::learn(const QsoRecord& record)
+{
+    m_workedStatus.add(record);
+    m_workedBefore.add(record, &m_ctyParser);
+}
+
+bool DxccColorProvider::learnOwn(const QsoRecord& record)
+{
+    const QString key = qsoKey(record);
+    if (m_ownKeys.contains(key)) {
+        return false;
+    }
+    m_ownKeys.insert(key);
+    m_own.append(record);
+    if (!m_importKeys.contains(key)) {
+        learn(record);
+    }
+    return true;
+}
+
+void DxccColorProvider::addQso(QsoRecord record)
+{
+    enableWorkedBefore();
+    record.dxccPrefix = m_ctyParser.resolveDxccPrefix(record.callsign);
+    if (learnOwn(record)) {
+        emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
+    }
+}
+
+void DxccColorProvider::loadOwnLog(const QString& path)
+{
+    enableWorkedBefore();
+    QMetaObject::invokeMethod(m_parser, [this, path] {
+        if (!QFileInfo::exists(path)) {
+            return;   // nothing logged yet
+        }
+        QVector<QsoRecord> records = AdifParser::parseFile(path);
+        for (QsoRecord& record : records) {
+            record.dxccPrefix = m_ctyParser.resolveDxccPrefix(record.callsign);
+        }
+        QMetaObject::invokeMethod(this, [this, records] {
+            bool added = false;
+            for (const QsoRecord& record : records) {
+                added = learnOwn(record) || added;
+            }
+            if (added) {
+                emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
+            }
+        }, Qt::QueuedConnection);
+    }, Qt::QueuedConnection);
+}
+
 void DxccColorProvider::onParseFinished(QVector<QsoRecord> records)
 {
     // DXCC prefixes are now pre-resolved on the worker thread by
@@ -138,9 +195,20 @@ void DxccColorProvider::onParseFinished(QVector<QsoRecord> records)
     QMetaObject::invokeMethod(m_parser, [this, records] {
         auto index = std::make_shared<WorkedBefore>();
         index->load(records, &m_ctyParser);
-        QMetaObject::invokeMethod(this, [this, records, index] {
+        QSet<QString> keys;
+        keys.reserve(records.size());
+        for (const QsoRecord& record : records) {
+            keys.insert(qsoKey(record));
+        }
+        QMetaObject::invokeMethod(this, [this, records, index, keys] {
             m_workedStatus.load(records);
             m_workedBefore = std::move(*index);
+            m_importKeys = keys;
+            for (const QsoRecord& record : std::as_const(m_own)) {
+                if (!m_importKeys.contains(qsoKey(record))) {
+                    learn(record);
+                }
+            }
             emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
         }, Qt::QueuedConnection);
     }, Qt::QueuedConnection);

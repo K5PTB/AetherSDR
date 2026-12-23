@@ -98,6 +98,35 @@ int main(int argc, char** argv)
     early.importAdifFile(log);
     check(waitFor([&] { return earlyImports == 1; }) && worked(early, "K1ABC"), "the first import is indexed at once");
 
+    // The FT8/FT4 window's own log, beside the import.
+    DxccColorProvider both;
+    both.loadCtyDat(cty);
+    int changes = 0;
+    QObject::connect(&both, &DxccColorProvider::importFinished, [&](int, int) { ++changes; });
+    both.loadOwnLog(other);
+    check(waitFor([&] { return changes == 1; }) && worked(both, "N5OTH") && both.qsoCount() == 1, "the window's own log is read");
+    both.importAdifFile(log);
+    check(waitFor([&] { return changes == 2; }) && worked(both, "N5OTH") && worked(both, "K1ABC") && both.qsoCount() == 3,
+          "an import keeps its QSOs");
+    both.loadOwnLog(smaller);
+    waitFor([&] { return changes == 3; });
+    check(both.qsoCount() == 3, "a QSO in both logs counts once");
+    QsoRecord now;
+    now.callsign = QStringLiteral("K1ABC");
+    now.band = QStringLiteral("20m");
+    now.modeGroup = QStringLiteral("DATA");
+    now.mode = QStringLiteral("FT4");
+    now.qsoDate = QDate(2026, 12, 1);
+    check(!both.workedBefore().callWorked(now.callsign, now.band, now.mode), "(K1ABC was not worked in FT4)");
+    both.addQso(now);
+    check(both.workedBefore().callWorked(now.callsign, now.band, now.mode) && both.qsoCount() == 4,
+          "a QSO just logged is known at once, and FT4 is another QSO than FT8 on the same day");
+    both.importAdifFile(smaller);
+    const int at2 = changes;
+    check(waitFor([&] { return changes > at2; }) && both.qsoCount() == 3 && worked(both, "N5OTH")
+              && both.workedBefore().callWorked(now.callsign, now.band, now.mode),
+          "...and stays known after the next import");
+
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

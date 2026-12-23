@@ -1175,6 +1175,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8Log.h": {
+  "tag": "universal",
+  "note": "The ADIF record of a QSO, the tool's log file and what the Log QSO window starts with (WSJT-X's rules); radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8LotwUsers.h": {
   "tag": "ui-support",
   "note": "The LoTW users list (download and lookup) for highlighting; external reference data, no radio state.",
@@ -1214,6 +1220,12 @@
  "models/Ft8QsoGen.h": {
   "tag": "universal",
   "note": "Makes a QSO's standard FT8/FT4 messages from the calls, grid and report; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8QsoLogger.h": {
+  "tag": "universal",
+  "note": "What happens when a QSO is logged: the log files, worked-before and the UDP messages; no radio state.",
   "split": "",
   "confidence": "high"
  },
