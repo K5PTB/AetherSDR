@@ -120,6 +120,7 @@ struct Ft8ReceiveModel::Impl {
     RadioModel& radio;
     std::unique_ptr<DecoderAudioModel> audio;
     QPointer<SliceModel> slice;
+    QString sessionGrid;   // a UDP Location request
 
     std::unique_ptr<Ft8Decoder> decoder;
     bool running = false;
@@ -345,8 +346,15 @@ QString Ft8ReceiveModel::myCall() const { return m->config.station.myCall; }
 
 bool Ft8ReceiveModel::isDecoding() const { return m->decoder->isBusy(); }
 
+void Ft8ReceiveModel::setSessionGrid(const QString& grid)
+{
+    m->sessionGrid = grid.trimmed();
+    m->decoder->setSettings(decoderSettings());
+}
+
 QString Ft8ReceiveModel::myGrid() const
 {
+    if (!m->sessionGrid.isEmpty()) return m->sessionGrid.left(6).toUpper();
     QString grid;
     if (m->config.station.autoGrid) grid = m->radio.gpsGrid().trimmed();
     if (grid.isEmpty()) grid = m->config.station.myGrid;

@@ -75,6 +75,9 @@ private:
     void applyFrequencyFilter();
     // The table as a list; false (and the reason) when a cell cannot be read.
     bool readFrequencies(QList<Ft8FrequencyItem>* out, QString* error) const;
+    void addStationRow(const Ft8StationItem& item);
+    QWidget* buildNetworkPage();
+    void syncNetworkControls();
     void updateTerritoryCounts();
     void showCountryNames();
     void syncFilterHighlights();
@@ -100,6 +103,7 @@ private:
     QTreeWidgetItem* m_colorsPage{nullptr};
     QTreeWidgetItem* m_filtersPage{nullptr};
     QTreeWidgetItem* m_alertsPage{nullptr};
+    QTreeWidgetItem* m_networkPage{nullptr};
     QTreeWidgetItem* m_frequenciesPage{nullptr};
     QTreeWidgetItem* m_savingPage{nullptr};
 
@@ -184,6 +188,7 @@ private:
     // Frequencies
     QComboBox* m_freqFilter{nullptr};
     QTableWidget* m_freqTable{nullptr};
+    QTableWidget* m_stationTable{nullptr};
     QLabel* m_freqError{nullptr};
     // Saving
     QButtonGroup* m_saveWav{nullptr};      // ids are Saving::Wav
@@ -196,6 +201,19 @@ private:
     QFont m_font;
     QString m_fontFamily;
     int m_fontPt = 0;
+    // Network Services
+    QLineEdit* m_udpServer{nullptr};
+    QSpinBox* m_udpPort{nullptr};
+    QListWidget* m_udpInterfaces{nullptr};
+    QSpinBox* m_udpTtl{nullptr};
+    QCheckBox* m_acceptUdp{nullptr};
+    QCheckBox* m_notifyUdp{nullptr};
+    QCheckBox* m_restoreUdp{nullptr};
+    QCheckBox* m_pskEnabled{nullptr};
+    QCheckBox* m_pskTcp{nullptr};
+    QString m_pskHost;    // the hidden PSK Reporter host and port, passed through
+    int m_pskPort = 0;
+    QLabel* m_networkError{nullptr};
 };
 
 } // namespace AetherSDR

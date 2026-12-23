@@ -109,6 +109,9 @@ public:
     // The radio's GPS grid when AutoGrid is set and the radio has one, else
     // the configured grid.
     QString myGrid() const;
+    // A UDP Location request: a grid for this run of the program, over both the configured grid and the
+    // radio's (WSJT-X's "dynamic grid", Configuration::set_location). Empty clears it.
+    void setSessionGrid(const QString& grid);
     // A jt9 decode stage is running (WSJT-X's "decoding" flag).
     bool isDecoding() const;
 

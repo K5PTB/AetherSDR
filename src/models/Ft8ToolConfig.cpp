@@ -361,7 +361,26 @@ void Ft8ToolConfig::normalize()
             if (sane && !fixed.contains(i)) fixed.append(i);
         }
         frequencies.list = fixed;
+        QList<Ft8StationItem> stations;
+        for (Ft8StationItem st : frequencies.stations) {
+            st.band = st.band.trimmed();
+            st.antenna = st.antenna.trimmed();
+            if (!st.band.isEmpty() && !stations.contains(st)) stations.append(st);
+        }
+        frequencies.stations = stations;
     }
+    network.udpServer = network.udpServer.trimmed();
+    network.udpPort = std::clamp(network.udpPort, 0, 65534);   // WSJT-X's spin box maximum
+    network.udpTtl = std::clamp(network.udpTtl, 0, 255);
+    QStringList interfaces;
+    for (const QString& name : network.udpInterfaces) {
+        const QString n = name.trimmed();
+        if (!n.isEmpty() && !interfaces.contains(n)) interfaces.append(n);
+    }
+    network.udpInterfaces = interfaces;
+    pskReporter.host = pskReporter.host.trimmed();
+    if (pskReporter.host.isEmpty()) pskReporter.host = QLatin1String(PskReporter::kDefaultHost);
+    if (pskReporter.port < 1 || pskReporter.port > 65535) pskReporter.port = PskReporter::kDefaultPort;
     saving.saveDir = saving.saveDir.trimmed();
     saving.allTxtDir = saving.allTxtDir.trimmed();
 
@@ -507,6 +526,10 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
             c.frequencies.list.append(i);
         }
     }
+    for (const QJsonValue& v : fq.value(QStringLiteral("stations")).toArray()) {
+        const QJsonObject o = v.toObject();
+        c.frequencies.stations.append({stringOr(o, "band", QString()), stringOr(o, "antenna", QString())});
+    }
 
     const QJsonObject sv = set.value(QStringLiteral("saving")).toObject();
     const QString wavMode = stringOr(sv, "wav", QString());
@@ -519,6 +542,23 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     else if (splitMode == QLatin1String("disabled")) c.saving.allTxt = Saving::AllTxt::Disabled;
     c.saving.saveDir = stringOr(sv, "saveDir", c.saving.saveDir);
     c.saving.allTxtDir = stringOr(sv, "allTxtDir", c.saving.allTxtDir);
+
+    const QJsonObject nw = set.value(QStringLiteral("network")).toObject();
+    c.network.udpServer = stringOr(nw, "udpServer", c.network.udpServer);
+    c.network.udpPort = intOr(nw, "udpPort", c.network.udpPort);
+    c.network.udpInterfaces.clear();
+    for (const QJsonValue& v : nw.value(QStringLiteral("udpInterfaces")).toArray())
+        if (v.isString()) c.network.udpInterfaces.append(v.toString());
+    c.network.udpTtl = intOr(nw, "udpTtl", c.network.udpTtl);
+    c.network.acceptRequests = boolOr(nw, "acceptRequests", c.network.acceptRequests);
+    c.network.notify = boolOr(nw, "notify", c.network.notify);
+    c.network.restoreWindow = boolOr(nw, "restoreWindow", c.network.restoreWindow);
+
+    const QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();
+    c.pskReporter.enabled = boolOr(pr, "enabled", c.pskReporter.enabled);
+    c.pskReporter.tcp = boolOr(pr, "tcp", c.pskReporter.tcp);
+    c.pskReporter.host = stringOr(pr, "host", c.pskReporter.host);
+    c.pskReporter.port = intOr(pr, "port", c.pskReporter.port);
 
     const QJsonObject al = set.value(QStringLiteral("alerts")).toObject();
     c.alerts.enabled = boolOr(al, "enabled", c.alerts.enabled);
@@ -674,6 +714,10 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
                                     {QStringLiteral("preferred"), i.preferred}});
         fq.insert(QStringLiteral("list"), list);
     }
+    QJsonArray stations;
+    for (const Ft8StationItem& st : c.frequencies.stations)
+        stations.append(QJsonObject{{QStringLiteral("band"), st.band}, {QStringLiteral("antenna"), st.antenna}});
+    fq.insert(QStringLiteral("stations"), stations);
     set.insert(QStringLiteral("frequencies"), fq);
 
     QJsonObject sv = set.value(QStringLiteral("saving")).toObject();
@@ -688,6 +732,23 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     sv.insert(QStringLiteral("saveDir"), c.saving.saveDir);
     sv.insert(QStringLiteral("allTxtDir"), c.saving.allTxtDir);
     set.insert(QStringLiteral("saving"), sv);
+
+    QJsonObject nw = set.value(QStringLiteral("network")).toObject();
+    nw.insert(QStringLiteral("udpServer"), c.network.udpServer);
+    nw.insert(QStringLiteral("udpPort"), c.network.udpPort);
+    nw.insert(QStringLiteral("udpInterfaces"), QJsonArray::fromStringList(c.network.udpInterfaces));
+    nw.insert(QStringLiteral("udpTtl"), c.network.udpTtl);
+    nw.insert(QStringLiteral("acceptRequests"), c.network.acceptRequests);
+    nw.insert(QStringLiteral("notify"), c.network.notify);
+    nw.insert(QStringLiteral("restoreWindow"), c.network.restoreWindow);
+    set.insert(QStringLiteral("network"), nw);
+
+    QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();
+    pr.insert(QStringLiteral("enabled"), c.pskReporter.enabled);
+    pr.insert(QStringLiteral("tcp"), c.pskReporter.tcp);
+    pr.insert(QStringLiteral("host"), c.pskReporter.host);
+    pr.insert(QStringLiteral("port"), c.pskReporter.port);
+    set.insert(QStringLiteral("pskReporter"), pr);
 
     QJsonObject al = set.value(QStringLiteral("alerts")).toObject();
     al.insert(QStringLiteral("enabled"), c.alerts.enabled);

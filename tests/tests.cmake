@@ -9231,6 +9231,16 @@ set_tests_properties(ft8_receive_model_test PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 300)
 
+# FT8/FT4 reporting: the WSJT-X UDP server and the PSK Reporter spotter. Loopback sockets only.
+add_executable(ft8_udp_test tests/ft8_udp_test.cpp)
+target_include_directories(ft8_udp_test PRIVATE src)
+target_link_libraries(ft8_udp_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Network)
+add_test(NAME ft8_udp_test COMMAND ft8_udp_test)
+add_executable(ft8_pskreporter_test tests/ft8_pskreporter_test.cpp)
+target_include_directories(ft8_pskreporter_test PRIVATE src)
+target_link_libraries(ft8_pskreporter_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Network)
+add_test(NAME ft8_pskreporter_test COMMAND ft8_pskreporter_test)
+
 # Recorded slots through the FT8 live receive path in real time, to compare WSJT-X releases
 # (tools/ft8-parity). Not a test and not in the default build.
 add_executable(ft8_live_decode EXCLUDE_FROM_ALL tools/ft8-parity/ft8_live_decode.cpp)

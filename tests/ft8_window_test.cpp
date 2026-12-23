@@ -86,6 +86,7 @@ int main(int argc, char** argv)
         c.station.myCall = QStringLiteral("K1ABC");
         c.station.myGrid = QStringLiteral("FN42");
         c.saving.allTxt = Ft8ToolConfig::Saving::AllTxt::Disabled;
+        c.network.udpPort = 0;   // no UDP server: its default port may be a real program's
         c.save();
         // A fresh LoTW list, so that the window doesn't download one.
         QFile lotw(Ft8LotwUsers::cachePath());

@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 359 touchpoint headers (268 core, 91 models) — 359/359 tagged, 0/359 converted.
+**Totals:** 362 touchpoint headers (268 core, 94 models) — 362/362 tagged, 0/362 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -193,7 +193,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/TailnetShimTokenStore.h` | 3 | peripheral(tailnet-shim) — OS-keychain storage of the tailnet shim's admin token, keyed by the Flex chassis serial (RFC #6271). Not SmartSDR wire: AetherSDR's own HTTP API to a separate service (the shim) that happens to run in the radio's container runtime, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/PgxlConnection.h). | unconverted |
 | `core/TciServer.h` | 4 | mixed(flex) — TCI WebSocket server for WSJT-X et al: protocol surface is canonical radio state, but audio/IQ rides Flex DAX | unconverted |
 | `core/TgxlConnection.h` | 4 | peripheral(4o3a) — Direct TCP client for the 4O3A Tuner Genius XL (port 9010, relay/autotune), reverse-engineered from the 4O3A management app — a standalone accessory transport, not SmartSDR. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam (reclassified from vendor(flex), #4087 follow-up). | unconverted |
-| `core/ThemeManager.h` | 243 | ui-support — Qt token-based theming singleton (colors/fonts/QSS, theme files, editor hooks) — pure client GUI plumbing, no radio state. | unconverted |
+| `core/ThemeManager.h` | 244 | ui-support — Qt token-based theming singleton (colors/fonts/QSS, theme files, editor hooks) — pure client GUI plumbing, no radio state. | unconverted |
 | `core/ThreadCpuRing.h` | 2 | ui-support — Short host-thread CPU history used by Runtime Monitor peak and sparkline presentation. Diagnostic UI support, not radio state. | unconverted |
 | `core/TimeFrameVoter.h` | 1 | universal — Shared AetherClock time-frame types plus confidence-weighted cross-frame bit voting over a sliding window. Map-agnostic pure DSP/logic — no Qt, no GUI, no vendor ties. | unconverted |
 | `core/TxKeyingMarker.h` | 21 | ui-support — QWidget property marker guarding TX-keying controls from the automation bridge; GUI-shell plumbing, no radio state. | unconverted |
@@ -313,11 +313,14 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/Ft8MapSelection.h` | 1 | ui-support — Which stations the FT8/FT4 map shows (time span, highlighted or CQs only); presentation, no radio state. | unconverted |
 | `models/Ft8Message.h` | 2 | universal — Parses FT8/FT4 message text (calls, grids, reports, CQ forms); radio-agnostic protocol logic. | unconverted |
 | `models/Ft8Mode.h` | 1 | universal — FT8 and FT4 mode facts (slot length, samples, names); radio-agnostic. | unconverted |
+| `models/Ft8PskReporterSpotter.h` | 1 | ui-support — Reports the stations the FT8/FT4 window decoded to PSK Reporter; an outbound service, no radio state. | unconverted |
 | `models/Ft8ReceiveModel.h` | 4 | universal — The FT8/FT4 receive model: cuts receive audio into UTC slots, hands them to a decoder (Ft8Decoder), and saves and replays slots. Receive audio arrives through DecoderAudioModel; no transmit path. | unconverted |
 | `models/Ft8ReplayFile.h` | 1 | universal — Reads saved slot .wav files for replay through jt9; radio-agnostic. | unconverted |
 | `models/Ft8RxPaneRule.h` | 1 | ui-support — Which decodes the RX/QSO pane shows; presentation, no radio state. | unconverted |
 | `models/Ft8Saver.h` | 2 | universal — Writes ALL.TXT and the slot .wav files, and removes old ones; radio-agnostic record keeping. | unconverted |
 | `models/Ft8ToolConfig.h` | 3 | ui-support — The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state. | unconverted |
+| `models/Ft8UdpMessages.h` | 1 | universal — The WSJT-X UDP message layouts as bytes; no sockets, radio-agnostic. | unconverted |
+| `models/Ft8UdpServer.h` | 2 | ui-support — The FT8/FT4 window as a WSJT-X UDP client for GridTracker, JTAlert and the like; decodes out, a few window requests in, no radio state. | unconverted |
 | `models/Ft8WsjtxCredit.h` | 1 | ui-support — WSJT-X's copyright notice and the short credit shown in the FT8/FT4 window; text only. | unconverted |
 | `models/GreenHeronModel.h` | 1 | peripheral(greenheron) — Green Heron "Everyware" client — antenna switches and rotator on one connection to a standalone accessory served by a PC-side Everyware server over direct TCP (default port 10000), reached by an operator-entered address with no discovery and no radio awareness at all; works with any radio or none. Same precedent as models/AntennaGeniusModel.h and core/AcomConnection.h. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam. Protocol determined by observing traffic on the wire (Principle IV); see docs/green-heron-everyware.md. | unconverted |
 | `models/HfGatewayModemModel.h` | 1 | universal — Receive-only external modem status, monitoring and configuration for AetherModem. The model owns the host-port client and exposes no radio or transmit control. | unconverted |

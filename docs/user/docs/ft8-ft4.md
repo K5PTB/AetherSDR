@@ -74,6 +74,16 @@ To color LoTW users, the window downloads the ARRL's public list of LoTW users o
 
 The **Alerts** page of the settings plays a short tone on the computer's default audio output, for example when someone calls you or a new DXCC entity appears. Alerts are off by default and never sound while the radio transmits. A decode that a filter hides is silent, except a message to your call that **RX/QSO** still shows.
 
+### Reporting
+
+The **Network Services** page of the settings holds two services.
+
+**UDP Server** sends the decodes to a program such as GridTracker or JTAlert, in WSJT-X's own format. It is on by default and sends only to this computer (`127.0.0.1`, port 2237). A multicast group such as `224.0.0.1` reaches several programs, among them AetherSDR's own WSJT-X spot listener. The programs see the window as `AetherSDR-FT8`.
+
+With **Accept UDP requests** on, such a program can clear the lists, ask for the decodes again, highlight a callsign, change your grid for this session, and set the mode and the receive offset. Requests are taken only from this computer, from the server you entered or, with a multicast group, from your own network. Off by default.
+
+**PSK Reporter** reports the stations you decode to [pskreporter.info](https://pskreporter.info): those calling CQ or sending their grid. Off by default. It needs your callsign and grid, and sends every two minutes. The antenna comes from **Station Information** on the **Frequencies** page.
+
 ### What isn't decoded
 
 A slot is not decoded if its audio started more than a second late (half a second for FT4), if audio is missing in it, or if the radio transmitted during it.

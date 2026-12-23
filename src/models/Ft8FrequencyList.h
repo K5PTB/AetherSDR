@@ -27,6 +27,13 @@ struct Ft8FrequencyItem {
     bool operator==(const Ft8FrequencyItem&) const = default;
 };
 
+// One row of the Station Information table: the antenna in use on a band, for PSK Reporter.
+struct Ft8StationItem {
+    QString band;               // an ADIF band name, "20m"
+    QString antenna;
+    bool operator==(const Ft8StationItem&) const = default;
+};
+
 class Ft8FrequencyList {
 public:
     // WSJT-X's built-in list, in its order.
