@@ -453,6 +453,10 @@ void Ft8ToolConfig::normalize()
         frequencies.stations = stations;
     }
     logging.opCall = logging.opCall.trimmed().toUpper();
+    logging.cloudlogUrl = logging.cloudlogUrl.trimmed();
+    logging.cloudlogStationId = std::clamp(logging.cloudlogStationId, 0, 99999);
+    logging.eqslUser = logging.eqslUser.trimmed();
+    logging.eqslNick = logging.eqslNick.trimmed();
     logging.n1mmServer = logging.n1mmServer.trimmed();
     logging.n1mmPort = std::clamp(logging.n1mmPort, 0, 65534);   // WSJT-X's spin box maximum
     logging.remember.txPower = logging.remember.txPower.trimmed();
@@ -679,6 +683,12 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
         l.log4DigitGrids = boolOr(lg, "log4DigitGrids", l.log4DigitGrids);
         l.zz00 = boolOr(lg, "zz00", l.zz00);
         l.addToAppLog = boolOr(lg, "addToAppLog", l.addToAppLog);
+        l.cloudlog = boolOr(lg, "cloudlog", l.cloudlog);
+        l.cloudlogUrl = stringOr(lg, "cloudlogUrl", l.cloudlogUrl);
+        l.cloudlogStationId = intOr(lg, "cloudlogStationId", l.cloudlogStationId);
+        l.eqsl = boolOr(lg, "eqsl", l.eqsl);
+        l.eqslUser = stringOr(lg, "eqslUser", l.eqslUser);
+        l.eqslNick = stringOr(lg, "eqslNick", l.eqslNick);
         l.n1mm = boolOr(lg, "n1mm", l.n1mm);
         l.n1mmServer = stringOr(lg, "n1mmServer", l.n1mmServer);
         l.n1mmPort = intOr(lg, "n1mmPort", l.n1mmPort);
@@ -949,6 +959,12 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
         lg.insert(QStringLiteral("log4DigitGrids"), l.log4DigitGrids);
         lg.insert(QStringLiteral("zz00"), l.zz00);
         lg.insert(QStringLiteral("addToAppLog"), l.addToAppLog);
+        lg.insert(QStringLiteral("cloudlog"), l.cloudlog);
+        lg.insert(QStringLiteral("cloudlogUrl"), l.cloudlogUrl);
+        lg.insert(QStringLiteral("cloudlogStationId"), l.cloudlogStationId);
+        lg.insert(QStringLiteral("eqsl"), l.eqsl);
+        lg.insert(QStringLiteral("eqslUser"), l.eqslUser);
+        lg.insert(QStringLiteral("eqslNick"), l.eqslNick);
         lg.insert(QStringLiteral("n1mm"), l.n1mm);
         lg.insert(QStringLiteral("n1mmServer"), l.n1mmServer);
         lg.insert(QStringLiteral("n1mmPort"), l.n1mmPort);

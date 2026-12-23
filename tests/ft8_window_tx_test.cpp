@@ -3,6 +3,7 @@
 // each claim about keying is read off the "xmit" commands that got through the production writer.
 #include "FlexCommandTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
+#include "Ft8FakeServices.h"
 #include "Ft8WindowTestSupport.h"
 #include "OfflineMapNetwork.h"
 #include "TestSettingsProfile.h"
@@ -15,6 +16,8 @@
 #include "gui/Ft8WaterfallWidget.h"
 #include "gui/Ft8Window.h"
 #include "gui/KeyboardKeyingGuard.h"
+#include "models/Ft8LogSecrets.h"
+#include "models/Ft8LogUploads.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8TxController.h"
 #include "models/RadioModel.h"
@@ -486,6 +489,31 @@ void logQso(const QString& dir)
     }
 }
 
+// A logged QSO is uploaded: here to a server on 127.0.0.1, with a password from a keychain in memory.
+void uploads()
+{
+    Ft8Fake::HttpServer eqsl;
+    eqsl.response = "Error: test";
+    Ft8LogSecrets secrets(std::make_shared<Ft8Fake::MemoryStore>());
+    secrets.setEqslPassword(QStringLiteral("pw"));
+    Rig r([](Ft8ToolConfig& c) {
+        c.logging.contestingOnly = false;
+        c.logging.eqsl = true;
+        c.logging.eqslUser = QStringLiteral("K1ABC");
+    });
+    auto* u = r.window->findChild<Ft8LogUploads*>();
+    check(u != nullptr, "(the window has its uploads)");
+    if (!u) { return; }
+    u->setSecrets(&secrets);
+    u->setEqslUrl(QUrl(eqsl.url()));
+    Ft8QsoComplete done;
+    done.dxCall = QStringLiteral("K9AUTO");
+    done.on = done.off = QDateTime::currentDateTimeUtc();
+    emit r.window->qsoPanel()->logQsoRequested(done, true);
+    check(Ft8Fake::waitFor([&] { return !eqsl.requests.isEmpty(); }) && eqsl.requests.first().target.contains("K9AUTO"), "a logged QSO goes to eQSL when that is on");
+    check(Ft8Fake::waitFor([&] { return r.window->warningText().contains(QLatin1String("Error: test")); }), "...and the header says when it was not taken");
+}
+
 void labels()
 {
     Rig r;
@@ -625,6 +653,7 @@ int main(int argc, char** argv)
     picks();
     labels();
     logQso(logs.path());
+    uploads();
     size();
     controlsLayout();
     nextTransmission();

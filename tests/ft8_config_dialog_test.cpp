@@ -3,6 +3,8 @@
 // radio only suggests an empty call and grid. No modal loop: the buttons are
 // clicked programmatically.
 
+#include "Ft8FakeServices.h"
+#include "models/Ft8LogSecrets.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "gui/CanonWindow.h"
@@ -18,6 +20,7 @@
 #include <QLabel>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QJsonDocument>
 #include <QListWidget>
 #include <QImage>
 #include <QIcon>
@@ -988,6 +991,68 @@ void loggingPageRoundTrip()
     }
 }
 
+void openPage(Ft8ConfigDialog& d, const char* name)
+{
+    auto* nav = find<QTreeWidget>(d, "ft8CfgNav");
+    nav->setCurrentItem(nav->findItems(QLatin1String(name), Qt::MatchExactly | Qt::MatchRecursive).value(0));
+    Ft8Fake::settle(50);
+}
+
+void uploadSettings()
+{
+    auto store = std::make_shared<Ft8Fake::MemoryStore>();
+    store->values = {{QString::fromLatin1(Ft8LogSecrets::kCloudlogKey), QStringLiteral("old-key")}};
+    Ft8LogSecrets secrets{store};
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+        Ft8Fake::settle(50);
+        check(store->operations.isEmpty() && !find<QLineEdit>(d, "ft8CfgCloudlogKey")->isEnabled(), "the keychain is not read before the Logging page is opened");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && store->values.size() == 1 && store->operations.isEmpty(), "...and OK without it changes no secret");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+        openPage(d, "Logging");
+        auto* key = find<QLineEdit>(d, "ft8CfgCloudlogKey");
+        auto* password = find<QLineEdit>(d, "ft8CfgEqslPassword");
+        check(key->isEnabled() && key->text() == QLatin1String("old-key") && key->echoMode() == QLineEdit::Password
+                  && password->echoMode() == QLineEdit::Password,
+              "the page shows them, hidden");
+        store->operations.clear();
+        password->setText(QStringLiteral("pa$$w0rd-XYZ"));
+        find<QCheckBox>(d, "ft8CfgCloudlog")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgEqsl")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgCloudlogUrl")->setText(QStringLiteral("log.example.org"));
+        find<QSpinBox>(d, "ft8CfgCloudlogStation")->setValue(7);
+        find<QLineEdit>(d, "ft8CfgEqslUser")->setText(QStringLiteral("W5XYZ"));
+        find<QLineEdit>(d, "ft8CfgEqslNick")->setText(QStringLiteral("Home"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgLoggingError")->text().isEmpty(), "Cloudlog's address needs https:// or http://");
+        find<QLineEdit>(d, "ft8CfgCloudlogUrl")->setText(QStringLiteral("https://log.example.org"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8ToolConfig::Logging& l = d.config().logging;
+        check(d.result() == QDialog::Accepted && l.cloudlog && l.cloudlogUrl == QLatin1String("https://log.example.org") && l.cloudlogStationId == 7
+                  && l.eqsl && l.eqslUser == QLatin1String("W5XYZ") && l.eqslNick == QLatin1String("Home"),
+              "the upload settings come back");
+        check(store->operations == QStringList{QStringLiteral("write ") + QLatin1String(Ft8LogSecrets::kEqslKey)}
+                  && !QJsonDocument(Ft8ToolConfig::toDocument({}, d.config())).toJson().contains("pa$$w0rd"),
+              "only the changed secret is written, to the keychain and not to the settings");
+    }
+}
+
+// Leaving the Logging page and coming back.
+void typedSecretsStay()
+{
+    auto store = std::make_shared<Ft8Fake::MemoryStore>();
+    Ft8LogSecrets secrets{store};
+    Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+    openPage(d, "Logging");
+    find<QLineEdit>(d, "ft8CfgCloudlogKey")->setText(QStringLiteral("typed"));
+    openPage(d, "Station");
+    openPage(d, "Logging");
+    check(find<QLineEdit>(d, "ft8CfgCloudlogKey")->text() == QLatin1String("typed"), "a key that was typed is still there after a look at another page");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1015,6 +1080,8 @@ int main(int argc, char** argv)
     transmitPageRoundTrip();
     txMacrosPage();
     loggingPageRoundTrip();
+    uploadSettings();
+    typedSecretsStay();
 
     return g_failures ? 1 : 0;
 }

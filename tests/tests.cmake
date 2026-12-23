@@ -8664,6 +8664,13 @@ target_link_libraries(ft8_log_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME ft8_log_test COMMAND ft8_log_test)
 set_tests_properties(ft8_log_test PROPERTIES TIMEOUT 60)
 
+# The uploads of a logged QSO, against servers on 127.0.0.1 and a keychain in memory.
+add_executable(ft8_log_uploads_test tests/ft8_log_uploads_test.cpp)
+target_include_directories(ft8_log_uploads_test PRIVATE src tests)
+target_link_libraries(ft8_log_uploads_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME ft8_log_uploads_test COMMAND ft8_log_uploads_test)
+set_tests_properties(ft8_log_uploads_test PROPERTIES TIMEOUT 60)
+
 add_executable(ft8_log_qso_dialog_test
     tests/ft8_log_qso_dialog_test.cpp
     src/gui/Ft8LogQsoDialog.cpp

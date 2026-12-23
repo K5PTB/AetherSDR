@@ -56,6 +56,8 @@ class Ft8AlertPlayer;
 class Ft8LotwUsers;
 class Ft8PskReporterSpotter;
 class Ft8LogQsoDialog;
+class Ft8LogSecrets;
+class Ft8LogUploads;
 class Ft8QsoLogger;
 class Ft8QsoPanel;
 class Ft8TxController;
@@ -239,6 +241,8 @@ private:
     Ft8UdpServer* m_udp{nullptr};
     Ft8QsoPanel* m_qsoPanel{nullptr};
     Ft8QsoLogger* m_logger{nullptr};
+    Ft8LogSecrets* m_secrets{nullptr};
+    Ft8LogUploads* m_uploads{nullptr};
     QPointer<Ft8LogQsoDialog> m_logDialog;
     // A completed QSO with what the radio was on then, and why it was not logged automatically.
     struct WaitingQso {

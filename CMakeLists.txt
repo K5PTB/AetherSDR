@@ -1381,6 +1381,8 @@ set(MODEL_SOURCES
     src/models/Ft8UdpServer.cpp
     src/models/Ft8Pack77.cpp
     src/models/Ft8Log.cpp
+    src/models/Ft8LogSecrets.cpp
+    src/models/Ft8LogUploads.cpp
     src/models/Ft8PowerMemory.cpp
     src/models/Ft8QsoGen.cpp
     src/models/Ft8QsoLogger.cpp
