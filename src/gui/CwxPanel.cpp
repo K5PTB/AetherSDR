@@ -490,8 +490,10 @@ void CwxPanel::setModel(CwxModel* model)
             m_practiceBtn->setChecked(on);
         }
         applyPracticeTint(on);
+        applyTransmitLock();
     });
     applyPracticeTint(m_model->practiceMode());
+    applyTransmitLock();
 
     connect(m_model, &CwxModel::charSent, this, &CwxPanel::onCharSent);
     connect(m_model, &CwxModel::speedChanged, this, &CwxPanel::onSpeedChanged);
@@ -896,8 +898,14 @@ void CwxPanel::setSpeedOffered(bool offered, const QString& reason)
 
 void CwxPanel::setTransmitLockedReason(const QString& sentence)
 {
-    const bool locked = !sentence.isEmpty();
-    const QString reason = locked ? sentence.arg(tr("CW text")) : QString();
+    m_transmitLock = sentence;
+    applyTransmitLock();
+}
+
+void CwxPanel::applyTransmitLock()
+{
+    const bool locked = !m_transmitLock.isEmpty() && !(m_model && m_model->practiceMode());
+    const QString reason = locked ? m_transmitLock.arg(tr("CW text")) : QString();
     for (QWidget* w : {static_cast<QWidget*>(m_textEdit), static_cast<QWidget*>(m_sendBtn),
                        static_cast<QWidget*>(m_liveBtn)}) {
         AetherSDR::setCapabilityGrey(w, locked, reason);

@@ -109,6 +109,7 @@ public:
     void setSpeedOffered(bool offered, const QString& reason);
     // Non-empty (a sentence with %1 for the control's name): the text input, Send and
     // Live are greyed with it (a radio that transmits only once paired). Empty restores.
+    // Practice mode keeps them live: it plays local sidetone and sends the radio nothing.
     void setTransmitLockedReason(const QString& sentence);
 
     // Inspection accessors for the in-flight bubble — used by tests to
@@ -132,6 +133,7 @@ protected:
 private slots:
     void onCharSent(int index);
     void applyPracticeTint(bool on);
+    void applyTransmitLock();
     void onSpeedChanged(int wpm);
     void onTransmissionCancelled();
 
@@ -185,6 +187,7 @@ private:
     QPushButton*    m_sendBtn{nullptr};
     QPushButton*    m_liveBtn{nullptr};
     QPushButton*    m_practiceBtn{nullptr};
+    QString         m_transmitLock;   // setTransmitLockedReason()
     QPushButton*    m_setupBtn{nullptr};
     QSpinBox*       m_speedSpin{nullptr};
 

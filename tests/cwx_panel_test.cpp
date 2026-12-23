@@ -719,6 +719,29 @@ void testTransmitLockGreysTheSendControls()
     const QString reason = QStringLiteral("Pair with the radio to enable CW text");
     report("Send greyed with the reason", !send->isEnabled() && send->toolTip() == reason);
     report("Live greyed with the reason", !live->isEnabled() && live->toolTip() == reason);
+
+    // Practice sends the radio nothing, so the lock leaves it alone: live while it is on,
+    // greyed again when it ends, and live too when the lock comes during practice.
+    QTextEdit* input = inputEdit(fixture.panel);
+    report("text input is present and greyed", input && !input->isEnabled());
+    if (!input) { return; }
+    const auto allLive = [&] { return send->isEnabled() && live->isEnabled() && input->isEnabled(); };
+    const auto allGreyed = [&] {
+        return !send->isEnabled() && !live->isEnabled() && !input->isEnabled()
+            && send->toolTip() == reason && live->toolTip() == reason && input->toolTip() == reason;
+    };
+    fixture.model.setPracticeMode(true);
+    report("practice makes text, Send and Live usable under the lock",
+           allLive() && send->toolTip() != reason && input->toolTip() != reason);
+    fixture.model.setPracticeMode(false);
+    report("leaving practice greys them again with the reason", allGreyed());
+    fixture.panel.setTransmitLockedReason(QString());
+    fixture.model.setPracticeMode(true);
+    fixture.panel.setTransmitLockedReason(QStringLiteral("Pair with the radio to enable %1"));
+    report("a lock that comes during practice waits for its end", allLive());
+    fixture.model.setPracticeMode(false);
+    report("and applies then", allGreyed());
+
     fixture.panel.setTransmitLockedReason(QString());
     report("Send restored when paired", send->isEnabled() == sendWas && send->toolTip() != reason);
     report("Live restored when paired", live->toolTip() != reason);
