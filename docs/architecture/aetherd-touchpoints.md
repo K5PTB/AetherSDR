@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 355 touchpoint headers (255 core, 100 models) — 355/355 tagged, 0/355 converted.
+**Totals:** 358 touchpoint headers (255 core, 103 models) — 358/358 tagged, 0/358 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -293,6 +293,8 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/Ft8Contest.h` | 1 | universal — The FT8/FT4 contests' names, exchanges and logging rules (WSJT-X's); radio-agnostic. | unconverted |
 | `models/Ft8DecodeFilter.h` | 2 | universal — WSJT-X decode filters (hide, show-only, CQ only, ignore lists) applied to decoded messages; radio-agnostic. | unconverted |
 | `models/Ft8FalseDecodeFilter.h` | 1 | universal — WSJT-X false-decode checks (ALLCALL7, callsign sanity) on jt9 output; radio-agnostic. | unconverted |
+| `models/Ft8FoxLog.h` | 2 | universal — The Fox's log in FT8 DXpedition mode: who was worked on a band, and the rate; a file beside the ADIF log; radio-agnostic. | unconverted |
+| `models/Ft8FoxSequencer.h` | 2 | universal — The Fox of FT8 DXpedition mode: decodes and the operator's queue in, the next transmission's messages out. It keys nothing itself; no radio state. | unconverted |
 | `models/Ft8FrequencyList.h` | 3 | universal — FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties. | unconverted |
 | `models/Ft8Highlighter.h` | 3 | ui-support — Colors decodes by WSJT-X's highlight rules for the tables, waterfall labels and map; presentation, no radio state. | unconverted |
 | `models/Ft8Jt9Version.h` | 2 | universal — Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state. | unconverted |
@@ -315,11 +317,12 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/Ft8RxPaneRule.h` | 1 | ui-support — Which decodes the RX/QSO pane shows; presentation, no radio state. | unconverted |
 | `models/Ft8Saver.h` | 2 | universal — Writes ALL.TXT and the slot .wav files, and removes old ones; radio-agnostic record keeping. | unconverted |
 | `models/Ft8StdMessages.h` | 1 | universal — FT8/FT4 message text rules (standard and compound calls, free text); radio-agnostic protocol logic. | unconverted |
-| `models/Ft8ToolConfig.h` | 6 | ui-support — The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state. | unconverted |
+| `models/Ft8ToolConfig.h` | 7 | ui-support — The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state. | unconverted |
 | `models/Ft8TxController.h` | 5 | universal — Keys FT8/FT4 overs and Tune. Reaches the radio only through RadioModel's generated-transmit route and TxController, as the WSPR beacon does; no wire commands of its own. | unconverted |
 | `models/Ft8TxEncoder.h` | 1 | universal — Message text to FT8/FT4 channel symbols, or why it can't be sent; radio-agnostic. | unconverted |
 | `models/Ft8TxLevel.h` | 1 | universal — The Pwr slider's attenuation as an audio level; radio-agnostic. | unconverted |
 | `models/Ft8TxTiming.h` | 1 | universal — When an FT8/FT4 over keys and unkeys in its UTC slot, and the Tx watchdog; pure time arithmetic. | unconverted |
+| `models/Ft8TxWaveform.h` | 1 | universal — FT8/FT4 channel tones as audio samples, one signal or a Fox's several; radio-agnostic. | unconverted |
 | `models/Ft8UdpMessages.h` | 1 | universal — The WSJT-X UDP message layouts as bytes; no sockets, radio-agnostic. | unconverted |
 | `models/Ft8UdpServer.h` | 2 | ui-support — The FT8/FT4 window as a WSJT-X UDP client for GridTracker, JTAlert and the like; decodes out, a few window requests in, no radio state. | unconverted |
 | `models/Ft8WsjtxCredit.h` | 1 | ui-support — WSJT-X's copyright notice and the short credit shown in the FT8/FT4 window; text only. | unconverted |

@@ -22,6 +22,8 @@
 #include "models/TxController.h"
 #include "models/TxTimeoutGuard.h"
 
+#include <complex>
+#include <numbers>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QDateTime>
@@ -1284,6 +1286,69 @@ void filterIsBorrowedPerOver()
     check(tx.txFilterLow() == 200 && tx.txFilterHigh() == 2700, "filter: Halt gives back what it was before this over");
 }
 
+// A Fox: several messages in one over, where it may be, and a watchdog only the operator resets.
+void foxOvers()
+{
+    Fixture f;
+    Ft8TxController::Settings s = f.ctl->settings();
+    s.fox = true;
+    s.txFreqHz = 500;
+    s.watchdogMinutes = 2;
+    f.ctl->setSettings(s);
+    f.message = QStringLiteral("K1AA RR73; K3AA <KH1/KH7Z> -10|K2AA KH7Z +05");
+    check(!f.ctl->enableTx() && f.ctl->statusText().contains(QLatin1String("3 kHz")), "Fox: refused on an FT8 frequency");
+    const auto dial = [&f](double mhz) {
+        applyFlexSliceStatus(f.model, 0, {{QStringLiteral("in_use"), QStringLiteral("1")}, {QStringLiteral("client_handle"), QStringLiteral("0x12345678")},
+            {QStringLiteral("tx"), QStringLiteral("1")}, {QStringLiteral("mode"), QStringLiteral("DIGU")}, {QStringLiteral("RF_frequency"), QString::number(mhz, 'f', 6)}});
+    };
+    dial(14.090);
+    f.model.transmitModel().setTxFilter(100, 2900);
+    check(f.ctl->enableTx(), "Fox: allowed away from it");
+    f.grantStream();
+    QString sent;
+    QObject::connect(f.ctl.get(), &Ft8TxController::overStarted, f.ctl.get(), [&sent](const QString& m, qint64) { sent = m; });
+    f.at(utcMs(15, 0, 30));
+    check(f.ups() == 1 && sent == f.message, "Fox: one over carries both messages");
+    check(f.model.transmitModel().txFilterLow() == 200 && f.model.transmitModel().txFilterHigh() == 1083, "Fox: the filter has room for five signals");
+    // The first signal is at 500 Hz, the second 60 Hz above it. How strong is each one's own band?
+    f.pull(48000);
+    std::vector<float> audio(48000);
+    f.gen()->process(audio.data(), int(audio.size()), 1);
+    const auto band = [&audio](double from) {
+        double sum = 0;
+        for (double hz = from; hz <= from + 44; hz += 2) {
+            std::complex<double> c;
+            for (size_t i = 0; i < audio.size(); ++i) c += double(audio[i]) * std::polar(1.0, -2 * std::numbers::pi * hz * double(i) / Ft8TxGenerator::kSampleRate);
+            sum += std::norm(c);
+        }
+        return sum;
+    };
+    const double first = band(500), second = band(560), above = band(700);
+    check(second > first / 4 && first > second / 4 && above < first / 50, "Fox: both signals are on the air, 60 Hz apart, and no more");
+    f.message = QStringLiteral("K9AA KH7Z +05");
+    check(!f.ctl->restartOver(), "Fox: an over is not restarted with another message");
+    for (int m = 1; m <= 2 && f.ctl->isEnabled(); ++m) {   // each over to its end
+        const qint64 slot = m == 1 ? utcMs(15, 0, 30) : utcMs(15, 1, 30);
+        if (m > 1) f.at(slot);
+        f.radioEchoKeyed(true);
+        f.pull(m == 1 ? 12000 + 303360 - 96000 : 12000 + 303360);   // of the first, two seconds are taken above
+        f.at(slot + 13140);
+        f.at(slot + 13340);
+        f.radioEchoKeyed(false);
+        f.message = QStringLiteral("K%1AA KH7Z +05").arg(m + 6);
+    }
+    check(f.ctl->isEnabled() && f.ups() == 2 && sent == QLatin1String("K7AA KH7Z +05"), "Fox: the next over has the next message");
+    f.at(utcMs(15, 2, 0));
+    check(!f.ctl->isEnabled() && f.lastKind == Ft8TxController::StopKind::Watchdog, "Fox: new messages don't hold off the Tx watchdog");
+
+    Fixture g;
+    s = g.ctl->settings();
+    g.ctl->enableTx();
+    s.fox = true;
+    g.ctl->setSettings(s);
+    check(!g.ctl->isEnabled(), "Fox: choosing it halts what was armed");
+}
+
 void timeoutsAndDisconnects()
 {
     const qint64 t0 = utcMs(15, 0, 0);
@@ -1372,6 +1437,7 @@ int main(int argc, char** argv)
     levelFollowsPwr();
     sharesTheTransmitter();
     filterIsBorrowedPerOver();
+    foxOvers();
     timeoutsAndDisconnects();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

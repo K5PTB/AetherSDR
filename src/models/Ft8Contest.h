@@ -11,8 +11,10 @@
 //   the exchange to log    mainwindow.cpp:10556-10590, logqso.cpp:379-426
 //   the comments           logqso.cpp:296-349
 //   the exchange boxes     Configuration.cpp:227-293, 4732-4750
-// Fox and Hound are not here yet. Q65 Pileup (not our mode) and SuperFox will not be.
+// Fox and Hound (ft8FoxHound) are activities of that list too, and no contests: no exchange, no contest log. Q65 Pileup
+// (not our mode) and SuperFox are not here.
 
+#include "models/Ft8Mode.h"
 #include "models/Ft8ToolConfig.h"
 
 #include <QList>
@@ -22,8 +24,12 @@ namespace AetherSDR {
 
 struct Ft8LogQso;
 
-// WSJT-X's SpecialOperatingActivity, without the ids that are not here (6 Fox, 7 Hound, 9 Q65 Pileup).
+// WSJT-X's SpecialOperatingActivity: the contests. Fox and Hound are below, 9 is Q65 Pileup.
 enum class Ft8SpecOp { None = 0, NaVhf = 1, EuVhf = 2, FieldDay = 3, Rtty = 4, WwDigi = 5, ArrlDigi = 8 };
+
+// FT8's DXpedition mode, with WSJT-X's ids. It is FT8's only (mainwindow.cpp:3674-3678): in FT4 it is off.
+enum class Ft8FoxHound { None = 0, Fox = 6, Hound = 7 };
+Ft8FoxHound ft8FoxHound(const Ft8ToolConfig::Contest& c, Ft8Mode mode);
 
 namespace Ft8Contest {
 

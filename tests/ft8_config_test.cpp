@@ -208,6 +208,7 @@ int testRoundTrip()
     c.contest = {true, 5, QStringLiteral("6A SNJ"), QStringLiteral("DX"), true, QStringLiteral("SPRT"),
                  {"SNJ", "ARRL-DIGI", "K5PTB", "SINGLE-OP", "ONE", "LOW", "NON-ASSISTED", "ALL", "12", "K5PTB N0ABC", "ARC", "Op", "Street", "Town"}};
     c.transmit.serialNumber = 123;
+    c.fox = {5, 40, 1, true, QStringLiteral("QRX 5 MIN"), true};
     c.logging.contestInComments = true;
     c.map.view = QStringLiteral("heardBy");
     c.map.ageMinutes = 12;
@@ -249,6 +250,7 @@ int testNormalize()
     c.contest.selected = 7;   // Hound, not here: kept for the program that has it
     c.contest.cabrillo.name = QStringLiteral(" A\nB ");
     c.transmit.serialNumber = 5000;
+    c.fox = {9, 1, 7, false, QStringLiteral(" qrx  five minutes"), false};
     c.station.myCall = QStringLiteral("  k5ptb ");
     c.station.myGrid = QStringLiteral("em13qcxx");
     c.decoder.depth = 9;
@@ -272,6 +274,7 @@ int testNormalize()
     c.normalize();
     if (c.contest.fieldDayExchange != "6A SNJ" || c.contest.rttyExchange != "NJ" || c.contest.contestName != "SPRI")
         return fail("the contest exchanges and name are tidied");
+    if (c.fox != Ft8ToolConfig::Fox{5, 5, 3, false, QStringLiteral("QRX FIVE MINU"), false}) return fail("the Fox's options have their limits");
     if (c.contest.selected != 7 || c.contest.cabrillo.name != "A B" || c.transmit.serialNumber != 4095)
         return fail("an activity that isn't here is kept; a Cabrillo field is one line; the serial number ends at 4095");
     if (c.map.view != "hear") return fail("an unknown map view falls back to Heard");

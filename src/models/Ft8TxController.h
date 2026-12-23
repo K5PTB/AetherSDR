@@ -63,6 +63,7 @@ public:
         bool tuneWatchdog = true;       // Configuration.cpp:2626
         int tuneWatchdogS = 90;         // Configuration.cpp:2627
         int outAttenuation = 0;         // the Pwr slider: tenths of a dB below full scale, 0 to 450
+        bool fox = false;               // the message is up to five, joined by '|', sent at once (ft8FoxWaveform)
     };
 
     enum class State { Off, Armed, Transmitting, Tuning };
@@ -186,8 +187,15 @@ private:
     void stopInvalidated();
 
     QString refusal() const;            // the preconditions shared by Enable Tx and Tune
-    Ft8TxEncoding encodeNext() const;
-    std::vector<float> waveform(const Ft8TxEncoding& encoding) const;
+    // What the next over sends: one message, or a Fox's several.
+    struct Message {
+        bool ok = false;
+        QString text;
+        QString error;                               // why not, for the operator
+        std::vector<std::vector<int>> signalTones;
+    };
+    Message encodeNext() const;
+    std::vector<float> waveform(const Message& message) const;
     qint64 now() const;
     void setStatus(const QString& text, Level level);
     void setEnabled(bool on);

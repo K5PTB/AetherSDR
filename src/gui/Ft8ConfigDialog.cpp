@@ -436,7 +436,7 @@ void Ft8ConfigDialog::buildPages()
             buildTransmitPage());
     addPage(operating, tr("Tx Macros"), QStringLiteral("macro message free text tx5 73"), buildMacrosPage());
     m_contestPage = addPage(operating, tr("Special Operating Activity"),
-                            QStringLiteral("special activity contest field day roundup na vhf eu vhf ww digi arrl digi cabrillo exchange serial name"),
+                            QStringLiteral("special activity contest field day roundup na vhf eu vhf ww digi arrl digi cabrillo exchange serial name fox hound dxpedition"),
                             buildContestPage());
     m_savingPage = addPage(reporting, tr("Saving"),
                            QStringLiteral("save saving wav audio all.txt directory folder files remove split yearly monthly"),
@@ -1783,17 +1783,21 @@ QWidget* Ft8ConfigDialog::buildContestPage()
     QVBoxLayout* v = nullptr;
     QGroupBox* activity = makeGroup(tr("Activity"), &v);
     m_activity = new QButtonGroup(this);
-    const auto radio = [&](Ft8SpecOp op, const QString& text) {
+    const auto radio = [&](int id, const QString& text) {
         auto* r = new QRadioButton(text);
-        r->setObjectName(QStringLiteral("ft8CfgActivity%1").arg(int(op)));
-        m_activity->addButton(r, int(op));
+        r->setObjectName(QStringLiteral("ft8CfgActivity%1").arg(id));
+        m_activity->addButton(r, id);
         v->addWidget(r);
+        return r;
     };
-    radio(Ft8SpecOp::None, tr("None"));
-    for (Ft8SpecOp op : Ft8Contest::all()) radio(op, Ft8Contest::pageName(op));
-    m_activity->button(int(Ft8Contest::activity(k)))->setChecked(true);
+    radio(0, tr("None"));
+    for (Ft8SpecOp op : Ft8Contest::all()) radio(int(op), Ft8Contest::pageName(op));
+    radio(int(Ft8FoxHound::Fox), tr("Fox"))->setToolTip(tr("FT8 DXpedition mode, for the DXpedition: up to five stations answered at once."));
+    radio(int(Ft8FoxHound::Hound), tr("Hound"))->setToolTip(tr("FT8 DXpedition mode, to call such a DXpedition. Not for SuperFox: use WSJT-X for that."));
+    QAbstractButton* chosen = m_activity->button(k.enabled ? k.selected : 0);
+    (chosen ? chosen : m_activity->button(0))->setChecked(true);
     v->addWidget(hint(tr("A contest changes the CQ, the exchange in Tx2 and Tx3, and what is logged. Its log and the "
-                         "Cabrillo export are in the FT8 window's File menu.")));
+                         "Cabrillo export are in the FT8 window's File menu. Fox and Hound are for FT8 only.")));
     m_contestNote = errorLabel("ft8CfgContestNote");
     v->addWidget(m_contestNote);
 
@@ -1841,8 +1845,9 @@ void Ft8ConfigDialog::syncContestControls()
     const auto op = Ft8SpecOp(m_activity->checkedId());
     m_fdExchange->setEnabled(op == Ft8SpecOp::FieldDay);
     m_rttyExchange->setEnabled(op == Ft8SpecOp::Rtty);
-    m_ownContestName->setEnabled(op != Ft8SpecOp::None);
-    m_contestName->setEnabled(op != Ft8SpecOp::None && m_ownContestName->isChecked());
+    const bool contest = Ft8Contest::fromId(m_activity->checkedId()) != Ft8SpecOp::None;
+    m_ownContestName->setEnabled(contest);
+    m_contestName->setEnabled(contest && m_ownContestName->isChecked());
     m_contestNote->setText(op == Ft8SpecOp::EuVhf && m_myGrid->text().trimmed().size() < 6   // mainwindow.cpp:3670
                                ? tr("EU VHF messages need your 6-character grid (Station page).") : QString());
 }

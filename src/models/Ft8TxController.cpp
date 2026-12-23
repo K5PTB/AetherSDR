@@ -4,6 +4,7 @@
 #include "Ft8TxController.h"
 
 #include "EqualizerModel.h"
+#include "Ft8FoxSequencer.h"
 #include "Ft8QsoSequencer.h"
 #include "Ft8TxLevel.h"
 #include "Ft8TxWaveform.h"
@@ -86,12 +87,13 @@ void Ft8TxController::setSettings(const Settings& settings)
     next.txDelayS = std::clamp(next.txDelayS, 0.0, 0.5);
     next.watchdogMinutes = std::clamp(next.watchdogMinutes, 0, 99);
     const bool callChanged = next.myCall != m_settings.myCall;
+    const bool foxChanged = next.fox != m_settings.fox;
     m_settings = next;
     m_watchdog.setLimitMinutes(next.watchdogMinutes);
     // The mode and the call are what the over is. Changing either under a session would send the
     // next over in a mode, or as a station, the operator armed nothing for.
-    if ((m_enabled || m_tuning || m_overActive) && (modeChanged || callChanged)) {
-        stopSession(modeChanged ? tr("Halted: mode changed") : tr("Halted: callsign changed"),
+    if ((m_enabled || m_tuning || m_overActive) && (modeChanged || callChanged || foxChanged)) {
+        stopSession(callChanged ? tr("Halted: callsign changed") : tr("Halted: mode changed"),
                     StopKind::Halt, Outcome::Canceled);
     }
 }
@@ -209,6 +211,9 @@ QString Ft8TxController::refusal() const
     }
     if (m_slice.isNull() || slice != m_slice.data()) {
         return tr("The FT8 tool's slice is not the TX slice");
+    }
+    if (m_settings.fox) {
+        if (const QString why = Ft8FoxSequencer::dialProblem(slice->frequency()); !why.isEmpty()) return why;
     }
     if (slice->isLocked()) {
         return tr("TX slice is locked");
@@ -358,19 +363,19 @@ void Ft8TxController::disableTx()
 bool Ft8TxController::restartOver()
 {
     // Not an operator action by itself (an auto-sequence step restarts too); a new message resets the watchdog below.
-    if (!m_overActive || m_tuning || m_tailEndsMs != 0 || m_audio == nullptr) {
+    if (!m_overActive || m_tuning || m_tailEndsMs != 0 || m_audio == nullptr || m_settings.fox) {
         return false;   // nothing on the air to restart: the next over reads the message anyway
     }
     Ft8TxGenerator* generator = m_audio->ft8TxGenerator();
     if (generator == nullptr || generator->isComplete()) {
         return false;
     }
-    const Ft8TxEncoding encoding = encodeNext();
+    const Message encoding = encodeNext();
     if (!encoding.ok) {
         setStatus(tr("Not restarted: %1").arg(encoding.error), Level::Warning);   // the over goes on as it was
         return false;
     }
-    if (encoding.message == m_overMessage) {
+    if (encoding.text == m_overMessage) {
         return false;
     }
     const std::vector<float> audio = waveform(encoding);
@@ -384,7 +389,7 @@ bool Ft8TxController::restartOver()
         return false;   // no waveform: the old message plays on
     }
     m_generation = generator->generation();   // endOver and the stops stop this one
-    m_overMessage = encoding.message;
+    m_overMessage = encoding.text;
     if (m_overMessage != m_lastSentMessage) {   // a new message is progress (mainwindow.cpp:8187-8191)
         m_watchdog.reset();
         m_lastSentMessage = m_overMessage;
@@ -419,7 +424,7 @@ bool Ft8TxController::arm(const std::shared_ptr<TxController>& controller,
     if (!tuning) {
         // WSJT-X sends nothing when the message is empty (mainwindow.cpp:7803); here the arm
         // itself is refused, and a message the encoder will not pack is shown now, not at the slot.
-        const Ft8TxEncoding encoding = encodeNext();
+        const Message encoding = encodeNext();
         if (!encoding.ok) {
             setStatus(encoding.error, Level::Warning);
             return false;
@@ -653,7 +658,7 @@ void Ft8TxController::tick()
     const QPointer<Ft8TxController> self(this);
 
     // The message: the sequencer's next one, now. (mainwindow.cpp:7796-7803, 7899-7906)
-    if (const Ft8TxEncoding encoding = encodeNext(); !encoding.ok) {
+    if (const Message encoding = encodeNext(); !encoding.ok) {
         stopSession(tr("Stopped: %1").arg(encoding.error), StopKind::Fault);
         return;
     }
@@ -715,7 +720,7 @@ void Ft8TxController::keyOver(const Ft8TxTiming::KeyPlan& planned, qint64)
         return;
     }
     // Again, because reasserting the channel can run other code; what goes out is what the sequencer says now.
-    const Ft8TxEncoding encoding = encodeNext();
+    const Message encoding = encodeNext();
     if (!encoding.ok) {
         stopSession(tr("Stopped: %1").arg(encoding.error), StopKind::Fault);
         return;
@@ -777,9 +782,10 @@ void Ft8TxController::keyOver(const Ft8TxTiming::KeyPlan& planned, qint64)
     m_lastKeyedSlotMs = plan.slotStartMs;
     m_overSlotMs = plan.slotStartMs;
     m_tailEndsMs = 0;
-    m_overMessage = encoding.message;
-    // A new message is progress, not idling (mainwindow.cpp:8187-8191).
-    if (m_overMessage != m_lastSentMessage) {
+    m_overMessage = encoding.text;
+    // A new message is progress, not idling (mainwindow.cpp:8187-8191). A Fox's changes by itself: there only the
+    // operator counts, or the watchdog would never end it.
+    if (!m_settings.fox && m_overMessage != m_lastSentMessage) {
         m_watchdog.reset();
         m_lastSentMessage = m_overMessage;
     }
@@ -985,20 +991,30 @@ void Ft8TxController::endOver(const QString& status, Outcome outcome)
 // ---- the encoder ----
 
 // The sequencer's next message as it stands now. About 20 us.
-Ft8TxEncoding Ft8TxController::encodeNext() const
+Ft8TxController::Message Ft8TxController::encodeNext() const
 {
-    const QString message = m_provider ? m_provider() : QString();
-    if (Ft8TxEncoder::normalize(message).isEmpty()) {
-        Ft8TxEncoding none;
-        none.error = tr("No message to send");
-        return none;
+    const QString next = m_provider ? m_provider() : QString();
+    Message out;
+    const QStringList parts = m_settings.fox ? next.split(QLatin1Char('|'), Qt::SkipEmptyParts) : QStringList{next};
+    for (const QString& part : parts) {
+        if (Ft8TxEncoder::normalize(part).isEmpty()) continue;
+        const Ft8TxEncoding one = Ft8TxEncoder::encode(m_settings.mode, part);
+        if (!one.ok) {
+            out.error = one.error;
+            return out;
+        }
+        out.signalTones.push_back(one.tones);
+        out.text += (out.text.isEmpty() ? QString() : QStringLiteral("|")) + one.message;
     }
-    return Ft8TxEncoder::encode(m_settings.mode, message);
+    out.ok = !out.signalTones.empty() && out.signalTones.size() <= size_t(kFt8FoxMaxSignals);
+    if (!out.ok) out.error = tr("No message to send");
+    return out;
 }
 
-std::vector<float> Ft8TxController::waveform(const Ft8TxEncoding& encoding) const
+std::vector<float> Ft8TxController::waveform(const Message& message) const
 {
-    return ft8TxWaveform(m_settings.mode, encoding.tones, Ft8TxGenerator::kSampleRate, m_settings.txFreqHz);
+    if (m_settings.fox) return ft8FoxWaveform(message.signalTones, Ft8TxGenerator::kSampleRate, m_settings.txFreqHz);
+    return ft8TxWaveform(m_settings.mode, message.signalTones.front(), Ft8TxGenerator::kSampleRate, m_settings.txFreqHz);
 }
 
 // ---- the radio's channel: beacon applyBeaconBand, reassertBeaconChannel, borrow/restore ----
@@ -1013,7 +1029,8 @@ void Ft8TxController::borrowTxFilter(TransmitModel& tx)
         m_txFilterSaved = true;
     }
     const int low = std::max(0, int(m_settings.txFreqHz) - int(kFilterMarginHz));
-    const int high = int(m_settings.txFreqHz + Ft8ModeInfo::bracketHz(m_settings.mode)) + int(kFilterMarginHz);
+    const double foxHz = m_settings.fox ? (kFt8FoxMaxSignals - 1) * kFt8FoxSpacingHz : 0.0;
+    const int high = int(m_settings.txFreqHz + foxHz + Ft8ModeInfo::bracketHz(m_settings.mode)) + int(kFilterMarginHz);
     tx.setTxFilter(low, high);
 }
 
@@ -1062,6 +1079,9 @@ bool Ft8TxController::reassertChannel(QString* reason)
     SliceModel* slice = m_radio->txSlice();
     if (slice == nullptr) {
         return fail(tr("TX slice went away"));
+    }
+    if (m_settings.fox) {
+        if (const QString why = Ft8FoxSequencer::dialProblem(slice->frequency()); !why.isEmpty()) return fail(why);
     }
     if (m_slice.isNull() || slice != m_slice.data()) {
         return fail(tr("TX slice is no longer the FT8 slice"));

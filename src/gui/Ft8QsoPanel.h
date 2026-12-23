@@ -11,6 +11,8 @@
 
 #include "core/CallsignInfo.h"
 #include "models/Ft8Mode.h"
+#include "models/Ft8FoxLog.h"
+#include "models/Ft8FoxSequencer.h"
 #include "models/Ft8PowerMemory.h"
 #include "models/Ft8ToolConfig.h"
 #include "models/Ft8QsoGen.h"
@@ -37,11 +39,13 @@ class QPushButton;
 class QRadioButton;
 class QSlider;
 class QSpinBox;
+class QStackedWidget;
 class QTableWidget;
 class QTimer;
 
 namespace AetherSDR {
 
+class Ft8FoxPage;
 class Ft8QrzCard;
 
 // What the panel asks of the transmit engine.
@@ -130,6 +134,16 @@ public:
     QLabel* watchdogLabel() const;
     // The window's own persisted state, written into `t` (the other fields of `t` are left alone).
     void collect(Ft8ToolConfig::Transmit& t) const;
+    // Fox and Hound. A Fox's decodes go to its queues and not to the sequencer; the window shows its callers, and gives it
+    // the log, a call's continent, and each caller the operator chose.
+    Ft8FoxHound foxHound() const { return m_foxHound; }
+    const Ft8FoxSequencer& fox() const { return m_fox; }
+    void setFoxLog(Ft8FoxLog* log) { m_foxLog = log; }
+    void setContinentLookup(std::function<QString(const QString& call)> f) { m_fox.setContinent(std::move(f)); }
+    void onFoxDecode(const QString& message, int snr, int hz, qint64 slotStartMs);
+    void onFoxSlotDone(qint64 slotStartMs);
+    void enqueueHound(const QString& call, bool first);
+    void collect(Ft8ToolConfig::Fox& fox) const;
     // The next serial number a contest sends. The box shows only in a contest that uses one.
     void setSerialNumber(int n);
     Ft8QsoSequencer& sequencer() { return m_seq; }
@@ -210,6 +224,9 @@ signals:
     // Log this QSO: `automatic` without the Log QSO window. Once per completed QSO, as the Logging page says, and for
     // the Log QSO button (never automatic).
     void logQsoRequested(const AetherSDR::Ft8QsoComplete& qso, bool automatic);
+    // The Fox's callers, queue or log changed; its options did (to be kept).
+    void foxChanged();
+    void foxOptionsChanged();
     void settingsRequested();
     void status(const QString& text);
 
@@ -283,6 +300,13 @@ private:
     Ft8ToolConfig::Transmit m_tx;       // the Transmit page's options in force
     Ft8ToolConfig::Logging m_log;       // the Logging page's
     Ft8ToolConfig::Contest m_contest;   // the Special Operating Activity page's
+    Ft8FoxHound m_foxHound = Ft8FoxHound::None;
+    Ft8FoxSequencer m_fox;
+    Ft8FoxLog* m_foxLog = nullptr;
+    void applyFoxSettings();
+    void foxOverStarted(const QString& message);
+    Ft8FoxPage* m_foxPage{nullptr};
+    QStackedWidget* m_middle{nullptr};  // the Tx1 to Tx6 column, or the Fox's page
     Ft8Mode m_mode = Ft8Mode::Ft8;
     QString m_myCall;
     QString m_myGrid;

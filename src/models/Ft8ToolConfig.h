@@ -337,6 +337,17 @@ struct Ft8ToolConfig {
         bool operator==(const Contest&) const = default;
     } contest;
 
+    // Fox and Hound (mainwindow.cpp:1483-1487, 1724-1732).
+    struct Fox {
+        int maxSignals = 3;          // "FoxNslots", 1 to 5
+        int maxCallers = 12;         // "FoxNlist", 5 to 100
+        int sort = 3;                // "HoundSort" (Ft8FoxSettings::Sort)
+        bool workedOnlyNow = false;  // "WorkDupes"
+        QString text;                // "FoxTextMsg", 13 characters
+        bool rxAll = false;          // "RxAll": a Hound decodes above 1000 Hz as well
+        bool operator==(const Fox&) const = default;
+    } fox;
+
     struct Network {
         QString udpServer = QStringLiteral("127.0.0.1");   // "UDPServer": an address or a host name; empty: off
         int udpPort = 2237;                // "UDPServerPort": 0 sends nothing

@@ -114,4 +114,24 @@ std::vector<float> ft8TxWaveform(Ft8Mode mode, const std::vector<int>& tones,
     return wave;
 }
 
+std::vector<float> ft8FoxWaveform(const std::vector<std::vector<int>>& signalTones, double sampleRate, double f0Hz)
+{
+    if (signalTones.empty() || signalTones.size() > size_t(kFt8FoxMaxSignals)) return {};
+    std::vector<float> sum;
+    double f0 = f0Hz;
+    for (const std::vector<int>& tones : signalTones) {
+        const std::vector<float> one = ft8TxWaveform(Ft8Mode::Ft8, tones, sampleRate, f0);
+        if (one.empty()) return {};
+        sum.resize(one.size());
+        for (size_t i = 0; i < one.size(); ++i) sum[i] += one[i];
+        f0 += kFt8FoxSpacingHz;
+    }
+    float peak = 0;
+    for (float v : sum) peak = std::max(peak, std::abs(v));
+    if (peak > 0) {
+        for (float& v : sum) v /= peak;
+    }
+    return sum;
+}
+
 } // namespace AetherSDR

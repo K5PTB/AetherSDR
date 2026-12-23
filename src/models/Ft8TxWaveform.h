@@ -47,4 +47,11 @@ int ft8TxSampleCount(Ft8Mode mode, double sampleRate);
 std::vector<float> ft8TxWaveform(Ft8Mode mode, const std::vector<int>& tones,
                                  double sampleRate, double f0Hz);
 
+// A Fox's over: 1 to 5 FT8 signals at once, 60 Hz apart from f0Hz up (foxgen.f90), together no louder than one: the sum
+// is scaled to a peak of 1. foxgen makes its signals with plain FSK and filters the sum; these are the ordinary ones,
+// which need no filter. Empty like ft8TxWaveform.
+constexpr int kFt8FoxMaxSignals = 5;
+constexpr double kFt8FoxSpacingHz = 60.0;
+std::vector<float> ft8FoxWaveform(const std::vector<std::vector<int>>& signalTones, double sampleRate, double f0Hz);
+
 } // namespace AetherSDR

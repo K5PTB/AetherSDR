@@ -8,7 +8,9 @@
 // "<my call> <his call>" clause waits for a DX call; there is none yet.)
 
 #include "Ft8Message.h"
+#include "models/Ft8Contest.h"
 
+#include <QRegularExpression>
 #include <QString>
 #include <QStringList>
 
@@ -35,8 +37,15 @@ struct Ft8RxPaneRule {
     }
 
     // True when the decode belongs in the Rx Frequency pane.
-    static bool shows(const QString& message, const QString& myCall, int audioHz, int rxHz)
+    // A Hound sees only what is for it, a Fox only the Hounds' R and report (7306-7309).
+    static bool shows(const QString& message, const QString& myCall, int audioHz, int rxHz,
+                      Ft8FoxHound mode = Ft8FoxHound::None)
     {
+        if (mode == Ft8FoxHound::Hound) return forUs(message, myCall);
+        if (mode == Ft8FoxHound::Fox) {
+            static const QRegularExpression report(QStringLiteral(R"( R ?[-+]\d)"));
+            return message.contains(report) && (forUs(message, myCall) || message.startsWith(QLatin1String("DE ")));
+        }
         return forUs(message, myCall) || std::abs(audioHz - rxHz) <= kTolHz;
     }
 };
