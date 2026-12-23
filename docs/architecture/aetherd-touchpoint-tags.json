@@ -1181,6 +1181,18 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8LogSecrets.h": {
+  "tag": "ui-support",
+  "note": "The Cloudlog API key and the eQSL password of the FT8/FT4 window, in the system keychain; no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8LogUploads.h": {
+  "tag": "ui-support",
+  "note": "Sends a logged QSO to Cloudlog or Wavelog and eQSL.cc; an outbound service, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8LotwUsers.h": {
   "tag": "ui-support",
   "note": "The LoTW users list (download and lookup) for highlighting; external reference data, no radio state.",

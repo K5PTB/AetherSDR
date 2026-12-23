@@ -277,10 +277,13 @@ void loggedQso()
     logger.setConfig(cfg);
     int worked = 0;
     logger.setWorkedSink([&](const Ft8LogQso&) { ++worked; });
+    QList<QByteArray> records;
+    QObject::connect(&logger, &Ft8QsoLogger::logged, [&](const Ft8LogQso&, const QByteArray& adif) { records << adif; });
     const Ft8LogQso q = sampleQso();
     QString error;
-    check(logger.log(q, &error) && readAll(logger.logPath()).contains("<call:5>K1ABC") && worked == 1,
-          "a logged QSO is in the file, and worked-before learns it");
+    check(logger.log(q, &error) && readAll(logger.logPath()).contains("<call:5>K1ABC") && worked == 1
+              && records == QList<QByteArray>{Ft8Log::qsoToAdif(q)},
+          "a logged QSO is in the file, worked-before learns it, and the uploads are told");
     check(waitFor([&] { return server.count(5) == 1 && server.count(12) == 1; }), "QSO Logged and Logged ADIF go to the UDP server");
     waitFor([] { return false; }, 100);
     check(n1mm.got.isEmpty(), "the secondary UDP server is off by default");
@@ -302,7 +305,7 @@ void loggedQso()
     const QByteArray before = readAll(logger.logPath());
     check(!logger.log(nameless, &error) && readAll(logger.logPath()) == before, "a QSO without a call is not logged");
     waitFor([] { return false; }, 200);
-    check(worked == at && server.count(5) == 2 && n1mm.got.size() == 1, "...and neither is sent or remembered");
+    check(worked == at && records.size() == 2 && server.count(5) == 2 && n1mm.got.size() == 1, "...and neither is sent or remembered");
 }
 
 // Ours: the app's ADIF log (SpotHub > Display) gets the QSO too.

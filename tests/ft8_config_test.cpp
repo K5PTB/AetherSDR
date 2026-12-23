@@ -834,7 +834,7 @@ int testLogging()
     using namespace AetherSDR;
     const Ft8ToolConfig d;
     if (d.logging.promptToLog || !d.logging.autoLog || !d.logging.contestingOnly || d.logging.reportInComments
-        || d.logging.log4DigitGrids || d.logging.zz00 || !d.logging.addToAppLog || d.logging.n1mm
+        || d.logging.log4DigitGrids || d.logging.zz00 || !d.logging.addToAppLog || d.logging.n1mm || d.logging.cloudlog || d.logging.eqsl
         || d.logging.n1mmServer != "127.0.0.1" || d.logging.n1mmPort != 2333 || d.logging.remember != Ft8ToolConfig::Logging::Remember())
         return fail("the Logging defaults");
     Ft8ToolConfig c;
@@ -845,14 +845,19 @@ int testLogging()
     l.n1mmServer = "192.168.1.5";
     l.n1mmPort = 2444;
     l.remember = {true, true, true, true, true, true, "50", "QSL via LoTW", "SAT", "AO-91", "B", "14.0741"};
+    l.cloudlog = l.eqsl = true;
+    l.cloudlogUrl = "https://log.example.org";
+    l.cloudlogStationId = 7;
+    l.eqslUser = "W5XYZ";
+    l.eqslNick = "Home";
     c.transmit.rxToTxAfterQso = c.transmit.clearDxCall = c.transmit.clearDxGrid = true;
     if (!(Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c)) == c)) return fail("the Logging settings round trip");
     l.opCall = " k5abc ";
     l.n1mmPort = 99999;
     c.normalize();
     if (l.opCall != "K5ABC" || l.n1mmPort != 65534) return fail("the Logging settings are normalized");
-    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"logging":{"cloudlog":true}}}})"), c);
-    if (!kept["sets"].toObject()["Default"].toObject()["logging"].toObject()["cloudlog"].toBool())
+    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"logging":{"future":true}}}})"), c);
+    if (!kept["sets"].toObject()["Default"].toObject()["logging"].toObject()["future"].toBool())
         return fail("unknown keys in the logging section survive");
     return 0;
 }
