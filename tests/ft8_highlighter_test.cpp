@@ -1,6 +1,6 @@
 #include "core/AdifParser.h"
 #include "core/CtyDatParser.h"
-#include "core/DxccWorkedStatus.h"
+#include "core/WorkedBefore.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8LotwUsers.h"
 
@@ -42,7 +42,11 @@ const char* kCty =
     "Japan:                   25:  45:  AS:   36.00:  -138.00:    -9.0:  JA:\n"
     "    JA,JH;\n"
     "Australia:               30:  59:  OC:  -23.70:  -132.00:   -10.0:  VK:\n"
-    "    VK;\n";
+    "    VK;\n"
+    "Sicily:                  15:  28:  EU:   37.50:   -14.00:    -1.0:  *IT9:\n"
+    "    IT9;\n"
+    "Italy:                   15:  28:  EU:   42.82:   -12.58:    -1.0:  I:\n"
+    "    I;\n";
 
 QsoRecord qso(const char* call, const char* band, const char* mode, const char* grid)
 {
@@ -56,7 +60,7 @@ QsoRecord qso(const char* call, const char* band, const char* mode, const char* 
 
 struct Fixture {
     CtyDatParser cty;
-    DxccWorkedStatus worked;
+    WorkedBefore worked;
     Ft8LotwUsers lotw;
     QTemporaryDir dir;
 
@@ -437,6 +441,31 @@ void testOptions(const Fixture& fx)
           "an unknown entity is not a new DXCC or continent");
     check(Ft8Highlighter::classify(QStringLiteral("CQ 9Z9ZZ AA00"), only(QStringLiteral("call")), fx.ctx()).matched,
           "an unknown entity can still be a new call");
+    // The ARRL counts Sicily as Italy; WAE counts it apart, and so does WSJT-X always (Paul, 2026-12-22).
+    {
+        Ft8HighlightContext c = fx.ctx();
+        Ft8PocConfig::Highlight h = only(QStringLiteral("dxcc"));
+        const auto newDxcc = [&](const char* text) {
+            return Ft8Highlighter::classify(QString::fromLatin1(text), h, c).matched;
+        };
+        check(newDxcc("CQ IT9ABC JM68") && newDxcc("CQ I2ABC JN45"), "neither worked: Sicily and Italy are new DXCC");
+        WorkedBefore italy;
+        italy.load({qso("I2XYZ", "20m", "DATA", "JN45")}, &fx.cty);
+        c.worked = &italy;
+        check(!newDxcc("CQ IT9ABC JM68"), "Italy worked: Sicily is not a new DXCC");
+        WorkedBefore sicily;
+        sicily.load({qso("IT9XYZ", "20m", "DATA", "JM68")}, &fx.cty);
+        c.worked = &sicily;
+        check(!newDxcc("CQ I2ABC JN45"), "Sicily worked: Italy is not a new DXCC");
+        h.includeWae = true;
+        check(newDxcc("CQ I2ABC JN45") && !newDxcc("CQ IT9ABC JM68"), "WAE entities included: Italy is new, Sicily is not");
+        c.worked = &italy;
+        check(newDxcc("CQ IT9ABC JM68"), "...and Sicily is new with only Italy worked");
+        h = only(QStringLiteral("dxccBand"));
+        check(!newDxcc("CQ IT9ABC JM68"), "New DXCC on Band: Sicily counts as Italy");
+        h.includeWae = true;
+        check(newDxcc("CQ IT9ABC JM68"), "...and apart from it with WAE entities included");
+    }
     // WAE.
     check(Ft8Highlighter::countryName(QStringLiteral("Sicily"), false) == QLatin1String("Italy")
               && Ft8Highlighter::countryName(QStringLiteral("Sicily"), true) == QLatin1String("Sicily")

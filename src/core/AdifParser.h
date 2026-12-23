@@ -13,11 +13,10 @@ struct QsoRecord {
     QString callsign;
     QString band;       // "80m", "40m", etc. (normalised)
     QString modeGroup;  // "CW", "PHONE", "DATA"
-    QString mode;       // the mode as WSJT-X's worked-before reads it: MODE, or SUBMODE when MODE is MFSK or empty
-                        // ("FT8", "FT4"), upper case; for the FT8 tool's "Highlight by Mode"
-    QString dxccPrefix; // filled by DxccColorProvider after callsign resolution
-    QString gridsquare; // first 4 characters of GRIDSQUARE, upper case; empty if absent
+    QString mode;       // MODE, or SUBMODE when MODE is empty or MFSK ("FT8", "FT4"), upper case
+    QString gridsquare; // the first 4 characters of GRIDSQUARE, upper case; empty if absent
     QDate   qsoDate;    // QSO_DATE; invalid if absent
+    QString dxccPrefix; // filled by DxccColorProvider after callsign resolution
 };
 
 // ---------------------------------------------------------------------------

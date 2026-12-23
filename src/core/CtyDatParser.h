@@ -10,7 +10,7 @@ namespace AetherSDR {
 struct DxccEntity {
     QString primaryPrefix;   // e.g. "G"; a WAE-only entity keeps cty.dat's '*' ("*IT9")
     QString dxccPrefix;      // the DXCC entity it counts for: "I" for "*IT9", otherwise primaryPrefix
-    QString displayPrefix;   // as WSJT-X shows it: cty.dat's case, without the '*' ("GM/s")
+    QString displayPrefix;   // for people: cty.dat's case, without the '*' ("GM/s")
     QString name;            // e.g. "England"
     QString continent;       // e.g. "EU"
     int     cqZone{0};

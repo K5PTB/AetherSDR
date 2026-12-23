@@ -1463,7 +1463,7 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
     m_hlByMode->setChecked(h.byMode);
     m_hlWae = new QCheckBox(tr("Include extra WAE entities"));
     m_hlWae->setObjectName(QStringLiteral("ft8CfgHlWae"));
-    m_hlWae->setToolTip(tr("Show WAE entities (Sicily, Bear Island, ...) by their own name instead of their DXCC entity"));
+    m_hlWae->setToolTip(tr("Show and count WAE entities (Sicily, Bear Island, ...) as their own. Off: as their DXCC entity, as the ARRL does"));
     m_hlWae->setChecked(h.includeWae);
     m_hlOnlyFields = new QCheckBox(tr("Only grid Fields sought"));
     m_hlOnlyFields->setObjectName(QStringLiteral("ft8CfgHlOnlyFields"));

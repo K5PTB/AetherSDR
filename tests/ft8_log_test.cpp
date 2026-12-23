@@ -550,6 +550,7 @@ void appLog()
     p.loadCtyDat(dir.filePath(QStringLiteral("cty.dat")));
     int imports = 0;
     QObject::connect(&p, &DxccColorProvider::importFinished, [&](int, int) { ++imports; });
+    p.enableWorkedBefore();   // as the window does when it opens
     p.importAdifFile(appPath);
     p.setAutoReload(true, appPath);
     check(waitFor([&] { return imports >= 1; }) && p.qsoCount() == 1, "the app's ADIF log is imported: one QSO");
@@ -579,11 +580,11 @@ void appLog()
               && records.last().band == QLatin1String("20m") && records.last().modeGroup == QLatin1String("DATA"),
           "the QSO is appended to the app's ADIF log, after the untouched export, as a record the importer reads");
     check(readAll(logger.logPath()).contains("<call:5>K1ABC"), "...and it is in our own log too");
-    check(p.qsoCount() == 2 && p.workedStatus().callWorked(QStringLiteral("K1ABC"), QStringLiteral("20m"), QStringLiteral("DATA")),
+    check(p.qsoCount() == 2 && p.workedBefore().callWorked(QStringLiteral("K1ABC"), QStringLiteral("20m"), QStringLiteral("DATA")),
           "the highlights know it at once");
     const int before = imports;
     check(waitFor([&] { return imports > before; }, 8000), "the provider reloads the changed file by itself");
-    check(p.qsoCount() == 2 && p.workedStatus().callWorked(QStringLiteral("K1ABC"), QStringLiteral("20m"), QStringLiteral("DATA")),
+    check(p.qsoCount() == 2 && p.workedBefore().callWorked(QStringLiteral("K1ABC"), QStringLiteral("20m"), QStringLiteral("DATA")),
           "...and counts the QSO once");
 
     Ft8LogQso sim = q;

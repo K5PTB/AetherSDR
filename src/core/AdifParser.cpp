@@ -156,13 +156,12 @@ QVector<QsoRecord> AdifParser::parse(const QByteArray& data)
         const QString mode    = recordFields.value("MODE").trimmed();
         const QString submode = recordFields.value("SUBMODE").trimmed();
         rec.modeGroup = normaliseMode(mode, submode);
-        // WorkedBefore.cpp:340-343: MODE, or SUBMODE when MODE is empty or MFSK.
-        rec.mode = (mode.isEmpty() || mode.compare(QLatin1String("MFSK"), Qt::CaseInsensitive) == 0 ? submode : mode).toUpper();
-
-        // Grid field + square (JN58), and the date, for the FT8 tool's worked-before rules.
+        // FT4 is logged as MODE MFSK with SUBMODE FT4.
+        const bool fromSubmode = mode.isEmpty() || mode.compare(QLatin1String("MFSK"), Qt::CaseInsensitive) == 0;
+        rec.mode = (fromSubmode ? submode : mode).toUpper();
         const QString grid = recordFields.value("GRIDSQUARE").trimmed().toUpper();
-        if (grid.size() >= 4) rec.gridsquare = grid.left(4);
-        rec.qsoDate = QDate::fromString(recordFields.value("QSO_DATE").trimmed(), "yyyyMMdd");
+        if (grid.size() >= 4) { rec.gridsquare = grid.left(4); }
+        rec.qsoDate = QDate::fromString(recordFields.value("QSO_DATE").trimmed(), QStringLiteral("yyyyMMdd"));
 
         records.append(rec);
     }

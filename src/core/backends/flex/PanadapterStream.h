@@ -164,7 +164,7 @@ public:
         RttyDecoder = 5, // selected receiver RTTY decoder (pre-monitor DAX)
         Ax25Decoder = 6, // selected receiver AX.25/APRS decoder (pre-monitor DAX)
         TuningIndicator = 7, // CW tuning indicator (pre-monitor DAX, #1494)
-        Ft8Decoder = 8, // FT8 PoC (jt9); `holders` widened to 16 bits for it
+        Ft8Decoder = 8, // selected receiver FT8/FT4 decoder (pre-monitor DAX, RFC #8044)
     };
     static const char* daxConsumerName(DaxConsumer who);
 

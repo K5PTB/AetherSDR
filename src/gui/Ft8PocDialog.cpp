@@ -850,7 +850,10 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     connect(m_logger, &Ft8QsoLogger::warning, this, &Ft8PocDialog::showWarning);
     applyLoggingConfig();
     // WSJT-X reads its own wsjtx_log.adi into worked-before at startup (WorkedBefore.cpp); so does the tool.
-    if (m_dxcc) m_dxcc->loadOwnLog(m_logger->logPath());
+    if (m_dxcc) {
+        m_dxcc->enableWorkedBefore();
+        m_dxcc->loadOwnLog(m_logger->logPath());
+    }
 
     m_psk = new Ft8PskReporterSpotter(this);
     m_psk->setConfig(m_model->config().pskReporter);
@@ -2705,7 +2708,7 @@ Ft8HighlightContext Ft8PocDialog::highlightContext(const Ft8PocDecode& d) const
     Ft8HighlightContext ctx;
     ctx.myCall = m_model->myCall();
     ctx.band = d.band;
-    ctx.worked = m_dxcc ? &m_dxcc->workedStatus() : nullptr;
+    ctx.worked = m_dxcc ? &m_dxcc->workedBefore() : nullptr;
     ctx.cty = m_cty;
     ctx.lotw = m_lotw;
     ctx.workedBeforeRules = cfg.display.showDxcc;
@@ -2739,7 +2742,7 @@ Ft8FilterContext Ft8PocDialog::filterContext(const Ft8PocDecode& d) const
     Ft8FilterContext ctx;
     ctx.band = d.band;
     ctx.mode = cfg.highlight.byMode ? d.mode.toUpper() : QString();   // FT8 or FT4, as WSJT-X compares the log's modes
-    ctx.worked = m_dxcc ? &m_dxcc->workedStatus() : nullptr;
+    ctx.worked = m_dxcc ? &m_dxcc->workedBefore() : nullptr;
     ctx.cty = m_cty;
     ctx.also73 = cfg.highlight.also73;
     ctx.today = QDateTime::currentDateTimeUtc().date();
@@ -2799,7 +2802,7 @@ Ft8SeqDecode Ft8PocDialog::sequencerDecode(const Ft8PocDecode& d) const
     sd.ignoredWorkedBand = f.ignoreWorkedBand && !f.bypass && keys.contains(QStringLiteral("workedBand"));
     const Ft8Message msg = Ft8Message::parse(d.message);
     // `txLog.contains(deCall)`: the call is in our log on any band (the pick modes skip it).
-    sd.loggedBefore = m_dxcc && msg.hasSender() && m_dxcc->workedStatus().callWorked(msg.from, QString(), QString());
+    sd.loggedBefore = m_dxcc && msg.hasSender() && m_dxcc->workedBefore().callWorked(msg.from, QString(), QString());
     // DisplayText's CQPriority: set for a CQ (and for 73 / RR73 when those are highlighted).
     if (msg.cq || (cfg.highlight.also73 && Ft8QsoSequencer::is73Message(d.message))) {
         sd.highlightKey = highlightFor(d).key;

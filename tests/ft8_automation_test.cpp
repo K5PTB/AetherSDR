@@ -637,18 +637,20 @@ void workedFromOwnLog()
     {
         DxccColorProvider p;
         p.loadCtyDat(cty.fileName());
-        check(!p.workedStatus().callWorked(QStringLiteral("K1ABC"), QStringLiteral("20m"), QStringLiteral("DATA")), "a fresh provider: not worked");
+        p.enableWorkedBefore();
+        check(!p.workedBefore().callWorked(QStringLiteral("K1ABC"), QStringLiteral("20m"), QStringLiteral("DATA")), "a fresh provider: not worked");
         check(p.loadOwnLog(log) == 2, "loadOwnLog reads both");
-        check(p.workedStatus().callWorked(QStringLiteral("K1ABC"), QStringLiteral("20m"), QStringLiteral("DATA"))
-                  && p.workedStatus().gridWorked(QStringLiteral("FN42"), QStringLiteral("20m"), QStringLiteral("DATA"))
-                  && !p.workedStatus().callWorked(QStringLiteral("K1ABC"), QStringLiteral("40m"), QStringLiteral("DATA")),
+        check(p.workedBefore().callWorked(QStringLiteral("K1ABC"), QStringLiteral("20m"), QStringLiteral("DATA"))
+                  && p.workedBefore().gridWorked(QStringLiteral("FN42"), QStringLiteral("20m"), QStringLiteral("DATA"))
+                  && !p.workedBefore().callWorked(QStringLiteral("K1ABC"), QStringLiteral("40m"), QStringLiteral("DATA")),
               "the call and grid are worked on that band and not another");
         check(p.loadOwnLog(log) == 0 && p.qsoCount() == 2, "reading the file again counts nothing twice");
     }
     // Recreated (the program restarted): the log still colors.
     DxccColorProvider p2;
     p2.loadCtyDat(cty.fileName());
-    check(p2.loadOwnLog(log) == 2 && p2.workedStatus().callWorked(QStringLiteral("K5XYZ"), QString(), QString()),
+    p2.enableWorkedBefore();
+    check(p2.loadOwnLog(log) == 2 && p2.workedBefore().callWorked(QStringLiteral("K5XYZ"), QString(), QString()),
           "a recreated provider reads the log back: the call is worked");
 
     // The app's own ADIF import: a QSO in both files counts once, and the import does not wipe ours.
@@ -663,8 +665,8 @@ void workedFromOwnLog()
     p2.importAdifFile(main);
     check(waitFor([&] { return imported.count() >= 1; }, 5000), "the import finishes");
     check(p2.qsoCount() == 3, "K1ABC (in both files), W1AW and K5XYZ: three QSOs, the shared one once");
-    check(p2.workedStatus().callWorked(QStringLiteral("K5XYZ"), QStringLiteral("20m"), QStringLiteral("DATA"))
-              && p2.workedStatus().callWorked(QStringLiteral("W1AW"), QStringLiteral("20m"), QStringLiteral("DATA")),
+    check(p2.workedBefore().callWorked(QStringLiteral("K5XYZ"), QStringLiteral("20m"), QStringLiteral("DATA"))
+              && p2.workedBefore().callWorked(QStringLiteral("W1AW"), QStringLiteral("20m"), QStringLiteral("DATA")),
           "the import kept our own QSO and added its own");
     p2.addQso([] { QsoRecord r; r.callsign = QStringLiteral("K1ABC"); r.band = QStringLiteral("20m"); r.modeGroup = QStringLiteral("DATA");
                    r.qsoDate = QDate(2026, 12, 10); return r; }());

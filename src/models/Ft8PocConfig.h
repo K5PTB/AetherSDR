@@ -132,7 +132,7 @@ struct Ft8PocConfig {
         };
         QList<Rule> rules = scheme1();   // first enabled match wins, in this order
         bool byMode = false;             // "HighlightByMode": worked means worked in this mode
-        bool includeWae = false;         // "IncludeWAEEntities"
+        bool includeWae = false;         // "IncludeWAEEntities": WAE entities have their own name and are worked apart
         bool onlyFields = false;         // "OnlyFieldsSought": a new grid is a new grid field
         bool also73 = true;              // "Highlight73": 73 and RR73 messages are highlighted too
         // Not in WSJT-X: the worked-before and LoTW rules judge the sender of ANY message, not only

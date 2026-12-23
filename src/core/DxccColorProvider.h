@@ -2,6 +2,7 @@
 
 #include "CtyDatParser.h"
 #include "DxccWorkedStatus.h"
+#include "WorkedBefore.h"
 
 #include <QObject>
 #include <QSet>
@@ -60,9 +61,11 @@ public:
     // prefix-fallback contact cards so cty.dat is parsed exactly once.
     const CtyDatParser* ctyParser() const { return &m_ctyParser; }
 
-    // The loaded log's worked-before indexes, for the FT8 tool's highlighting
-    // (read on the GUI thread; replaced whole when an import finishes).
-    const DxccWorkedStatus& workedStatus() const { return m_workedStatus; }
+    // What the FT8 tool asks of the log: calls, grids, entities, continents and zones. It costs
+    // memory and time, so nothing is built until the tool is first opened and calls this. The log
+    // is then read again, and importFinished follows when the answers are ready.
+    void enableWorkedBefore();
+    const WorkedBefore& workedBefore() const { return m_workedBefore; }
 
     // One QSO logged by the FT8 tool: worked-before learns it at once (record.dxccPrefix is resolved
     // here when empty). importFinished follows, so views recolour.
@@ -95,11 +98,23 @@ private:
 
     // A QSO's identity for "in both files": call, band, mode group and date.
     static QString qsoKey(const QsoRecord& r);
+    // Built on the parse thread: what one import adds to the FT8 tool's answers.
+    struct ImportIndex {
+        WorkedBefore  workedBefore;
+        QSet<QString> keys;
+    };
+    void applyImport(const QVector<QsoRecord>& records, ImportIndex index);
+    void learn(const QsoRecord& record);
+    bool learnOwn(QsoRecord record);   // false: already known
+
     CtyDatParser    m_ctyParser;
-    QVector<QsoRecord> m_own;      // the FT8 tool's QSOs, re-applied after each import
-    QSet<QString>      m_ownKeys;
-    QSet<QString>      m_importKeys;   // the last import's, to keep a QSO in both from counting twice
     DxccWorkedStatus m_workedStatus;
+    WorkedBefore       m_workedBefore;
+    bool               m_workedBeforeEnabled{false};
+    QString            m_importPath;
+    QVector<QsoRecord> m_own;          // the FT8 tool's QSOs, added again after each import
+    QSet<QString>      m_ownKeys;
+    QSet<QString>      m_importKeys;   // the last import's, so a QSO in both files counts once
     bool             m_enabled{false};
 
     // Worker thread for async ADIF parsing

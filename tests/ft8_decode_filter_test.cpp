@@ -1,6 +1,6 @@
 #include "core/AdifParser.h"
 #include "core/CtyDatParser.h"
-#include "core/DxccWorkedStatus.h"
+#include "core/WorkedBefore.h"
 #include "models/Ft8DecodeFilter.h"
 
 #include <QCoreApplication>
@@ -59,7 +59,7 @@ QsoRecord qso(const char* call, const char* band, const char* mode, QDate date)
 
 struct Fixture {
     CtyDatParser cty;
-    DxccWorkedStatus worked;
+    WorkedBefore worked;
     QTemporaryDir dir;
 
     Fixture()

@@ -4,7 +4,7 @@
 #include "Ft8DecodeFilter.h"
 
 #include "core/CtyDatParser.h"
-#include "core/DxccWorkedStatus.h"
+#include "core/WorkedBefore.h"
 #include "models/Ft8Message.h"
 
 #include <QRegularExpression>

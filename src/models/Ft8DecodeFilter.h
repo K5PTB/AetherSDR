@@ -31,12 +31,12 @@
 namespace AetherSDR {
 
 class CtyDatParser;
-class DxccWorkedStatus;
+class WorkedBefore;
 
 struct Ft8FilterContext {
     QString band;                         // "20m"; empty: any band
     QString mode;                         // the log's mode group when "Highlight by Mode" is on; empty: any
-    const DxccWorkedStatus* worked = nullptr;   // null: an empty log
+    const WorkedBefore* worked = nullptr;   // null: an empty log
     const CtyDatParser* cty = nullptr;    // null: no entity is known
     bool also73 = true;                   // "Highlight also messages with 73 or RR73": CQ only keeps them
     QDate today = QDate::currentDate();   // UTC date of the log's QSOs

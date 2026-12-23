@@ -5,6 +5,9 @@
 #include <QFileInfo>
 #include <QMetaObject>
 
+#include <memory>
+#include <utility>
+
 namespace AetherSDR {
 
 DxccColorProvider::DxccColorProvider(QObject* parent)
@@ -81,6 +84,7 @@ bool DxccColorProvider::loadCtyDat(const QString& resourcePath)
 
 void DxccColorProvider::importAdifFile(const QString& path)
 {
+    m_importPath = path;
     emit importStarted();
     QMetaObject::invokeMethod(m_parser, "parseFileAsync",
                               Qt::QueuedConnection,
@@ -115,46 +119,98 @@ QString DxccColorProvider::qsoKey(const QsoRecord& r)
                                               r.qsoDate.toString(Qt::ISODate));
 }
 
-void DxccColorProvider::addQso(QsoRecord record)
+void DxccColorProvider::enableWorkedBefore()
+{
+    if (m_workedBeforeEnabled) {
+        return;
+    }
+    m_workedBeforeEnabled = true;
+    for (const QsoRecord& record : std::as_const(m_own)) {
+        m_workedBefore.add(record, &m_ctyParser);
+    }
+    if (!m_importPath.isEmpty()) {
+        importAdifFile(m_importPath);
+    }
+}
+
+bool DxccColorProvider::learnOwn(QsoRecord record)
 {
     const QString key = qsoKey(record);
-    if (m_ownKeys.contains(key)) return;   // already known (the log read at startup, or the same QSO twice)
+    if (m_ownKeys.contains(key)) {
+        return false;
+    }
     m_ownKeys.insert(key);
-    if (record.dxccPrefix.isEmpty())
+    if (record.dxccPrefix.isEmpty()) {
         record.dxccPrefix = m_ctyParser.resolveDxccPrefix(record.callsign);
+    }
     m_own.append(record);
-    if (!m_importKeys.contains(key)) m_workedStatus.add(record, &m_ctyParser);
-    emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
+    if (!m_importKeys.contains(key)) {
+        learn(record);
+    }
+    return true;
+}
+
+void DxccColorProvider::addQso(QsoRecord record)
+{
+    if (learnOwn(std::move(record))) {
+        emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
+    }
 }
 
 int DxccColorProvider::loadOwnLog(const QString& path)
 {
-    const int before = m_own.size();
-    const QVector<QsoRecord> records = AdifParser::parseFile(path);
-    for (QsoRecord r : records) {
-        const QString key = qsoKey(r);
-        if (m_ownKeys.contains(key)) continue;
-        m_ownKeys.insert(key);
-        if (r.dxccPrefix.isEmpty())
-            r.dxccPrefix = m_ctyParser.resolveDxccPrefix(r.callsign);
-        m_own.append(r);
-        if (!m_importKeys.contains(key)) m_workedStatus.add(r, &m_ctyParser);
+    int added = 0;
+    for (const QsoRecord& record : AdifParser::parseFile(path)) {
+        added += learnOwn(record) ? 1 : 0;
     }
-    if (m_own.size() != before) emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
-    return int(m_own.size() - before);
+    if (added > 0) {
+        emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
+    }
+    return added;
 }
 
 void DxccColorProvider::onParseFinished(QVector<QsoRecord> records)
 {
-    // DXCC prefixes are now pre-resolved on the worker thread by
-    // parseFileAsync(), so we only need the cheap hash-insert pass.
-    m_workedStatus.load(records, &m_ctyParser);
-    // The FT8 tool's own QSOs survive a re-import; one the import also has is not added twice.
-    m_importKeys.clear();
-    for (const QsoRecord& r : records) m_importKeys.insert(qsoKey(r));
-    for (const QsoRecord& r : m_own)
-        if (!m_importKeys.contains(qsoKey(r))) m_workedStatus.add(r, &m_ctyParser);
+    if (!m_workedBeforeEnabled && m_own.isEmpty()) {
+        // DXCC prefixes are now pre-resolved on the worker thread by
+        // parseFileAsync(), so we only need the cheap hash-insert pass.
+        applyImport(records, {});
+        return;
+    }
+    // The FT8 tool is in use. Its index is slow to build, so the parse thread does it.
+    QMetaObject::invokeMethod(m_parser, [this, records] {
+        auto index = std::make_shared<ImportIndex>();
+        index->workedBefore.load(records, &m_ctyParser);
+        index->keys.reserve(records.size());
+        for (const QsoRecord& record : records) {
+            index->keys.insert(qsoKey(record));
+        }
+        QMetaObject::invokeMethod(this, [this, records, index] {
+            applyImport(records, std::move(*index));
+        }, Qt::QueuedConnection);
+    }, Qt::QueuedConnection);
+}
+
+void DxccColorProvider::applyImport(const QVector<QsoRecord>& records, ImportIndex index)
+{
+    m_workedStatus.load(records);
+    m_importKeys = std::move(index.keys);
+    m_workedBefore = std::move(index.workedBefore);
+    // The FT8 tool's own QSOs survive an import; one the import also has is not added twice.
+    for (const QsoRecord& record : std::as_const(m_own)) {
+        if (!m_importKeys.contains(qsoKey(record))) {
+            learn(record);
+        }
+    }
     emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
+}
+
+void DxccColorProvider::learn(const QsoRecord& record)
+{
+    m_workedStatus.add(record);
+    if (m_workedBeforeEnabled) {
+        m_workedBefore.add(record, &m_ctyParser);
+    }
 }
 
 void DxccColorProvider::onParseFailed(const QString& /*path*/)

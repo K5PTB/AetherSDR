@@ -4,7 +4,7 @@
 #include "Ft8Highlighter.h"
 
 #include "core/CtyDatParser.h"
-#include "core/DxccWorkedStatus.h"
+#include "core/WorkedBefore.h"
 #include "models/Ft8DecodeFilter.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
@@ -111,7 +111,7 @@ QSet<QString> Ft8Highlighter::matchedKeys(const QString& message, const Ft8PocCo
         } else if (call.size() >= 3) {
             // appendWorkedB4 (displaytext.cpp:286-455).
             const QString mode = cfg.byMode ? ctx.modeGroup : QString();
-            const DxccWorkedStatus* w = ctx.worked;
+            const WorkedBefore* w = ctx.worked;
             const DxccEntity* e = ctx.cty ? ctx.cty->entityForCallsign(call) : nullptr;
 
             const bool callB4 = w && w->callWorked(call, QString(), mode);
@@ -125,9 +125,9 @@ QSet<QString> Ft8Highlighter::matchedKeys(const QString& message, const Ft8PocCo
             const auto b4 = [&](auto query) { return !known || (w && query(QString())); };
             const auto b4Band = [&](auto query) { return !known || (w && query(ctx.band)); };
 
-            if (!b4([&](const QString& b) { return w->entityWorked(e->primaryPrefix, b, mode); }))
+            if (!b4([&](const QString& b) { return w->entityWorked(*e, b, mode, cfg.includeWae); }))
                 types.insert(QStringLiteral("dxcc"));
-            if (!b4Band([&](const QString& b) { return w->entityWorked(e->primaryPrefix, b, mode); }))
+            if (!b4Band([&](const QString& b) { return w->entityWorked(*e, b, mode, cfg.includeWae); }))
                 types.insert(QStringLiteral("dxccBand"));
             if (!gridB4) types.insert(QStringLiteral("grid"));
             if (!gridB4Band) types.insert(QStringLiteral("gridBand"));

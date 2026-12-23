@@ -6660,11 +6660,11 @@ target_include_directories(ft8_decode_filter_test PRIVATE src)
 target_link_libraries(ft8_decode_filter_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_decode_filter_test COMMAND ft8_decode_filter_test)
 
-# DxccWorkedStatus: the original query() and the worked-before indexes.
-add_executable(dxcc_worked_status_test tests/dxcc_worked_status_test.cpp)
-target_include_directories(dxcc_worked_status_test PRIVATE src)
-target_link_libraries(dxcc_worked_status_test PRIVATE aethercore Qt6::Core)
-add_test(NAME dxcc_worked_status_test COMMAND dxcc_worked_status_test)
+# DxccColorProvider: worked-before built on request, and the FT8 tool's own QSOs.
+add_executable(dxcc_color_provider_test tests/dxcc_color_provider_test.cpp)
+target_include_directories(dxcc_color_provider_test PRIVATE src)
+target_link_libraries(dxcc_color_provider_test PRIVATE aethercore Qt6::Core)
+add_test(NAME dxcc_color_provider_test COMMAND dxcc_color_provider_test)
 
 # FT8 PoC "Reduce false decodes" rules (Ft8FalseDecodeFilter): each of WSJT-X's
 # rules and the ALLCALL7.TXT stage, on jt9 lines. Pure, no AppSettings.
@@ -8640,6 +8640,13 @@ if(PYTHON3_EXECUTABLE)
     add_test(NAME wdsp_test_links_checker
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_wdsp_test_links.py)
+    # tools/check_shared_core_flags.py, the gate that keeps static and
+    # AETHER_SHARED_CORE compile flags equal, on synthetic build directories.
+    if(NOT WIN32)
+        add_test(NAME shared_core_flags_checker
+                 COMMAND ${PYTHON3_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_shared_core_flags.py)
+    endif()
     # tools/hl2/spectrum.py draws a signal on the side of the tuned frequency
     # it is on (#4265). Runs the probe's real capture() with the socket replaced
     # by an object that returns EP6 packets built in the test: nothing is bound,
@@ -8891,6 +8898,14 @@ target_compile_definitions(cty_dat_parser_test PRIVATE
     AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(cty_dat_parser_test PRIVATE aethercore Qt6::Core)
 add_test(NAME cty_dat_parser_test COMMAND cty_dat_parser_test)
+
+# RFC #8044: what a log has worked before, and the ADIF fields that takes.
+add_executable(worked_before_test tests/worked_before_test.cpp)
+target_include_directories(worked_before_test PRIVATE src)
+target_compile_definitions(worked_before_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(worked_before_test PRIVATE aethercore Qt6::Core)
+add_test(NAME worked_before_test COMMAND worked_before_test)
 
 add_executable(shortcut_manager_test
     tests/shortcut_manager_test.cpp

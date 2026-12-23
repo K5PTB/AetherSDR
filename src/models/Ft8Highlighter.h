@@ -45,7 +45,7 @@
 namespace AetherSDR {
 
 class CtyDatParser;
-class DxccWorkedStatus;
+class WorkedBefore;
 class Ft8LotwUsers;
 
 // One HighlightCallsign request, reduced to the one color this tool draws.
@@ -63,7 +63,7 @@ struct Ft8HighlightContext {
     // The mode "Highlight by Mode" compares with the log's (WSJT-X: the current mode, FT8 or FT4, against each
     // logged QSO's MODE / SUBMODE, logbook.cpp:35, WorkedBefore.cpp:340).
     QString modeGroup = QStringLiteral("FT8");
-    const DxccWorkedStatus* worked = nullptr;     // null: an empty log, everything is new
+    const WorkedBefore* worked = nullptr;     // null: an empty log, everything is new
     const CtyDatParser* cty = nullptr;       // null: no entity is known, so none is new
     const Ft8LotwUsers* lotw = nullptr;
     const Ft8PocConfig::Filters* filters = nullptr;   // the Filters menu's highlight rules; null: none apply
@@ -106,8 +106,6 @@ public:
     static QSet<QString> matchedKeys(const QString& message, const Ft8PocConfig::Highlight& cfg,
                                      const Ft8HighlightContext& ctx);
 
-    // WSJT-X's "Include extra WAE entities" off: those entities show under the
-    // DXCC entity they belong to (displaytext.cpp, the countryName.replace calls).
     // The color as drawn on `background`: when its WCAG contrast ratio is below
     // kMinContrast the HSL lightness moves away from the background (keeping hue
     // and saturation) until it reaches it, or as far as it can go. A color that
@@ -116,6 +114,8 @@ public:
     static QColor readable(const QColor& color, const QColor& background);
     static double contrastRatio(const QColor& a, const QColor& b);
 
+    // WSJT-X's "Include extra WAE entities" off: those entities show under the
+    // DXCC entity they belong to (displaytext.cpp, the countryName.replace calls).
     static QString countryName(const QString& entity, bool includeWae);
 };
 

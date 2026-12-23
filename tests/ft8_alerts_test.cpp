@@ -1,6 +1,6 @@
 #include "core/AdifParser.h"
 #include "core/CtyDatParser.h"
-#include "core/DxccWorkedStatus.h"
+#include "core/WorkedBefore.h"
 #include "models/Ft8Alerts.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8LotwUsers.h"
@@ -58,7 +58,7 @@ QsoRecord qso(const char* call, const char* band, const char* mode, const char* 
 // The log of the highlighter's test: K1ABC 20m FN42, G3ABC 40m IO91, JA1XYZ 20m (phone) PM95.
 struct Fixture {
     CtyDatParser cty;
-    DxccWorkedStatus worked;
+    WorkedBefore worked;
     Ft8LotwUsers lotw;
     Ft8PocConfig::Filters filters;
     QTemporaryDir dir;
