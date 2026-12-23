@@ -6,6 +6,7 @@
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
 #include "Ft8ConfigStyle.h"
+#include "Ft8ImportDialog.h"
 #include "FramelessResizer.h"
 #include "GlassColorDialog.h"
 #include "ModemChrome.h"
@@ -398,6 +399,11 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& ra
     buildPages();
 
     auto* buttons = new QHBoxLayout;
+    auto* import = plainButton(tr("Import from WSJT-X..."));
+    import->setObjectName(QStringLiteral("ft8CfgImport"));
+    import->setToolTip(tr("Choose settings from WSJT-X's own. Nothing changes until you press OK here."));
+    connect(import, &QPushButton::clicked, this, [this] { openImport(); });
+    buttons->addWidget(import);
     buttons->addStretch(1);
     auto* cancel = plainButton(tr("Cancel"));
     cancel->setObjectName(QStringLiteral("ft8CfgCancel"));
@@ -409,6 +415,60 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& ra
     layout->addLayout(buttons);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);   // Escape does the same
     connect(ok, &QPushButton::clicked, this, &Ft8ConfigDialog::onOk);
+}
+
+// The pages again, from `c`. Their controls belong to them; the secrets typed so far and the page shown stay.
+void Ft8ConfigDialog::rebuildPages(const Ft8ToolConfig& c)
+{
+    m_result = c;
+    const QString shown = m_pageTitle->text();
+    const bool filled = m_cloudKey->isEnabled();
+    const QString key = m_cloudKey->text(), password = m_eqslPassword->text();
+    m_nav->clear();
+    m_firstMatch = nullptr;
+    m_filterHl.clear();
+    m_hideContinents.clear();
+    m_alertCategories.clear();
+    while (QWidget* page = m_pages->widget(0)) delete page;
+    buildPages();
+    if (filled) {
+        fillSecrets();
+        m_cloudKey->setText(key);
+        m_eqslPassword->setText(password);
+    }
+    const auto pages = m_nav->findItems(shown, Qt::MatchExactly | Qt::MatchRecursive);
+    if (!pages.isEmpty()) m_nav->setCurrentItem(pages.first());
+    // A search hides pages of the list: the new list again.
+    auto* search = findChild<QLineEdit*>(QStringLiteral("ft8CfgSearch"));
+    emit search->textChanged(search->text());
+}
+
+void Ft8ConfigDialog::openImport(const QString& path)
+{
+    m_freqError->clear();
+    Ft8ToolConfig now;
+    QString tableError;
+    if (!gather(&now, &tableError)) {
+        fail(m_frequenciesPage, m_freqError, tableError, m_freqTable);
+        return;
+    }
+    now.normalize();
+    auto* dialog = new Ft8ImportDialog(now, m_secrets != nullptr, path.isEmpty() ? Ft8WsjtxImport::defaultPath() : path, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    connect(dialog, &QDialog::accepted, this, [this, dialog, now] {
+        Ft8ToolConfig c = now;
+        const Ft8WsjtxImport::Secrets secrets = Ft8WsjtxImport::apply(c, dialog->chosen());
+        c.normalize();
+        rebuildPages(c);
+        if (!secrets.cloudlogApiKey && !secrets.eqslPassword) return;
+        m_secrets->whenLoaded(this, [this, secrets] {
+            fillSecrets();
+            if (secrets.cloudlogApiKey) m_cloudKey->setText(*secrets.cloudlogApiKey);
+            if (secrets.eqslPassword) m_eqslPassword->setText(*secrets.eqslPassword);
+        });
+    });
+    dialog->show();
 }
 
 // Builds every page and the navigation from m_result.
@@ -527,7 +587,7 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     QVBoxLayout* v = nullptr;
     QGroupBox* decode = makeGroup(tr("Decode"), &v);
     auto* row = new QHBoxLayout;
-    m_depth = new QButtonGroup(this);
+    m_depth = new QButtonGroup(decode);
     const char* names[] = {"Fast", "Normal", "Deep"};
     for (int i = 0; i < 3; ++i) {
         auto* r = new QRadioButton(tr(names[i]));
@@ -944,8 +1004,8 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
             logStatus->setText(tr("%1 QSOs / %2 entities").arg(qsos).arg(entities));
         };
         showCounts(m_dxcc->qsoCount(), m_dxcc->entityCount());
-        connect(m_dxcc, &DxccColorProvider::importStarted, this, [logStatus] { logStatus->setText(tr("Updating...")); });
-        connect(m_dxcc, &DxccColorProvider::importFinished, this, showCounts);
+        connect(m_dxcc, &DxccColorProvider::importStarted, logStatus, [logStatus] { logStatus->setText(tr("Updating...")); });
+        connect(m_dxcc, &DxccColorProvider::importFinished, logStatus, showCounts);
         connect(rescan, &QPushButton::clicked, this, [this, adifPath, logStatus] {
             if (adifPath->text().isEmpty()) {
                 logStatus->setText(tr("Choose a log in Settings > SpotHub... > Display first."));
@@ -1669,7 +1729,7 @@ QWidget* Ft8ConfigDialog::buildLoggingPage()
     testRow->addWidget(m_cloudTest);
     testRow->addWidget(m_cloudResult, 1);
     cv->addLayout(testRow);
-    auto* tester = new Ft8LogUploads(this);
+    auto* tester = new Ft8LogUploads(m_cloudTest);
     connect(m_cloudTest, &QPushButton::clicked, this, [this, tester] {
         m_cloudTest->setEnabled(false);
         m_cloudResult->setText(tr("Testing..."));
@@ -1828,7 +1888,7 @@ QWidget* Ft8ConfigDialog::buildContestPage()
     const Ft8ToolConfig::Contest& k = m_result.contest;
     QVBoxLayout* v = nullptr;
     QGroupBox* activity = makeGroup(tr("Activity"), &v);
-    m_activity = new QButtonGroup(this);
+    m_activity = new QButtonGroup(activity);
     const auto radio = [&](int id, const QString& text) {
         auto* r = new QRadioButton(text);
         r->setObjectName(QStringLiteral("ft8CfgActivity%1").arg(id));
@@ -2199,7 +2259,7 @@ QWidget* Ft8ConfigDialog::buildSavingPage()
 
     QVBoxLayout* v = nullptr;
     QGroupBox* save = makeGroup(tr("Save"), &v);
-    m_saveWav = new QButtonGroup(this);
+    m_saveWav = new QButtonGroup(save);
     auto* wavRow = new QHBoxLayout;
     const struct { const char* name; const char* object; Saving::Wav id; } wavs[] = {
         {"None", "ft8CfgSaveNone", Saving::Wav::None},
@@ -2225,7 +2285,7 @@ QWidget* Ft8ConfigDialog::buildSavingPage()
 
     QVBoxLayout* av = nullptr;
     QGroupBox* allTxt = makeGroup(tr("ALL.TXT"), &av);
-    m_allTxt = new QButtonGroup(this);
+    m_allTxt = new QButtonGroup(allTxt);
     auto* allRow = new QHBoxLayout;
     const struct { const char* name; const char* object; Saving::AllTxt id; } splits[] = {
         {"Don't split", "ft8CfgAllTxtNoSplit", Saving::AllTxt::NoSplit},

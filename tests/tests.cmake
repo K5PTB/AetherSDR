@@ -9239,6 +9239,13 @@ target_include_directories(ft8_hound_test PRIVATE src)
 target_link_libraries(ft8_hound_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_hound_test COMMAND ft8_hound_test)
 
+# FT8/FT4 tool: what a WSJT-X.ini offers to "Import from WSJT-X".
+add_executable(ft8_wsjtx_import_test tests/ft8_wsjtx_import_test.cpp)
+target_include_directories(ft8_wsjtx_import_test PRIVATE src tests)
+target_link_libraries(ft8_wsjtx_import_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+add_test(NAME ft8_wsjtx_import_test COMMAND ft8_wsjtx_import_test)
+set_tests_properties(ft8_wsjtx_import_test PROPERTIES TIMEOUT 60)
+
 add_executable(ft8_log_test tests/ft8_log_test.cpp)
 target_include_directories(ft8_log_test PRIVATE src)
 target_link_libraries(ft8_log_test PRIVATE aethercore Qt6::Core Qt6::Network)
@@ -9280,6 +9287,7 @@ add_executable(ft8_window_test
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8ImportDialog.cpp
     src/gui/map/MapProviderNetworkAccessManager.cpp
     src/gui/map/CityLightsItem.cpp
     src/gui/map/CityLightsSource.cpp
@@ -9325,6 +9333,7 @@ add_executable(ft8_window_tx_test
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8ImportDialog.cpp
     src/gui/map/MapProviderNetworkAccessManager.cpp
     src/gui/map/CityLightsItem.cpp
     src/gui/map/CityLightsSource.cpp
@@ -9371,6 +9380,7 @@ add_executable(ft8_window_driver EXCLUDE_FROM_ALL
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8ImportDialog.cpp
     src/gui/map/MapProviderNetworkAccessManager.cpp
     src/gui/map/CityLightsItem.cpp
     src/gui/map/CityLightsSource.cpp

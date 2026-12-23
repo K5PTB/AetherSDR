@@ -59,11 +59,16 @@ public:
     // Cancel (and Escape) leave config() at the input.
     void reject() override;
 
+    // "Import from WSJT-X..." (Ft8ImportDialog, shown window-modal): what is chosen there goes into the pages. A test
+    // gives the file; else it is WSJT-X's own.
+    void openImport(const QString& path = QString());
+
 private:
     void onOk();
     // Every control's value on top of m_result; false (and the reason) when a Frequencies cell cannot be read.
     bool gather(Ft8ToolConfig* out, QString* tableError) const;
     void buildPages();
+    void rebuildPages(const Ft8ToolConfig& c);
     bool fail(QTreeWidgetItem* page, QLabel* error, const QString& text, QWidget* field);
     QWidget* buildStationPage(const QString& radioCall, const QString& gpsGrid);
     QWidget* buildDecoderPage();

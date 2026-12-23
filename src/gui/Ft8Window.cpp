@@ -1595,7 +1595,9 @@ void Ft8Window::openSettings()
     Ft8ConfigDialog dlg(m_model->config(), m_model->radioCallsign(), m_model->radioGpsGrid(), this, m_dxcc, m_lotw,
                         nullptr, m_alertPlayer, m_secrets);
     if (dlg.exec() != QDialog::Accepted) return;
-    const Ft8ToolConfig cfg = dlg.config();
+    Ft8ToolConfig cfg = dlg.config();
+    // Only an import changes the mode there. It then goes the Mode box's way, below, once the band list is the new one.
+    const QString mode = std::exchange(cfg.decoder.mode, m_model->config().decoder.mode);
     cfg.save();
     applyWaterfallConfig(cfg);
     applyDisplayConfig();                    // the Decode Lists and Display settings
@@ -1613,6 +1615,7 @@ void Ft8Window::openSettings()
     applyLogging();
     m_psk->setConfig(m_model->config().pskReporter);
     updatePskStation(m_lastBand);            // a new call, grid or antenna
+    switchMode(mode);
     tick();
 }
 

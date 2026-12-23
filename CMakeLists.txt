@@ -1741,6 +1741,7 @@ set(MODEL_SOURCES
     src/models/Ft8PskReporterSpotter.cpp
     src/models/Ft8UdpMessages.cpp
     src/models/Ft8UdpServer.cpp
+    src/models/Ft8WsjtxImport.cpp
     src/models/Ft8Pack77.cpp
     src/models/Ft8CabrilloLog.cpp
     src/models/Ft8Contest.cpp
@@ -1967,6 +1968,7 @@ set(GUI_SOURCES
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8CabrilloWindow.cpp
     src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8ImportDialog.cpp
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/AprsSymbolIcons.cpp
     src/gui/FlexControlDialog.cpp

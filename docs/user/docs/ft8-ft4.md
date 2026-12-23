@@ -43,6 +43,19 @@ This is a different tool from the [FT8 Receiver](./ft8-receiver.md), which runs 
 4. On the **Decoder** page, check that **Decoder program** shows your `jt9` and its WSJT-X version. If it says **not supported**, install one of the supported versions or browse to its `jt9`.
 5. If you changed the decoder program, close the window and open it again: the decoder starts with the window.
 
+### Import from WSJT-X
+
+If you use WSJT-X on this computer, you can take its settings over instead of entering them again.
+
+1. In the settings window, click **Import from WSJT-X...**. The list shows each setting that isn't at WSJT-X's own default, what it is here now, and a check box.
+2. If WSJT-X has several configurations, choose one. **Choose file...** is for a `WSJT-X.ini` in another place.
+3. Clear the check boxes of what you don't want, and click **OK**. The settings go into the pages of the settings window, where you can look at them.
+4. Click **OK** in the settings window to keep them, or **Cancel** to leave everything as it was.
+
+- WSJT-X's file is only read.
+- Your Cloudlog or Wavelog API key and your eQSL password are in the list without being shown, and are not checked at first. If you check them, they go into your system's keychain.
+- **Show what is not imported** lists the rest with the reason: the radio and sound settings, which belong to AetherSDR, the window layout, and other modes' settings. **Accept UDP requests** is never imported. Switch it on here if you want it.
+
 ## Receiving
 
 The window decodes whenever it is open, and stops when you close it.

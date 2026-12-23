@@ -1,6 +1,9 @@
 // The FT8/FT4 window with its real transmit engine: what the operator does in the window reaches the radio, and
 // everything that must stop transmit does. The radio is the production RadioModel and FlexBackend without a socket:
 // each claim about keying is read off the "xmit" commands that got through the production writer.
+#include "ft8_wsjtx_fixture.h"
+#include "core/Ft8TxGenerator.h"
+#include "gui/Ft8ConfigDialog.h"
 #include "FlexCommandTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
 #include "FlexStatusTestSupport.h"
@@ -14,7 +17,6 @@
 #include "core/PskReporterClient.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/RadioConnection.h"
-#include "core/Ft8TxGenerator.h"
 #include "gui/Ft8LogQsoDialog.h"
 #include "gui/Ft8QsoPanel.h"
 #include "gui/Ft8WaterfallWidget.h"
@@ -28,6 +30,7 @@
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 
+#include <QSignalSpy>
 #include <QGeoView/QGVMap.h>
 #include <QGeoView/QGVMapQGView.h>
 #include <QGeoView/QGVProjection.h>
@@ -884,6 +887,33 @@ void size()
     check(min.width() <= 1024 && min.height() <= 690, "the window fits a 1024x768 screen less a menu bar and a taskbar");
 }
 
+// "Import from WSJT-X" brings the mode. It goes the Mode box's way.
+void importedMode(const QString& dir)
+{
+    Rig r([](Ft8ToolConfig& c) {
+        c.contest = {};
+        c.decoder.mode = QStringLiteral("FT8");
+    });
+    const QString path = Ft8WsjtxFixture::write(dir + QStringLiteral("/WSJT-X.ini"), "[Configuration]\nTxWatchdog=9\n[Common]\nMode=FT4\nTxFreq=1700\n");
+    const auto import = [&r, &path] {
+        QTimer::singleShot(0, r.window.get(), [&path] {
+            auto* settings = qobject_cast<Ft8ConfigDialog*>(QApplication::activeModalWidget());
+            if (!settings) return;
+            settings->openImport(path);
+            settings->findChild<QPushButton*>(QStringLiteral("ft8ImportOk"))->click();
+            settings->findChild<QPushButton*>(QStringLiteral("ft8CfgOk"))->click();
+        });
+        r.w<QPushButton>("ft8SettingsBtn")->click();
+    };
+    QSignalSpy tune(r.window.get(), &Ft8Window::tuneRequested);
+    import();
+    check(r.model->mode() == Ft8Mode::Ft4 && r.w<QComboBox>("ft8Mode")->currentText() == QLatin1String("FT4") && tune.size() == 1
+              && r.model->config().transmit.watchdogMinutes == 9 && r.w<QSpinBox>("ft8TxOffset")->value() == 1700,
+          "an imported FT4 switches the window, and asks for the band's FT4 frequency");
+    import();
+    check(tune.size() == 1, "...once: the settings again don't retune");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -928,6 +958,7 @@ int main(int argc, char** argv)
     logQso(logs.path());
     contestQso(logs.path());
     houndWindow();
+    importedMode(logs.path());
     uploads();
     size();
     controlsLayout();
