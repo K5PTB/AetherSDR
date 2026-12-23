@@ -9300,6 +9300,20 @@ target_include_directories(ft8_pskreporter_test PRIVATE src)
 target_link_libraries(ft8_pskreporter_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Network)
 add_test(NAME ft8_pskreporter_test COMMAND ft8_pskreporter_test)
 
+# FT8/FT4 transmit: the packer, the tones and the waveform against WSJT-X's own output, and, with an installed
+# WSJT-X 3.0.0-3.0.2, against its decoder. Exit 77 (skipped) without one.
+add_executable(ft8_encoder_test tests/ft8_encoder_test.cpp)
+target_include_directories(ft8_encoder_test PRIVATE src)
+target_link_libraries(ft8_encoder_test PRIVATE aethercore Qt6::Core)
+target_compile_definitions(ft8_encoder_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME ft8_encoder_test COMMAND ft8_encoder_test)
+set_tests_properties(ft8_encoder_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# Packs messages for tools/ft8-encoder (see its README). Not in the default build.
+add_executable(ft8_encode EXCLUDE_FROM_ALL tools/ft8-encoder/ft8_encode.cpp)
+target_include_directories(ft8_encode PRIVATE src)
+target_link_libraries(ft8_encode PRIVATE aethercore)
+
 # Recorded slots through the FT8 live receive path in real time, to compare WSJT-X releases
 # (tools/ft8-parity). Not a test and not in the default build.
 add_executable(ft8_live_decode EXCLUDE_FROM_ALL tools/ft8-parity/ft8_live_decode.cpp)

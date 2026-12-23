@@ -1732,6 +1732,7 @@ set(MODEL_SOURCES
     src/models/Ft8FalseDecodeFilter.cpp
     src/models/Ft8DecodeFilter.cpp
     src/models/Ft8Highlighter.cpp
+    src/models/Ft4Encode.cpp
     src/models/Ft8Alerts.cpp
     src/models/Ft8AlertPlayer.cpp
     src/models/Ft8LotwUsers.cpp
@@ -1739,6 +1740,9 @@ set(MODEL_SOURCES
     src/models/Ft8PskReporterSpotter.cpp
     src/models/Ft8UdpMessages.cpp
     src/models/Ft8UdpServer.cpp
+    src/models/Ft8Pack77.cpp
+    src/models/Ft8TxEncoder.cpp
+    src/models/Ft8TxWaveform.cpp
     src/models/Ft8Saver.cpp
     src/models/Ft8ReplayFile.cpp
     src/models/Ft8Decoder.h
