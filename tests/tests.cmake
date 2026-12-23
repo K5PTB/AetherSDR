@@ -8677,6 +8677,38 @@ set_tests_properties(ft8_window_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 120)
 
+# The FT8/FT4 window on given decodes, for tools/ft8-wsjtx-compare (see its README). Not in the default build.
+add_executable(ft8_window_driver EXCLUDE_FROM_ALL
+    tools/ft8-wsjtx-compare/ft8_window_driver.cpp
+    src/gui/Ft8Window.cpp
+    src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/map/MapProviderNetworkAccessManager.cpp
+    src/gui/map/CityLightsItem.cpp
+    src/gui/map/CityLightsSource.cpp
+    src/gui/map/OperaRadarNetwork.cpp
+    src/gui/map/LibreRadarNetwork.cpp
+    src/gui/map/RegionalRadarComposite.cpp
+    src/gui/map/WeatherRadarController.cpp
+    src/gui/map/WeatherRadarLegend.cpp
+    src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
+    src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
+    src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/map/WeatherRadarPlaybackItem.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_window_driver PRIVATE src tests)
+target_link_libraries(ft8_window_driver PRIVATE aetherdesktop_support qgeoview
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::OpenGL Qt6::OpenGLWidgets)
+set_target_properties(ft8_window_driver PROPERTIES AUTOMOC ON)
+
 # FT8/FT4 receive model and decoder: slots with a stand-in decoder, replay files, the accepted jt9 releases, and,
 # with an installed WSJT-X of a supported release, decodes against jt9's own. Exit 77 (skipped) without one.
 add_executable(ft8_receive_model_test tests/ft8_receive_model_test.cpp)
@@ -8687,6 +8719,40 @@ add_test(NAME ft8_receive_model_test COMMAND ft8_receive_model_test)
 set_tests_properties(ft8_receive_model_test PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 300)
+
+# FT8/FT4 highlighting (Ft8Highlighter, Ft8LotwUsers): a case per rule, the
+# priority order, eligibility and options. No network.
+add_executable(ft8_highlighter_test tests/ft8_highlighter_test.cpp)
+target_include_directories(ft8_highlighter_test PRIVATE src)
+target_link_libraries(ft8_highlighter_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+add_test(NAME ft8_highlighter_test COMMAND ft8_highlighter_test)
+
+# FT8/FT4 Filters (Ft8DecodeFilter): every hide rule, always pass, show only,
+# calling station only, territories, CQ only and the highlight facts. Pure.
+add_executable(ft8_decode_filter_test tests/ft8_decode_filter_test.cpp)
+target_include_directories(ft8_decode_filter_test PRIVATE src)
+target_link_libraries(ft8_decode_filter_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_decode_filter_test COMMAND ft8_decode_filter_test)
+
+# FT8/FT4 "Reduce false decodes" rules (Ft8FalseDecodeFilter): each of WSJT-X's
+# rules and the ALLCALL7.TXT stage, on jt9 lines. Pure, no AppSettings.
+add_executable(ft8_false_decode_filter_test tests/ft8_false_decode_filter_test.cpp)
+target_include_directories(ft8_false_decode_filter_test PRIVATE src)
+target_link_libraries(ft8_false_decode_filter_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_false_decode_filter_test COMMAND ft8_false_decode_filter_test)
+
+# FT8/FT4 alerts (Ft8Alerts, Ft8AlertGate, Ft8AlertTones): the category of a message, the Wanted
+# list, the Ignore List mute, priority, one alert per decode stage, and the tones. Pure: no sound.
+add_executable(ft8_alerts_test tests/ft8_alerts_test.cpp)
+target_include_directories(ft8_alerts_test PRIVATE src)
+target_link_libraries(ft8_alerts_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+add_test(NAME ft8_alerts_test COMMAND ft8_alerts_test)
+
+# DxccColorProvider: what the FT8/FT4 window asks of the log is built on request, off the GUI thread.
+add_executable(dxcc_color_provider_test tests/dxcc_color_provider_test.cpp)
+target_include_directories(dxcc_color_provider_test PRIVATE src)
+target_link_libraries(dxcc_color_provider_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+add_test(NAME dxcc_color_provider_test COMMAND dxcc_color_provider_test)
 
 # Recorded slots through the FT8 live receive path in real time, to compare WSJT-X releases
 # (tools/ft8-parity). Not a test and not in the default build.

@@ -45,7 +45,7 @@ int testDefaults()
     if (c.map.ageMinutes != 2 || c.map.show != "all" || !c.map.labels) return fail("map defaults");
     if (c.map.globe || c.map.paths || !c.map.dayNight || c.map.dark || c.map.brightness != 100)
         return fail("map view and basemap defaults");
-    if (c.decoder.hideAp) return fail("decoder display defaults");
+    if (c.decoder.hideAp || c.decoder.reduceFalseDecodes) return fail("decoder display defaults");
     // WSJT-X: RxFreq 1500 (mainwindow.cpp:1872), DisableClicksOnWaterfall false (:1999).
     if (c.decoder.rxOffsetHz != 1500 || c.decoder.disableWaterfallClicks) return fail("Rx offset defaults");
     if (c.decoder.rxGainDb != 0) return fail("Rx gain defaults to 0 dB (the audio as it comes)");
@@ -56,6 +56,134 @@ int testDefaults()
         || d.dxccAllMessages || d.miles || d.showDistance || d.showAzimuth || d.eraseOnBandChange
         || !d.alternateErase || !d.fontFamily.isEmpty() || d.fontPt != 0)
         return fail("display defaults");
+    return 0;
+}
+
+// The Colors page's section: WSJT-X v3.0.2's "Default 1" and its option defaults
+// (models/DecodeHighlightingModel.cpp, Configuration.cpp:1788-1797,2574-2583).
+int testHighlight()
+{
+    using H = Ft8ToolConfig::Highlight;
+    const Ft8ToolConfig d;
+    const H& h = d.highlight;
+    if (h.rules.size() != 25) return fail("16 WSJT-X rules and 9 Filters menu rules");
+    if (H::ruleKeys().size() != 25) return fail("25 rule keys");
+    // The Filters menu rules come first: they outrank decode highlighting, as in WSJT-X.
+    constexpr int F = 25 - H::kWsjtxRules;   // 9
+    for (int i = 0; i < F; ++i)
+        if (!H::isFilterRule(h.rules[i].key) || h.rules[i].enabled || h.rules[i].color.isEmpty())
+            return fail("the Filters menu highlight rules come first, off, with a color");
+    for (int i = F; i < 25; ++i)
+        if (H::isFilterRule(h.rules[i].key)) return fail("WSJT-X's 16 follow the Filters menu rules");
+    if (h.byMode || h.includeWae || h.onlyFields || !h.also73 || h.allFromStation || h.lotwDays != 365
+        || h.lotwUrl != "http://lotw.arrl.org/lotw-user-activity.csv")
+        return fail("highlight option defaults");
+    if (h.rules[F].key != "myCall" || h.rules[F].color != "#ff6666" || !h.rules[F].enabled)
+        return fail("Default 1: My Call first of WSJT-X's rules, background ff6666");
+    if (h.rules[F + 5].key != "ituZone" || h.rules[F + 5].enabled) return fail("Default 1: ITU zone off");
+    if (h.rules[F + 13].key != "lotw" || h.rules[F + 13].color != "#990000" || h.rules[F + 13].enabled)
+        return fail("Default 1: LoTW is a dark red (its foreground), off");
+    if (h.rules[F + 15].key != "tx" || h.rules[F + 15].color != "#ffff00") return fail("Default 1: Tx yellow, last");
+    if (H::scheme2().size() != 25 || H::scheme2()[F].key != "lotw" || H::scheme2()[F + 15].color != "#ffa5c6")
+        return fail("Default 2");
+    for (int i = 0; i < F; ++i)
+        if (!H::isFilterRule(H::scheme2()[i].key)) return fail("Default 2: the Filters menu rules first");
+    for (int i = F; i < 25; ++i)
+        if (!H::scheme2()[i].enabled) return fail("Default 2 enables every WSJT-X rule");
+    if (H::ruleName("cq") != "CQ in message" || H::ruleName("lotw") != "LoTW User") return fail("rule names");
+
+    Ft8ToolConfig c;
+    c.highlight.rules = H::scheme2();
+    c.highlight.rules.move(3, 0);
+    c.highlight.rules[0].color = "#123456";
+    c.highlight.byMode = true;
+    c.highlight.includeWae = true;
+    c.highlight.onlyFields = true;
+    c.highlight.also73 = false;
+    c.highlight.allFromStation = true;
+    c.highlight.lotwUrl = "http://example.invalid/x.csv";
+    c.highlight.lotwDays = 30;
+    if (!(Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c)) == c)) return fail("highlight round trip");
+
+    // Repair: unknown ids and repeats dropped, missing rules added at Default 1 (Filters menu rules at the front), a bad color
+    // replaced by the rule's Default 1 color.
+    Ft8ToolConfig r = Ft8ToolConfig::fromDocument(parse(R"({"sets":{"Default":{"highlight":{
+        "rules":[{"key":"cq","enabled":true,"color":"#ABCDEF"},
+                 {"key":"cq","enabled":false},{"key":"nonsense","enabled":true},
+                 {"key":"myCall","enabled":true,"color":"red"}],
+        "lotwDays":99999,"lotwUrl":"  "}}}})"));
+    // Missing Filters menu rules go to the front (they outrank), other missing rules to the end.
+    if (r.highlight.rules.size() != 25 || r.highlight.rules[0].key != "workedBand" || r.highlight.rules[1].key != "worked"
+        || r.highlight.rules[8].key != "whitelist" || r.highlight.rules[9].key != "cq"
+        || r.highlight.rules[9].color != "#abcdef" || !r.highlight.rules[9].enabled
+        || r.highlight.rules[10].key != "myCall" || r.highlight.rules[10].color != "#ff6666"
+        || r.highlight.rules[11].key != "continent")
+        return fail("rule list repair");
+    // A list saved before "worked" (any band) existed: it lands just after "worked before on band", wherever the
+    // user has put that, and the rest keep their order.
+    {
+        Ft8ToolConfig::Highlight older;
+        older.rules.erase(std::remove_if(older.rules.begin(), older.rules.end(),
+                                         [](const auto& x) { return x.key == QLatin1String("worked"); }),
+                          older.rules.end());
+        for (int i = 0; i < older.rules.size(); ++i)   // the user moved "worked before on band" below "My Call"
+            if (older.rules[i].key == QLatin1String("workedBand")) { older.rules.move(i, 9); break; }
+        older.rules[9].enabled = true;
+        QStringList before;
+        for (const auto& x : older.rules) before << x.key;
+        Ft8ToolConfig oc;
+        oc.highlight = older;
+        const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, oc));
+        QStringList after, expected = before;
+        for (const auto& x : back.highlight.rules) after << x.key;
+        expected.insert(expected.indexOf(QStringLiteral("workedBand")) + 1, QStringLiteral("worked"));
+        if (after != expected || back.highlight.rules[10].enabled)
+            return fail("a rule list from before \"worked\": it is added after \"workedBand\", off");
+    }
+
+    // Migration from the two-color format: the background, else the
+    // foreground, else the default; "color" wins when present; fg/bg are not written back.
+    const QJsonObject old = parse(R"({"sets":{"Default":{"highlight":{"rules":[
+        {"key":"myCall","enabled":true,"foreground":"#010203","background":"#aabbcc"},
+        {"key":"lotw","enabled":true,"foreground":"#112233","background":""},
+        {"key":"dxcc","enabled":true,"foreground":"","background":""},
+        {"key":"cq","enabled":true,"foreground":"#010203","background":"#aabbcc","color":"#445566"}]}}}})");
+    Ft8ToolConfig m = Ft8ToolConfig::fromDocument(old);
+    const auto colorOf = [&m](const char* key) {
+        for (const auto& x : m.highlight.rules) if (x.key == key) return x.color;
+        return QString("none");
+    };
+    if (colorOf("myCall") != "#aabbcc" || colorOf("lotw") != "#112233" || colorOf("dxcc") != "#ff00ff"
+        || colorOf("cq") != "#445566")
+        return fail("migration from foreground/background to one color");
+    const QJsonArray written = Ft8ToolConfig::toDocument(old, m).value("sets").toObject().value("Default").toObject()
+                                   .value("highlight").toObject().value("rules").toArray();
+    for (const QJsonValue& v : written) {
+        const QJsonObject o = v.toObject();
+        if (o.contains("foreground") || o.contains("background") || !o.contains("color"))
+            return fail("saved rules carry only color");
+    }
+    if (r.highlight.lotwDays != 9999 || r.highlight.lotwUrl != H().lotwUrl) return fail("LoTW fields clamped");
+
+    // Unknown keys in the section survive a save.
+    const QJsonObject existing = parse(R"({"sets":{"Default":{"highlight":{"future":7}}}})");
+    const QJsonObject out = Ft8ToolConfig::toDocument(existing, c);
+    if (out.value("sets").toObject().value("Default").toObject().value("highlight").toObject().value("future").toInt()
+        != 7)
+        return fail("unknown key in the highlight section lost");
+    // allFromStation is stored under highlight and read back from there.
+    Ft8ToolConfig on;
+    on.highlight.allFromStation = true;
+    if (!Ft8ToolConfig::toDocument({}, on).value("sets").toObject().value("Default").toObject()
+             .value("highlight").toObject().value("allFromStation").toBool())
+        return fail("allFromStation is written under highlight");
+    // The map section keeps unknown keys too.
+    const QJsonObject mapDoc = parse(R"({"sets":{"Default":{"map":{"future":9,"ageMinutes":5}}}})");
+    const QJsonObject mapOut = Ft8ToolConfig::toDocument(mapDoc, Ft8ToolConfig());
+    const QJsonObject mapSec = mapOut.value("sets").toObject().value("Default").toObject().value("map").toObject();
+    if (mapSec.value("future").toInt() != 9) return fail("unknown key in the map section lost");
+    if (mapSec.value("ageMinutes").toInt() != 2) return fail("the map section is overwritten by the config");
+    if (Ft8ToolConfig::fromDocument(mapDoc).map.ageMinutes != 5) return fail("map age read from the document");
     return 0;
 }
 
@@ -86,6 +214,7 @@ int testRoundTrip()
     c.map.dark = true;
     c.map.brightness = 55;
     c.decoder.hideAp = true;
+    c.decoder.reduceFalseDecodes = true;
     c.decoder.rxOffsetHz = 1234;
     c.decoder.rxGainDb = -23;
     c.decoder.mode = QStringLiteral("FT4");
@@ -458,11 +587,112 @@ int testMultithread()
     return 0;
 }
 
+// The Filters page's section: WSJT-X's defaults (everything off, the lists empty), a round trip,
+// cleaning of the lists, and unknown keys surviving.
+int testFilters()
+{
+    using F = Ft8ToolConfig::Filters;
+    const Ft8ToolConfig d;
+    const F& f = d.filters;
+    if (f.hideListOn || f.showOnlyOn || f.alwaysPassOn || f.callingOnly || f.twoDays || f.cqOnly
+        || f.bypass   // WSJT-X: all off
+        || f.hideWorkedBand || f.hideWorkedToday || f.hideIgnored || !f.hideContinents.isEmpty()
+        || !f.hideList.isEmpty() || !f.showOnly.isEmpty() || !f.alwaysPass.isEmpty() || !f.ignoreList.isEmpty())
+        return fail("filter defaults");
+    for (size_t i = 0; i < 4; ++i)
+        if (f.hideTerritory[i] || !f.territory[i].isEmpty()) return fail("territory defaults");
+
+    Ft8ToolConfig c;
+    F& g = c.filters;
+    g.hideListOn = true;
+    g.hideList = {QStringLiteral("K1ABC"), QStringLiteral("TEST")};
+    g.showOnlyOn = true;
+    g.showOnly = {QStringLiteral("DL")};
+    g.alwaysPassOn = true;
+    g.alwaysPass = {QStringLiteral("VK")};
+    g.callingOnly = true;
+    g.twoDays = true;
+    g.territory = {QStringLiteral("Fr."), QStringLiteral("Is."), QString(), QStringLiteral("U.S.A.")};
+    g.hideTerritory = {true, false, false, true};
+    g.hideWorkedBand = g.hideWorkedToday = g.hideIgnored = true;
+    g.hideContinents = {QStringLiteral("EU"), QStringLiteral("AN")};
+    g.ignoreList = {QStringLiteral("W1AW")};
+    g.cqOnly = true;
+    g.bypass = true;
+    if (!(Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c)) == c)) return fail("filters round trip");
+
+    // Lists: trimmed, upper case, no empty or repeated entries, at most kMaxEntries; continents known
+    // ones only, in the menu's order. Territories keep their case.
+    Ft8ToolConfig n;
+    n.filters.hideList = {QStringLiteral(" k1abc "), QString(), QStringLiteral("K1ABC"), QStringLiteral("  ")};
+    for (int i = 0; i < 150; ++i) n.filters.ignoreList.append(QStringLiteral("W%1AA").arg(i));
+    n.filters.hideContinents = {QStringLiteral("AN"), QStringLiteral("XX"), QStringLiteral("EU"), QStringLiteral("EU")};
+    n.filters.territory[0] = QStringLiteral("Fr.");
+    n.normalize();
+    if (n.filters.hideList != QStringList{QStringLiteral("K1ABC")}) return fail("list cleaned");
+    if (n.filters.ignoreList.size() != F::kMaxEntries) return fail("list bounded");
+    if (n.filters.hideContinents != QStringList{QStringLiteral("EU"), QStringLiteral("AN")})
+        return fail("continents known only, menu order");
+    if (n.filters.territory[0] != "Fr.") return fail("territory keeps its case");
+
+    // A damaged section gives the defaults for what is wrong; unknown keys survive a save.
+    const Ft8ToolConfig bad = Ft8ToolConfig::fromDocument(parse(R"({"sets":{"Default":{"filters":{
+        "hideList":"nope","territory":[1,"Is."],"hideTerritory":["x",true],"cqOnly":"yes"}}}})"));
+    if (bad.filters.cqOnly || !bad.filters.hideList.isEmpty() || !bad.filters.territory[0].isEmpty()
+        || bad.filters.territory[1] != "Is." || bad.filters.hideTerritory[0] || !bad.filters.hideTerritory[1])
+        return fail("damaged filters section");
+    const QJsonObject out = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"filters":{"future":3}}}})"), c);
+    if (out.value("sets").toObject().value("Default").toObject().value("filters").toObject().value("future").toInt() != 3)
+        return fail("unknown key in the filters section lost");
+    return 0;
+}
+
+// Item 8: the Alerts section, at WSJT-X's defaults (Configuration.cpp:2686-2701: all off).
+int testAlerts()
+{
+    using namespace AetherSDR;
+    using Alerts = Ft8ToolConfig::Alerts;
+    const Ft8ToolConfig d;
+    if (d.alerts.enabled || !d.alerts.categories.isEmpty() || !d.alerts.wanted.isEmpty())
+        return fail("Alerts defaults: off, no category, no wanted entries");
+    const QStringList& keys = Alerts::categoryKeys();
+    if (keys.size() != 13 || keys.first() != "myCall" || keys.at(1) != "wanted" || keys.last() != "cq"
+        || Alerts::categoryName("dxccBand") != "New DXCC on Band" || Alerts::categoryName("zzz") != "zzz")
+        return fail("the category list and WSJT-X's labels");
+
+    Ft8ToolConfig c;
+    c.alerts.enabled = true;
+    c.alerts.categories = {"cq", "grid", "myCall", "bogus", "cq"};
+    c.alerts.wanted = {" k1abc", "VP8;", "", "K1ABC", "em13"};
+    c.normalize();
+    if (c.alerts.categories != QStringList({"myCall", "grid", "cq"}))
+        return fail("categories keep known keys, once each, in priority order");
+    if (c.alerts.wanted != QStringList({"K1ABC", "VP8;", "EM13"})) return fail("wanted entries are trimmed, upper-cased and unique");
+    const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c));
+    if (!(back == c)) return fail("the Alerts section round trips");
+    Ft8ToolConfig many;
+    for (int i = 0; i < 300; ++i) many.alerts.wanted.append(QString("K%1ABC").arg(i));
+    many.normalize();
+    if (many.alerts.wanted.size() != Alerts::kMaxWanted) return fail("the Wanted list is bounded");
+
+    const Ft8ToolConfig bad = Ft8ToolConfig::fromDocument(parse(
+        R"({"sets":{"Default":{"alerts":{"enabled":"yes","categories":[5,"cq",null],"wanted":"K1ABC"}}}})"));
+    if (bad.alerts.enabled || bad.alerts.categories != QStringList({"cq"}) || !bad.alerts.wanted.isEmpty())
+        return fail("wrong types read as the defaults, bad array items are skipped");
+    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"alerts":{"future":1,"voice":"x"}}}})"), c);
+    const QJsonObject al = kept["sets"].toObject()["Default"].toObject()["alerts"].toObject();
+    if (al["future"].toInt() != 1 || al["voice"].toString() != "x") return fail("unknown keys in the alerts section survive");
+    return 0;
+}
+
 int main()
 {
     if (int rc = testMultithread()) return rc;
     if (int rc = testDefaults()) return rc;
     if (int rc = testRoundTrip()) return rc;
+    if (int rc = testHighlight()) return rc;
+    if (int rc = testFilters()) return rc;
+    if (int rc = testAlerts()) return rc;
     if (int rc = testFrequencies()) return rc;
     if (int rc = testSaving()) return rc;
     if (int rc = testNormalize()) return rc;

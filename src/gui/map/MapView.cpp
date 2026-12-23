@@ -554,10 +554,7 @@ void MapView::setMarkers(const QVector<Marker>& markers)
     if (markers.isEmpty()) {
         clearMarkers();
     } else if (m_markerBatch == nullptr) {
-        m_markerBatch = new MapMarkerBatchItem(
-            markers,
-            ThemeManager::instance().color("color.text.primary"),
-            ThemeManager::instance().color("color.background.0"));
+        m_markerBatch = new MapMarkerBatchItem(markers, markerLabelHalo(), markerLabelText());
         m_markerLayer->addItem(m_markerBatch);
     } else {
         m_markerBatch->setMarkers(markers);
@@ -820,6 +817,36 @@ void MapView::setCityLightsVisible(bool visible)
 void MapView::setCityLightsImage(const QImage& image, const QRectF& bounds)
 {
     m_cityLightsItem->setImage(image, bounds);
+}
+
+QColor MapView::markerLabelHalo() const
+{
+    return m_coloredMarkerLabels ? QColor() : ThemeManager::instance().color("color.text.primary");
+}
+
+QColor MapView::markerLabelText() const
+{
+    return m_coloredMarkerLabels ? QColor() : ThemeManager::instance().color("color.background.0");
+}
+
+QColor MapView::homeLabelColor() const
+{
+    return m_coloredMarkerLabels ? m_homeLabelColor : QColor();
+}
+
+void MapView::setColoredMarkerLabels(bool colored, const QColor& homeLabel)
+{
+    if (colored == m_coloredMarkerLabels && homeLabel == m_homeLabelColor) {
+        return;
+    }
+    m_coloredMarkerLabels = colored;
+    m_homeLabelColor = homeLabel;
+    if (m_markerBatch != nullptr) {
+        m_markerBatch->setLabelColors(markerLabelHalo(), markerLabelText());
+    }
+    for (MapMarkerItem* marker : std::as_const(m_homeMarkers)) {   // the station's own label too
+        marker->setLabelColor(homeLabelColor());
+    }
 }
 
 void MapView::setBasemapDarkEnabled(bool enabled)
@@ -1186,6 +1213,7 @@ void MapView::rebuildHomeMarkers()
     for (int relativeCopy = -m_worldCopyRange;
          relativeCopy <= m_worldCopyRange; ++relativeCopy) {
         auto* marker = new MapMarkerItem(home, relativeCopy);
+        marker->setLabelColor(homeLabelColor());
         marker->setZValue(10);
         m_homeMarkers.append(marker);
         m_markerLayer->addItem(marker);
