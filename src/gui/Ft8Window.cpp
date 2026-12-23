@@ -25,7 +25,9 @@
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8WsjtxCredit.h"
 #include "models/Ft8MapSelection.h"
+#include "models/Ft8PskReporterSpotter.h"
 #include "models/Ft8ReceiveModel.h"
+#include "models/Ft8UdpServer.h"
 #include "models/Ft8FrequencyList.h"
 #include "models/Ft8Message.h"
 #include "models/Ft8RxPaneRule.h"
@@ -40,6 +42,7 @@
 #include <QMenu>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QFontMetrics>
@@ -118,6 +121,12 @@ void saveLayout(const QJsonObject& layout)
 constexpr int kHeaderRole = Qt::UserRole;
 constexpr double kMilesPerKm = 0.621371;
 
+// A decode row keeps its decode in its first cell (a UDP highlight's call and period) and, once a UDP highlight
+// recolored it, the color and weight it was drawn with, {foreground, bold}, to go back to when that is cleared
+// (WSJT-X's reset_selection).
+constexpr int kDecodeRole = Qt::UserRole;
+constexpr int kDrawnRole = Qt::UserRole + 1;
+
 QColor token(const char* name)
 {
     return ThemeManager::instance().color(QString::fromLatin1(name));
@@ -184,6 +193,7 @@ static QString ft8Acknowledgments()
     return QObject::tr("User interface inspired by the FT8 page of the OpenX6X00 configurator.\n"
                        "Country data: cty.dat by Jim Reisert, AD1C (country-files.com).\n"
                        "LoTW user list: ARRL Logbook of The World.\n"
+                       "Reception reports: PSK Reporter (pskreporter.info), by Philip Gladstone, N1DQ.\n"
                        "Map data %1 OpenStreetMap contributors.").arg(QChar(0x00A9));
 }
 
@@ -648,6 +658,20 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     // ready are judged against an empty log, as WSJT-X judges them while it reads its own.
     if (m_dxcc) m_dxcc->enableWorkedBefore();
 
+    m_udp = new Ft8UdpServer(this);
+    m_udp->setConfig(m_model->config().network);
+    connect(m_udp, &Ft8UdpServer::clearRequested, this, &Ft8Window::onUdpClear);
+    connect(m_udp, &Ft8UdpServer::highlightRequested, this, &Ft8Window::onUdpHighlight);
+    connect(m_udp, &Ft8UdpServer::locationRequested, this, &Ft8Window::onUdpLocation);
+    connect(m_udp, &Ft8UdpServer::configureRequested, this, &Ft8Window::onUdpConfigure);
+    connect(m_udp, &Ft8UdpServer::error, this, &Ft8Window::showWarning);
+    connect(m_model, &Ft8ReceiveModel::decodingChanged, this, &Ft8Window::sendUdpStatus);
+    m_psk = new Ft8PskReporterSpotter(this);
+    m_psk->setConfig(m_model->config().pskReporter);
+    const QString version = QCoreApplication::applicationVersion();
+    m_psk->setProgramInfo(QStringLiteral("AetherSDR %1 FT8 (jt9)").arg(version.isEmpty() ? QStringLiteral("dev") : version));
+    connect(m_psk, &Ft8PskReporterSpotter::error, this, &Ft8Window::showWarning);
+
     m_timer = new QTimer(this);
     m_timer->setInterval(250);
     connect(m_timer, &QTimer::timeout, this, &Ft8Window::tick);
@@ -943,6 +967,7 @@ void Ft8Window::tick()
     m_myCall = Ft8Message::baseCall(m_model->myCall());
     m_clock->update();
     if (currentMapBand() != m_mapBand) refreshMap();   // the band changed: its stations at once
+    sendUdpStatus();
 }
 
 void Ft8Window::applyMyGrid()
@@ -971,6 +996,9 @@ void Ft8Window::openSettings()
     m_myCall = Ft8Message::baseCall(m_model->myCall());
     applyMyGrid();
     rebuildBandCombo();                      // the Frequencies page and the IARU region
+    m_udp->setConfig(m_model->config().network);
+    m_psk->setConfig(m_model->config().pskReporter);
+    updatePskStation(m_lastBand);            // a new call, grid or antenna
     tick();
 }
 
@@ -1024,6 +1052,7 @@ void Ft8Window::applyMode()
     m_clock->setStages(m_model->stageSeconds());
     m_waterfall->setMode(mode);
     rebuildBandCombo();
+    sendUdpStatus();
 }
 
 void Ft8Window::rebuildBandCombo()
@@ -1518,7 +1547,9 @@ void Ft8Window::refreshMap()
             anyOther = true;
         } else if (!seen.contains(it->rule)) {
             seen.append(it->rule);
-            legend.append({Ft8ToolConfig::Highlight::ruleName(it->rule), mk.color});
+            legend.append({it->rule == Ft8Highlighter::kExternalKey ? tr("UDP highlight")
+                                                                    : Ft8ToolConfig::Highlight::ruleName(it->rule),
+                           mk.color});
         }
         mk.pathEnabled = mapCfg.paths && m_haveHome;   // in the highlight color: the marker's
         if (mk.pathEnabled) {
@@ -1547,6 +1578,16 @@ QColor Ft8Window::mapMarkerColor(const QColor& ruleColor)
 void Ft8Window::onRunningChanged(bool running)
 {
     m_clock->setRunning(running);
+    // Heartbeat and Status when decoding starts; Close, and the spots still queued, when it stops.
+    if (running) {
+        sendUdpStatus();
+        m_udp->start();
+        updatePskStation(m_lastBand);
+        m_psk->start();
+    } else {
+        m_udp->stop();
+        m_psk->stop();
+    }
 }
 
 void Ft8Window::onSlotStarted(int slotUtc, const QString& band, double dialMhz, bool decoding)
@@ -1555,6 +1596,10 @@ void Ft8Window::onSlotStarted(int slotUtc, const QString& band, double dialMhz, 
     refreshSlice();
     refreshMap();   // ages stations out
     if (!band.isEmpty()) {
+        if (band != m_lastBand) {
+            m_psk->flush();   // WSJT-X sends the queued spots before a band change
+            updatePskStation(band);
+        }
         if (m_model->config().display.eraseOnBandChange && !m_lastBand.isEmpty() && band != m_lastBand) {
             eraseActivityTable();
             eraseQso();
@@ -1664,6 +1709,8 @@ void Ft8Window::onDecoded(const Ft8Decode& d)
     m_fdr.noteShown(d.raw, fdr);
     // ALL.TXT, as WSJT-X writes it: before the display filters.
     m_model->saveDecode(d);
+    m_psk->addDecode(d, d.mode);   // every decode, shown or not, as WSJT-X
+    m_lastDecodeSlotMs = std::max(m_lastDecodeSlotMs, d.slotStartMs);
     const Ft8Message msg = Ft8Message::parse(d.message);
     const bool toMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.to) == m_myCall;
     const bool fromMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.from) == m_myCall;
@@ -1677,6 +1724,8 @@ void Ft8Window::onDecoded(const Ft8Decode& d)
         const int row = addRow(m_activity, endOfSlot(d.slotUtc), cells, QColor(), false,
                                !m_model->config().display.decodesFromTop);
         applyHighlight(m_activity, row, hl);
+        m_activity->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
+        m_udp->postDecode(d);   // what Band activity shows is what a UDP server hears
         trimActivity();
         keepTopSlotInView();
         auto hit = m_headers.find(d.slotUtc);
@@ -1688,7 +1737,9 @@ void Ft8Window::onDecoded(const Ft8Decode& d)
     if (!listDropped(d)
         && (fromMe || Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz))) {
         addQsoHeader(d);
-        applyHighlight(m_qso, addRow(m_qso, m_qso->rowCount(), cells, QColor(), false), hl);
+        const int row = addRow(m_qso, m_qso->rowCount(), cells, QColor(), false);
+        applyHighlight(m_qso, row, hl);
+        m_qso->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
         while (m_qso->rowCount() > kMaxQsoRows) m_qso->removeRow(0);
         if (toMe) {
             m_qsoLastFrom = msg.from;
@@ -1960,6 +2011,8 @@ Ft8HighlightContext Ft8Window::highlightContext(const Ft8Decode& d) const
     ctx.workedBeforeRules = cfg.display.showDxcc;
     ctx.filters = &cfg.filters;
     ctx.today = QDateTime::currentDateTimeUtc().date();   // the log's QSO dates are UTC
+    ctx.external = &m_external;
+    ctx.slotStartMs = d.slotStartMs;
     ctx.modeGroup = d.mode.toUpper();   // the decode's own mode, FT8 or FT4 (Highlight by Mode, as WSJT-X)
     return ctx;
 }
@@ -2069,6 +2122,7 @@ void Ft8Window::eraseActivityTable()
     m_headers.clear();
     m_topSlot = -1;
     m_activitySub->clear();
+    m_udp->postClear();
 }
 
 // The Clear chip's Band activity erase also drops what the map and the
@@ -2148,6 +2202,112 @@ void Ft8Window::openReplayFolder()
     if (path.isEmpty()) return;
     QString error;
     if (!replayFiles(path, true, &error)) showWarning(tr("Cannot replay: %1").arg(error));
+}
+
+// ---- reporting ------------------------------------------------------------------
+
+// The server sends a Status only when it differs from the last one, so this is called wherever it might.
+void Ft8Window::sendUdpStatus()
+{
+    Ft8Udp::StatusFields s;
+    if (SliceModel* slice = m_model->slice()) s.dialHz = quint64(std::llround(slice->frequency() * 1.0e6));
+    s.mode = s.txMode = Ft8ModeInfo::name(m_model->mode());
+    s.decoding = m_model->isDecoding();
+    s.rxDf = s.txDf = quint32(std::max(m_model->config().decoder.rxOffsetHz, 0));
+    s.deCall = m_model->myCall();
+    s.deGrid = m_model->myGrid();
+    m_udp->setStatus(s);
+}
+
+// 0 Band activity, 1 Rx Frequency, 2 both (mainwindow.cpp:667).
+void Ft8Window::onUdpClear(int window)
+{
+    if (window == 0 || window == 2) eraseActivity();
+    if (window == 1 || window == 2) eraseQso();
+}
+
+// A rule above all others (Ft8Highlighter) for the decodes that arrive; the rows shown that have the call are
+// recolored too, as WSJT-X's highlight_callsign does (displaytext.cpp:822).
+void Ft8Window::onUdpHighlight(const QString& call, const QColor& background, const QColor& foreground,
+                               bool lastPeriodOnly)
+{
+    Ft8Highlighter::applyExternal(m_external, call, background, foreground, lastPeriodOnly, m_lastDecodeSlotMs);
+    recolorCall(call, lastPeriodOnly);
+}
+
+// The rows of both lists whose message has the call as a word, or <call>. Every other row keeps its color.
+void Ft8Window::recolorCall(const QString& call, bool lastPeriodOnly)
+{
+    if (call.trimmed().isEmpty()) return;
+    for (QTableWidget* table : {m_activity, m_qso}) {
+        for (int r = 0; r < table->rowCount(); ++r) {
+            QTableWidgetItem* lead = table->item(r, 0);
+            const QVariant v = lead ? lead->data(kDecodeRole) : QVariant();
+            if (!v.isValid()) continue;
+            const Ft8Decode d = v.value<Ft8Decode>();
+            if (lastPeriodOnly && d.slotStartMs != m_lastDecodeSlotMs) continue;
+            const QStringList words = d.message.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            if (std::none_of(words.begin(), words.end(),
+                             [&](const QString& w) { return w == call || Ft8Message::bareCall(w) == call; })) continue;
+            if (!lead->data(kDrawnRole).isValid())
+                lead->setData(kDrawnRole, QVariantList{lead->data(Qt::ForegroundRole), lead->font().bold()});
+            const Ft8Highlight hl = highlightFor(d);
+            if (hl.external) {
+                applyHighlight(table, r, hl);
+                continue;
+            }
+            // Cleared: the row as it was drawn, not as today's rules would draw it.
+            const QVariantList drawn = lead->data(kDrawnRole).toList();
+            for (int c = 0; c < table->columnCount(); ++c) {
+                QTableWidgetItem* item = table->item(r, c);
+                if (!item) continue;
+                item->setData(Qt::ForegroundRole, drawn.value(0));
+                QFont f = item->font();
+                f.setBold(drawn.value(1).toBool());
+                item->setFont(f);
+            }
+        }
+    }
+}
+
+void Ft8Window::onUdpLocation(const QString& grid)
+{
+    m_model->setSessionGrid(grid);
+    applyMyGrid();
+    updatePskStation(m_lastBand);
+    tick();
+}
+
+// remote_configure (mainwindow.cpp:15373-15455), as far as it means anything without a transmitter.
+void Ft8Window::onUdpConfigure(const Ft8Udp::Request& r)
+{
+    if (r.cfgMode == QLatin1String("FT8") || r.cfgMode == QLatin1String("FT4")) {
+        switchMode(r.cfgMode);
+    } else if (!r.cfgMode.isEmpty()) {
+        qCInfo(lcFt8) << "UDP Configure: mode" << r.cfgMode << "is not available here, ignored";
+    }
+    if (r.cfgRxDf != Ft8Udp::kNotApplicable) onRxOffsetClicked(int(std::min<quint32>(r.cfgRxDf, 5000)));
+    // "Notify on accepted UDP request" and "Accepted UDP request restores window" (mainwindow.cpp:15443-15453).
+    const Ft8ToolConfig::Network& nw = m_model->config().network;
+    if (nw.notify) {
+        show();
+        raise();
+        activateWindow();
+    }
+    if (nw.restoreWindow && isMinimized()) {
+        showNormal();
+        raise();
+    }
+    QApplication::alert(this);
+    sendUdpStatus();
+}
+
+// WSJT-X's pskSetLocal: my call and grid, and the antenna in Station Information for the band.
+void Ft8Window::updatePskStation(const QString& band)
+{
+    m_psk->setLocalStation(m_model->myCall(), m_model->myGrid(),
+                           Ft8PskReporterSpotter::antennaForBand(m_model->config().frequencies.stations, band),
+                           QStringLiteral("N/A (AetherSDR)"));
 }
 
 } // namespace AetherSDR

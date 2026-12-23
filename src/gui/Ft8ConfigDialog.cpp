@@ -22,6 +22,7 @@
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
 #include "models/Ft8Saver.h"
+#include "models/Ft8UdpServer.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -37,6 +38,7 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHostAddress>
 #include <QIcon>
 #include <QLabel>
 #include <QPainter>
@@ -44,6 +46,7 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QListWidget>
+#include <QNetworkInterface>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
@@ -416,11 +419,14 @@ void Ft8ConfigDialog::buildPages()
                            QStringLiteral("alert audio sound tone voice test new dxcc grid continent zone wanted my call cq"),
                            buildAlertsPage());
     m_frequenciesPage = addPage(operating, tr("Frequencies"),
-                                QStringLiteral("frequency frequencies band mode working reset defaults"),
+                                QStringLiteral("frequency frequencies band mode working antenna station information reset defaults"),
                                 buildFrequenciesPage());
     m_savingPage = addPage(reporting, tr("Saving"),
                            QStringLiteral("save saving wav audio all.txt directory folder files remove split yearly monthly"),
                            buildSavingPage());
+    m_networkPage = addPage(reporting, tr("Network Services"),
+                            QStringLiteral("network services udp server port multicast ttl interface accept requests notify gridtracker jtalert psk reporter"),
+                            buildNetworkPage());
 
     m_nav->expandAll();
     m_nav->setCurrentItem(m_stationPage);
@@ -1257,6 +1263,7 @@ QWidget* Ft8ConfigDialog::buildWaterfallPage()
 
 namespace {
 
+enum StationColumn { ColBand, ColAntenna };
 enum FrequencyColumn { ColMode, ColFrequency, ColRegion, ColDescription, ColSource, ColStart, ColEnd,
                        ColPreferred, ColFrequencyCount };
 
@@ -1402,7 +1409,44 @@ QWidget* Ft8ConfigDialog::buildFrequenciesPage()
         applyFrequencyFilter();
     });
 
-    return scrollPage({working});
+    QVBoxLayout* sv = nullptr;
+    QGroupBox* stationBox = makeGroup(tr("Station Information"), &sv);
+    sv->addWidget(hint(tr("The antenna in use on each band, for your reports to PSK Reporter.")));
+    m_stationTable = makeEditTable("ft8CfgStationTable", {tr("Band"), tr("Antenna description")});
+    m_stationTable->setMinimumHeight(140);
+    m_stationTable->setColumnWidth(ColBand, 100);
+    for (const Ft8StationItem& st : m_result.frequencies.stations) addStationRow(st);
+    sv->addWidget(m_stationTable);
+    auto* stationButtons = new QHBoxLayout;
+    QPushButton* addStation = plainButton(tr("Add"));
+    addStation->setObjectName(QStringLiteral("ft8CfgStationAdd"));
+    QPushButton* delStation = plainButton(tr("Delete"));
+    delStation->setObjectName(QStringLiteral("ft8CfgStationDelete"));
+    stationButtons->addWidget(addStation);
+    stationButtons->addWidget(delStation);
+    stationButtons->addStretch(1);
+    sv->addLayout(stationButtons);
+    connect(addStation, &QPushButton::clicked, this, [this] {
+        addStationRow({QStringLiteral("20m"), QString()});
+        const int row = m_stationTable->rowCount() - 1;
+        m_stationTable->setCurrentCell(row, ColAntenna);
+        m_stationTable->editItem(m_stationTable->item(row, ColAntenna));
+    });
+    connect(delStation, &QPushButton::clicked, this, [this] {
+        for (int row : rowsToDelete(m_stationTable)) m_stationTable->removeRow(row);
+    });
+
+    return scrollPage({working, stationBox});
+}
+
+void Ft8ConfigDialog::addStationRow(const Ft8StationItem& item)
+{
+    const int row = m_stationTable->rowCount();
+    m_stationTable->insertRow(row);
+    QStringList bands = Ft8FrequencyList::bandNames();
+    if (!item.band.isEmpty() && !bands.contains(item.band)) bands.prepend(item.band);   // kept as stored
+    m_stationTable->setCellWidget(row, ColBand, tableCombo(bands, item.band));
+    m_stationTable->setItem(row, ColAntenna, new QTableWidgetItem(item.antenna));
 }
 
 void Ft8ConfigDialog::addFrequencyRow(const Ft8FrequencyItem& item)
@@ -1431,6 +1475,122 @@ void Ft8ConfigDialog::applyFrequencyFilter()
         const auto* combo = qobject_cast<QComboBox*>(m_freqTable->cellWidget(r, ColMode));
         m_freqTable->setRowHidden(r, !mode.isEmpty() && combo && combo->currentText() != mode);
     }
+}
+
+// REPORTING > Network Services. The UDP Server group is WSJT-X's (Configuration.ui): the address
+// and port of a program such as GridTracker or JTAlert, and what it may ask of us. The outgoing
+// interfaces and the hop count matter only for a multicast address, so they follow it.
+QWidget* Ft8ConfigDialog::buildNetworkPage()
+{
+    const Ft8ToolConfig::Network& nw = m_result.network;
+
+    QVBoxLayout* uv = nullptr;
+    QGroupBox* udp = makeGroup(tr("UDP Server"), &uv);
+    m_udpServer = new QLineEdit(nw.udpServer);
+    m_udpServer->setObjectName(QStringLiteral("ft8CfgUdpServer"));
+    m_udpServer->setMinimumWidth(260);
+    m_udpServer->setPlaceholderText(QStringLiteral("127.0.0.1"));
+    m_udpServer->setToolTip(tr("Hostname or IPv4 address of the program that receives the decodes. "
+                               "A multicast group such as 224.0.0.1 reaches every program listening on it."));
+    uv->addWidget(formRow(tr("UDP Server:"), m_udpServer));
+    m_udpPort = new QSpinBox;
+    m_udpPort->setObjectName(QStringLiteral("ft8CfgUdpPort"));
+    m_udpPort->setRange(0, 65534);
+    m_udpPort->setValue(nw.udpPort);
+    m_udpPort->setToolTip(tr("The service port of the UDP server. If this is zero no updates will be sent."));
+    uv->addWidget(formRow(tr("UDP Server port number:"), m_udpPort));
+
+    m_udpInterfaces = new QListWidget;
+    m_udpInterfaces->setObjectName(QStringLiteral("ft8CfgUdpInterfaces"));
+    m_udpInterfaces->setMaximumHeight(96);
+    m_udpInterfaces->setToolTip(tr("The interfaces a multicast group is sent on. None checked: the loopback interface."));
+    QStringList shown;
+    for (const QNetworkInterface& i : QNetworkInterface::allInterfaces()) {
+        const auto need = QNetworkInterface::IsUp | QNetworkInterface::CanMulticast;
+        if ((i.flags() & need) != need) continue;
+        auto* item = new QListWidgetItem(i.humanReadableName() == i.name() ? i.name()
+                                                                           : QStringLiteral("%1 (%2)").arg(i.humanReadableName(), i.name()));
+        item->setData(Qt::UserRole, i.name());
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setCheckState(nw.udpInterfaces.contains(i.name()) ? Qt::Checked : Qt::Unchecked);
+        m_udpInterfaces->addItem(item);
+        shown.append(i.name());
+    }
+    // A chosen interface that is not up now stays chosen (and listed, so it can be unchecked).
+    for (const QString& name : nw.udpInterfaces) {
+        if (shown.contains(name)) continue;
+        auto* item = new QListWidgetItem(tr("%1 (not available now)").arg(name));
+        item->setData(Qt::UserRole, name);
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setCheckState(Qt::Checked);
+        m_udpInterfaces->addItem(item);
+    }
+    uv->addWidget(formRow(tr("Outgoing interfaces:"), m_udpInterfaces));
+    m_udpTtl = new QSpinBox;
+    m_udpTtl->setObjectName(QStringLiteral("ft8CfgUdpTtl"));
+    m_udpTtl->setRange(0, 255);
+    m_udpTtl->setValue(nw.udpTtl);
+    m_udpTtl->setToolTip(tr("The number of router hops multicast datagrams may make. Almost everyone "
+                            "should set this to 1 to keep outgoing multicast traffic within the local subnet."));
+    uv->addWidget(formRow(tr("Multicast TTL:"), m_udpTtl));
+
+    m_acceptUdp = new QCheckBox(tr("Accept UDP requests"));
+    m_acceptUdp->setObjectName(QStringLiteral("ft8CfgUdpAccept"));
+    m_acceptUdp->setChecked(nw.acceptRequests);
+    m_acceptUdp->setToolTip(tr("Let a program that receives the decodes ask for them again, clear the lists, highlight a "
+                               "callsign, change your grid for this session, and set the mode and the receive offset. "
+                               "Requests are taken only from this computer (a loopback server), from the server host, or, "
+                               "with a multicast group, from this computer's own network."));
+    uv->addWidget(m_acceptUdp);
+    m_notifyUdp = new QCheckBox(tr("Notify on accepted UDP request"));
+    m_notifyUdp->setObjectName(QStringLiteral("ft8CfgUdpNotify"));
+    m_notifyUdp->setChecked(nw.notify);
+    m_notifyUdp->setToolTip(tr("Bring the FT8/FT4 window forward when a Configure request is accepted."));
+    uv->addWidget(m_notifyUdp);
+    m_restoreUdp = new QCheckBox(tr("Accepted UDP request restores window"));
+    m_restoreUdp->setObjectName(QStringLiteral("ft8CfgUdpRestore"));
+    m_restoreUdp->setChecked(nw.restoreWindow);
+    m_restoreUdp->setToolTip(tr("Restore the FT8/FT4 window from minimized when a Configure request is accepted."));
+    uv->addWidget(m_restoreUdp);
+    uv->addWidget(hint(tr("The window sends as \"%1\" while it is decoding: a Heartbeat, the Status, each decode "
+                          "that Band activity shows, and Close when it stops. To feed AetherSDR's own WSJT-X "
+                          "spot listener, set the server to the group it listens on (224.0.0.1 by default).")
+                          .arg(Ft8UdpServer::defaultId())));
+    m_networkError = errorLabel("ft8CfgNetworkError");
+    uv->addWidget(m_networkError);
+    connect(m_udpServer, &QLineEdit::textChanged, this, &Ft8ConfigDialog::syncNetworkControls);
+    connect(m_acceptUdp, &QCheckBox::toggled, this, &Ft8ConfigDialog::syncNetworkControls);
+    syncNetworkControls();
+
+    QVBoxLayout* pv = nullptr;
+    QGroupBox* psk = makeGroup(tr("PSK Reporter"), &pv);
+    m_pskEnabled = new QCheckBox(tr("Enable PSK Reporter Spotting"));
+    m_pskEnabled->setObjectName(QStringLiteral("ft8CfgPskEnabled"));
+    m_pskEnabled->setChecked(m_result.pskReporter.enabled);
+    m_pskEnabled->setToolTip(tr("Report each station you decode to PSK Reporter (pskreporter.info), as WSJT-X does: "
+                                "a station that sent its grid, or is calling CQ. Needs My Call and My Grid. "
+                                "Reports are sent in a batch every two minutes while the window decodes."));
+    pv->addWidget(m_pskEnabled);
+    m_pskTcp = new QCheckBox(tr("Use TCP/IP connection"));
+    m_pskTcp->setObjectName(QStringLiteral("ft8CfgPskTcp"));
+    m_pskTcp->setChecked(m_result.pskReporter.tcp);
+    m_pskTcp->setToolTip(tr("Send the reports over TCP instead of UDP, for a network that blocks UDP."));
+    pv->addWidget(m_pskTcp);
+    // The hidden host and port are kept as they were.
+    m_pskHost = m_result.pskReporter.host;
+    m_pskPort = m_result.pskReporter.port;
+    return scrollPage({udp, psk});
+}
+
+// The interfaces and the hop count are for a multicast group; the two window options need requests.
+void Ft8ConfigDialog::syncNetworkControls()
+{
+    const QHostAddress address(m_udpServer->text().trimmed());
+    const bool multicast = address.isNull() || address.isMulticast();   // a host name might resolve to one
+    m_udpInterfaces->setEnabled(multicast);
+    m_udpTtl->setEnabled(multicast);
+    m_notifyUdp->setEnabled(m_acceptUdp->isChecked());
+    m_restoreUdp->setEnabled(m_acceptUdp->isChecked());
 }
 
 bool Ft8ConfigDialog::readFrequencies(QList<Ft8FrequencyItem>* out, QString* error) const
@@ -1608,11 +1768,30 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
 
     Ft8ToolConfig c = m_result;
     c.frequencies.list = frequencies;
+    c.frequencies.stations.clear();
+    for (int r = 0; r < m_stationTable->rowCount(); ++r) {
+        c.frequencies.stations.append({qobject_cast<QComboBox*>(m_stationTable->cellWidget(r, ColBand))->currentText(),
+                                       m_stationTable->item(r, ColAntenna)->text()});
+    }
     c.saving.wav = Ft8ToolConfig::Saving::Wav(m_saveWav->checkedId());
     c.saving.removeOld = m_removeOld->isChecked();
     c.saving.allTxt = Ft8ToolConfig::Saving::AllTxt(m_allTxt->checkedId());
     c.saving.saveDir = m_saveDir->text();
     c.saving.allTxtDir = m_allTxtDir->text();
+    c.network.udpServer = m_udpServer->text().trimmed();
+    c.network.udpPort = m_udpPort->value();
+    c.network.udpInterfaces.clear();
+    for (int i = 0; i < m_udpInterfaces->count(); ++i)
+        if (m_udpInterfaces->item(i)->checkState() == Qt::Checked)
+            c.network.udpInterfaces.append(m_udpInterfaces->item(i)->data(Qt::UserRole).toString());
+    c.network.udpTtl = m_udpTtl->value();
+    c.network.acceptRequests = m_acceptUdp->isChecked();
+    c.network.notify = m_notifyUdp->isChecked();
+    c.network.restoreWindow = m_restoreUdp->isChecked();
+    c.pskReporter.enabled = m_pskEnabled->isChecked();
+    c.pskReporter.tcp = m_pskTcp->isChecked();
+    c.pskReporter.host = m_pskHost;
+    c.pskReporter.port = m_pskPort;
     c.alerts.enabled = m_alertsEnabled->isChecked();
     c.alerts.categories.clear();
     for (auto it = m_alertCategories.cbegin(); it != m_alertCategories.cend(); ++it)
@@ -1688,7 +1867,7 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
 
 void Ft8ConfigDialog::onOk()
 {
-    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError}) e->clear();
+    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError, m_networkError}) e->clear();
 
     const QString call = m_myCall->text().trimmed().toUpper();
     const QString grid = m_myGrid->text().trimmed().toUpper();
@@ -1713,6 +1892,23 @@ void Ft8ConfigDialog::onOk()
         }
     }
 
+    // The UDP server: an address or a host name, empty for none; never the IPv4 broadcast address
+    // (WSJT-X: "IPv4 broadcast not supported").
+    const QString udpServer = m_udpServer->text().trimmed();
+    if (!udpServer.isEmpty()) {
+        static const QRegularExpression hostName(QStringLiteral(R"(^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$)"));
+        const QHostAddress address(udpServer);
+        if (address.isNull() && !hostName.match(udpServer).hasMatch()) {
+            fail(m_networkPage, m_networkError, tr("Not an address or a host name"), m_udpServer);
+            return;
+        }
+        if (address.isBroadcast()) {
+            fail(m_networkPage, m_networkError,
+                 tr("IPv4 broadcast is not supported: use the loopback address, a server address or a multicast group"),
+                 m_udpServer);
+            return;
+        }
+    }
     QString tableError;
     Ft8ToolConfig c;
     if (!gather(&c, &tableError)) {

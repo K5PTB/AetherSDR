@@ -168,6 +168,7 @@ int main(int argc, char** argv)
         Ft8ToolConfig config = Ft8ToolConfig::fromDocument(c.value("settings").toObject());
         config.saving.allTxt = Ft8ToolConfig::Saving::AllTxt::Disabled;
         config.decoder.jt9Path = doc.value("jt9").toString();
+        config.network.udpPort = 0;   // no UDP server
         config.highlight.lotwUrl = QStringLiteral("http://127.0.0.1:9/");
 
         auto* decoder = new LineDecoder;

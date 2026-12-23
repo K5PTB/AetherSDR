@@ -25,6 +25,11 @@
 //    16 by default and apply to any message, by its sender
 //    (Ft8DecodeFilter::highlightKeys); WSJT-X applies its menu highlights after
 //    decode highlighting, so they win;
+//  - a HighlightCallsign request from a UDP server (Ft8UdpServer) is a rule of its own, above all
+//    the others, as in WSJT-X (displaytext.cpp highlight_callsign: it recolors the text after
+//    the decode's own colors): a callsign or grid among the message's words gets the request's
+//    color, the background if it sent one, else the foreground (one color, no pair), the latest
+//    request for a word winning; a "last period only" request applies to that period's decodes;
 //  - a message to my call matches the "My Call" rule, one that mentions my call
 //    elsewhere the "Transmitted message" rule, judged by the rule order like
 //    the rest: no exception, so an enabled "worked before" beats My Call.
@@ -42,6 +47,15 @@ class CtyDatParser;
 class WorkedBefore;
 class Ft8LotwUsers;
 
+// One HighlightCallsign request, reduced to the one color this tool draws.
+struct Ft8ExternalHighlight {
+    QString word;             // a callsign or grid, as sent
+    QString color;            // "#rrggbb"
+    bool lastPeriodOnly = false;
+    qint64 slotStartMs = 0;   // lastPeriodOnly: the slot whose decodes it applies to
+    bool operator==(const Ft8ExternalHighlight&) const = default;
+};
+
 struct Ft8HighlightContext {
     QString myCall;                          // as typed (a compound call is matched by its base call too)
     QString band;                            // "20m"; empty: any band
@@ -54,23 +68,40 @@ struct Ft8HighlightContext {
     const Ft8ToolConfig::Filters* filters = nullptr;   // the Filters menu's highlight rules; null: none apply
     bool workedBeforeRules = true;           // Decode Lists "Show DXCC entity and worked before status"
     QDate today = QDate::currentDate();
+    const QList<Ft8ExternalHighlight>* external = nullptr;   // null: none
+    qint64 slotStartMs = 0;                  // the decode's slot, for a last-period-only request
 };
 
 struct Ft8Highlight {
     bool matched = false;     // some enabled rule applied
     QString key;              // the highest-priority rule that applied (Ft8ToolConfig::Highlight::ruleKeys())
-    int priority = -1;        // its index in the rule list; -1 when unmatched
+    int priority = -1;        // its index in the rule list; -1 when unmatched, kExternalPriority for a UDP request
     QString color;            // the winning rule's "#rrggbb"; empty when unmatched
+    bool external = false;    // a UDP request decided (key: kExternalKey)
 };
 
 class Ft8Highlighter {
 public:
+    // A UDP request outranks every rule, so it sorts before index 0.
+    static constexpr int kExternalPriority = -2;
+    static inline const QString kExternalKey = QStringLiteral("external");
+    static constexpr int kMaxExternal = 200;   // WSJT-X suggests no more than about a hundred
+
+    // Applies one HighlightCallsign request to the list (DisplayText::highlight_callsign): an
+    // empty word, " " or "0" is ignored; "CLEARALL!" empties the list; both colors invalid
+    // removes the word's entry; otherwise the word's entry is replaced (the background color if
+    // valid, else the foreground). `slotStartMs` is the latest period, for a last-period-only
+    // request; such entries of older periods are dropped as they can never match again.
+    static void applyExternal(QList<Ft8ExternalHighlight>& list, const QString& word,
+                              const QColor& background, const QColor& foreground, bool lastPeriodOnly,
+                              qint64 slotStartMs);
+
     static Ft8Highlight classify(const QString& message, const Ft8ToolConfig::Highlight& cfg,
                                  const Ft8HighlightContext& ctx);
 
     // Every rule key that applies to the message (Ft8ToolConfig::Highlight::ruleKeys()), whether
     // or not its rule is enabled: classify() picks among them, and the alerts (Ft8Alerts) have
-    // their own switches.
+    // their own switches. A UDP HighlightCallsign request is not a key.
     static QSet<QString> matchedKeys(const QString& message, const Ft8ToolConfig::Highlight& cfg,
                                      const Ft8HighlightContext& ctx);
 

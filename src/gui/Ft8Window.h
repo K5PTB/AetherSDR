@@ -15,6 +15,7 @@
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8ReceiveModel.h"
 #include "models/Ft8ToolConfig.h"
+#include "models/Ft8UdpMessages.h"
 
 #include <QColor>
 #include <QHash>
@@ -45,6 +46,8 @@ class CtyDatParser;
 class DxccColorProvider;
 class Ft8AlertPlayer;
 class Ft8LotwUsers;
+class Ft8PskReporterSpotter;
+class Ft8UdpServer;
 class Ft8SlotClock;
 class Ft8InputMeter;
 class Ft8WaterfallWidget;
@@ -166,6 +169,14 @@ private:
     Ft8HighlightContext highlightContext(const Ft8Decode& d) const;
     Ft8Highlight highlightFor(const Ft8Decode& d) const;
     void applyHighlight(QTableWidget* table, int row, const Ft8Highlight& hl);
+    // The UDP server (Ft8UdpServer) and what an accepted request does here.
+    void sendUdpStatus();
+    void onUdpClear(int window);
+    void onUdpHighlight(const QString& call, const QColor& background, const QColor& foreground, bool lastPeriodOnly);
+    void recolorCall(const QString& call, bool lastPeriodOnly);
+    void onUdpLocation(const QString& grid);
+    void onUdpConfigure(const Ft8Udp::Request& request);
+    void updatePskStation(const QString& band);
     // The alert a decode earns is held until its stage ends (Ft8AlertGate), then played.
     void playAlert(const QString& category);
     void trimActivity();
@@ -183,6 +194,10 @@ private:
     const CtyDatParser* m_cty{nullptr};
     Ft8LotwUsers* m_lotw{nullptr};
     Ft8FalseDecodeFilter m_fdr;           // "Reduce false decodes"
+    Ft8UdpServer* m_udp{nullptr};
+    Ft8PskReporterSpotter* m_psk{nullptr};
+    QList<Ft8ExternalHighlight> m_external;   // HighlightCallsign requests, for this run
+    qint64 m_lastDecodeSlotMs{0};             // the newest slot with a decode ("last period only")
     Ft8AlertGate m_alertGate;
     Ft8AlertPlayer* m_alertPlayer{nullptr};     // on the default output
     QVector<QPair<QString, QColor>> m_legend;   // what the map's legend shows now
