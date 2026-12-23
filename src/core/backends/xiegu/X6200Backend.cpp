@@ -39,9 +39,9 @@ bool isSliceRxControl(PanelRxControl control)
 
 // A slice control's value as the model reads it. Squelch: the radio's one number, no
 // enable of its own, 0 = open. A 0 is off unless it is the echo of AetherSDR's own
-// on-at-0 (squelchOnAtZero, as the Icom backend's m_squelchOnAtZero, CERTIFICATION.md
-// 1.41); a level above 0 from anywhere ends that, so a later 0 reads as off again. An
-// off carries no level, so the slice keeps the operator's last one.
+// on-at-0 (squelchOnAtZero, as the Icom backend's m_squelchOnAtZero); a level above 0
+// from anywhere ends that, so a later 0 reads as off again. An off carries no level, so
+// the slice keeps the operator's last one.
 void fillSliceRx(PanelRxControl control, int value, bool& squelchOnAtZero, SliceDelta& d)
 {
     if (control == PanelRxControl::NoiseBlanker) {

@@ -1,10 +1,16 @@
 # Xiegu X6200 radio certification record
 
 The X6200 backend (`src/core/backends/xiegu/`, family `x6200`) taken through the
-radiocert process in [CERTIFICATION.md](CERTIFICATION.md) §3 on **2026-12-18**, with the
-operator at the radio. Every finding below was measured in this run unless it carries
-another date. The process is the one [radio-certification.md](radio-certification.md)
-describes; this file is the X6200's record of it.
+radiocert process on **2026-12-18**, with the operator at the radio. Every finding below
+was measured in this run unless it carries another date. The process was described in
+`docs/CERTIFICATION.md` (§3) and `docs/radio-certification.md`, which main removed on
+2026-12-13 (#7776); read them with `git show 579c403f8:docs/CERTIFICATION.md`. The
+`radiocert` verb itself is in [automation-bridge.md](automation-bridge.md).
+
+Commit ids below are from before the branch was rebased on 2026-12-23. Find them by
+subject: 169f7c024 "CWX Speed box looks greyed", bcae4616e "temporary Display-panel switch
+for the raw spectrum", 23b22832c "radiocert fixes", 94ebfffbc "unkey on a link too slow
+for transmit".
 
 ## Setup
 
@@ -336,7 +342,7 @@ heat by hand or an IR thermometer. What the transmit runs showed of the meters:
 
 | Commit | Fix |
 |---|---|
-| 23b22832c | **Squelch on at 0** sent the radio's SQL 1, which closes on a weak band, and read back as 1. It now sends 0 (open) and keeps the "on", as the Icom backend does (CERTIFICATION.md §1.41) |
+| 23b22832c | **Squelch on at 0** sent the radio's SQL 1, which closes on a weak band, and read back as 1. It now sends 0 (open) and keeps the "on", as the Icom backend does |
 | 23b22832c | **VFO lock is the radio's LOCK**, both ways (`set lock`, `ulock`). `set lock 0/1` joins the Panel whitelist; `key LOCK` and `key POWER` stay refused |
 | 23b22832c | **A firmware app's hold** (FT8, PSK, WSPR...) refused tunes silently; now said once per hold, naming the app |
 | 23b22832c | **Bridge `connect ip`** refused `x6200` (and `anan`); it now takes every type the connect dialog offers |

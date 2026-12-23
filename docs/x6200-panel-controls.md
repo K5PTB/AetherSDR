@@ -104,6 +104,8 @@ panel, knob, touch), one Panel client, or one TCI client.
    TCI trusting a tailnet client as local, past pairing and Ask before TX. Still true of
    unpaired tuning: a TCI tune takes control from whoever holds it (the radio's rule), and
    the radio's TCI trust setting (Operate / View) applies to it.
+   CWX Practice mode (from main, 2026-12-23) keeps the CWX controls usable while unpaired:
+   it plays local sidetone and sends the radio nothing.
    Checked on the radio 2026-12-18 over the automation bridge, connected unpaired (by the
    radio's LAN address, which had no saved pairing): MOX, RF power, TUNE, ATU, the CWX text
    box, Send and Live, RIT (VFO flag and RX applet), both VFO lock buttons, squelch, NB,
@@ -221,7 +223,7 @@ flows into AetherSDR from `state` like any other.
 | Radio NB | slice NB button | `set nb 0/1` | `nb` | the radio's blanker, global (not per band); on/off only, no level over the Panel |
 | Radio NR | slice NR button | `set nr 0/1` | `nr` | the radio's NR, global; AetherSDR's own NR modules stay separate and unchanged |
 | VFO lock | slice VFO lock (🔒) | `set lock 0/1` | `ulock` | the radio's own LOCK (`hasRadioDialLock`, `requestSliceLock`, `radioDialLockChanged`, as Icom); held until `ulock` shows it, else the radio's again after the settle time. An app's hold (`lock` without `ulock`: FT8, PSK, WSPR ...) is not the VFO lock: the tune or mode change it refuses is said once per hold, naming the app |
-| Squelch | slice SQL | `set sql 0-100` | `sql` | no enable of its own: off is 0, and on at 0 is 0 too (open), remembered so its echo reads back on, as Icom (CERTIFICATION.md 1.41; radiocert 2026-12-18 found it sent 1, which closes on a weak band); no SQL line or Auto SQL (no measured dBm map) |
+| Squelch | slice SQL | `set sql 0-100` | `sql` | no enable of its own: off is 0, and on at 0 is 0 too (open), remembered so its echo reads back on, as Icom (radiocert 2026-12-18 found it sent 1, which closes on a weak band); no SQL line or Auto SQL (no measured dBm map) |
 
 Seams (from the Icom and HL2 backends):
 

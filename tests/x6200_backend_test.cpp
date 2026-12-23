@@ -2740,7 +2740,7 @@ private slots:
         QVERIFY(nbOn && nrOn && sqlAt40);
 
         // Squelch off is 0, and so is on at level 0 (open; never the radio's SQL 1, which
-        // closes on a weak band). On at 0 reads back on at 0 (CERTIFICATION.md 1.41) until
+        // closes on a weak band). On at 0 reads back on at 0 until
         // the radio shows a level; an off carries no level, so the slice keeps its own.
         sql.enabled = false;
         QCOMPARE(r.backend.requestSliceSquelch(0, sql), ReceiveDispatch::Dispatched);
