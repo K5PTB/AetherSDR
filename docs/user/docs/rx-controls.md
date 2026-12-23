@@ -50,7 +50,7 @@ Mode-dependent filter width buttons (FlexRadio):
 - **CW**: 50, 100, 250, 400, 500, 600, 800, 1K
 - **AM/SAM**: 5.6K, 6K, 8K, 10K, 12K, 14K, 16K, 20K
 - **DIGU/DIGL**: 100, 300, 600, 1K, 1.5K, 2K, 3K, 6K
-- **RTTY**: 250, 300, 350, 400, 500, 1K, 1.5K, 3K
+- **RTTY**: 270, 300, 350, 400, 500, 1K, 1.5K, 3K at the standard 170 Hz shift. The lowest button is the narrowest width the radio accepts, the shift plus 100 Hz.
 - **DFM**: 6K to 20K in 2K steps
 - **FM/NFM**: fixed by the radio
 
@@ -123,21 +123,27 @@ The **SQL** button cycles through three states:
 - On FlexRadio, SQL and AUTO are unavailable in **DIGU, DIGL, RTTY, NT,
   DFM and CW**. **RADE** follows its underlying DIGU/DIGL slice. Both panadapter
   squelch lines disappear and Auto tracking stops in these modes, including
-  after incoming radio status. Data modes request SQL Off; firmware may reject
-  that request and report its fixed native state. The client still stops AUTO
-  and clears both lines. CW retains the radio's own squelch state without
-  client Auto updates. Leaving AUTO through an unavailable mode cancels AUTO;
-  returning to a supported mode restores SQL at that slice's remembered manual
-  threshold after the radio reports the returning mode. Selecting
-  another slice does not transfer or discard the pending recovery. DFM and
-  RADE use digital-voice synchronization, so an analog squelch threshold does
-  not control their decoder.
+  after incoming radio status. Data modes request SQL Off without overriding
+  another mode's radio-stored squelch state when you leave; firmware may reject
+  the Off request in data modes and report its fixed native state, while the
+  client still stops AUTO and clears both lines. CW retains the radio's own
+  squelch state without client Auto updates. Leaving AUTO through an unavailable
+  mode cancels AUTO; returning to a supported mode honors SQL Off if the radio
+  reports it for that mode, or restores the slice's remembered manual threshold
+  when the returning mode reports SQL on. Selecting another slice does not
+  transfer or discard the pending recovery. DFM and RADE use digital-voice
+  synchronization, so an analog squelch threshold does not control their decoder.
 - On Hermes-Lite 2 and Icom profiles without mode-independent squelch, the
-  existing CW, RTTY and data-mode restrictions also apply. Supported mode-independent
-  Icom profiles retain native manual SQL in those modes.
+  existing CW, RTTY and data-mode restrictions also apply. When a receiver
+  shares one squelch setting across modes, AetherSDR restores manual SQL
+  after temporarily switching it off for data. If you started with SQL off,
+  it stays off. Icom profiles with mode-independent SQL retain native manual
+  squelch in those modes.
 - On radios that report their squelch gate (Hermes-Lite 2 in FM), the SQL
-  slider's fill dims while the squelch is closed, and its tooltip ends with
-  **Gate open: audio passes.** or **Gate closed: audio muted.**
+  sliders in RX Controls and on the VFO flag dim when the gate closes.
+  Each tooltip shows **Gate open: audio passes.** or **Gate closed: audio muted.**
+  The screen reader description updates after the gate has held steady for
+  250 ms, so rapid changes near the threshold do not trigger repeated announcements.
 - The squelch scale, the panadapter SQL line and Auto SQL follow each radio's
   own scale. On radios where Auto SQL is not available, a slice set to AUTO
   drops to manual at its manual level.

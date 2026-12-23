@@ -254,6 +254,27 @@ int TciProtocol::agcGainDb(SliceModel* s)
     return agcGainDbForLevel(s->receiveAgcThreshold());
 }
 
+QString TciProtocol::tciAgcMode(const QString& radioMode)
+{
+    const QString mode = radioMode.trimmed().toLower();
+    if (mode == QStringLiteral("off") || mode == QStringLiteral("fast")) {
+        return mode;
+    }
+    return QStringLiteral("normal");
+}
+
+QString TciProtocol::agcModeForTciWord(const QString& word)
+{
+    const QString mode = word.trimmed().toLower();
+    if (mode == QStringLiteral("normal")) {
+        return QStringLiteral("med");
+    }
+    if (mode == QStringLiteral("off") || mode == QStringLiteral("fast")) {
+        return mode;
+    }
+    return {};
+}
+
 SliceModel* TciProtocol::sliceForTrx(int trx) const
 {
     if (m_trxMap)
@@ -467,7 +488,7 @@ QString TciProtocol::generateInitBurst()
 
             // AGC
             burst += QStringLiteral("agc_mode:%1,%2;")
-                         .arg(trx).arg(s->receiveAgcMode().toLower());
+                         .arg(trx).arg(tciAgcMode(s->receiveAgcMode()));
             burst += QStringLiteral("agc_gain:%1,%2;")
                          .arg(trx).arg(agcGainDb(s));
 
@@ -516,17 +537,6 @@ QString TciProtocol::generateInitBurst()
         // gain steppers).
         burst += QStringLiteral("volume:%1;")
                      .arg(volumeDbFromPercent(activeOutputVolumePercent(m_model)));
-
-        // Which slice holds GUI focus (#4160) — AetherSDR extension. Without
-        // it a control surface learns focus only from the next change event,
-        // so every dial it owns targets trx 0 until the operator happens to
-        // switch slices. Emitted pre-READY with the rest of the state dump.
-        int activeTrx = -1;
-        QString activeLetter;
-        if (resolveActiveSlice(activeTrx, activeLetter)) {
-            burst += QStringLiteral("active_slice:%1,%2;")
-                         .arg(activeTrx).arg(activeLetter);
-        }
     }
 
     // ── Phase 3: Audio / IQ stream configuration ──────────────────────
@@ -1517,17 +1527,17 @@ QString TciProtocol::cmdAgcMode(const QStringList& args, bool isSet)
 
     if (!isSet) {
         return QStringLiteral("agc_mode:%1,%2;")
-                   .arg(trx).arg(s->receiveAgcMode().toLower());
+                   .arg(trx).arg(tciAgcMode(s->receiveAgcMode()));
     }
 
     if (args.size() < 2) return {};
-    QString mode = args[1].toLower();
-    // Map TCI AGC names to FlexRadio: off, slow, med, fast
+    const QString mode = agcModeForTciWord(args[1]);
+    if (mode.isEmpty()) return {};
     QMetaObject::invokeMethod(s, [s, mode]() { s->setAgcMode(mode); },
                               Qt::QueuedConnection);
 
     m_pendingNotification = QStringLiteral("agc_mode:%1,%2;")
-                                .arg(trx).arg(mode);
+                                .arg(trx).arg(tciAgcMode(mode));
     return {};
 }
 
@@ -1760,7 +1770,12 @@ QString TciProtocol::cmdSpot(const QStringList& args)
     kvs["source"] = "TCI";
     if (!color.isEmpty()) kvs["color"] = color;
     if (!comment.isEmpty()) kvs["comment"] = comment;
-    kvs["lifetime_seconds"] = "1800";
+    const auto& settings = AppSettings::instance();
+    int lifetimeSec = settings.value("DxClusterSpotLifetimeSec", 0).toInt();
+    if (lifetimeSec <= 0) {
+        lifetimeSec = settings.value("DxClusterSpotLifetime", 30).toInt() * 60;
+    }
+    kvs["lifetime_seconds"] = QString::number(lifetimeSec);
 
     QMetaObject::invokeMethod(m_model, [model = m_model, kvs]() {
         static int idx = 10000;
@@ -1877,10 +1892,32 @@ QString TciProtocol::cmdKeyer(const QStringList& args)
     if (!m_model || args.size() < 2) return {};
     // Same fail-closed exemption as cmdTune: an unparseable state must mean
     // KEY UP, never "ignore and leave the key down" (Constitution VI).
-    const bool down = (args[1].trimmed().toLower() == QLatin1String("true"));
+    bool down = (args[1].trimmed().toLower() == QLatin1String("true"));
+    int durationMs = 0;
+    const QString duration = args.size() > 2 ? args[2].trimmed() : QString();
+    if (!duration.isEmpty()) {
+        bool ok = false;
+        const int ms = duration.toInt(&ok);
+        if (!down) {
+            // TCI 2.1: a release's duration is how long the key was held.
+            // A client that sends one keys by 2.1 from now on.
+            if (ok && ms > 0) {
+                m_keyerReleasesCarryDuration = true;
+            }
+        } else if (!ok || ms < 0
+                   || (!m_keyerReleasesCarryDuration && ms > kKeyerMaxDurationMs)) {
+            // A duration that cannot be honoured is a key-up, never a latch.
+            down = false;
+        } else if (!m_keyerReleasesCarryDuration) {
+            // No timed release seen (CwKeyer): the press is one element.
+            durationMs = ms;
+        }
+        // Else TCI 2.1: a press's duration is the pause before it; the
+        // client's own release ends the element.
+    }
     // TciServer applies it with this client's TX producer, so a key-up can
     // only release a key this client pressed (#5873).
-    m_keyerRequest = KeyerRequest{down};
+    m_keyerRequest = KeyerRequest{down, durationMs};
     return {};
 }
 
@@ -2267,11 +2304,9 @@ QString TciProtocol::cmdDiguOffset(const QStringList& args, bool /*isSet*/)
 
 // ── Focus / TX frequency ───────────────────────────────────────────────────
 
-// `active_slice:<trx>;` — AetherSDR extension (#4160), read-only: reports the
-// GUI-focused slice so control surfaces can follow it. (`set_in_focus` is the
-// opposite direction.) SET (2+ args) is ignored: focus is GUI-owned and
-// remote focus-steal would need an RFC. A 1-arg form is answered as a GET,
-// since that's what clients shaped like `rx_mute:0;` send.
+// Frozen legacy GET for GUI focus. Controllers receive automatic updates
+// through the opt-in extension. A 1-arg form is also answered for older
+// clients that send GET in the same form as `rx_mute:0;`.
 QString TciProtocol::cmdActiveSlice(const QStringList& args)
 {
     if (args.size() >= 2) return {};   // SET — ignored, see above

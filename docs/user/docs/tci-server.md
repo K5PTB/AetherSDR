@@ -167,7 +167,9 @@ Several TCI programs can be connected at once, and each keys the slice it asked 
 - `trx` keys **the receiver the client named**. A plain `trx:0` resolves against the receiver the client declared in its `audio_start`, so a second WSJT-X instance does not take transmit from the first.
 - An externally selected TX slice only wins when split was requested, or when VFO B set up a route for that exact receiver, so satellite and cross-band split still work.
 - A receiver that cannot be resolved is **declined**, never keyed on slice A instead.
-- **Every refused PTT is answered with `trx:<n>,false;`**, including a second client trying to key while another holds TCI PTT. WSJT-X shows this as "TCI failed to set ptt".
+- **Every refused PTT is answered with `trx:<n>,false;`**, including a second client trying to key while another holds TCI PTT.
+- A key-up while the radio is already transmitting for another reason (MOX, VOX, tune, a hardware PTT or another station) is not carried out. AetherSDR accepts no transmit audio from that client, the transmission carries on, and the key-up is not carried out when it ends either. TCI has no separate refusal reply, so the key-up is answered with that receiver's actual state: `trx:<n>,true;` when it is the receiver on the air, `trx:<n>,false;` when another receiver is transmitting.
+- WSJT-X reports "TCI failed to set ptt" when its key-up gets no answer. A `trx:<n>,false;` answer turns its PTT off without that message.
 - A client that keys again while the radio is still unkeying from its own `trx:<n>,false;` (VOX, a voice keyer) is answered once the radio is back in receive: the new key-up is carried out then and confirmed with `trx:<n>,true;`. The `trx:<n>,false;` for the finished over arrives first; it reports the unkey and is not the answer to the new key-up. If the radio does not get back to receive within about 1.25 s of the first key-up, the key-up is refused with `trx:<n>,false;`; repeating it does not extend that time. A key-up for a different receiver from a client whose key-up is held refuses both, each with `trx:<n>,false;`. If the session ends first (the transmitting client disconnects or its TX slice closes), the held key-up is refused with `trx:<n>,false;`. A radio disconnect answers with `trx:<n>,false;` every key-up still waiting, held or queued, and one the radio has not yet confirmed; a key-up sent while transmit is moving to another slice can go unanswered.
 - On Icom, AetherSDR waits for CI-V to confirm receive after an unkey. A key-up sent within about 0.5 s of the release, by the client that released or by another, is held the same way, under the same 1.25 s deadline. Within that 0.5 s, a key-up from another client takes its place, and the earlier one is refused with `trx:<n>,false;`. After that 0.5 s, while receive is still unconfirmed, a key-up from a client with nothing held is answered at once and is not carried out: the transmitting client gets `trx:<n>,true;`, the state AetherSDR last reported, and any other client gets `trx:<n>,false;`. If the radio disconnects while receive is still unconfirmed, AetherSDR reports `trx:<n>,false;` itself. A late confirmation cannot restart an expired transmission request.
 - After a refusal, a new request uses its own microphone or transmit-audio source. On FlexRadio, a TCI transmit-audio request also requires AetherSDR’s **TX stream** to be **Selected** in **DAX Audio** (see [DAX Virtual Audio](./dax-virtual-audio.md#the-dax-audio-applet)).
@@ -272,7 +274,7 @@ The init burst announces `device:AetherSDR;` and `protocol:ExpertSDR3,2.1;`, fol
 
 ### Protocol coverage
 
-AetherSDR implements the TCI 2.0 command set, including:
+AetherSDR implements the TCI 2.1 command set, including:
 
 | Category | Commands |
 |----------|----------|
@@ -302,6 +304,7 @@ Notes:
 - `rx_ctun_ex:<trx>,<bool>;` is accepted as a Thetis extension. It switches center lock on that receiver's slice, inverted: `true` (click-tune on) turns center lock off, `false` turns it on. TCI Remote sends `rx_ctun_ex:0,true;` on connect.
 - `volume` is in dB, as the spec defines it; the older percent form is still accepted. It is the same master level as the title-bar slider: the computer's level with PC Audio on, the radio's Line Out level with it off. `mic_level` is a global 0–100 %.
 - `sql_level` is a threshold in dB, −140 to 0, as the spec defines it. A positive value (the 0–100 level older builds took) is ignored. −140 dB, or any value at or below what the lowest level is reported as, opens the squelch fully. The slice stores a 0–100 level, so the reply states the threshold that level really gives: on a Flex the top of the scale is −60 dB, and any higher value is answered as −60.
+- `agc_mode` uses the spec's three modes: `normal`, `fast` and `off`. `normal` selects the radio's Med AGC, and a slice on Slow, which TCI has no mode for, reads as `normal`. A word the spec does not define, such as `med` or `slow`, is ignored.
 - `agc_gain` is the AGC gain in dB, −20 to 120, as the spec defines it. TCI maps the AGC-T control (0–100) onto that range in 1.4 dB steps on every radio: AGC-T 65 reads as 71 dB; the default AGC-T depends on the radio. A value outside the range is held at its end. Notifications follow observed threshold changes and state the gain the AGC-T step really gives. A request discarded because the receive path changed announces no requested value. With a KiwiSDR replacing the receiver, `agc_gain` carries the KiwiSDR's AGC threshold in dB unchanged.
 - The server also broadcasts which slice has focus in the GUI, plus DSP, squelch, RIT/XIT and TX power when they change.
 - Opening a slice announces `rx_enable:<trx>,true;` and its `tx_enable` permission. Closing a slice sends `tx_enable:<trx>,false;` and `rx_enable:<trx>,false;` after approximately 500 ms. A band-change recreation within that window keeps its receiver number and sends no close notifications; surviving receivers keep their numbers. TX permission still follows ownership, mode, and panadapter inhibits. `trx_count` is not re-sent.
@@ -317,7 +320,7 @@ Notes:
 
 ### Tune notifications
 
-`tune:<trx>,true|false;` is broadcast to **every** client on every tune edge, whether the tune came from the TX applet, any TCI client or the radio, and it follows the matching `trx:`. A `tune:` SET always gets an answer, and the init burst includes the current `tune:` state. A tune that a TCI client started stops when that client disconnects or the server stops. `tune:-1,true` keys nothing.
+`tune:<trx>,true|false;` is broadcast to **every** client on every tune edge, whether the tune came from the TX applet, any TCI client or the radio, and it follows the matching `trx:`. A `tune:` SET always gets an answer, and the init burst includes the current `tune:` state. A tune that a TCI client started stops when that client disconnects or the server stops. As TCI 2.1 §3.5 describes, another client's `tune:<trx>,false` is refused until 200 ms after that client started the tune (a repeated start does not restart the window), and is answered with `tune:<trx>,true;`; after that it stops the tune. AetherSDR's own stops (TUNE, TX cancel, emergency stop, the transmit time-out) always apply, and any client can stop a tune started in AetherSDR or by the radio. `tune:-1,true` keys nothing.
 
 ### Sensor telemetry
 
@@ -370,9 +373,15 @@ cw_macros_stop;                   # stop
 cw_keyer_speed:25;                # speed
 keyer:0,true;                     # key down
 keyer:0,false;                    # key up
+keyer:0,true,60;                  # key down, see below for the 60
+keyer:0,false,60;                 # key up after a 60 ms hold (TCI 2.1)
 ```
 
-A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does nothing; when something else lifted the key, the client sends its key-up before its next key-down keys again.
+The third argument is read per client. In TCI 2.1 it is the length of the state the event ends: on a key-down the pause before it, on a key-up how long the key was held. A client that has sent a key-up with a duration above 0 is read as TCI 2.1 from then on: its key-down stays down until its key-up, whatever pause it carries. Until then, as CwKeyer sends them, a key-down with a duration is one Morse element: the key comes up by itself after that time, and the same client's next `keyer:` command replaces it. A duration of 0, or none, is an ordinary key-down under both readings. A negative duration, or one that is not a whole number (`60.0` included), is taken as a key-up; so is a duration above 5000 ms on a key-down that is read as an element. A TCI 2.1 client should therefore send `keyer:0,true,0;` first after it connects: until its first timed key-up, the pause on a key-down is read as an element length, so that element comes up early or, above 5000 ms, does not key at all.
+
+A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does not key again; it only replaces the pending timed release, if any. When something else lifted the key, the client sends its key-up before its next key-down keys again.
+
+While one client holds TCI PTT (`trx:<n>,true;`), a `keyer:` key-down from any other client is refused: it does not key, it holds nothing, and its key-up releases nothing. `keyer:` has no reply, so the refusal shows only in the log. A client that holds TCI PTT keys its own CW as before, and with no client holding TCI PTT every client may key.
 
 TCI 2.1 defines two forms of `cw_msg`.
 
@@ -405,7 +414,7 @@ as it needs, and may send none. On a Hermes-Lite 2 with one receiver, for
 example:
 
 ```
-aethersdr_ext:1,tx_filter_band,hl2,rx_antenna,tx_antenna,rx_rf_gain,rx_auto_rf_gain,rx_overload,tx_power_max;
+aethersdr_ext:1,tx_filter_band,hl2,rx_antenna,tx_antenna,rx_rf_gain,rx_auto_rf_gain,rx_overload,tx_power_max,active_slice;
 aethersdr_tx_filter_band:0,100,2900;
 aethersdr_hl2_filter_board:n2adr_rxtx,false;
 aethersdr_rx_antennas:0,ANT;
@@ -417,6 +426,7 @@ aethersdr_rx_rf_gain:0,20;
 aethersdr_rx_auto_rf_gain:false;
 aethersdr_rx_overload:clean,false,0;
 aethersdr_tx_power_max:0,5;
+aethersdr_active_slice:0,A;
 ```
 
 On a radio that offers no item, the answer is `aethersdr_ext:1;` alone.
@@ -428,8 +438,9 @@ On a radio that offers no item, the answer is `aethersdr_ext:1;` alone.
   that changes. A command for an item not in the list is ignored.
 - The enable is per connection. `aethersdr_ext_enable:false;` stops all
   extension traffic to that client, and so does disconnecting.
-- The older extensions (`rx_record`, `rx_play`, `tx_gain`, `active_slice`,
-  `rx_ctun_ex`) work without the enable, as before.
+- The older extensions (`rx_record`, `rx_play`, `tx_gain`, `rx_ctun_ex`)
+  work without the enable. The legacy `active_slice` command is an explicit
+  read.
 
 #### Asking for a new extension
 
@@ -461,6 +472,21 @@ saying so on the pull request. The contributor rules are in
 [`AGENTS.md`](https://github.com/aethersdr/AetherSDR/blob/main/AGENTS.md#tci-extensions-beyond-tci-21)
 and were ruled on
 [#7312](https://github.com/aethersdr/AetherSDR/issues/7312).
+
+#### Focused slice: `active_slice`
+
+After enabling the extension set, a controller receives
+`aethersdr_active_slice:<trx>,<letter>;` for the currently focused slice and
+when focus moves or the radio changes that slice's letter. To ask for the
+current focus, send `aethersdr_active_slice;`. With no focused slice, the
+server sends no state line or reply. The control surface follows the main
+window's selection and can still choose its own receiver for other commands.
+
+Clients upgrading from the automatic legacy `active_slice` messages must
+enable the extension and read `aethersdr_active_slice`. The legacy
+`active_slice;` or `active_slice:<trx>;` queries still answer when a slice has
+focus. The server sends no automatic active-slice messages in the initial
+TCI burst.
 
 #### TX passband: `tx_filter_band`
 
@@ -767,10 +793,12 @@ At 100%, AetherSDR passes the source audio level without amplification.
 
 ### WSJT-X shows "TCI failed to set ptt"
 
-AetherSDR refused the PTT request. This happens when another TCI client already holds PTT, or when the requested receiver can't be resolved to a slice.
+WSJT-X got no answer to its PTT request within 1 second. AetherSDR confirms a key-up only once the radio reports that it is transmitting, so this happens when the radio does not start transmitting in time, or when the TCI connection has stopped responding.
 
-1. Stop the other client's transmission, then try again.
-2. Check that each WSJT-X instance uses its own receiver.
+1. Check that the radio can transmit on this frequency and that nothing is inhibiting transmit.
+2. Check that WSJT-X is still connected to the TCI server, then try again.
+
+If WSJT-X stops transmitting without this message, AetherSDR refused the request or the radio was already transmitting on another receiver. Stop the other transmission, and check that each WSJT-X instance uses its own receiver.
 
 ### TCI keys the wrong slice
 

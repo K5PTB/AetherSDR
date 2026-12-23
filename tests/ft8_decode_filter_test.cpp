@@ -74,7 +74,7 @@ struct Fixture {
             qso("G3ABC", "40m", "DATA", kToday.addDays(-1)),         // yesterday, 40m
             qso("JA1XYZ", "20m", "PHONE", kToday.addDays(-30)),      // a month ago, 20m, phone
         };
-        for (QsoRecord& r : log) r.dxccPrefix = cty.resolvePrimaryPrefix(r.callsign);
+        for (QsoRecord& r : log) r.dxccPrefix = cty.resolveDxccPrefix(r.callsign);
         worked.load(log, &cty);
     }
 

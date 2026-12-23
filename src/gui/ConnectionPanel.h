@@ -2,7 +2,8 @@
 
 #include "CanonWindow.h"
 #include "core/RadioDiscovery.h"
-#include "core/backends/flex/SmartLinkClient.h"
+#include "models/SmartLinkAccountModel.h"
+#include <QPointer>
 #include "core/IConnectionAutomation.h"
 #include "core/backends/aetherd/RemoteEngineCredentials.h"
 #include "core/backends/aetherd/RemoteEngineDiscovery.h"
@@ -152,7 +153,7 @@ public slots:
     void removeDemoRadio();
 
     // SmartLink
-    void setSmartLinkClient(SmartLinkClient* client);
+    void setSmartLinkAccountModel(SmartLinkAccountModel* client);
     QJsonObject workspaceSnapshot() const;
     bool applyWorkspaceOperator();
     // Operator switches re-point TX audio, so they wait while transmitting.
@@ -182,6 +183,7 @@ signals:
     void disconnectRequested();
     void routedRadioFound(const RadioInfo& radio);
     void remoteEngineRestored(const RadioInfo& radio);
+    void startupSmartLinkRadioFound(const WanRadioInfo& radio);
     void retryDiscoveryRequested();
     void radioNicknameChanged();
     void radioRenameRequested(const RadioInfo& radio, const QString& currentNickname);
@@ -341,6 +343,9 @@ private:
     void refreshWorkspaceAccounts();
     bool activateWorkspaceAccount(const QString& id);
     void resumeWorkspaceSmartLink();
+    void armStartupSmartLink();
+    void failStartupSmartLink(const QString& reason);
+    void resolveStartupSmartLink();
     void restoreWorkspaceManual(const QJsonObject& path);
     void beginExplicitConnection();
     void captureAttemptOperator();
@@ -372,6 +377,9 @@ private:
     QString m_pendingWorkspaceConnection;
     QString m_pendingWorkspaceStation;
     QJsonObject m_pendingSmartLinkConnection;
+    QString m_startupSmartLinkSerial;
+    QString m_startupSmartLinkFailure;
+    QTimer* m_startupLanWindow{nullptr};
     QJsonObject m_attemptTarget;
     QJsonObject m_connectedTarget;
     QJsonObject m_attemptOperator;
@@ -433,7 +441,7 @@ private:
     bool m_connected{false};
 
     // SmartLink UI
-    SmartLinkClient* m_smartLink{nullptr};
+    SmartLinkAccountModel* m_smartLink{nullptr};
     QWidget*     m_loginForm{nullptr};
     QLineEdit*   m_emailEdit{nullptr};
     QLineEdit*   m_passwordEdit{nullptr};

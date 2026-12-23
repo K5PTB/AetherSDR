@@ -11,9 +11,10 @@ namespace AetherSDR {
 // Holds a typed frequency while the radio recalls another band stack for it.
 //
 // A typed tune that needs a different band stack first sends
-// `display pan set <pan> band=<key>`. A FLEX answers by removing the slice and
-// creating it again with that band's saved frequency, mode and antenna. The
-// typed frequency has to go out AFTER that, on the re-created slice:
+// `display pan set <pan> band=<key>`. A FLEX answers by removing every slice
+// on that pan and creating slices again with that band's saved frequency,
+// mode and antenna: one, or as many as were on the pan when the band was last
+// left. The typed frequency has to go out AFTER that, on a re-created slice:
 //   * sent before the rebuild, the radio's saved frequency replaces it;
 //   * sent while the slice is gone, there is nothing to tune.
 // How long the rebuild takes is the radio's business. On a FLEX-6300 the slice
@@ -28,6 +29,12 @@ namespace AetherSDR {
 //     caller says so;
 //   * the band write not sent within rebuildMaxMs of the request (held back
 //     by a profile load and then voided): lost too, and said.
+//
+// Known by its pan: after the held slice is removed, the first slice added on
+// that pan is the match, under its new number. The tune goes out once the
+// band write has settled too, to the slice the radio left active on the
+// pan, or to the match when there is none. The caller may refuse a slice that
+// is plainly on another band than the one typed.
 //
 // Another band write on the pan (a band button, a memory recall) is a newer
 // choice than the typed tune: the caller drops the held tune with cancelPan()
@@ -102,10 +109,14 @@ public:
     void cancelPan(const QString& panId) { m_pending.remove(panId); }
 
     // The operator tuned this slice again: the newer tune is the one that counts.
-    void cancelSlice(int sliceId)
+    // Once the held slice is gone its number may not come back, so a tune of
+    // any slice on the held pan also drops the held tune (#7760).
+    void cancelSlice(int sliceId, const QString& panId)
     {
         for (auto it = m_pending.begin(); it != m_pending.end();) {
-            it = (it->tune.sliceId == sliceId) ? m_pending.erase(it) : ++it;
+            const bool superseded = it->tune.sliceId == sliceId
+                || (it->removed && it.key() == panId);
+            it = superseded ? m_pending.erase(it) : ++it;
         }
     }
 
@@ -153,19 +164,47 @@ public:
         return std::nullopt;
     }
 
-    // A slice joined the model. Returns the tune to apply when this is the
-    // slice a pending tune was waiting for: the same id, after the band write.
-    std::optional<Tune> sliceAdded(int sliceId)
+    // A slice joined the model on panId. Matches when this is the slice the
+    // pan's pending tune was waiting for, and sets the tune's sliceId to this
+    // slice's number: after the held slice was removed, the first slice added
+    // on the pan, under any number; otherwise only the held number.
+    // Returns the tune to apply when the band write has settled already;
+    // otherwise bandSettled() returns it. onTargetBand(tune) lets the caller
+    // refuse a slice on another band than tune.mhz; a refused slice leaves the
+    // tune held.
+    template <typename OnTargetBand>
+    std::optional<Tune> sliceAdded(int sliceId, const QString& panId, OnTargetBand&& onTargetBand)
     {
-        for (auto it = m_pending.begin(); it != m_pending.end(); ++it) {
-            if (it->tune.sliceId != sliceId || !it->dispatched) {
-                continue;
-            }
-            const Tune tune = it->tune;
-            m_pending.erase(it);
-            return tune;
+        const auto it = m_pending.find(panId);
+        if (it == m_pending.end() || !it->dispatched || it->matched) {
+            return std::nullopt;
         }
-        return std::nullopt;
+        if (!it->removed && it->tune.sliceId != sliceId) {
+            return std::nullopt;
+        }
+        if (!onTargetBand(static_cast<const Tune&>(it->tune))) {
+            return std::nullopt;
+        }
+        it->tune.sliceId = sliceId;
+        it->matched = true;
+        return takeWhenDue(it);
+    }
+
+    template <typename ActiveSliceFor>
+    std::optional<Tune> bandSettled(const QString& panId, ActiveSliceFor&& activeSliceFor)
+    {
+        const auto it = m_pending.find(panId);
+        if (it == m_pending.end() || !it->dispatched) {
+            return std::nullopt;
+        }
+        it->settled = true;
+        if (it->matched) {
+            const int activeSliceId = activeSliceFor(static_cast<const Tune&>(it->tune));
+            if (activeSliceId >= 0) {
+                it->tune.sliceId = activeSliceId;
+            }
+        }
+        return takeWhenDue(it);
     }
 
     // A time-out the caller armed at request(), dispatched() or sliceRemoved()
@@ -193,7 +232,8 @@ public:
         } else {
             // Removed and never added back means there is no slice, whatever
             // the caller sees under that id now.
-            expiry.verdict = (!it->removed && sliceExists) ? Verdict::Tune : Verdict::Lost;
+            expiry.verdict = (it->matched || (!it->removed && sliceExists)) ? Verdict::Tune
+                                                                             : Verdict::Lost;
         }
         m_pending.erase(it);
         return expiry;
@@ -217,8 +257,20 @@ private:
         Tune   tune;
         bool   dispatched{false};
         bool   removed{false};
+        bool   matched{false};
+        bool   settled{false};
         qint64 sinceMs{0};   // the request, then the band write, then the slice removal
     };
+
+    std::optional<Tune> takeWhenDue(QHash<QString, Entry>::iterator it)
+    {
+        if (!it->matched || !it->settled) {
+            return std::nullopt;
+        }
+        const Tune tune = it->tune;
+        m_pending.erase(it);
+        return tune;
+    }
 
     QHash<QString, Entry> m_pending;
     quint64               m_generation{0};

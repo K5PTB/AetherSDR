@@ -317,7 +317,7 @@ Full dependency list is in `README.md`. Adding a test: declare it in
 
 ### Version and release files
 
-Current version: **26.12.3**.
+Current version: **26.12.4**.
 Versioning scheme is **CalVer** (`YY.M.patch[.hotfix]`) starting from v26.5.1,
 the 1.0-equivalent. Hotfix sub-patches use a 4th component (e.g. 26.5.2.1).
 Earlier tags used semver through v0.9.8.
@@ -354,8 +354,11 @@ that both add one conflict with each other. Reviewers: do not ask for a
 
 ## CI and branch protection
 
-Required checks on `main`: `build`, `check-windows`, `check-macos`, and
-`Static checks` (each job runs ~10 min; a PR run is ~15 min wall-clock). Signed
+Required checks on `main`: `build`, `check-windows`, `macos-gate`, and
+`Static checks` (each job runs ~10 min; a PR run is ~15 min wall-clock).
+`macos-gate` passes when `check-macos` succeeds, or when GitHub's macOS pool
+never gave it a runner (cancelled with no steps); any other result fails it.
+`macos-runner-retry.yml` re-runs starved jobs, at most twice per run. Signed
 commits required, CODEOWNERS review required, conversations must be resolved,
 stale approvals are dismissed on push, branches auto-delete after merge. CI
 runs in Docker image `ghcr.io/aethersdr/aethersdr-ci:latest`; a new
@@ -385,7 +388,7 @@ applets), `src/core/backends/` (one directory per radio family).
 - `IRadioBackend` — the radio seam; seven implementors (flex, hl2, icom, sim,
   anan, rtl, aetherd) ([`docs/agents/backends.md`](docs/agents/backends.md))
 
-**Threading:** up to 14 threads — see `docs/architecture/pipelines.md` for the
+**Threading:** up to 15 threads — see `docs/architecture/pipelines.md` for the
 full thread diagram, data flow, cross-thread signal map, and GPU rendering notes.
 
 **Design principle:** RadioModel owns all sub-models on the main thread.

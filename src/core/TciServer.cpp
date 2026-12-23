@@ -831,6 +831,7 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
     // After the trx map is seeded and wired, which the gain lines name.
     registerRxGainGroups();
     registerTxPowerMaxGroup();
+    registerActiveSliceGroup();
 }
 
 TciServer::~TciServer()
@@ -1039,11 +1040,39 @@ void TciServer::publishActiveTrx()
     for (auto& c : m_clients) {
         if (c.protocol) c.protocol->setActiveSlice(trx, letter);
     }
-    // trx < 0 means the focused slice is gone and nothing has claimed focus
-    // yet; stay silent rather than announce a slice that does not exist. The
-    // radio's next activeChanged brings us back.
-    if (trx >= 0 && !m_clients.isEmpty())
-        broadcast(QStringLiteral("active_slice:%1,%2;").arg(trx).arg(letter));
+    if (!m_clients.isEmpty()) {
+        if (const QString line = activeSliceStateLine(); !line.isEmpty()) {
+            broadcastExtension(line);
+        }
+    }
+}
+
+QString TciServer::activeSliceStateLine() const
+{
+    if (!m_model || !m_model->isConnected() || m_activeTrx < 0) {
+        return {};
+    }
+    return QStringLiteral("aethersdr_active_slice:%1,%2;").arg(m_activeTrx).arg(m_activeLetter);
+}
+
+void TciServer::registerActiveSliceGroup()
+{
+    TciExtensionSet::Group group;
+    group.token = QStringLiteral("active_slice");
+    group.commands = {QStringLiteral("aethersdr_active_slice")};
+    group.offered = [this] { return m_model && m_model->isConnected(); };
+    group.stateLines = [this] {
+        const QString line = activeSliceStateLine();
+        return line.isEmpty() ? QStringList{} : QStringList{line};
+    };
+    group.handle = [this](const QString&, const QStringList& args) {
+        TciExtensionSet::Result result;
+        if (args.isEmpty()) {
+            result.reply = activeSliceStateLine();
+        }
+        return result;
+    };
+    registerExtensionGroup(std::move(group));
 }
 
 void TciServer::setTxGain(float gain)
@@ -1128,10 +1157,7 @@ void TciServer::onClientOpened(std::shared_ptr<TciClientLifetime> lifetime,
 void TciServer::addClient(TciClient* ws)
 {
     auto* protocol = new TciProtocol(m_model, &m_routingState, &m_trxMap);
-    // Seed GUI focus so this client's init burst and any `active_slice`
-    // GET report the current slice, not a stale scan (#4160). Stays -1
-    // if no focus change has been observed yet, in which case the
-    // protocol falls back to scanning.
+    // Seed the legacy `active_slice` GET from the current GUI focus.
     protocol->setActiveSlice(m_activeTrx, m_activeLetter);
     // The IQ rate is shared across clients; a client joining after another
     // has moved it must not be told the 48000 default in its init burst.
@@ -3360,7 +3386,26 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         if (m_tciPttClient == client) {
             replyText(client, QStringLiteral("trx:%1,true;").arg(request.trx));
         } else {
+            // Keyed by something other than this client's TCI PTT: operator
+            // MOX, VOX, tune, hardware PTT or another station. TCI does not
+            // take over that over, so the key-up is not carried out (#7970).
+            // TCI has no refusal reply: a trx line from the server states a
+            // transceiver's state (TCI 2.1 §3.1, §4.7 note 6). So answer with
+            // this receiver's actual state, as the keyed-edge broadcast named
+            // it: true when it is the receiver on the air, false otherwise.
+            // No client holds TCI PTT here, so broadcastActualTxState() named
+            // the TX slice's trx, as this does.
+            const bool onAir = m_trxMap.trxForSlice(m_model, m_model->txSlice())
+                == effectiveTrx(client, request.trx);
+            qCWarning(lcCat) << "TCI PTT: trx" << request.trx
+                             << "not carried out - the radio is already transmitting and TCI PTT is not keying it"
+                             << "peer=" << client->peerAddress().toString();
             retireTrxRequest(client, txRequest);
+            if (receiver && requester) {
+                replyText(requester, QStringLiteral("trx:%1,%2;")
+                                         .arg(request.trx)
+                                         .arg(onAir ? "true" : "false"));
+            }
         }
         return;
     }
@@ -4027,10 +4072,9 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
                       .arg(trx).arg(locked ? "true" : "false"));
     });
 
-    // GUI focus → `active_slice:trx;` broadcast (#4160) so control surfaces follow
-    // the operator. Only the true edge is relayed (the gaining slice's edge is
-    // authoritative). Focus is remembered by slice identity, since trx is
-    // positional (see publishActiveTrx()).
+    // Control surfaces follow GUI focus through the opt-in extension. Only
+    // the gaining slice's edge is authoritative, and the sticky map converts
+    // its identity to a TCI receiver number.
     connect(slice, &SliceModel::activeChanged, this, [this, slice](bool active) {
         if (!active) return;
         m_activeSlice = slice;
@@ -4202,7 +4246,7 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
     wireValue(&SliceModel::xitChanged, "xit_offset",
               [slice] { return QString::number(slice->xitFreq()); });
     wireValue(&SliceModel::agcModeChanged, "agc_mode",
-              [slice] { return slice->receiveAgcMode().toLower(); });
+              [slice] { return TciProtocol::tciAgcMode(slice->receiveAgcMode()); });
     const auto announceAgcGain = wireValue(&SliceModel::agcThresholdChanged, "agc_gain",
         [slice] { return QString::number(TciProtocol::agcGainDb(slice)); });
     connect(slice, &SliceModel::externalReceiveAgcThresholdChanged, this,
@@ -6361,7 +6405,7 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
         if (!m_model) {
             return;
         }
-        // Never key for a client that has gone away; a stop always applies.
+        // Never key for a client that has gone away.
         if (request.tune && !(client && client->live())) {
             return;
         }
@@ -6373,11 +6417,22 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
             if (!joining) {
                 m_tuneClient = client;
                 m_tuneClientTrx = request.trx;
+                // A repeated start changes nothing, so it does not restart
+                // TCI 2.1 §3.5's window.
+                m_tuneClientChangedAtMs = m_tuneNow();
             }
             tx.startTune(TransmitModel::PttSource::Dax);
             if (!joining && !tx.isTuning()) {
                 m_tuneClient.clear();
             }
+        } else if (m_tuneClient && m_tuneClient != client && m_tuneClient->live()
+                   && m_tuneNow() - m_tuneClientChangedAtMs < kTuneClientHoldMs) {
+            // TCI 2.1 §3.5: another client cannot take control of the tune
+            // until 200 ms after the client started it (#5873). Every non-TCI
+            // stop still applies, and the operator's tune stays stoppable over
+            // TCI (#6200).
+            qCWarning(lcCat) << "TCI: tune stop ignored: another client started the tune"
+                             << (m_tuneNow() - m_tuneClientChangedAtMs) << "ms ago";
         } else {
             tx.stopTune();
         }
@@ -6386,11 +6441,11 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
     }, Qt::QueuedConnection);
 }
 
-// keyer: keys through this client's TX producer. The key-up reuses the
-// key-down's request, so it can only release a key this client pressed, never
-// the operator's or another client's (#5873). A key-down refused while host CW
-// text plays leaves nothing held, so its key-up is ignored (#7347 ruling); one
-// the radio declined while practising holds its practice sidetone instead.
+// keyer: keys through this client's TX producer; the key-up reuses the
+// key-down's request, so it releases only this client's key (#5873). A refused
+// key-down holds nothing, so its key-up is ignored (#7347); a declined one while
+// practising holds its sidetone. A timed key-down is released through that key-up
+// path. A key-down from a client other than the TCI PTT owner is refused.
 void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRequest& request)
 {
     if (!m_model || !client) {
@@ -6402,7 +6457,7 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
     TxCoordinator::Request input;
     if (request.down) {
         ClientState* state = clientStateFor(client);
-        if (!state || !client->live() || state->keyerHeld) {
+        if (!state || !client->live()) {
             return;
         }
         input = client->ingressRequest ? *client->ingressRequest : state->txProducer.request();
@@ -6419,7 +6474,24 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
             releaseTciKeyer(*state);
             return;
         }
-        if (!client->live() || state->keyerHeld) {
+        if (!client->live()) {
+            return;
+        }
+        // TCI PTT has one owner: while another client holds it, this client's
+        // key-down is refused, as its trx: is, and holds nothing, so its key-up
+        // lifts nothing. keyer: has no reply; the refusal is logged once a run.
+        if (m_tciPttClient && m_tciPttClient != client) {
+            if (!state->keyerRefusalLogged) {
+                state->keyerRefusalLogged = true;
+                qCWarning(lcCat) << "TCI keyer: key-down declined - another client holds TCI PTT"
+                                 << "peer=" << client->peerAddress().toString();
+            }
+            return;
+        }
+        state->keyerRefusalLogged = false;
+        if (state->keyerHeld) {
+            // Still down: only its pending release is replaced or cancelled.
+            armTciKeyerRelease(client, *state, request.durationMs);
             return;
         }
         state->keyerRequest = input;
@@ -6432,11 +6504,32 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
             state->keyerRequest = {};
             state->keyerHeld = false;
         }
+        if (state->keyerHeld) {
+            armTciKeyerRelease(client, *state, request.durationMs);
+        }
     }, Qt::QueuedConnection);
+}
+
+// The release is this client's own key-up, so it lifts only what this client
+// holds; a later keyer command or a release cancels it.
+void TciServer::armTciKeyerRelease(TciClient* client, ClientState& state, int durationMs)
+{
+    const quint64 generation = ++state.keyerReleaseGeneration;
+    if (durationMs <= 0) {
+        return;
+    }
+    QTimer::singleShot(std::chrono::milliseconds(durationMs), Qt::PreciseTimer, this,
+                       [this, client = QPointer<TciClient>(client), generation]() {
+        ClientState* held = client ? clientStateFor(client) : nullptr;
+        if (held && held->keyerReleaseGeneration == generation) {
+            releaseTciKeyer(*held);
+        }
+    });
 }
 
 void TciServer::releaseTciKeyer(ClientState& state)
 {
+    ++state.keyerReleaseGeneration;
     if (!state.keyerHeld) {
         return;
     }

@@ -21,6 +21,7 @@
 #include "models/AntennaGeniusModel.h"
 #include "models/MicrohamTrioModel.h"
 #include "models/SliceLinkPolicy.h"
+#include "models/SwrSweepTarget.h"
 #include "core/AppSettings.h"
 #include "core/FirmwareCurrency.h"
 #include "models/VoiceKeyerSource.h"
@@ -45,8 +46,7 @@
 #ifdef HAVE_WEBSOCKETS
 #include "core/TciServer.h"
 #endif
-#include "core/backends/flex/SmartLinkClient.h"
-#include "core/backends/flex/WanConnection.h"
+#include "models/SmartLinkAccountModel.h"
 #include "core/CwDecoder.h"
 #include "models/CwRxModel.h"
 #include "core/CwCallsignSpotter.h"
@@ -142,6 +142,10 @@ class QSystemTrayIcon;
                                    // PersistentDialog visible at point of use.
 
 class QStackedWidget;
+
+namespace AetherSDR::WindowChrome {
+enum class NativeRectSource;
+}
 
 namespace AetherSDR {
 
@@ -402,10 +406,13 @@ protected:
     // client area (#6303).
     QRect nativeClientRect() const;
     void setNativeClientRect(const QRect& client);
+    QRect nativeNormalRect() const;
+    void setNativeNormalRect(const QRect& normal);
     // Per window role ("main", "fullMode", "minimalMode") through the
-    // WindowChrome::kNativeGeometryKey document; only in the normal state
-    // under the expanded client area, the only place Qt's margins are wrong.
-    bool nativeClientRectRestorable() const;
+    // WindowChrome::kNativeGeometryKey document; only under the expanded
+    // client area, the only place Qt's margins are wrong. A maximized window
+    // uses its normal rect.
+    WindowChrome::NativeRectSource nativeRectSource() const;
     void saveNativeClientRect(const QString& role);
     void restoreNativeClientRect(const QString& role);
     // Windows 11: colour the DWM window border to color.background.app.
@@ -435,9 +442,10 @@ private slots:
     void onConnectionStateChanged(bool connected);
     void adjustCatPortCounts(bool connected);  // called from onConnectionStateChanged
     void onConnectionError(const QString& msg);
+    void showTerminalConnectionFailure(const QString& message);
     // GHSA-wfx7-w6p8-4jr2 phase 2 (#2951): show mismatch modal and
     // forward the operator's decision back to the WanConnection.
-    void onWanCertFingerprintMismatch(const QString& host,
+    void onWanCertFingerprintMismatch(quint64 attempt, const QString& host,
                                       const QString& expectedHex,
                                       const QString& presentedHex);
     void onRadioMessage(const QString& text, MessageSeverity severity);
@@ -531,6 +539,9 @@ private:
                                       const QAudioDevice& outputDevice,
                                       bool reinitializePcInput);
     SliceModel* activeSlice() const;
+    SliceModel* controlSlice() const;
+    PanadapterModel* controlPanadapter() const;
+    bool splitBadgeShown() const;
 
     // Push the connected backend's reported tuning range into one overlay
     // menu's band panel, so bands the radio cannot reach are disabled rather
@@ -1332,6 +1343,7 @@ private:
     void refreshNetworkQualityIndicators();
     void startWanRadioConnect(const WanRadioInfo& info, bool promptForClientSlots = true);
     void requestWanReconnect();
+    void endWanReconnect(const QString& reason);
     void showForcedDisconnectDialog(bool wasWan, const RadioInfo& radioInfo, const WanRadioInfo& wanInfo);
     void setPaTempDisplayUnit(bool useFahrenheit);
     void setPanadapterConnectionAnimation(bool visible, const QString& label = {});
@@ -1372,6 +1384,8 @@ private:
     void saveSwrSweepCsv();
     void advanceSwrSweep();
     void finishSwrSweep(bool aborted, const QString& reason = {});
+    bool swrSweepTargetReady(const SwrSweepTarget& target, const QString& pan,
+                             std::optional<double> frequency) const;
     void beginSwrSweepRf();
     void finishSwrSweepAfterTuneStopped();
     void completeSwrSweepFinish();
@@ -1446,6 +1460,7 @@ private:
     DxccColorProvider m_dxccProvider;
     AudioEngine*      m_audio{nullptr};
     AetherDspModePolicy m_aetherDspModePolicy;
+    bool m_nr2DisabledForCompression{false};
     QThread*          m_audioThread{nullptr};
     QMediaDevices*    m_audioDeviceMonitor{nullptr};
     QTimer            m_audioDeviceChangeTimer;
@@ -1508,8 +1523,7 @@ private:
     TciServer* tciServer() const { return m_session->tciServer(); }
     FreeDvReporterDialog*  m_freedvReporterDialog{nullptr};
 #endif
-    SmartLinkClient   m_smartLink;
-    WanConnection     m_wanConnection;
+    SmartLinkAccountModel& m_smartLink{m_radioModel.smartLinkAccounts()};
     AntennaGeniusModel m_antennaGenius;
     TgxlConnection    m_tgxlConn;        // direct TCP 9010 to TGXL for manual relay control
     PgxlConnection    m_pgxlConn;        // direct TCP 9008 to PGXL for telemetry
@@ -1837,7 +1851,9 @@ private:
     // paramActionTrace signal (worker thread cannot call them directly). (#502)
     QHash<QString, std::function<void(float)>> m_midiSetters;
     QHash<QString, std::function<float()>>     m_midiGetters;
+    QSet<QString>                              m_midiToggleIds;
 #endif
+    std::optional<QPointer<SliceModel>>        m_midiToggleSlice;
 
     // GUI — left sidebar
     AntennaAnalyzerModel* m_antennaAnalyzer{nullptr};
@@ -2067,8 +2083,9 @@ private:
     QHash<QString, int> m_profileLoadPendingFftYpixels;
     QHash<QString, qint64> m_profileLoadPanDimensionsSettlingUntilMs;
 
-    // Pending WAN radio (between requestConnect and connectReady)
+    // Selected WAN radio retained for explicit UI reconnect policy.
     WanRadioInfo     m_pendingWanRadio;
+    QString          m_pendingWanAccount; // account the pending radio belongs to
     QTimer           m_wanReconnectTimer;
     bool             m_wanReconnectAttemptInProgress{false};
 
@@ -2310,6 +2327,7 @@ private:
     // so they push every change into the engine identically.
     void wireAetherDspWidget(class AetherDspWidget* widget);
     void updateAetherDspModePolicy();
+    void persistAetherDspSelection();
     QString activeAetherDspMethod() const;
     void setAetherDspMethodEnabled(const QString& method, bool enabled);
     class ClientCompEditor* m_clientCompEditor{nullptr}; // lazy — created on first Edit… click
@@ -2414,9 +2432,11 @@ private:
         int originalTunePower{0};
         int sweepTunePower{1};
         bool tuneStarted{false};
+        bool viewMoved{false};   // the sweep has moved the slice and pan
         bool finalAborted{false};
         bool clearPlotOnFinish{false};
-        bool tgxlOriginalOperate{false};
+        SwrSweepTarget target;
+        quint64 stopReceipt{0};
         bool tgxlOriginalBypass{false};
         bool tgxlBypassRequested{false};
         bool tgxlRestoreNeeded{false};

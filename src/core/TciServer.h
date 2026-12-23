@@ -299,6 +299,8 @@ private:
     void broadcastTxPermission(SliceModel* slice);
     void broadcastTxPermissions();
     void publishActiveTrx();
+    QString activeSliceStateLine() const;
+    void registerActiveSliceGroup();
     SliceModel* sliceForPanId(const QString& panId) const;
     void broadcast(const QString& msg);
     // The extension set's one gate: nothing reaches a client that has not
@@ -518,6 +520,7 @@ private:
     void sendClientText(TciClient* socket, const QString& message);
     void noteClientSocketError(TciClient* socket, int error);
     void releaseTciKeyer(ClientState& state);
+    void armTciKeyerRelease(TciClient* client, ClientState& state, int durationMs);
     QJsonObject disconnectSnapshot(const ClientState& client,
                                    const TciClient* socket) const;
 
@@ -557,6 +560,11 @@ private:
         // keyerHeld, not keyerRequest.valid(): a revoked request still owes its key-up.
         TxCoordinator::Request keyerRequest;
         bool keyerHeld{false};
+        // Bumped by every keyer command and release: a timed element's
+        // release fires only while it is still the latest.
+        quint64 keyerReleaseGeneration{0};
+        // A key-down refused for another client's TCI PTT has been logged.
+        bool keyerRefusalLogged{false};
         DaxTxAudioPermit pttDaxPermit{DaxTxAudioPermit::blocked()};
         bool pttWantsAudio{false};
         std::optional<DaxTxAudioPermit> ingressDaxPermit;
@@ -906,6 +914,11 @@ private:
     bool m_lastTuneSent { false };   // tune state as last broadcast (#3327)
     QPointer<TciClient> m_tuneClient;  // the TCI client whose request started the tune
     int m_tuneClientTrx { 0 };
+    // TCI 2.1 §3.5: another client may stop the owner's tune once 200 ms have
+    // passed after the client started it. Monotonic; a test seam.
+    static constexpr qint64 kTuneClientHoldMs = 200;
+    qint64 m_tuneClientChangedAtMs { 0 };
+    std::function<qint64()> m_tuneNow { [] { return TxCoordinator::monotonicMs(); } };
     bool m_tuneBroadcastQueued { false };
     QList<QPair<QPointer<TciClient>, int>> m_tuneRequesters;  // owed an answer
     float             m_cachedSLevel[8]{-130,-130,-130,-130,-130,-130,-130,-130};

@@ -53,11 +53,13 @@ void DxccWorkedStatus::add(const QsoRecord& r, const CtyDatParser* cty)
         if (!base.isEmpty() && r.qsoDate.isValid() && r.qsoDate > m_lastQso.value(base))
             m_lastQso.insert(base, r.qsoDate);
         if (!r.dxccPrefix.isEmpty()) {
-            insertKeys(kEntity, r.dxccPrefix, band, r.modeGroup, r.mode);
             // The call's own entry, with cty.dat's per-call zone and continent overrides (as WorkedBefore
             // looks each logged call up), else the entity's.
             const DxccEntity* e = (cty && !r.callsign.isEmpty()) ? cty->entityForCallsign(r.callsign) : nullptr;
-            if (cty && (!e || e->primaryPrefix != r.dxccPrefix)) e = cty->entityByPrefix(r.dxccPrefix);
+            if (cty && (!e || e->dxccPrefix != r.dxccPrefix)) e = cty->entityByPrefix(r.dxccPrefix);
+            // The entity cty.dat lists the call under, as WSJT-X counts it: Sicily is not Italy here.
+            // m_worked, below, counts the DXCC entity.
+            insertKeys(kEntity, e ? e->primaryPrefix : r.dxccPrefix, band, r.modeGroup, r.mode);
             if (e) {
                 insertKeys(kContinent, e->continent, band, r.modeGroup, r.mode);
                 insertKeys(kCqZone, QString::number(e->cqZone), band, r.modeGroup, r.mode);

@@ -620,7 +620,7 @@ QLabel* makeWrappedLabel(const QString& text, const char* style = nullptr)
     return label;
 }
 
-QString smartLinkUserText(const SmartLinkClient* client)
+QString smartLinkUserText(const SmartLinkAccountModel* client)
 {
     if (!client)
         return QStringLiteral("Sign in to see radios at remote stations.");
@@ -2670,13 +2670,13 @@ void ConnectionPanel::onWanDisconnectClientsClicked()
     emit wanDisconnectClientsRequested(m_wanRadios[row]);
 }
 
-void ConnectionPanel::setSmartLinkClient(SmartLinkClient* client)
+void ConnectionPanel::setSmartLinkAccountModel(SmartLinkAccountModel* client)
 {
     m_smartLink = client;
     if (!client)
         return;
 
-    connect(client, &SmartLinkClient::authenticated, this, [this] {
+    connect(client, &SmartLinkAccountModel::authenticated, this, [this] {
         if (m_smartLink->accountId() == QLatin1String("legacy")
             && ConnectionWorkspace::find(m_workspace.value("accounts").toArray(), "legacy").isEmpty()) {
             QJsonObject next = m_workspace;
@@ -2693,7 +2693,7 @@ void ConnectionPanel::setSmartLinkClient(SmartLinkClient* client)
         updateSmartLinkUi();
     });
 
-    connect(client, &SmartLinkClient::serverConnected, this, [this] {
+    connect(client, &SmartLinkAccountModel::serverConnected, this, [this] {
         QTimer::singleShot(500, this, [this] {
             if (m_smartLink && m_smartLink->isAuthenticated()) {
                 setAccountLine(smartLinkUserText(m_smartLink), AccountTone::Info);
@@ -2702,7 +2702,7 @@ void ConnectionPanel::setSmartLinkClient(SmartLinkClient* client)
         });
     });
 
-    connect(client, &SmartLinkClient::serverDisconnected, this, [this] {
+    connect(client, &SmartLinkAccountModel::serverDisconnected, this, [this] {
         if (!m_smartLink || !m_smartLink->isAuthenticated()) {
             if (m_slUserLabel->text().trimmed().isEmpty())
                 setAccountLine(QStringLiteral("Sign in to see radios at remote stations."), AccountTone::Hint);
@@ -2710,15 +2710,24 @@ void ConnectionPanel::setSmartLinkClient(SmartLinkClient* client)
         updateSmartLinkUi();
     });
 
-    connect(client, &SmartLinkClient::authFailed, this, [this](const QString& err) {
+    connect(client, &SmartLinkAccountModel::accountChangeRefused, this, [this](const QString& reason) {
+        m_passwordEdit->clear();
+        setAccountLine(reason, AccountTone::Error);
+        updateSmartLinkUi();
+    });
+    connect(client, &SmartLinkAccountModel::authFailed, this, [this](const QString& err) {
         m_passwordEdit->clear();
         m_loginBtn->setText("Sign In");
         m_loginBtn->setEnabled(true);
         setAccountLine(QStringLiteral("SmartLink sign-in failed: ") + err, AccountTone::Error);
         updateSmartLinkUi();
+        failStartupSmartLink(tr("SmartLink sign-in failed: %1").arg(err));
+    });
+    connect(client, &SmartLinkAccountModel::savedCredentialUnavailable, this, [this] {
+        failStartupSmartLink(tr("Sign in to SmartLink to reach your last radio."));
     });
 
-    connect(client, &SmartLinkClient::radioListReceived, this,
+    connect(client, &SmartLinkAccountModel::radioListReceived, this,
             [this](const QList<WanRadioInfo>& radios) {
         m_wanRadios.clear();
         m_wanList->clear();
@@ -2733,6 +2742,9 @@ void ConnectionPanel::setSmartLinkClient(SmartLinkClient* client)
 
         updateSmartLinkUi();
         resumeWorkspaceSmartLink();
+        if (m_smartLink->isAuthenticated()) {
+            failStartupSmartLink(tr("Your last radio is offline or unavailable to the selected SmartLink account."));
+        }
     });
 
     const QString selectedAccount = m_workspace.value("selectedAccount").toString();
@@ -2745,11 +2757,14 @@ void ConnectionPanel::setSmartLinkClient(SmartLinkClient* client)
     if (!account.value("email").toString().isEmpty()) {
         m_emailEdit->setText(account.value("email").toString());
     }
+    armStartupSmartLink();
     // Only probe SmartLink's OS keychain refresh token when this profile has a
     // configured account (or an already-authenticated client is attached), so a
     // fresh AETHER_SETTINGS_DIR profile never reads the host keychain at startup.
     if (hasSavedAccount || client->isAuthenticated()) {
         client->tryAutoLogin();
+    } else {
+        failStartupSmartLink(tr("Sign in to SmartLink to reach your last radio."));
     }
     updateSmartLinkUi();
 }
@@ -4633,6 +4648,7 @@ void ConnectionPanel::cancelConnectionAttempt()
         setManualMessage(QString());
     }
     m_pendingSmartLinkConnection = {};
+    m_startupSmartLinkSerial.clear();
     m_pendingWorkspaceStation.clear();
     m_pendingWorkspaceConnection.clear();
     m_attemptTarget = {};
@@ -5100,7 +5116,7 @@ void ConnectionPanel::buildWorkspace(QVBoxLayout* root)
         });
     }
     qobject_cast<QVBoxLayout*>(m_modeStack->widget(SmartLinkMode)->layout())->insertLayout(0, accountRow);
-    if (!SmartLinkClient::persistentStoreAvailable()) {
+    if (!SmartLinkAccountModel::persistentStoreAvailable()) {
         qobject_cast<QVBoxLayout*>(m_modeStack->widget(SmartLinkMode)->layout())->insertWidget(1,
             makeWrappedLabel(tr("This build keeps SmartLink credentials for this session only. Account names remain saved."), kHintLabelStyle));
     }
@@ -5566,6 +5582,57 @@ void ConnectionPanel::resumeWorkspaceSmartLink()
         }
     }
     setStatusText(tr("This radio is offline or unavailable to the selected SmartLink account. Waiting for an updated list."));
+}
+
+void ConnectionPanel::armStartupSmartLink()
+{
+    const auto& settings = AppSettings::instance();
+    const QString serial = settings.value("LastConnectedRadioSerial").toString();
+    const QJsonObject switcher = QJsonDocument::fromJson(settings.value("RadioSwitcher", "{}").toString().toUtf8()).object();
+    if (serial.isEmpty() || switcher.value("lastSmartLinkSerial").toString() != serial
+        || settings.value("AutoConnectToLastRadio", "True").toString() != QLatin1String("True")) { return; }
+    constexpr int kLanDiscoveryWindowMs = 3000;
+    constexpr int kSmartLinkDeadlineMs = 20000;
+    m_startupSmartLinkSerial = serial;
+    m_startupLanWindow = new QTimer(this);
+    m_startupLanWindow->setObjectName(QStringLiteral("startupLanWindow"));
+    m_startupLanWindow->setSingleShot(true);
+    connect(m_startupLanWindow, &QTimer::timeout, this, &ConnectionPanel::resolveStartupSmartLink);
+    m_startupLanWindow->start(kLanDiscoveryWindowMs);
+    auto* deadline = new QTimer(this);
+    deadline->setObjectName(QStringLiteral("startupSmartLinkDeadline"));
+    deadline->setSingleShot(true);
+    connect(deadline, &QTimer::timeout, this, [this] {
+        failStartupSmartLink(tr("SmartLink did not return your radio list in time."));
+    });
+    deadline->start(kSmartLinkDeadlineMs);
+}
+
+void ConnectionPanel::failStartupSmartLink(const QString& reason)
+{
+    m_startupSmartLinkFailure = reason;
+    resolveStartupSmartLink();
+}
+
+void ConnectionPanel::resolveStartupSmartLink()
+{
+    if (!m_smartLink || m_startupSmartLinkSerial.isEmpty() || m_startupLanWindow->isActive()) { return; }
+    const auto matches = [serial = m_startupSmartLinkSerial](const auto& radio) { return radio.serial == serial; };
+    if (std::any_of(m_radios.cbegin(), m_radios.cend(), matches)) {
+        m_startupSmartLinkSerial.clear();
+        return;
+    }
+    const auto found = std::find_if(m_wanRadios.cbegin(), m_wanRadios.cend(), matches);
+    if (m_smartLink->isAuthenticated() && found != m_wanRadios.cend()) {
+        const WanRadioInfo radio = *found;
+        m_startupSmartLinkSerial.clear();
+        emit startupSmartLinkRadioFound(radio);
+        return;
+    }
+    if (m_startupSmartLinkFailure.isEmpty()) { return; }
+    m_startupSmartLinkSerial.clear();
+    setCurrentMode(SmartLinkMode);
+    emit startupConnectUnavailable(m_startupSmartLinkFailure);
 }
 
 void ConnectionPanel::refreshWorkspaceAccounts()

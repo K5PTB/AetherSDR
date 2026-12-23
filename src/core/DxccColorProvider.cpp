@@ -121,7 +121,7 @@ void DxccColorProvider::addQso(QsoRecord record)
     if (m_ownKeys.contains(key)) return;   // already known (the log read at startup, or the same QSO twice)
     m_ownKeys.insert(key);
     if (record.dxccPrefix.isEmpty())
-        record.dxccPrefix = m_ctyParser.resolvePrimaryPrefix(record.callsign);
+        record.dxccPrefix = m_ctyParser.resolveDxccPrefix(record.callsign);
     m_own.append(record);
     if (!m_importKeys.contains(key)) m_workedStatus.add(record, &m_ctyParser);
     emit importFinished(m_workedStatus.totalQsos(), m_workedStatus.entityCount());
@@ -136,7 +136,7 @@ int DxccColorProvider::loadOwnLog(const QString& path)
         if (m_ownKeys.contains(key)) continue;
         m_ownKeys.insert(key);
         if (r.dxccPrefix.isEmpty())
-            r.dxccPrefix = m_ctyParser.resolvePrimaryPrefix(r.callsign);
+            r.dxccPrefix = m_ctyParser.resolveDxccPrefix(r.callsign);
         m_own.append(r);
         if (!m_importKeys.contains(key)) m_workedStatus.add(r, &m_ctyParser);
     }
@@ -252,7 +252,7 @@ DxccStatus DxccColorProvider::statusForSpot(const QString& callsign,
                                             double freqMhz,
                                             const QString& mode) const
 {
-    const QString prefix = m_ctyParser.resolvePrimaryPrefix(callsign);
+    const QString prefix = m_ctyParser.resolveDxccPrefix(callsign);
     if (prefix.isEmpty()) return DxccStatus::Unknown;
 
     const QString band = freqToBand(freqMhz);

@@ -17,6 +17,7 @@
 #include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
 #include "FrequencyEntryParser.h"
 #include "GuardedSlider.h"
+#include "SquelchSlider.h"
 #include "CenterMarkSlider.h"
 #include "ComboStyle.h"
 #include "InteractionSettings.h"
@@ -1008,21 +1009,14 @@ void RxApplet::buildUI()
         m_sqlBtn->setFixedWidth(52);
         row->addWidget(m_sqlBtn);
 
-        m_sqlSlider = new GuardedSlider(Qt::Horizontal);
+        m_sqlSlider = new SquelchSlider(this);
         m_sqlSlider->setRange(0, 100);
         m_sqlSlider->setValue(20);
-        static_cast<GuardedSlider*>(m_sqlSlider)->setDragValueFormatter([this](int v) {
+        m_sqlSlider->setDragValueFormatter([this](int v) {
             if (m_sqlMode == SqlMode::Auto)
                 return QStringLiteral("%1 dB").arg(v);
             return QString::number(v);
         });
-        applyPrimarySliderStyle(m_sqlSlider);
-        // A closed squelch gate dims the fill. One sheet with a property rule:
-        // a gate flip re-polishes rather than re-resolving it (#6552).
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_sqlSlider,
-            primarySliderStyleTemplate() + QStringLiteral(
-                "QSlider[squelchGate=\"closed\"]::sub-page:horizontal"
-                " { background: {{color.slider.foreground.gateClosed}}; }"));
         row->addWidget(m_sqlSlider, 1);
 
         applySqlModeVisuals();
@@ -1468,41 +1462,77 @@ SquelchGateState RxApplet::shownSquelchGate() const
     return m_slice->squelchGate();
 }
 
-void RxApplet::applySqlGateVisuals()
+SquelchSlider::SquelchSlider(QWidget* parent)
+    : GuardedSlider(Qt::Horizontal, parent)
 {
-    if (!m_sqlSlider) {
-        return;
+    ThemeManager::instance().applyStyleSheet(this,
+        primarySliderStyleTemplate() + QStringLiteral(
+            "QSlider[squelchGate=\"closed\"]::sub-page:horizontal"
+            " { background: {{color.slider.foreground.gateClosed}}; }"));
+    m_settle.setSingleShot(true);
+    m_settle.setInterval(250);
+    connect(&m_settle, &QTimer::timeout, this, &SquelchSlider::announceGate);
+}
+
+// Replace only our suffix. A mode or availability change can supply a new
+// base description while a gate announcement is pending.
+static QString withGateLine(QString text, QChar separator, const QString& oldLine,
+                            const QString& newLine)
+{
+    if (!oldLine.isEmpty() && text.endsWith(separator + oldLine)) {
+        text.chop(oldLine.size() + 1);
     }
-    const SquelchGateState gate = shownSquelchGate();
-    // Closed takes the dimmed fill (the sheet's squelchGate rule); open and
-    // unreported keep the applet's.
-    const QString gateName = gate == SquelchGateState::Open ? QStringLiteral("open")
-        : gate == SquelchGateState::Closed ? QStringLiteral("closed") : QString();
-    if (m_sqlSlider->property("squelchGate").toString() != gateName) {
-        m_sqlSlider->setProperty("squelchGate", gateName);
-        m_sqlSlider->style()->unpolish(m_sqlSlider);
-        m_sqlSlider->style()->polish(m_sqlSlider);
-        m_sqlSlider->update();
+    if (!newLine.isEmpty()) {
+        text += separator + newLine;
     }
+    return text;
+}
+
+void SquelchSlider::setGate(SquelchGateState gate)
+{
+    QString name;
     QString line;
     if (gate == SquelchGateState::Open) {
-        line = tr("Gate open: audio passes.");
+        name = QStringLiteral("open");
+        line = RxApplet::tr("Gate open: audio passes.");
     } else if (gate == SquelchGateState::Closed) {
-        line = tr("Gate closed: audio muted.");
+        name = QStringLiteral("closed");
+        line = RxApplet::tr("Gate closed: audio muted.");
     }
-    // Only our own line is replaced, so a tooltip set elsewhere (a mode's
-    // unavailability reason) survives a gate change.
-    const auto withLine = [&](QString text, QLatin1Char sep) {
-        const QString old = sep + m_paintedSquelchGateLine;
-        if (!m_paintedSquelchGateLine.isEmpty() && text.endsWith(old)) {
-            text.chop(old.size());
+    if (property("squelchGate").toString() != name) {
+        setProperty("squelchGate", name);
+        style()->unpolish(this);
+        style()->polish(this);
+        update();
+    }
+    setToolTip(withGateLine(toolTip(), u'\n', m_liveLine, line));
+    if (m_liveLine != line) {
+        m_liveLine = line;
+        if (line.isEmpty()) {
+            m_settle.stop();
+        } else {
+            m_settle.start();
         }
-        return line.isEmpty() ? text : text + sep + line;
-    };
-    m_sqlSlider->setToolTip(withLine(m_sqlSlider->toolTip(), QLatin1Char('\n')));
-    m_sqlSlider->setAccessibleDescription(
-        withLine(m_sqlSlider->accessibleDescription(), QLatin1Char(' ')));
-    m_paintedSquelchGateLine = line;
+    }
+    if (!m_settle.isActive()) {
+        announceGate();
+    }
+}
+
+void SquelchSlider::announceGate()
+{
+    const QString text = withGateLine(accessibleDescription(), u' ', m_announcedLine, m_liveLine);
+    m_announcedLine = m_liveLine;
+    if (text != accessibleDescription()) {
+        setAccessibleDescription(text);
+    }
+}
+
+void RxApplet::applySqlGateVisuals()
+{
+    if (m_sqlSlider) {
+        m_sqlSlider->setGate(shownSquelchGate());
+    }
 }
 
 void RxApplet::applySqlButtonDescription()
@@ -2157,10 +2187,14 @@ void RxApplet::updateSliceButtons(const QList<SliceModel*>& slices, int activeSl
 void RxApplet::setSlice(SliceModel* slice)
 {
     m_pendingSquelchWrites.flush();
+    if (m_slice != slice) {
+        m_sqlSlider->setGate(SquelchGateState::Unavailable);
+    }
     if (m_slice) disconnectSlice(m_slice);
     m_slice = slice;
     loadClientSquelchIntent();
     if (m_slice) connectSlice(m_slice);
+    applySqlGateVisuals();
     syncAutoAgcThreshold();
     updateFreqLabel();
 }
@@ -2207,6 +2241,7 @@ void RxApplet::setRadioModel(RadioModel* radioModel)
         ? exclusiveSquelchScaleValue(m_radioModel->backendCapabilities().squelchLevelScale) : std::nullopt;
     m_squelchGateModes = m_radioModel && m_radioModel->isConnected()
         ? m_radioModel->backendCapabilities().squelchGateModes : QStringList{};
+    applySqlGateVisuals();
     if (!m_radioModel) {
         m_filterPassband->setEnabled(true);
         m_filterPassband->setAccessibleDescription(
@@ -2882,6 +2917,9 @@ void RxApplet::connectSlice(SliceModel* s)
         m_filterPassband->setMode(mode);
         refreshFilterWidth();
     });
+    connect(s, &SliceModel::rttyShiftChanged, this, [this](int) {
+        refreshRttyFilterFloor();
+    });
     // Keep the width label switching between "AUTO" and the number as the
     // adaptive filter engages/disengages, matching the VFO flag. (#3945 review)
     connect(s, &SliceModel::adaptiveActiveChanged, this, [this](bool) {
@@ -2987,8 +3025,7 @@ void RxApplet::connectSlice(SliceModel* s)
         // the button's enabled state can still describe the previous mode.
         const bool radioEnablesManual =
             on && m_sqlMode == SqlMode::Off
-            && squelchAvailableInMode(m_slice->mode())
-            && (externalReceive || !m_slice->restoreManualSquelchAfterMode());
+            && squelchAvailableInMode(m_slice->mode());
         // In Auto mode the slider represents the operator-chosen dB margin,
         // NOT the algorithm-suggested threshold — skip the value update so
         // the algorithm's tick-by-tick setSquelch echoes don't overwrite
@@ -3078,6 +3115,15 @@ void RxApplet::connectSlice(SliceModel* s)
 
     connect(s, &SliceModel::squelchGateChanged, this, [this] { applySqlGateVisuals(); });
     connect(s, &SliceModel::modeChanged, this, [this] { applySqlGateVisuals(); });
+    connect(s, &SliceModel::squelchModeReportSettled, this, [this] {
+        if (!m_slice || usingExternalReceiveSquelch() || m_clientSqlAwaitingReport
+            || !squelchAvailableInMode(m_slice->mode())) {
+            return;
+        }
+        if (m_slice->receiveSquelchOn() && m_sqlMode == SqlMode::Off) {
+            setSqlMode(SqlMode::Manual, /*propagateToRadio=*/false);
+        }
+    });
     connect(s, &SliceModel::squelchChanged, this, [this, applySquelchState](bool on, int level) {
         if (m_slice && m_slice->externalReceiveReplacementActive()) {
             return;
@@ -3509,22 +3555,27 @@ void RxApplet::updateModeSettings(const QString& mode)
     if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
     applySqlModeVisuals();
     if (sqlDisabled && m_slice) {
-        // CW keeps native SQL untouched; only a suspended Auto session needs
-        // manual recovery. Data modes pair their existing Off override with it.
+        // Keep the operator's threshold separate from the algorithm's last
+        // value. Manual recovery after a data-mode override depends on the
+        // receiver's mode memory (#2504, #7874).
         if (m_slice->displayAutoSquelch() || m_sqlMode == SqlMode::Auto) {
             m_slice->setRestoreManualSquelchAfterMode(true);
         }
         if ((m_slice->receiveSquelchOn() || m_sqlMode == SqlMode::Auto)
             && (mode == "DIGU" || mode == "DIGL" || mode == "NT" || mode == "RTTY"
                 || mode == "DFM")) {
-            m_slice->setRestoreManualSquelchAfterMode(true);
-            m_slice->setSquelch(false, m_slice->receiveSquelchLevel());
+            m_slice->suspendSquelchForDataMode();
         }
         setSqlMode(SqlMode::Off, /*propagateToRadio=*/false);
     } else if (!sqlDisabled && m_slice && !usingExternalReceiveSquelch()
-        && m_slice->restoreManualSquelchAfterMode()) {
-        m_slice->restoreManualSquelchAfterModeChange();
-        setSqlMode(SqlMode::Manual, /*propagateToRadio=*/false);
+               && !m_clientSqlAwaitingReport) {
+        if (m_slice->restoreManualSquelchAfterMode()) {
+            m_slice->restoreManualSquelchAfterModeChange();
+        }
+        if (!m_slice->squelchAwaitingModeReport() && m_slice->receiveSquelchOn()
+            && m_sqlMode == SqlMode::Off) {
+            setSqlMode(SqlMode::Manual, /*propagateToRadio=*/false);
+        }
     }
 
     // Step sizes are radio-authoritative — driven by SliceModel::stepChanged
@@ -3551,7 +3602,26 @@ QVector<int> RxApplet::defaultFilterWidths(const QString& mode) const
             m_receiveFilterControl ? &*m_receiveFilterControl : nullptr);
         return widths.mid(0, 6);
     }
-    return modeSettingsFor(mode).filterWidths;
+    return ModeFilters::raiseRttyFloor(mode, modeSettingsFor(mode).filterWidths,
+        m_receiveFilterControl ? &*m_receiveFilterControl : nullptr,
+        m_slice ? m_slice->rttyShift() : 0);
+}
+
+void RxApplet::refreshRttyFilterFloor()
+{
+    if (!m_slice || m_slice->mode() != "RTTY" || !m_radioFilterWidths.isEmpty()
+        || !AppSettings::instance().value("FilterPresets_RTTY", "").toString().isEmpty()) {
+        return;
+    }
+    const QVector<int> widths = defaultFilterWidths(m_slice->mode());
+    if (widths == m_filterWidths) {
+        return;
+    }
+    m_filterWidths = widths;
+    m_filterCustomLo.fill(INT_MIN, widths.size());
+    m_filterCustomHi.fill(INT_MIN, widths.size());
+    rebuildFilterButtons();
+    updateFilterButtons();
 }
 
 void RxApplet::setRadioFilterWidths(const QList<int>& widthsHz)
@@ -3725,8 +3795,11 @@ void RxApplet::rebuildFilterButtons()
                 menu.addAction("Reset to Default", btn, [this, i] {
                     if (!m_slice) return;
                     const QVector<int> factory = defaultFilterWidths(m_slice->mode());
-                    if (i >= factory.size()) return;
-                    m_filterWidths[i] = factory[i];
+                    const int folded = m_slice->mode() == "RTTY"
+                        ? std::max<int>(0, m_filterWidths.size() - factory.size()) : 0;
+                    const int factoryIndex = std::max(0, i - folded);
+                    if (factoryIndex >= factory.size()) return;
+                    m_filterWidths[i] = factory[factoryIndex];
                     m_filterCustomLo[i] = INT_MIN;
                     m_filterCustomHi[i] = INT_MIN;
                     saveFilterPresets();

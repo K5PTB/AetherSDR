@@ -4,6 +4,7 @@
 #include <QTextStream>
 #include <QRegularExpression>
 #include <algorithm>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -11,43 +12,57 @@ namespace AetherSDR {
 // Helpers
 // ---------------------------------------------------------------------------
 
-// The key of a prefix or call entry: the text before its overrides (AD1CCty.cpp prefix_key: "({[<~").
-static int overridesStart(const QString& tok)
+// An entry's overrides follow its prefix or call: "(CQ)[ITU]<lat/lon>{continent}~UTC~".
+static int overridesStart(const QString& entry)
 {
-    static const QRegularExpression start(R"([\(\[<{~])");
-    return int(tok.indexOf(start));
+    static const QRegularExpression start(R"([(\[<{~])");
+    return static_cast<int>(entry.indexOf(start));
 }
 
-// AD1CCty.cpp override_value: the text between `lb` and the next `ub`.
-static bool overrideValue(const QString& s, QChar lb, QChar ub, QString* v)
+static QString overrideValue(const QString& overrides, QChar open, QChar close)
 {
-    const int pos = int(s.indexOf(lb));
-    if (pos < 0) return false;
-    const int end = int(s.indexOf(ub, pos + 1));
-    *v = end < 0 ? s.mid(pos + 1) : s.mid(pos + 1, end - pos - 1);
-    return true;
+    const qsizetype pos = overrides.indexOf(open);
+    if (pos < 0) return {};
+    const qsizetype end = overrides.indexOf(close, pos + 1);
+    return end < 0 ? QString() : overrides.mid(pos + 1, end - pos - 1).trimmed();
 }
 
-// AD1CCty.cpp fixup: an entry's overrides on a copy of its entity. A value that is not a number is ignored.
-static DxccEntity withOverrides(DxccEntity e, const QString& overrides)
+// A copy of the entity with an entry's overrides applied. A malformed value is ignored.
+static DxccEntity withOverrides(DxccEntity entity, const QString& overrides)
 {
-    QString v;
     bool ok = false;
-    if (overrideValue(overrides, '(', ')', &v)) { const int z = v.toInt(&ok); if (ok) e.cqZone = z; }
-    if (overrideValue(overrides, '[', ']', &v)) { const int z = v.toInt(&ok); if (ok) e.ituZone = z; }
-    if (overrideValue(overrides, '{', '}', &v) && !v.trimmed().isEmpty()) e.continent = v.trimmed().toUpper();
-    if (overrideValue(overrides, '<', '>', &v)) {
-        const QStringList ll = v.split('/');
-        bool okLat = false, okLon = false;
-        const double lat = ll.value(0).toDouble(&okLat);
-        const double lon = ll.value(1).toDouble(&okLon);
-        if (okLat && okLon) {
-            e.latitude = lat;
-            e.longitude = -lon;   // west-positive in the file, as the header
-            e.hasLatLon = true;
+    const int cqZone = overrideValue(overrides, '(', ')').toInt(&ok);
+    if (ok) entity.cqZone = cqZone;
+    const int ituZone = overrideValue(overrides, '[', ']').toInt(&ok);
+    if (ok) entity.ituZone = ituZone;
+    const QString continent = overrideValue(overrides, '{', '}');
+    if (!continent.isEmpty()) entity.continent = continent.toUpper();
+    const QStringList position = overrideValue(overrides, '<', '>').split('/');
+    if (position.size() == 2) {
+        bool lonOk = false;
+        const double lat = position[0].toDouble(&ok);
+        const double lon = position[1].toDouble(&lonOk);
+        if (ok && lonOk) {
+            entity.latitude = lat;
+            entity.longitude = -lon;   // west-positive in the file, as in the header
+            entity.hasLatLon = true;
         }
     }
-    return e;
+    return entity;
+}
+
+// cty.dat marks a WAE-only entity with '*' but doesn't say which DXCC entity it belongs to.
+static QString dxccParent(const QString& primaryPrefix)
+{
+    static const QHash<QString, QString> parents{
+        {QStringLiteral("*4U1V"), QStringLiteral("OE")},   // Vienna Intl Ctr: Austria
+        {QStringLiteral("*GM/S"), QStringLiteral("GM")},   // Shetland Islands: Scotland
+        {QStringLiteral("*IG9"),  QStringLiteral("I")},    // African Italy: Italy
+        {QStringLiteral("*IT9"),  QStringLiteral("I")},    // Sicily: Italy
+        {QStringLiteral("*JW/B"), QStringLiteral("JW")},   // Bear Island: Svalbard
+        {QStringLiteral("*TA1"),  QStringLiteral("TA")},   // European Turkey: Turkey
+    };
+    return parents.value(primaryPrefix, primaryPrefix);
 }
 
 // ---------------------------------------------------------------------------
@@ -83,7 +98,7 @@ bool CtyDatParser::loadFromResource(const QString& resourcePath)
 // cty.dat format:
 //   Entity Name:  CQ:  ITU:  Continent:  lat:  lon:  tz:  PrimaryPrefix:
 //       alias1,alias2,=EXACT1,=EXACT2;
-// Overrides in (), [], {}, <> or ~~ on an entry apply to what it matches; '=' marks an exact call.
+// Overrides in (), [], <> or {} on an alias apply to what it matches; '=' marks an exact call.
 void CtyDatParser::parse(const QStringList& lines)
 {
     m_exactMatch.clear();
@@ -102,8 +117,6 @@ void CtyDatParser::parse(const QStringList& lines)
             return;
 
         m_entityByPrefix.insert(current.primaryPrefix, current);
-        // The primary prefix is the entity's name, not a prefix to match: only the listed entries match (as
-        // AD1CCty, which never registers it; "*4U1V", "3D2/c" and "BS7" are reached by their listed calls).
 
         // Parse accumulated alias buffer
         QString buf = aliasBuffer;
@@ -119,13 +132,13 @@ void CtyDatParser::parse(const QStringList& lines)
             if (tok.isEmpty()) continue;
 
             const bool exact = tok.startsWith('=');
-            const QString body = exact ? tok.mid(1) : tok;
-            const int cut = overridesStart(body);
-            const QString key = (cut < 0 ? body : body.left(cut)).trimmed().toUpper();
-            if (key.isEmpty()) continue;
-            // The first entity listing a key keeps it (AD1CCty's prefixes are one unique index, exact calls
-            // and prefixes together): "=4U1VIC" is Vienna Intl Ctr's, listed before Austria's.
-            if (m_exactMatch.contains(key) || m_prefixTable.contains(key)) continue;
+            const QString entry = exact ? tok.mid(1) : tok;
+            const int cut = overridesStart(entry);
+            const QString key = (cut < 0 ? entry : entry.left(cut)).trimmed().toUpper();
+            // The first entity listing a call or prefix keeps it: 4U1VIC is listed under
+            // Vienna Intl Ctr, then again under Austria.
+            if (key.isEmpty() || m_exactMatch.contains(key) || m_prefixTable.contains(key))
+                continue;
             if (exact) {
                 m_exactMatch.insert(key, current.primaryPrefix);
             } else {
@@ -133,7 +146,7 @@ void CtyDatParser::parse(const QStringList& lines)
                 m_maxPrefixLen = std::max(m_maxPrefixLen, (int)key.length());
             }
             if (cut >= 0)
-                m_overridden.insert(exact ? QStringLiteral("=") + key : key, withOverrides(current, body.mid(cut)));
+                m_overridden.insert(key, withOverrides(current, entry.mid(cut)));
         }
     };
 
@@ -172,9 +185,10 @@ void CtyDatParser::parse(const QStringList& lines)
                 }
             }
             const QString primary = m.captured(7).trimmed();
-            current.primaryPrefix = primary.toUpper();   // the key, unchanged
-            current.waeOnly = primary.startsWith('*');
-            current.displayPrefix = current.waeOnly ? primary.mid(1) : primary;   // AD1CCty.cpp load_cty
+            current.primaryPrefix = primary.toUpper();
+            current.displayPrefix = primary.startsWith('*') ? primary.mid(1) : primary;
+            current.dxccPrefix = dxccParent(current.primaryPrefix);
+            // Remove trailing slash variants like "3D2/c" -> use as-is (sub-entities get own primary prefix)
             inEntity = true;
             aliasBuffer.clear();
         } else if (inEntity) {
@@ -190,72 +204,63 @@ void CtyDatParser::parse(const QStringList& lines)
 // Callsign resolution
 // ---------------------------------------------------------------------------
 
-// Radio.cpp effective_prefix: for a call with a '/', the shorter side is the prefix (the left one on a tie), unless
-// the right side is a suffix that is no prefix (a digit, A, M, P, Q, R, QRP, FD, FF, AM, MM, LH, LT, LGT): then the
-// left. PJ4/W1XX is PJ4, W1XX/PJ4 is PJ4, W1XX/R and W1XX/4 are W1XX.
-static QString effectivePrefix(const QString& cs)
+// The parts of a call that can decide its entity, the likelier first: the shorter side
+// of a compound call, then the other. PJ4/W1XX and W1XX/PJ4 are PJ4 first, W1XX/R and
+// W1XX/4 are only W1XX, W1XX/KH6/P is KH6 first.
+static std::pair<QString, QString> decidingParts(QString call)
 {
-    static const QRegularExpression nonPrefixSuffix(R"(\A([0-9AMPQR]|QRP|F[DF]|[AM]M|L[HT]|LGT)\z)");
-    const int slash = int(cs.indexOf('/'));
-    if (slash < 0) return cs;
-    const int rightSize = int(cs.size()) - slash - 1;
-    if (rightSize >= slash) return cs.left(slash);
-    const QString right = cs.mid(slash + 1);
-    return right.contains(nonPrefixSuffix) ? cs.left(slash) : right;
+    // WSJT-X's Radio.cpp non_prefix_suffix. Trailing ones are dropped first, so a third
+    // part doesn't change which of the other two is the shorter.
+    static const QRegularExpression suffix(R"(\A([0-9AMPQR]|QRP|F[DF]|[AM]M|L[HT]|LGT)\z)");
+    qsizetype slash = call.lastIndexOf('/');
+    while (slash >= 0 && call.size() - slash <= 4 && suffix.match(call.mid(slash + 1)).hasMatch()) {
+        call.truncate(slash);
+        slash = call.lastIndexOf('/');
+    }
+    slash = call.indexOf('/');
+    if (slash < 0) return {call, {}};
+    const QString left = call.left(slash);
+    const QString right = call.mid(slash + 1);
+    return right.size() < left.size() ? std::pair{right, left} : std::pair{left, right};
 }
 
-// The matched entry: its primary prefix, and in *entryKey the entry ("=" + call for an exact one).
-static QString resolveEntry(const QString& callsign, const QHash<QString, QString>& exactMatch,
-                            const QHash<QString, QString>& prefixTable, int maxPrefixLen, QString* entryKey)
+QString CtyDatParser::matchedPrefix(const QString& call) const
 {
-    if (callsign.isEmpty()) return {};
-    const QString cs = callsign.toUpper();
-
-    // A maritime or aeronautical mobile is in no entity (AD1CCty::lookup).
-    if (cs.endsWith(QLatin1String("/MM")) || cs.endsWith(QLatin1String("/AM"))) return {};
-
-    // 1. Exact match first
-    if (auto it = exactMatch.find(cs); it != exactMatch.end()) {
-        *entryKey = QStringLiteral("=") + cs;
-        return it.value();
+    for (int len = std::min(m_maxPrefixLen, (int)call.length()); len >= 1; --len) {
+        const QString prefix = call.left(len);
+        if (!m_prefixTable.contains(prefix)) continue;
+        // cty.dat can't express this one: only 2x2 KG4 calls (KG4AB) are Guantanamo Bay.
+        if (prefix == QLatin1String("KG4") && call.size() != 3 && call.size() != 5
+            && m_prefixTable.contains(QStringLiteral("K")))
+            return QStringLiteral("K");
+        return prefix;
     }
-    const QString base = effectivePrefix(cs);
-
-    // 2. Longest-prefix match (try from longest to shortest)
-    const int maxLen = std::min(maxPrefixLen, (int)base.length());
-    for (int len = maxLen; len >= 1; --len) {
-        const QString pfx = base.left(len);
-        auto it = prefixTable.find(pfx);
-        if (it != prefixTable.end()) {
-            *entryKey = pfx;
-            return it.value();
-        }
-    }
-
     return {};
 }
 
-// AD1CCty.cpp lookup_entity: "KG4 2x1 and 2x3 calls that map to Gitmo are mainland US not Gitmo" (only a 2x2
-// KG4 call is Guantanamo Bay), judged on the whole call as WSJT-X does.
-static bool kg4Mainland(const QString& callsign)
+QString CtyDatParser::matchedEntry(const QString& callsign) const
 {
-    const QString cs = callsign.toUpper();
-    return cs.startsWith(QLatin1String("KG4")) && cs.size() != 5 && cs.size() != 3;
+    const QString call = callsign.trimmed().toUpper();
+
+    // Maritime and aeronautical mobiles are in no entity.
+    if (call.endsWith(QLatin1String("/MM")) || call.endsWith(QLatin1String("/AM")))
+        return {};
+
+    // 1. Exact match first, on the whole call: cty.dat lists some with a suffix (=GB3LER/B).
+    if (m_exactMatch.contains(call)) return call;
+
+    // 2. Longest-prefix match. A part that is no prefix leaves it to the other: a beacon's
+    //    W1AW/B is W1AW. (WSJT-X finds no entity there.) But 1S/W1ABC is not W1ABC: 1S
+    //    names Spratly, although cty.dat doesn't list it as a prefix.
+    const auto [first, second] = decidingParts(call);
+    const QString prefix = matchedPrefix(first);
+    return prefix.isEmpty() && !m_entityByPrefix.contains(first) ? matchedPrefix(second) : prefix;
 }
 
-QString CtyDatParser::resolvePrimaryPrefix(const QString& callsign) const
+QString CtyDatParser::resolveDxccPrefix(const QString& callsign) const
 {
-    QString entry;
-    const QString primary = resolveEntry(callsign, m_exactMatch, m_prefixTable, m_maxPrefixLen, &entry);
-    if (!primary.isEmpty() && kg4Mainland(callsign) && m_entityByPrefix.contains(QStringLiteral("K")))
-        return QStringLiteral("K");
-    return primary;
-}
-
-const DxccEntity* CtyDatParser::entryEntity(const QString& entryKey, const QString& primaryPrefix) const
-{
-    if (auto it = m_overridden.find(entryKey); it != m_overridden.end()) return &it.value();
-    return entityByPrefix(primaryPrefix);
+    const DxccEntity* entity = entityForCallsign(callsign);
+    return entity ? entity->dxccPrefix : QString();
 }
 
 const DxccEntity* CtyDatParser::entityByPrefix(const QString& primaryPrefix) const
@@ -267,12 +272,12 @@ const DxccEntity* CtyDatParser::entityByPrefix(const QString& primaryPrefix) con
 
 const DxccEntity* CtyDatParser::entityForCallsign(const QString& callsign) const
 {
-    QString entry;
-    const QString pfx = resolveEntry(callsign, m_exactMatch, m_prefixTable, m_maxPrefixLen, &entry);
-    if (pfx.isEmpty()) return nullptr;
-    if (kg4Mainland(callsign))
-        if (const DxccEntity* us = entityByPrefix(QStringLiteral("K"))) return us;
-    return entryEntity(entry, pfx);
+    const QString entry = matchedEntry(callsign);
+    if (entry.isEmpty()) return nullptr;
+    if (auto it = m_overridden.constFind(entry); it != m_overridden.cend())
+        return &it.value();
+    const auto exact = m_exactMatch.constFind(entry);
+    return entityByPrefix(exact != m_exactMatch.cend() ? exact.value() : m_prefixTable.value(entry));
 }
 
 } // namespace AetherSDR

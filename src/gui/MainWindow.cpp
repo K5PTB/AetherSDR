@@ -849,64 +849,18 @@ void MainWindow::startWanRadioConnect(const WanRadioInfo& info, bool promptForCl
         return;
     }
 
-    if (!m_radioModel.prepareWanConnection()) {
-        const QString reason = tr("Disconnect the current radio before preparing SmartLink.");
-        // As the guard below: let the next reconnect tick try again rather
-        // than re-arm behind an attempt that never started.
-        setPanadapterConnectionAnimation(false);
-        m_wanReconnectAttemptInProgress = false;
-        if (!m_pendingRadioTarget.isEmpty()) { failRadioSwitch(reason); }
-        else { m_connPanel->setStatusText(reason); }
-        return;
-    }
     m_userDisconnected = false;
-    m_radioModel.setKnownGuiClients(splitClientField(info.guiClientHandles),
-                                    splitClientField(info.guiClientPrograms),
-                                    splitClientField(info.guiClientStations),
-                                    splitClientField(info.guiClientIps),
-                                    splitClientField(info.guiClientHosts));
-    m_radioModel.setPendingClientDisconnects(disconnectHandles);
+    m_terminalConnectionError.clear();
+    m_pendingWanRadio = info;
+    m_pendingWanAccount = m_smartLink.accountId();
     m_connPanel->setStatusText("Requesting SmartLink connection…");
     setPanadapterConnectionAnimation(true, "Connecting to remote radio…");
-    // Store WAN radio info for when connect_ready arrives
-    m_pendingWanRadio = info;
-
-    // Pre-bind UDP socket for VITA-49 reception BEFORE requesting
-    // connection, so we can pass our port to the SmartLink server.
-    // The server tells the radio our public IP:port for UDP streaming.
-    if (!m_radioModel.panStream()) {
-        qWarning() << "MainWindow: WAN connect requested with no PanadapterStream"
-                   << "— Flex backend unavailable";
-        m_connPanel->setStatusText("SmartLink connection failed");
-        setPanadapterConnectionAnimation(false);
-        // From requestWanReconnect(), let the next tick try again rather than
-        // re-arm forever behind an attempt that never started.
+    if (!m_radioModel.connectViaSmartLink(info.serial, disconnectHandles)) {
         m_wanReconnectAttemptInProgress = false;
-        return;
-    }
-    m_smartLink.setAccountLocked(true);
-    quint16 udpPort = m_radioModel.panStream()->localPort();
-    if (udpPort == 0) {
-        // Not yet bound — start WAN early to get a port
-        const quint16 radioUdpPort = static_cast<quint16>(
-            info.publicUdpPort > 0 ? info.publicUdpPort : 4993);
-        auto* ps = m_radioModel.panStream();
-        QMetaObject::invokeMethod(ps, [ps, info, radioUdpPort]() {
-            ps->startWan(QHostAddress(info.publicIp), radioUdpPort);
-        }, Qt::BlockingQueuedConnection);
-        udpPort = ps->localPort();
-    }
-    qDebug() << "MainWindow: pre-bound UDP port" << udpPort << "for WAN hole punch";
-    auto requestSmartLinkConnect = [this, serial = info.serial, udpPort] {
-        if (serial != m_pendingWanRadio.serial)
-            return;
-        m_smartLink.requestConnect(serial, udpPort);
-    };
-    if (!disconnectHandles.isEmpty()) {
-        sendWanRadioClientDisconnects(info.serial, disconnectHandles);
-        QTimer::singleShot(350, this, requestSmartLinkConnect);
-    } else {
-        requestSmartLinkConnect();
+        const QString reason = tr("SmartLink is unavailable or another radio connection is still closing.");
+        if (!m_pendingRadioTarget.isEmpty()) { failRadioSwitch(reason); }
+        else { m_connPanel->setStatusText(reason); }
+        setPanadapterConnectionAnimation(false);
     }
 }
 
@@ -919,8 +873,16 @@ void MainWindow::requestWanReconnect()
         return;
     }
 
-    if (m_wanReconnectAttemptInProgress) {
+    if (m_wanReconnectAttemptInProgress || m_radioModel.isConnectAttemptInFlight()) {
         m_wanReconnectTimer.start();
+        return;
+    }
+
+    // Signing out, or switching or removing the account, ends the retry: the
+    // account now selected does not own this radio. Signing in again does not.
+    if (m_smartLink.accountId() != m_pendingWanAccount
+            || (!m_smartLink.isAuthenticated() && !m_smartLink.signInPending())) {
+        endWanReconnect(tr("the SmartLink account is no longer signed in"));
         return;
     }
 
@@ -936,6 +898,23 @@ void MainWindow::requestWanReconnect()
 
     startWanRadioConnect(m_pendingWanRadio, false);
     m_wanReconnectTimer.start();
+}
+
+void MainWindow::endWanReconnect(const QString& reason)
+{
+    m_wanReconnectTimer.stop();
+    m_wanReconnectAttemptInProgress = false;
+    m_pendingWanRadio = {};
+    m_connPanel->setStatusText("SmartLink sign-in required");
+    statusBar()->showMessage("SmartLink reconnect stopped: " + reason, 5000);
+    setPanadapterConnectionAnimation(false);
+    if (m_reconnectDlg) {
+        QDialog* reconnectDialog = m_reconnectDlg;
+        m_reconnectDlg = nullptr;
+        reconnectDialog->close();
+        reconnectDialog->deleteLater();
+    }
+    showConnectionDialog();
 }
 
 // Live RX leaves the shared sink while something plays audio back through it.
@@ -1061,7 +1040,6 @@ void MainWindow::showForcedDisconnectDialog(bool wasWan,
             m_reconnectDlg = nullptr;
         // Dismissed without Reconnect: release the SmartLink account.
         if (m_userDisconnected && !m_radioModel.isConnected()) {
-            m_smartLink.setAccountLocked(false);
             m_pendingWanRadio = {};
         }
     });
@@ -1259,6 +1237,12 @@ MainWindow::MainWindow(QWidget* parent)
     AetherSDR::startStreamThread(m_audioThread);   // High QoS; see AppActivity.h
     const auto updateAetherDspPolicy = [this](bool) {
         updateAetherDspModePolicy();
+        const bool nr2DisabledForCompression =
+            std::exchange(m_nr2DisabledForCompression, false)
+            && activeAetherDspMethod().isEmpty();
+        if (!m_shuttingDown && !nr2DisabledForCompression) {
+            persistAetherDspSelection();
+        }
     };
     connect(m_audio, &AudioEngine::nr2EnabledChanged,
             this, updateAetherDspPolicy);
@@ -2568,6 +2552,17 @@ MainWindow::MainWindow(QWidget* parent)
             m_connPanel->setStatusText("Auto-connecting…");
             setPanadapterConnectionAnimation(true, "Connecting to radio…");
             m_radioModel.connectToRadio(info);
+        }
+    });
+
+    connect(m_connPanel, &ConnectionPanel::startupSmartLinkRadioFound,
+            this, [this](const WanRadioInfo& info) {
+        if (m_userDisconnected || m_startupConnectSuperseded || !m_pendingRadioTarget.isEmpty()
+            || m_radioModel.isConnected() || m_radioModel.isConnectAttemptInFlight()) { return; }
+        startWanRadioConnect(info);
+        if (!m_radioModel.isConnectAttemptInFlight() && !m_radioModel.isConnected()) {
+            m_userDisconnected = true;
+            showConnectionDialog();
         }
     });
 
@@ -3918,6 +3913,11 @@ void MainWindow::applyWindowsCaptionStyles()
     }
 }
 
+static QRect rectFromNative(const RECT& r)
+{
+    return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+}
+
 QRect MainWindow::nativeClientRect() const
 {
     HWND hwnd = reinterpret_cast<HWND>(winId());
@@ -3945,10 +3945,57 @@ void MainWindow::setNativeClientRect(const QRect& client)
                  SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
 }
 
-bool MainWindow::nativeClientRectRestorable() const
+QRect MainWindow::nativeNormalRect() const
 {
-    return isVisible() && windowFlags().testFlag(Qt::ExpandedClientAreaHint)
-        && !(windowState() & (Qt::WindowMinimized | Qt::WindowMaximized | Qt::WindowFullScreen));
+    HWND hwnd = reinterpret_cast<HWND>(winId());
+    WINDOWPLACEMENT placement{};
+    placement.length = sizeof(placement);
+    if (!hwnd || !GetWindowPlacement(hwnd, &placement)) {
+        return {};
+    }
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(MonitorFromRect(&placement.rcNormalPosition, MONITOR_DEFAULTTONEAREST),
+                         &info)) {
+        return {};
+    }
+    return WindowChrome::screenRectFromPlacement(rectFromNative(placement.rcNormalPosition),
+                                                 rectFromNative(info.rcMonitor),
+                                                 rectFromNative(info.rcWork));
+}
+
+void MainWindow::setNativeNormalRect(const QRect& normal)
+{
+    HWND hwnd = reinterpret_cast<HWND>(winId());
+    if (!hwnd || !normal.isValid() || !IsZoomed(hwnd)) {
+        return;
+    }
+    const RECT target{normal.x(), normal.y(),
+                      normal.x() + normal.width(), normal.y() + normal.height()};
+    const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    WINDOWPLACEMENT placement{};
+    placement.length = sizeof(placement);
+    if (MonitorFromRect(&target, MONITOR_DEFAULTTONULL) != monitor
+        || !GetMonitorInfoW(monitor, &info) || !GetWindowPlacement(hwnd, &placement)) {
+        return;
+    }
+    const QRect rect = WindowChrome::placementFromScreenRect(
+        normal, rectFromNative(info.rcMonitor), rectFromNative(info.rcWork));
+    placement.rcNormalPosition = RECT{rect.x(), rect.y(),
+                                      rect.x() + rect.width(), rect.y() + rect.height()};
+    SetWindowPlacement(hwnd, &placement);
+}
+
+WindowChrome::NativeRectSource MainWindow::nativeRectSource() const
+{
+    if (!isVisible()) {
+        return WindowChrome::NativeRectSource::None;
+    }
+    const LONG_PTR style = GetWindowLongPtr(reinterpret_cast<HWND>(winId()), GWL_STYLE);
+    return WindowChrome::nativeRectSource(windowFlags(), windowState(),
+                                          (style & WS_THICKFRAME) != 0);
 }
 
 void MainWindow::saveNativeClientRect(const QString& role)
@@ -3956,9 +4003,14 @@ void MainWindow::saveNativeClientRect(const QString& role)
     auto& s = AppSettings::instance();
     QJsonObject doc = QJsonDocument::fromJson(
         s.value(WindowChrome::kNativeGeometryKey).toString().toUtf8()).object();
-    const QRect client = nativeClientRectRestorable() ? nativeClientRect() : QRect();
-    if (client.isValid()) {
-        doc = WindowChrome::withNativeClientRect(doc, role, client, devicePixelRatioF());
+    const WindowChrome::NativeRectSource source = nativeRectSource();
+    const bool includesFrame = source == WindowChrome::NativeRectSource::NormalPlacement;
+    const QRect rect = source == WindowChrome::NativeRectSource::Client ? nativeClientRect()
+        : includesFrame ? nativeNormalRect()
+                        : QRect();
+    if (rect.isValid()) {
+        doc = WindowChrome::withNativeClientRect(doc, role, rect, devicePixelRatioF(),
+                                                 includesFrame);
     } else {
         doc.remove(role);
     }
@@ -3968,15 +4020,32 @@ void MainWindow::saveNativeClientRect(const QString& role)
 
 void MainWindow::restoreNativeClientRect(const QString& role)
 {
-    if (!nativeClientRectRestorable()) {
+    const WindowChrome::NativeRectSource source = nativeRectSource();
+    if (source == WindowChrome::NativeRectSource::None) {
         return;
     }
     const QJsonObject doc = QJsonDocument::fromJson(
         AppSettings::instance().value(WindowChrome::kNativeGeometryKey).toString().toUtf8())
         .object();
     const QRect saved = WindowChrome::savedNativeClientRect(doc, role, devicePixelRatioF());
-    if (saved.isValid()) {
+    if (!saved.isValid()) {
+        return;
+    }
+    switch (WindowChrome::nativeRectRestore(
+        source, WindowChrome::savedNativeRectIncludesFrame(doc, role))) {
+    case WindowChrome::NativeRectRestore::ClientRect:
         setNativeClientRect(saved);
+        break;
+    case WindowChrome::NativeRectRestore::WindowRect:
+        SetWindowPos(reinterpret_cast<HWND>(winId()), nullptr, saved.x(), saved.y(),
+                     saved.width(), saved.height(),
+                     SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+        break;
+    case WindowChrome::NativeRectRestore::NormalPlacement:
+        setNativeNormalRect(saved);
+        break;
+    case WindowChrome::NativeRectRestore::None:
+        break;
     }
 }
 
@@ -4362,6 +4431,30 @@ void MainWindow::changeEvent(QEvent* event)
     });
 }
 
+void MainWindow::persistAetherDspSelection()
+{
+    // Persist an automatically-disabled method as enabled so quitting while an
+    // audible CW/digital slice is present does not erase the user's selection.
+    // A manual button override clears the remembered method, so actual visible
+    // state remains authoritative in that case.
+    const QString persistedAetherDspMethod =
+        m_aetherDspModePolicy.methodForPersistence(activeAetherDspMethod());
+    Nr2SettingsModel::instance().setEnabled(
+        persistedAetherDspMethod == QStringLiteral("NR2"));
+    auto& s = AppSettings::instance();
+    s.setValue("ClientRn2Enabled",
+               persistedAetherDspMethod == QStringLiteral("RN2") ? "True" : "False");
+    s.setValue("ClientNr4Enabled",
+               persistedAetherDspMethod == QStringLiteral("NR4") ? "True" : "False");
+    s.setValue("ClientDfnrEnabled",
+               persistedAetherDspMethod == QStringLiteral("DFNR") ? "True" : "False");
+    s.setValue("ClientMnrEnabled",
+               persistedAetherDspMethod == QStringLiteral("MNR") ? "True" : "False");
+    NnrSettings::setEnabled(persistedAetherDspMethod == QStringLiteral("NNR"));
+    // BNR not persisted — requires manual enable each session
+    s.save();
+}
+
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     m_pendingDisplayWrites.flush();
@@ -4467,8 +4560,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
     s.setValue("MainWindowState",   saveState().toBase64());
 #ifdef Q_OS_WIN
     // Read back on the next launch by reapplyStartupGeometryAfterShow(). A
-    // maximized close keeps the last normal rect rather than erasing it.
-    if (nativeClientRectRestorable()) {
+    // minimized or full-screen close keeps the last normal rect rather than
+    // erasing it.
+    if (nativeRectSource() != WindowChrome::NativeRectSource::None) {
         saveNativeClientRect(QStringLiteral("main"));
     }
 #endif
@@ -4547,24 +4641,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // DAX IQ channel is radio-authoritative — no client-side persistence needed.
     // The radio echoes daxiq_channel in pan status on reconnect.
 
-    // Persist an automatically-disabled method as enabled so quitting while an
-    // audible CW/digital slice is present does not erase the user's selection.
-    // A manual button override clears the remembered method, so actual visible
-    // state remains authoritative in that case.
-    const QString persistedAetherDspMethod =
-        m_aetherDspModePolicy.methodForPersistence(activeAetherDspMethod());
-    Nr2SettingsModel::instance().setEnabled(
-        persistedAetherDspMethod == QStringLiteral("NR2"));
-    s.setValue("ClientRn2Enabled",
-               persistedAetherDspMethod == QStringLiteral("RN2") ? "True" : "False");
-    s.setValue("ClientNr4Enabled",
-               persistedAetherDspMethod == QStringLiteral("NR4") ? "True" : "False");
-    s.setValue("ClientDfnrEnabled",
-               persistedAetherDspMethod == QStringLiteral("DFNR") ? "True" : "False");
-    s.setValue("ClientMnrEnabled",
-               persistedAetherDspMethod == QStringLiteral("MNR") ? "True" : "False");
-    NnrSettings::setEnabled(persistedAetherDspMethod == QStringLiteral("NNR"));
-    // BNR not persisted — requires manual enable each session
+    persistAetherDspSelection();
 
     s.save();
 
@@ -7508,6 +7585,7 @@ void MainWindow::onConnectionStateChanged(bool connected)
             layout->addWidget(body);
 
             auto* dismissBtn = new QPushButton(tr("Disconnect"), content);
+            dismissBtn->setObjectName(QStringLiteral("wanReconnectDisconnect"));
             dismissBtn->setFixedWidth(120);
             dismissBtn->setCursor(Qt::PointingHandCursor);
             layout->addWidget(dismissBtn, 0, Qt::AlignCenter);
@@ -7520,19 +7598,10 @@ void MainWindow::onConnectionStateChanged(bool connected)
                 reconnectDialog->deleteLater();
             });
             connect(dismissBtn, &QPushButton::clicked, this, [this]() {
-                m_smartLink.setAccountLocked(false);
-                m_pendingWanRadio = {};
-                m_userDisconnected = true;
-                m_wanReconnectTimer.stop();
-                m_wanReconnectAttemptInProgress = false;
-                setPanadapterConnectionAnimation(false);
+                disconnectFromRadioByUser();
                 if (m_reconnectDlg) {
                     m_reconnectDlg->close();
                 }
-                auto& s = AppSettings::instance();
-                s.remove("LastConnectedRadioSerial");
-                s.remove("LastRoutedRadioIp");
-                s.save();
                 showConnectionDialog();
             });
             m_reconnectDlg->show();
@@ -7555,7 +7624,7 @@ void MainWindow::onConnectionError(const QString& msg)
         setPanadapterConnectionAnimation(false);
 }
 
-void MainWindow::onWanCertFingerprintMismatch(const QString& host,
+void MainWindow::onWanCertFingerprintMismatch(quint64 attempt, const QString& host,
                                               const QString& expectedHex,
                                               const QString& presentedHex)
 {
@@ -7597,21 +7666,24 @@ void MainWindow::onWanCertFingerprintMismatch(const QString& host,
     auto* rejectBtn = box.addButton(tr("Reject and disconnect"),
                                     QMessageBox::RejectRole);
     box.setDefaultButton(rejectBtn);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, &box, [&box](bool connected) {
+        if (!connected) { box.reject(); }
+    });
     box.exec();
 
+    if (!m_radioModel.wanCertificateDecisionPending(attempt)) { return; }
     if (box.clickedButton() == acceptBtn) {
-        statusBar()->showMessage(
-            tr("SmartLink certificate updated for %1").arg(host), 4000);
-        m_radioModel.acceptPresentedWanCert();
+        m_radioModel.acceptPresentedWanCert(attempt);
         // If the Radio Setup dialog is open with the SmartLink tab
         // showing, the just-updated pin needs to surface in the table
         // without requiring the operator to close+re-open the tab.
         if (m_radioSetupDialog)
             m_radioSetupDialog->refreshPinnedCertsTable();
     } else {
-        statusBar()->showMessage(
-            tr("SmartLink certificate rejected for %1").arg(host), 5000);
-        m_radioModel.rejectPresentedWanCert();
+        // Recorded here too: a link that drops now ends the attempt before its
+        // refusal arrives, and must not restart the reconnect.
+        showTerminalConnectionFailure(tr("SmartLink certificate rejected for %1").arg(host));
+        m_radioModel.rejectPresentedWanCert(attempt);
     }
 }
 
@@ -8053,7 +8125,7 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
     m_pendingMemoryRevealSliceId = sliceId;
     m_pendingMemoryRevealTargetMhz = hasMemoryFrequency ? memoryFreqMhz : 0.0;
     // The recall retunes this slice whether or not it preselected a band.
-    m_bandRecallTypedTune.cancelSlice(sliceId);
+    m_bandRecallTypedTune.cancelSlice(sliceId, slicePanId);
     if (m_radioModel.recallMemory(memoryIndex, sliceId) == ReceiveDispatch::Unsupported) {
         m_pendingMemoryRevealSliceId = -1;
         m_pendingMemoryRevealTargetMhz = 0.0;
@@ -8266,7 +8338,9 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         }
         m_appletPanel->meterApplet()->setMainFanTelemetryState(
             connected, caps.hasMainFanTelemetry);
-        m_appletPanel->setSelectableMicInputs(!connected || caps.hasSelectableMicInputs);
+        m_appletPanel->setSelectableMicInputs(
+            !connected || caps.hasSelectableMicInputs,
+            connected && caps.micInputSet ? caps.micInputSet->inputs : QStringList{});
         m_appletPanel->phoneCwApplet()->setMonitorAvailable(
             !connected || caps.txMonitorControl.has_value());
         m_appletPanel->meterApplet()->setPaInstrumentTelemetryState(
@@ -8564,6 +8638,11 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
             !connected || caps.cwTextSupportsLive,
             !connected || caps.cwTextHasStoredMacros);
     }
+    if (!cwx) {
+        // No keyer, so no panel to show or clear the mode: leave practice here,
+        // or a flag set on another radio would silence this one unseen.
+        m_radioModel.cwxModel().setPracticeMode(false);
+    }
     if (!cwx && m_cwxPanel) {
         m_cwxPanel->hide();
     }
@@ -8756,6 +8835,29 @@ SliceModel* MainWindow::activeSlice() const
     return nullptr;
 }
 
+SliceModel* MainWindow::controlSlice() const
+{
+    return m_midiToggleSlice ? m_midiToggleSlice->data() : activeSlice();
+}
+
+PanadapterModel* MainWindow::controlPanadapter() const
+{
+    if (!m_midiToggleSlice) {
+        return m_radioModel.activePanadapter();
+    }
+    const SliceModel* slice = m_midiToggleSlice->data();
+    return slice ? m_radioModel.panadapter(slice->panId()) : nullptr;
+}
+
+bool MainWindow::splitBadgeShown() const
+{
+    QHash<QString, SliceModel*> txByPan;
+    QHash<QString, SliceModel*> rxByPan;
+    resolveSplitPairs(txByPan, rxByPan);
+    return std::any_of(rxByPan.cbegin(), rxByPan.cend(),
+                       [](const SliceModel* rx) { return rx != nullptr; });
+}
+
 void MainWindow::pushRxFilterCutoffsToEq()
 {
     int audioLow = 0;
@@ -8785,8 +8887,11 @@ void MainWindow::pushRxFilterCutoffsToEq()
         StripEqPanel* eq = m_rxDialog->eqPanel();
         eq->setRxFilterCutoffs(audioLow, audioHigh);
         if (auto* s = activeSlice()) {
+            const std::optional<ReceiveFilterControl> control = m_radioModel.isConnected()
+                ? m_radioModel.backendCapabilities().receiveFilterControl : std::nullopt;
             eq->setRxFilterPresets(
-                ModeFilters::widthsForMode(s->mode()),
+                ModeFilters::raiseRttyFloor(s->mode(), ModeFilters::widthsForMode(s->mode()),
+                                            control ? &*control : nullptr, s->rttyShift()),
                 ModeFilters::widthForEdges(s->mode(), s->filterLow(),
                                            s->filterHigh()));
         } else {
@@ -8978,7 +9083,7 @@ void MainWindow::applyTuneRequest(SliceModel* slice, double mhz,
     const double oldFreqMhz = slice->frequency();
     // Any newer tune of this slice replaces a typed tune still waiting for a
     // band recall (#7664).
-    m_bandRecallTypedTune.cancelSlice(slice->sliceId());
+    m_bandRecallTypedTune.cancelSlice(slice->sliceId(), slice->panId());
 
     // Absolute-target intents (typed VFO entry, spectrum click, spot recall,
     // bandstack recall) must invalidate any in-flight encoder accumulator.
@@ -9067,6 +9172,11 @@ void MainWindow::applyTypedTuneAfterBandRecall(const BandRecallTypedTune::Tune& 
     SliceModel* slice = m_radioModel.slice(tune.sliceId);
     if (!slice) {
         reportTypedTuneLost(tune, "the slice is gone");
+        return;
+    }
+    if (m_radioModel.isSlotForeign(tune.sliceId)) {
+        // Never tune a slice that belongs to a program on the radio (#7760).
+        reportTypedTuneLost(tune, "the slice belongs to a program on the radio");
         return;
     }
     if (slice->isLocked()) {
@@ -10144,6 +10254,7 @@ void MainWindow::updateNr2Availability()
 
     // If Opus just became active and NR2 is running, disable it
     if (opusActive && m_audio->nr2Enabled()) {
+        m_nr2DisabledForCompression = true;
         QMetaObject::invokeMethod(m_audio, [this]() { m_audio->setNr2Enabled(false); });
         statusBar()->showMessage("NR2 disabled — not available with compressed (SmartLink) audio", 4000);
     }
@@ -10231,6 +10342,7 @@ void MainWindow::enableNr2WithWisdom()
                 if (m_rxDialog) {
                     m_rxDialog->syncFromEngine();
                 }
+                persistAetherDspSelection();
                 statusBar()->showMessage("NR2 was not enabled; audio is unchanged", 4000);
                 QTimer::singleShot(800, this, [dlg, thread]() {
                     dlg->accept();

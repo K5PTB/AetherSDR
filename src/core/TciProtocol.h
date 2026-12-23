@@ -65,12 +65,19 @@ public:
         bool locked { false };
     };
 
-    // keyer: keys the TX slice's CW, as it did before it was arbitrated; its
-    // trx and duration arguments are not used.
+    // keyer:<trx>,<state>[,<ms>] keys the TX slice's CW; trx is not used.
+    // Until this client sends a release with ms > 0, a key-down with ms > 0 is
+    // one timed element (CwKeyer sends no key-up after it): TciServer releases
+    // it after ms. After one, the client is read as TCI 2.1: a press's ms is
+    // the pause before it and the press is untimed. No ms, or 0, is untimed.
     struct KeyerRequest
     {
         bool down { false };
+        int durationMs { 0 };
     };
+    // A longer element is a key-up: a 1 WPM dah (3.6 s) still fits. It does
+    // not bound a TCI 2.1 press, whose duration is a pause.
+    static constexpr int kKeyerMaxDurationMs = 5000;
 
     explicit TciProtocol(RadioModel* model, TciRoutingState* routingState = nullptr,
                          const TciTrxMap* trxMap = nullptr);
@@ -290,6 +297,13 @@ public:
     static int agcGainDbForLevel(int level);
     static int agcLevelForGainDb(double db);
 
+    // TCI 2.1 §AGC_MODE has three modes (normal, fast, off); the slice has
+    // four (off, slow, med, fast). normal is the medium setting, and slow,
+    // which TCI has no word for, reports as normal. agcModeForTciWord returns
+    // an empty string for a word TCI does not define: the SET is ignored.
+    static QString tciAgcMode(const QString& radioMode);
+    static QString agcModeForTciWord(const QString& word);
+
     // IQ center (DDS) for a slice = its populated panadapter center in Hz.
     // Falls back to the slice frequency while the pan is absent or its center
     // still holds the model placeholder (#3910, #3913 review).
@@ -368,6 +382,8 @@ private:
     std::optional<CenterLockRequest> m_centerLockRequest;
     std::function<bool(int)> m_centerLockQuery;
     std::optional<KeyerRequest> m_keyerRequest;
+    // Set by this client's first keyer: release carrying a duration (TCI 2.1).
+    bool        m_keyerReleasesCarryDuration{false};
     int         m_pendingMasterVolume{-1};   // -1 = no change requested
     int         m_pendingTxGain{-1};         // -1 = no change requested
     int         m_activeTrx{-1};             // -1 = focus not yet known (#4160)

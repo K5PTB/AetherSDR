@@ -7,7 +7,7 @@ if(POLICY CMP0156)
     cmake_policy(SET CMP0156 NEW)
 endif()
 
-project(AetherSDR VERSION 26.12.3 LANGUAGES C CXX)
+project(AetherSDR VERSION 26.12.4 LANGUAGES C CXX)
 
 # Source builds require the current GCC (maintainer ruling, 2026-12-13): the
 # compiler CI and the release AppImages build with. An older GCC fails here,
@@ -921,6 +921,7 @@ set(CORE_SOURCES
     src/core/control/RadioResourceAdapter.cpp # normalized model resources
     src/core/control/AppControlHost.cpp # the app serving the local endpoint (--control-socket)
     src/core/control/RadioTelemetryAdapter.cpp # bounded read-only telemetry
+    src/core/control/SpectrumFrameTap.cpp     # data plane: latest-frame-wins spectrum + binary frame
     src/core/control/ModelSliceFrequencyTarget.cpp # validated non-keying intents
     src/core/control/ModelReceiveControlTarget.cpp # typed receive operations
     src/core/control/RadioCatalogue.cpp       # bounded normalized discovery resource
@@ -961,6 +962,10 @@ set(CORE_SOURCES
     src/core/backends/flex/CommandParser.cpp    # SmartSDR wire line parse/build
     src/core/backends/flex/PanadapterStream.cpp # SmartSDR VITA-49 UDP receiver (DAX/IQ)
     src/core/backends/flex/VitaDscpMarker.cpp
+    src/core/backends/flex/SmartLinkCredentials.cpp
+    src/core/backends/flex/FlexWanSession.cpp
+    src/models/SmartLinkAccountModel.h
+    src/core/backends/flex/SmartLinkAccountModel.cpp
     src/core/backends/flex/SmartLinkClient.cpp  # SmartLink WAN auth + radio list
     src/core/backends/flex/WanConnection.cpp    # SmartLink TLS transport (#5554 §2.6)
     src/core/backends/sim/SimBackend.cpp     # demo mode — 2nd IRadioBackend (RFC #4288)
@@ -983,7 +988,9 @@ set(CORE_SOURCES
     src/core/backends/hl2/Hl2TelemetryService.cpp # owns the poller ABOVE the backend (#15)
     src/core/backends/hl2/Hl2Settings.cpp    # owned config object, "Hl2" root key (Principle V)
     src/core/backends/hl2/Hl2FreqCal.cpp     # manual frequency calibration (no such register exists)
+    src/core/backends/hl2/Hl2LevelCal.cpp    # per-radio RX level (dBm) calibration
     src/core/backends/hl2/Hl2HardwareOptions.cpp # which HL2 variant: codec, dither bit, filter board, CL1, ATU
+    src/core/backends/hl2/Hl2CodecMic.cpp    # companion-board codec microphone: decimation, 48 -> 24 kHz, source policy
     src/core/backends/anan/P2Protocol.cpp    # aetherd ANAN P2 Phase 1b (openHPSDR Protocol 2 wire codec)
     src/core/backends/anan/P2Client.cpp      # aetherd ANAN P2 Phase 1b (UDP wire + DDC0 ingest)
     src/core/backends/anan/AnanDiscovery.cpp # aetherd ANAN P2 Phase 1b (P2 discovery -> picker)
@@ -1308,6 +1315,7 @@ set(CORE_SOURCES
     src/core/tnc/HeardList.cpp
     src/core/tnc/KissFraming.cpp
     src/core/tnc/KissTncServer.cpp
+    src/core/tnc/AnsiTerminalBuffer.cpp
     src/core/tnc/TncTerminal.cpp
     src/core/hfgateway/ModemHostProtocol.cpp
     src/core/hfgateway/ModemHostSession.cpp
@@ -1547,6 +1555,7 @@ set(GUI_SOURCES
     src/gui/NetworkDiagnosticsDialog.cpp
     src/gui/SystemInfoDialog.cpp
     src/gui/Ax25HfPacketDecodeDialog.cpp
+    src/gui/TncTerminalWidget.cpp
     src/gui/AprsRateGraph.cpp
     src/gui/DStarAccessibility.cpp
     src/gui/DStarModemPage.cpp

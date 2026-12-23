@@ -821,6 +821,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/SmartLinkAccountModel.h": {
+  "tag": "mixed(flex)",
+  "note": "Engine-owned SmartLink account model: the UI consumes account and discovery snapshots and typed connection requests. Credential jobs, broker transport and certificate storage stay behind the model; SmartLink remains a Flex-specific service.",
+  "split": "Core: account state, discovered-radio snapshots and typed connection requests. Flex: SmartLink authentication, broker discovery and certificate pin management are implemented in the backend.",
+  "confidence": "high"
+ },
  "core/backends/flex/SmartLinkClient.h": {
   "tag": "vendor(flex)",
   "note": "SmartLink WAN client: FlexRadio Auth0 login + TLS to smartlink.flexradio.com, WAN radio list/hole-punch.",
@@ -1016,6 +1022,12 @@
  "core/tnc/AetherAx25LibmodemShim.h": {
   "tag": "universal",
   "note": "AX.25 modem shim bridging the client AFSK/libmodem demod to the TNC; radio-agnostic DSP glue.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/tnc/AnsiTerminalBuffer.h": {
+  "tag": "universal",
+  "note": "CP437/ANSI-BBS screen buffer for the packet terminal; radio-agnostic.",
   "split": "",
   "confidence": "high"
  },
@@ -1220,6 +1232,12 @@
  "models/StationAntenna.h": {
   "tag": "universal",
   "note": "Plain data for a station device outside the radio, an antenna switch, as the RX ANT and TX ANT menus offer it in a submenu per device beside the radio's own ports: tokens, labels and the shared refusal sentences, never the device. Family-neutral; a device registers in RadioModel's registry of station devices (addStationAntennaSource), not behind IRadioBackend.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/SwrSweepTarget.h": {
+  "tag": "universal",
+  "note": "AetherSweep checks the original radio session, TX slice and tuner identity and requires confirmed bypass and receive state through the shared models.",
   "split": "",
   "confidence": "high"
  },

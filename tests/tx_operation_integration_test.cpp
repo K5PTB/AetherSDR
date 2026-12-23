@@ -1,4 +1,5 @@
 #include "FlexCommandTestSupport.h"
+#include "FlexWanSessionTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
 #include "FlexRadioStatusTestSupport.h"
 // Socket-free production-path tests. Only an injected transport recorder is
@@ -14,6 +15,9 @@
 #include "core/TxGrantManager.h"
 #include "core/SerialPortController.h"
 #include "models/SliceModel.h"
+#include "models/SwrSweepTarget.h"
+#include "models/TunerModel.h"
+#include "core/backends/TunerDelta.h"
 #include "core/backends/DaxTxStream.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/FlexCwControls.h"
@@ -284,6 +288,11 @@ public:
         io.m_clients[socket.id()].keepAlive = TciKeepAlive(*now);
     }
     static void tciKeepAliveTick(TciServer& server) { server.m_io->checkKeepAlive(); }
+    // The clock TCI 2.1 §3.5's 200 ms tune window is measured on.
+    static void setTciTuneClock(TciServer& server, const qint64* now)
+    {
+        server.m_tuneNow = [now] { return *now; };
+    }
     // TX audio straight into the IO worker, with the transmit holder and the
     // coordinator context set by hand: no listener, no socket.
     static void tciReceiveBinary(TciServer& server, quint64 client, const QByteArray& frame)
@@ -332,6 +341,7 @@ public:
         server.m_tciPttCancelPending = false;
         server.drainDeferredRoutingAndPtt();
     }
+    static const TciClient* tciPttOwner(const TciServer& server) { return server.m_tciPttClient.data(); }
     static bool tciUnkeyBarrierArmed(const TciServer& server) { return server.m_tciPttCancelPending; }
     // An owed route finish waiting on its retry timer (#7589): until it runs,
     // every drain returns before replaying deferred PTT input. The timer is
@@ -910,6 +920,14 @@ void flexSharedProtocolEligibility()
     TxOperationIntegrationTestAccess::flexPrologue(backend, QStringLiteral("1.4.0.0"));
     backend.setIndependentTxSequenceProviderForTest({});
     check(backend.independentTxControl().activities == 0, "shared command sequence provider is still required");
+
+    RadioModel radio;
+    FlexWanSessionTestAccess::connect(radio);
+    auto& wanBackend = *static_cast<FlexBackend*>(radio.backend());
+    wanBackend.setIndependentTxSequenceProviderForTest([&sequence] { return ++sequence; });
+    TxOperationIntegrationTestAccess::flexPrologue(wanBackend, QStringLiteral("1.4.0.0"));
+    check(wanBackend.connection()->independentPttSupported(), "fixture retains an eligible LAN protocol snapshot");
+    check(wanBackend.independentTxControl().activities == 0, "the active SmartLink transport has no independent TX activity");
 }
 
 void grantedModelWireStopIdentity()
@@ -1190,6 +1208,127 @@ void perIntentCompletion()
           "TUNE becomes available after all local CW contributions drain");
     f.radio.transmitModel().stopTune();
     f.radio.setTransmit(false);
+}
+
+void sweepSessionAndTunerGuards()
+{
+    Fixture f;
+    SliceModel* slice = f.radio.slice(0);
+    const QString pan = slice->panId();
+    TunerModel& tuner = f.radio.tunerModel();
+    TunerDelta initial;
+    initial.handle = QStringLiteral("0x0011");
+    initial.operate = true;
+    initial.bypass = false;
+    tuner.applyChanges(initial);
+    const SwrSweepTarget target = SwrSweepTarget::capture(f.radio, slice);
+    check(target.selected(f.radio, pan), "sweep captures the current owned TX slice");
+    SwrSweepTarget stale = target;
+    ++stale.session.connectionGeneration;
+    check(!stale.selected(f.radio, pan)
+              && stale.afterStop(f.radio, 0, 350) == SwrSweepTarget::StopAction::SkipRestore,
+          "a stale radio session cannot start or restore a sweep");
+    tuner.setBypass(true);
+    check(tuner.isBypass() && !target.bypassReady(tuner),
+          "sweep refuses an optimistic BYPASS without a status reply");
+    TunerDelta report;
+    report.bypass = true;
+    tuner.applyChanges(report);
+    check(target.bypassReady(tuner), "sweep accepts the same tuner's BYPASS report");
+    report.bypass = false;
+    tuner.applyChanges(report);
+    check(!target.bypassReady(tuner), "sweep stops on loss of bypass with radio metering");
+    tuner.setOperate(false);
+    const auto pendingStandby = SwrSweepTarget::capture(f.radio, slice);
+    check(!pendingStandby.bypassReady(tuner),
+          "an optimistic STANDBY cannot bypass the OPERATE guard");
+    report.operate = false;
+    tuner.applyChanges(report);
+    check(pendingStandby.bypassReady(tuner), "a reported STANDBY requires no bypass");
+    tuner.setHandle(QStringLiteral("0x0012"));
+    report.operate = true;
+    report.bypass = true;
+    tuner.applyChanges(report);
+    check(!target.bypassReady(tuner), "a replacement tuner cannot confirm or inherit a sweep");
+    SliceDelta moved;
+    moved.txSlice = false;
+    slice->applyChanges(moved);
+    check(!target.selected(f.radio, pan), "sweep rejects TX reassignment during confirmation");
+    f.backend->connected = false;
+    check(f.radio.automationRemoveSliceFixture(0), "retire the original sweep slice");
+    f.installTxSlice();
+    f.backend->connected = true;
+    check(f.radio.slice(0) && f.radio.slice(0) != slice && !target.selected(f.radio, pan),
+          "a replacement slice with the same ID cannot inherit the sweep");
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    check(!target.slice && !target.selected(f.radio, pan), "a retired slice fails closed after deletion");
+}
+
+void sweepStopEvidence()
+{
+    {
+        Fixture f;
+        f.backend->caps.hasRadioPttReadback = true;
+        f.radio.transmitModel().startTune();
+        emit f.radio.radioTransmitConfirmed(false);
+        const quint64 stop = f.radio.stopTuneForRestore();
+        const SwrSweepTarget target = SwrSweepTarget::capture(f.radio, f.radio.slice(0));
+        using StopAction = SwrSweepTarget::StopAction;
+        check(target.afterStop(f.radio, stop, 350) == StopAction::Wait,
+              "the minimum wait does not prove TUNE stopped");
+        check(target.afterStop(f.radio, stop, 1800) == StopAction::SkipRestore,
+              "a missing stop confirmation times out without restoring settings");
+        check(stop && !f.radio.transmitModel().isTuning() && !f.radio.tuneStopConfirmed(stop),
+              "optimistic tune-off and an earlier idle report cannot authorize restoration");
+        emit f.radio.radioTransmitConfirmed(true);
+        check(!f.radio.tuneStopConfirmed(stop), "keyed readback keeps the sweep restore pending");
+        emit f.radio.radioTransmitConfirmed(false);
+        check(target.afterStop(f.radio, stop, 349) == StopAction::Wait
+                  && target.afterStop(f.radio, stop, 350) == StopAction::Restore,
+              "fresh PTT-off readback allows restoration after the minimum wait");
+        f.radio.transmitModel().startTune();
+        check(!f.radio.tuneStopConfirmed(stop), "new TUNE retires the previous stop receipt");
+        f.radio.transmitModel().stopTune();
+    }
+    {
+        Fixture f;
+        const auto interlock = [&](const QString& state) {
+            f.radio.handleStatusForTest(QStringLiteral("interlock"), {{QStringLiteral("state"), state}});
+        };
+        interlock(QStringLiteral("READY"));
+        f.radio.transmitModel().startTune();
+        const quint64 stop = f.radio.stopTuneForRestore();
+        check(stop && !f.radio.tuneStopConfirmed(stop), "stale interlock READY cannot confirm stop");
+        interlock(QStringLiteral("UNKEY_REQUESTED"));
+        check(!f.radio.tuneStopConfirmed(stop), "unkey requested is not settled receive");
+        interlock(QStringLiteral("NOT_READY"));
+        check(f.radio.tuneStopConfirmed(stop), "NOT_READY is settled receive and confirms the sweep stop");
+        interlock(QStringLiteral("READY"));
+        check(f.radio.tuneStopConfirmed(stop), "settled interlock READY confirms stop");
+    }
+    {
+        Fixture f;
+        TxCoordinator::Completion pending;
+        f.backend->tuneWriter = [&](bool on, const auto&, const auto& completion) {
+            if (!on) {
+                pending = completion;
+            }
+        };
+        f.radio.transmitModel().startTune();
+        const quint64 stop = f.radio.stopTuneForRestore();
+        check(stop && !f.radio.tuneStopConfirmed(stop), "command-only backend still has a queued stop");
+        emit f.radio.radioTransmitConfirmed(false);
+        check(!f.radio.tuneStopConfirmed(stop), "idle while the stop is still queued is stale");
+        pending = {};
+        check(!f.radio.tuneStopConfirmed(stop), "dropping a queued stop cannot prove radio idle");
+        f.radio.transmitModel().startTune();
+        const quint64 nextStop = f.radio.stopTuneForRestore();
+        pending.finish();
+        check(nextStop && !f.radio.tuneStopConfirmed(nextStop),
+              "queue completion without a radio report cannot authorize sweep restoration");
+        emit f.radio.radioTransmitConfirmed(false);
+        check(f.radio.tuneStopConfirmed(nextStop), "idle after the stop leaves the queue is fresh");
+    }
 }
 
 void primaryRoutes()
@@ -3532,6 +3671,29 @@ void producerCwxQueue()
     completion.finish();
 }
 
+void practiceCwxStaysOffTheAir()
+{
+    Fixture f;
+    f.radio.cwxModel().setPracticeMode(true);
+    const TxCoordinator::Request request = f.radio.registerTxProducer().request();
+    QStringList played;
+    QObject::connect(&f.radio.cwxModel(), &CwxModel::transmissionRequested,
+                     [&](const QString& text, int) { played << text; });
+    const qsizetype before = f.commands.size();
+    int admitted = 0;
+    check(f.radio.requestProducerCwx(request, QStringLiteral("TEST"), [&] { ++admitted; }),
+          "practice reports a producer's CW text as handled");
+    check(admitted == 1 && played == QStringList{QStringLiteral("TEST")},
+          "practice runs the admitted callback once and plays the text locally");
+    check(f.commands.size() == before,
+          "practice sends no radio command and takes no TX activity through a producer");
+    check(!f.radio.requestProducerCwx(request, {}, {}, 1) && f.commands.size() == before,
+          "practice refuses a macro with no local text instead of asking the radio to send it");
+    f.radio.cwxModel().setPracticeMode(false);
+    check(f.radio.requestProducerCwx(request, QStringLiteral("LIVE")) && f.commands.size() > before,
+          "leaving practice restores normal producer dispatch");
+}
+
 void nativeCwxUsesOperatorProducer()
 {
     Fixture f;
@@ -5656,6 +5818,82 @@ void tciOtherReceiverAfterTheReleaseRefusesBoth()
     drain();
 }
 
+// A TCI key-up while the radio is keyed by something else (operator MOX here;
+// VOX, tune, hardware PTT and another station reach the same branch) is not
+// carried out (#7970). The operator's over carries on: nothing is sent to the
+// radio, and the key-up is not replayed when it ends. TCI has no refusal
+// reply, so the key-up is answered with the receiver's actual state: true
+// when the over is on the receiver the client named, false when it is on
+// another receiver.
+void tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut()
+{
+    using A = TxOperationIntegrationTestAccess;
+    for (const bool overOnAnotherReceiver : {false, true}) {
+        const QString label = overOnAnotherReceiver
+            ? QStringLiteral("keyed elsewhere, over on receiver 1: ")
+            : QStringLiteral("keyed elsewhere, over on receiver 0: ");
+        const QString answer = overOnAnotherReceiver ? QStringLiteral("trx:0,false;")
+                                                     : QStringLiteral("trx:0,true;");
+        Fixture f;
+        f.backend->caps.hasRadioPttReadback = true;
+        if (overOnAnotherReceiver) {
+            f.backend->connected = false;
+            if (!f.radio.automationApplySliceFixture(1, QStringLiteral("B")) || !f.radio.slice(1)) {
+                qFatal("Could not install the second disconnected slice fixture");
+            }
+            f.backend->connected = true;
+            SliceDelta notTx;
+            notTx.txSlice = false;
+            f.radio.slice(0)->applyChanges(notTx);
+            SliceDelta tx;
+            tx.txSlice = true;
+            tx.mode = QStringLiteral("USB");
+            tx.panId = QStringLiteral("0x40000000");
+            f.radio.slice(1)->applyChanges(tx);
+            f.commands.clear();
+        }
+        TciClient socket;
+        QStringList replies;
+        socket.textSink = [&replies](const QString& message) -> qint64 {
+            replies.append(message.trimmed());
+            return message.size();
+        };
+        TciServer server(&f.radio);
+        A::addTciClient(server, socket, f.radio);
+        const auto drain = [] {
+            for (int i = 0; i != 6; ++i) {
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+            }
+        };
+
+        TransmitModel& tx = f.radio.transmitModel();
+        tx.setMox(true);
+        drain();
+        A::radioKeyedEdge(f.radio, true);
+        drain();
+        replies.clear();
+        f.commands.clear();
+
+        A::tciRequest(server, socket, true);
+        drain();
+        check(replies == QStringList{answer},
+              qPrintable(label + QStringLiteral("a TCI key-up is answered with exactly one ") + answer));
+        check(f.commands.isEmpty(),
+              qPrintable(label + QStringLiteral("the key-up sends nothing to the radio")));
+        check(!A::hasDeferredTciRequest(server),
+              qPrintable(label + QStringLiteral("the key-up is not kept for later")));
+
+        tx.setMox(false);
+        drain();
+        A::radioKeyedEdge(f.radio, false);
+        drain();
+        AetherTest::pumpFor(1500);
+        drain();
+        check(f.commands.count(QStringLiteral("mox:on")) == 0,
+              qPrintable(label + QStringLiteral("the key-up is not replayed when the operator's over ends")));
+    }
+}
+
 void tciProducerLifetimes()
 {
     // Drive the production server handler with disconnected WebSocket
@@ -5872,6 +6110,429 @@ void tciKeyerPracticeToneKeepsItsOwner()
         QCoreApplication::processEvents();
     }
     check(edges == QList<bool>({true, false}), "a client that disconnects holding a practice tone ends it");
+}
+
+// TCI PTT has one owner; a keyer: key-down from another client is refused
+// while it holds it, so it cannot key over the owner's elements. With no
+// owner every client keys, and a refused client's key-up lifts nothing.
+void tciKeyerRefusedWhileAnotherClientHoldsTciPtt()
+{
+    using AetherTest::pumpFor;
+    Fixture f;
+    TciClient owner;
+    TciClient other;
+    TciServer server(&f.radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, owner, f.radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, other, f.radio);
+    const auto send = [](TciClient& c, const char* text) {
+        TxOperationIntegrationTestAccess::tciText(c, QString::fromLatin1(text));
+    };
+
+    send(other, "keyer:0,true,0;");
+    check(f.commands.contains("cw:on"), "with no TCI PTT owner any client's key-down keys");
+    f.commands.clear();
+    send(other, "keyer:0,false,0;");
+    check(f.commands.contains("cw:off"), "fixture: that client's key-up lifts it");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciRequest(server, owner, true);
+    check(f.commands.contains("mox:on")
+              && TxOperationIntegrationTestAccess::tciPttOwner(server) == &owner,
+          "fixture: one client holds TCI PTT");
+    f.commands.clear();
+    send(owner, "keyer:0,true,40;");
+    check(f.commands.contains("cw:on"), "the TCI PTT owner keys its CW");
+    send(owner, "keyer:0,false;");
+
+    f.commands.clear();
+    send(other, "keyer:0,true,0;");
+    send(other, "keyer:0,true;");
+    send(other, "keyer:0,true,40;");
+    pumpFor(200);
+    check(!f.commands.contains("cw:on"),
+          "another client's key-down is refused while a client holds TCI PTT");
+    send(other, "keyer:0,false,300;");
+    check(!f.commands.contains("cw:off"), "the refused client's key-up lifts nothing");
+
+    send(owner, "keyer:0,true;");
+    check(f.commands.contains("cw:on"), "the owner keys after another client was refused");
+    f.commands.clear();
+    send(other, "keyer:0,true,0;");
+    send(other, "keyer:0,false,300;");
+    pumpFor(200);
+    check(!f.commands.contains("cw:off"),
+          "a refused client's press and release never lift the owner's held key");
+    send(owner, "keyer:0,false;");
+    check(f.commands.contains("cw:off"), "the owner's own key-up lifts its key");
+
+    TxOperationIntegrationTestAccess::tciRequest(server, owner, false);
+    check(TxOperationIntegrationTestAccess::tciPttOwner(server) == nullptr,
+          "fixture: the owner released TCI PTT");
+    f.commands.clear();
+    send(other, "keyer:0,true,0;");
+    check(f.commands.contains("cw:on"), "once no client holds TCI PTT the other client keys again");
+    send(other, "keyer:0,false,0;");
+
+    // A client whose element is already running when another client takes TCI
+    // PTT cannot extend it: its next press is refused, not re-armed.
+    {
+        Fixture g;
+        TciClient first;
+        TciClient second;
+        TciServer held(&g.radio);
+        TxOperationIntegrationTestAccess::addTciTextClient(held, first, g.radio);
+        TxOperationIntegrationTestAccess::addTciTextClient(held, second, g.radio);
+        send(second, "keyer:0,true,150;");
+        TxOperationIntegrationTestAccess::tciRequest(held, first, true);
+        g.commands.clear();
+        send(second, "keyer:0,true,4000;");
+        check(AetherTest::waitFor([&g] { return g.commands.contains("cw:off"); }, 3000),
+              "a refused press does not extend the element the client already has down");
+    }
+}
+
+// CwKeyer sends each paddle element as keyer:0,true,<ms>; with no key-up.
+// The duration ends the element: the key comes up after <ms> through the same
+// owner path as the client's own key-up, and any later keyer command from that
+// client replaces or cancels the pending release.
+void tciKeyerDurationEndsTheElement()
+{
+    using AetherTest::pumpFor;
+    using AetherTest::waitFor;
+    {
+        Fixture f;
+        TciClient remote;
+        TciServer server(&f.radio);
+        TxOperationIntegrationTestAccess::addTciTextClient(server, remote, f.radio);
+        TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,true,40;"));
+        check(f.commands.contains("cw:on"), "a timed TCI key-down keys the CW");
+        check(waitFor([&f] { return f.commands.contains("cw:off"); }, 3000),
+              "a timed TCI key-down releases the key after its duration");
+    }
+
+    RadioModel radio;
+    radio.setBackendForTest(std::make_unique<SimBackend>(), QStringLiteral("sim"));
+    TransmitDelta practice;
+    practice.txSliceMode = QStringLiteral("CW");
+    practice.cwBreakIn = false;
+    practice.cwSidetone = true;
+    radio.transmitModel().applyChanges(practice);
+    QList<bool> edges;
+    QObject::connect(&radio, &RadioModel::cwKeyDownChanged, [&edges](bool down) { edges << down; });
+    TciServer server(&radio);
+    TciClient owner;
+    TciClient other;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, owner, radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, other, radio);
+    const auto send = [](TciClient& c, const char* text) {
+        TxOperationIntegrationTestAccess::tciText(c, QString::fromLatin1(text));
+    };
+
+    send(owner, "keyer:0,true,40;");
+    check(edges == QList<bool>({true}), "a timed element keys down");
+    check(waitFor([&edges] { return edges.size() == 2; }, 3000)
+              && edges == QList<bool>({true, false}),
+          "a timed element comes up by itself after its duration");
+
+    // A key-up before the timer fires releases now; the stale timer never
+    // releases a later untimed key-down.
+    edges.clear();
+    send(owner, "keyer:0,true,150;");
+    send(owner, "keyer:0,false;");
+    send(owner, "keyer:0,true;");
+    pumpFor(400);
+    check(edges == QList<bool>({true, false, true}),
+          "a key-up cancels the pending release; a later key-down outlives the old timer");
+    send(owner, "keyer:0,false;");
+
+    // An untimed key-down from the same client cancels the pending release.
+    edges.clear();
+    send(owner, "keyer:0,true,150;");
+    send(owner, "keyer:0,true;");
+    pumpFor(400);
+    check(edges == QList<bool>({true}), "an untimed key-down cancels the pending timed release");
+    send(owner, "keyer:0,false;");
+    check(edges == QList<bool>({true, false}), "the client's own key-up still releases it");
+
+    // A second timed key-down replaces the first one's release.
+    edges.clear();
+    send(owner, "keyer:0,true,40;");
+    send(owner, "keyer:0,true,4000;");
+    pumpFor(400);
+    check(edges == QList<bool>({true}), "a later timed key-down replaces the pending release");
+    send(owner, "keyer:0,false;");
+
+    // Another client's timed element never ends, or starts, the owner's key.
+    edges.clear();
+    send(owner, "keyer:0,true;");
+    send(other, "keyer:0,true,40;");
+    pumpFor(400);
+    check(edges == QList<bool>({true}), "another client's timed element leaves the owner's key alone");
+    send(owner, "keyer:0,false;");
+    check(edges == QList<bool>({true, false}), "fixture: the owner's key is up");
+
+    // Zero is untimed, as before (the spec's own first press is keyer:0,true,0;).
+    edges.clear();
+    send(owner, "keyer:0,true,0;");
+    pumpFor(300);
+    check(edges == QList<bool>({true}), "a zero duration is an untimed key-down");
+    send(owner, "keyer:0,false;");
+
+    // Fail closed: a duration that cannot be honoured is a key-up, never a latch.
+    edges.clear();
+    send(owner, "keyer:0,true,abc;");
+    const QString tooLong = QStringLiteral("keyer:0,true,%1;").arg(TciProtocol::kKeyerMaxDurationMs + 1);
+    TxOperationIntegrationTestAccess::tciText(owner, tooLong);
+    check(edges.isEmpty(), "an unparseable or over-long duration never keys down");
+    send(owner, "keyer:0,true;");
+    TxOperationIntegrationTestAccess::tciText(owner, tooLong);
+    check(edges == QList<bool>({true, false}), "an over-long duration releases a held key");
+    edges.clear();
+    const QString longest = QStringLiteral("keyer:0,true,%1;").arg(TciProtocol::kKeyerMaxDurationMs);
+    TxOperationIntegrationTestAccess::tciText(owner, longest);
+    check(edges == QList<bool>({true}), "the longest allowed duration keys down");
+    send(owner, "keyer:0,false;");
+    // A negative duration is junk under either reading: a key-up, never a latch.
+    edges.clear();
+    send(owner, "keyer:0,true,-1;");
+    check(edges.isEmpty(), "a negative duration never keys down");
+    send(owner, "keyer:0,true;");
+    send(owner, "keyer:0,true,-1;");
+    check(edges == QList<bool>({true, false}), "a negative duration releases a held key");
+
+    // A client is read as TCI 2.1 only from its first release that carries a
+    // duration: a release without one leaves its presses timed.
+    {
+        auto* late = new TciClient; // the server deletes it on disconnect
+        TxOperationIntegrationTestAccess::addTciTextClient(server, *late, radio);
+        edges.clear();
+        send(*late, "keyer:0,true,40;");
+        send(*late, "keyer:0,false;");
+        send(*late, "keyer:0,true,40;");
+        check(waitFor([&edges] { return edges.size() == 4; }, 3000)
+                  && edges == QList<bool>({true, false, true, false}),
+              "a release without a duration leaves the client's presses timed");
+        edges.clear();
+        send(*late, "keyer:0,false,0;");
+        send(*late, "keyer:0,true,40;");
+        check(waitFor([&edges] { return edges.size() == 2; }, 3000)
+                  && edges == QList<bool>({true, false}),
+              "a release with a zero duration leaves the client's presses timed");
+        edges.clear();
+        send(*late, "keyer:0,false,40;");
+        send(*late, "keyer:0,true,40;");
+        pumpFor(300);
+        check(edges == QList<bool>({true}),
+              "after its first timed release a client's press duration is a pause, not a hold");
+        send(*late, "keyer:0,true,-1;");
+        check(edges == QList<bool>({true, false}),
+              "a 2.1 client's negative duration still fails closed");
+        emit late->disconnected();
+        for (int i = 0; i < 5; ++i) {
+            QCoreApplication::processEvents();
+        }
+    }
+
+    // TCI 2.1 (docs/specs/tci, KEYER): arg3 is the duration of the state the
+    // event ends. On a press it is the pause before it, not how long to hold.
+    // The spec's own sequence: press, release after 60 ms, press after a 60 ms
+    // pause, then a dah held 180 ms.
+    edges.clear();
+    send(owner, "keyer:0,true,0;");
+    pumpFor(60);
+    send(owner, "keyer:0,false,60;");
+    pumpFor(60);
+    send(owner, "keyer:0,true,60;");
+    pumpFor(150);
+    check(edges == QList<bool>({true, false, true}),
+          "spec 2.1: a press after a 60 ms pause stays down until the client's release");
+    send(owner, "keyer:0,false,180;");
+    check(edges.size() >= 3 && !edges.last(), "fixture: the client's release takes the key up");
+    // A press after a pause of more than 5 s (between words or overs).
+    edges.clear();
+    send(owner, "keyer:0,true,6000;");
+    check(edges == QList<bool>({true}), "spec 2.1: a press after a 6 s pause keys down");
+    send(owner, "keyer:0,false,60;");
+    // The 5000 ms bound is on a hold, not a pause: a 2.1 press after an hour
+    // keys down and stays down until its release.
+    edges.clear();
+    send(owner, "keyer:0,true,3600000;");
+    pumpFor(200);
+    check(edges == QList<bool>({true}), "a 2.1 client's press after a pause over 5000 ms keys down and holds");
+    send(owner, "keyer:0,false,200;");
+    check(edges == QList<bool>({true, false}), "fixture: the 2.1 client's release takes the key up");
+    // Another client keeps its own reading: its timed element still ends itself.
+    edges.clear();
+    send(other, "keyer:0,true,40;");
+    check(waitFor([&edges] { return edges.size() == 2; }, 3000)
+              && edges == QList<bool>({true, false}),
+          "one client's 2.1 releases leave another client's presses timed");
+
+    // A client that disconnects with a timed element pending releases it once.
+    auto* leaving = new TciClient;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, *leaving, radio);
+    edges.clear();
+    send(*leaving, "keyer:0,true,150;");
+    emit leaving->disconnected();
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    check(edges == QList<bool>({true, false}), "a disconnect releases a pending timed element");
+    send(owner, "keyer:0,true;");
+    pumpFor(400);
+    check(edges == QList<bool>({true, false, true}),
+          "the gone client's timer never releases another client's key");
+    send(owner, "keyer:0,false;");
+    check(!radio.isRadioTransmitting(), "practice keying over TCI never transmits");
+}
+
+// #5873: a TCI client's tune:<n>,false stopped any tune. A tune another live
+// TCI client started is that client's to stop; the operator's own tune stays
+// stoppable over TCI, because an AH-4 type controller stops an SDR-started
+// tune and restarts it itself (#6200).
+void tciTuneStopsOnlyWhatItMayStop()
+{
+    Fixture f;
+    TransmitModel& tx = f.radio.transmitModel();
+    TciServer server(&f.radio);
+    TciClient owner;
+    TciClient other;
+    QStringList toOther;
+    other.textSink = [&toOther](const QString& m) {
+        toOther << m.trimmed();
+        return static_cast<qint64>(m.size());
+    };
+    qint64 now = 1000;
+    TxOperationIntegrationTestAccess::setTciTuneClock(server, &now);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, owner, f.radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, other, f.radio);
+
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    check(f.commands == QStringList({"tune:on"}) && tx.isTuning(), "fixture: a TCI client starts a tune");
+    f.commands.clear();
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    toOther.clear();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning() && !f.commands.contains("tune:off"),
+          "another TCI client's tune:false never stops a client's tune");
+    check(toOther == QStringList({QStringLiteral("tune:0,true;")}),
+          "the refused stop is answered, once, with the tune still on");
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,true;"));
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning() && !f.commands.contains("tune:off"),
+          "joining a client's tune gives no right to stop it");
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,junk;"));
+    check(tx.isTuning(), "an unparseable stop from another client leaves it on too");
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,false;"));
+    check(f.commands.contains("tune:off") && !tx.isTuning(), "the client's own tune:false stops its tune");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    tx.stopTune();
+    check(f.commands == QStringList({"tune:on", "tune:off"}) && !tx.isTuning(),
+          "the operator still stops a client's tune");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    // The clock stands still from here on: every stop below falls inside the
+    // owner's 200 ms window, so only stale ownership could refuse it.
+    f.commands.clear();
+    tx.startTune();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands == QStringList({"tune:on", "tune:off"}) && !tx.isTuning(),
+          "once a client's tune has ended, another client still stops the operator's (#6200)");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+
+    tx.setTuneAvailable(false);
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    tx.setTuneAvailable(true);
+    f.commands.clear();
+    tx.startTune();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands == QStringList({"tune:on", "tune:off"}) && !tx.isTuning(),
+          "a refused start gives its client no claim on the operator's next tune");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning(), "a repeated start keeps the tune its client's: another client still cannot stop it");
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,false;"));
+    check(!f.commands.isEmpty() && f.commands.constLast() == "tune:off" && !tx.isTuning(),
+          "a repeated start keeps the tune its client's to stop");
+
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    owner.lifetime->live.store(false);   // closing: its disconnect is not handled yet
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    owner.lifetime->live.store(true);
+    check(!tx.isTuning(), "another client's stop ends the tune of a client that is closing");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+
+    // TCI 2.1 §3.5: another client may take control 200 ms after the owner
+    // started the tune. Both sides of the window are pinned.
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    check(tx.isTuning(), "fixture: a client's tune is on for the window checks");
+    now += 199;
+    toOther.clear();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning() && !f.commands.contains("tune:off"),
+          "199 ms after the owner's start, another client's stop is refused");
+    check(toOther == QStringList({QStringLiteral("tune:0,true;")}),
+          "a stop refused inside the window is answered with the tune still on");
+    now += 1;
+    toOther.clear();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands.contains("tune:off") && !tx.isTuning(),
+          "200 ms after the owner's start, another client's stop applies (TCI 2.1 §3.5)");
+    check(toOther.count(QStringLiteral("tune:0,false;")) == 1 && !toOther.contains(QStringLiteral("tune:0,true;")),
+          "the accepted stop is broadcast, once, to the client that sent it");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    now += 150;
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    now += 49;
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning(), "199 ms after the start, with a repeated start between, another client's stop is refused");
+    now += 1;
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands.contains("tune:off") && !tx.isTuning(),
+          "a repeated start does not restart the window: 200 ms after the start, another client's stop applies");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    now += 1000;
+
+    // On the heap: onClientDisconnected ends in deleteLater().
+    auto* leaving = new TciClient;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, *leaving, f.radio);
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(*leaving, QStringLiteral("tune:0,true;"));
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands == QStringList({"tune:on"}) && tx.isTuning(),
+          "fixture: the leaving client's tune is on and another client could not stop it");
+    emit leaving->disconnected();
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    check(f.commands.contains("tune:off") && !tx.isTuning(),
+          "a client that disconnects mid-tune stops the tune it started");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    check(tx.isTuning(), "fixture: a TCI tune is on before the server stops");
+    server.stop();
+    check(f.commands.contains("tune:off") && !tx.isTuning(), "stopping the TCI server stops a TCI client's tune");
 }
 
 void tciPermissionRequiresConfirmedOwnership()
@@ -6145,6 +6806,8 @@ int main(int argc, char** argv)
     if (!settings.isValid()) { return 1; }
     QCoreApplication app(argc, argv);
     interlockSourceReconciliation();
+    sweepSessionAndTunerGuards();
+    sweepStopEvidence();
     primaryRoutes();
     perIntentCompletion();
     overlappingCwContributions();
@@ -6204,6 +6867,7 @@ int main(int argc, char** argv)
     producerNormalTails();
     producerTuneAndAtu();
     producerCwxQueue();
+    practiceCwxStaysOffTheAir();
     nativeCwxUsesOperatorProducer();
     cwQueueDoesNotOwnManualPtt();
     protocolCwxLifetimes();
@@ -6240,8 +6904,12 @@ int main(int argc, char** argv)
     tciNewOverSupersedesItsHeldKeyUp();
     tciRadioEndedOverDoesNotReplayItsHeldKeyUp();
     tciOtherReceiverAfterTheReleaseRefusesBoth();
+    tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut();
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeyerPracticeToneKeepsItsOwner();
+    tciKeyerDurationEndsTheElement();
+    tciKeyerRefusedWhileAnotherClientHoldsTciPtt();
+    tciTuneStopsOnlyWhatItMayStop();
     tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath();
     tciCwTextEndsWithItsClient();
     tciPermissionRequiresConfirmedOwnership();

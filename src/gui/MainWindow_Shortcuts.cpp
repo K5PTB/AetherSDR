@@ -10,6 +10,7 @@
 #include "TxKeyActivationGuard.h"
 #include "SliderLeaseTxGate.h"
 #include "PttHoldKeyStep.h"
+#include "ShortcutContext.h"
 #include "ShortcutRefusalNotice.h"
 #include "ShortcutTooltips.h"
 #include "TwoToneTuneGate.h"
@@ -105,7 +106,8 @@ bool textInputCaptured()
 {
     auto* w = QApplication::focusWidget();
     if (!w) return false;
-    return qobject_cast<QLineEdit*>(w) || qobject_cast<QTextEdit*>(w)
+    return w->property("aetherTextEntry").toBool()
+        || qobject_cast<QLineEdit*>(w) || qobject_cast<QTextEdit*>(w)
         || qobject_cast<QPlainTextEdit*>(w) || qobject_cast<QSpinBox*>(w)
         || qobject_cast<QComboBox*>(w);
 }
@@ -123,7 +125,8 @@ bool textEntryCaptured()
     if (!w) return false;
     if (auto* combo = qobject_cast<QComboBox*>(w))
         return combo->isEditable();
-    return qobject_cast<QLineEdit*>(w) || qobject_cast<QTextEdit*>(w)
+    return w->property("aetherTextEntry").toBool()
+        || qobject_cast<QLineEdit*>(w) || qobject_cast<QTextEdit*>(w)
         || qobject_cast<QPlainTextEdit*>(w) || qobject_cast<QSpinBox*>(w);
 }
 
@@ -968,6 +971,11 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* event)
             if (*sided)
                 return true;
         } else if (dispatchMomentaryKey(ke, event->type())) {
+            m_shortcutManager.maskStartMenu(ke);
+            return true;
+        } else if (m_shortcutManager.dispatchSuperKey(ke, [this](bool applicationWide) {
+                       return shortcutContextActive(this, applicationWide);
+                   })) {
             return true;
         }
 

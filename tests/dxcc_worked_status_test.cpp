@@ -59,10 +59,10 @@ void ctyAsWsjtx(const QString& dirPath)
     CtyDatParser cty;
     check(cty.loadFromFile(dirPath + "/cty2.dat"), "cty2: loads");
     const DxccEntity* vic = cty.entityForCallsign("4U1VIC");
-    check(vic && vic->name == "Vienna Intl Ctr" && vic->waeOnly && vic->displayPrefix == "4U1V",
+    check(vic && vic->name == "Vienna Intl Ctr" && vic->dxccPrefix == "OE" && vic->displayPrefix == "4U1V",
           "a call listed by two entities is the first one's (4U1VIC: Vienna Intl Ctr, not Austria)");
     const DxccEntity* oe = cty.entityForCallsign("OE1ABC");
-    check(oe && oe->name == "Austria" && !oe->waeOnly && oe->displayPrefix == "OE", "...the other entity keeps the rest");
+    check(oe && oe->name == "Austria" && oe->displayPrefix == "OE", "...the other entity keeps the rest");
     const DxccEntity* shet = cty.entityForCallsign("GM0AVR");
     check(shet && shet->displayPrefix == "GM/s" && shet->primaryPrefix == "*GM/S",
           "displayPrefix keeps cty.dat's case without the '*'; the key is unchanged");
@@ -82,9 +82,9 @@ void ctyAsWsjtx(const QString& dirPath)
     check(c && c->continent == "EU" && qAbs(c->latitude - 50.0) < 1e-9 && qAbs(c->longitude - 10.0) < 1e-9,
           "{continent} and <lat/lon> overrides (longitude west-positive in the file)");
     check(cty.entityByPrefix("K")->cqZone == 5, "the entity itself is untouched");
-    check(cty.entityForCallsign("KG4AB")->name == "Guantanamo Bay" && cty.resolvePrimaryPrefix("KG4AB") == "KG4",
+    check(cty.entityForCallsign("KG4AB")->name == "Guantanamo Bay" && cty.resolveDxccPrefix("KG4AB") == "KG4",
           "KG4 2x2: Guantanamo Bay");
-    check(cty.entityForCallsign("KG4ABC")->name == "United States" && cty.resolvePrimaryPrefix("KG4ABC") == "K"
+    check(cty.entityForCallsign("KG4ABC")->name == "United States" && cty.resolveDxccPrefix("KG4ABC") == "K"
               && cty.entityForCallsign("KG4A")->name == "United States",
           "KG4 2x3 and 2x1: the USA (AD1CCty.cpp:188-193)");
 
@@ -97,7 +97,7 @@ void ctyAsWsjtx(const QString& dirPath)
     check(name("W1XX/R") == "United States" && name("W1XX/P") == "United States" && name("W1XX/4") == "United States"
               && name("W1XX/QRP") == "United States" && name("W1XX/LH") == "United States",
           "a portable suffix is not a prefix (W1XX/R is not Russia)");
-    check(name("K1ABC/MM") == "(none)" && name("K1ABC/AM") == "(none)" && cty.resolvePrimaryPrefix("K1ABC/MM").isEmpty(),
+    check(name("K1ABC/MM") == "(none)" && name("K1ABC/AM") == "(none)" && cty.resolveDxccPrefix("K1ABC/MM").isEmpty(),
           "maritime and aeronautical mobiles are in no entity");
     check(name("R1ABC") == "European Russia", "...while R alone is Russia");
 
@@ -121,7 +121,7 @@ void ctyAsWsjtx(const QString& dirPath)
 
     // Worked-before learns a logged call's own zones.
     QsoRecord r = qso("N5NPD", "20m", "DATA", "", QDate(2026, 12, 1));
-    r.dxccPrefix = cty.resolvePrimaryPrefix(r.callsign);
+    r.dxccPrefix = cty.resolveDxccPrefix(r.callsign);
     DxccWorkedStatus w;
     w.load({r}, &cty);
     check(w.cqZoneWorked(3, "", "") && w.ituZoneWorked(6, "", "") && !w.cqZoneWorked(5, "", ""),
@@ -146,7 +146,7 @@ int main(int argc, char** argv)
         qso("K1ABC", "40m", "PHONE", "FN43", QDate(2026, 12, 8)),
         qso("G3ABC/P", "40m", "CW", "", QDate(2026, 11, 1)),
     };
-    for (QsoRecord& r : log) r.dxccPrefix = cty.resolvePrimaryPrefix(r.callsign);
+    for (QsoRecord& r : log) r.dxccPrefix = cty.resolveDxccPrefix(r.callsign);
     DxccWorkedStatus w;
     w.load(log, &cty);
 
@@ -188,7 +188,7 @@ int main(int argc, char** argv)
 
     // add(): one QSO learned without a re-read (the FT8 tool's Log QSO), the same as load() would have.
     QsoRecord fresh = qso("W2XYZ", "20m", "DATA", "FN30", QDate(2026, 12, 10));
-    fresh.dxccPrefix = cty.resolvePrimaryPrefix(fresh.callsign);
+    fresh.dxccPrefix = cty.resolveDxccPrefix(fresh.callsign);
     const int before = w.totalQsos();
     check(!w.callWorked("W2XYZ", "20m", "DATA") && !w.gridWorked("FN30", "", ""), "add: not worked before");
     w.add(fresh, &cty);

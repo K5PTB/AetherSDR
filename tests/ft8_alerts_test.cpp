@@ -76,7 +76,7 @@ struct Fixture {
             qso("G3ABC", "40m", "DATA", "IO91"),
             qso("JA1XYZ", "20m", "PHONE", "PM95"),
         };
-        for (QsoRecord& r : log) r.dxccPrefix = cty.resolvePrimaryPrefix(r.callsign);
+        for (QsoRecord& r : log) r.dxccPrefix = cty.resolveDxccPrefix(r.callsign);
         worked.load(log, &cty);
         filters.ignoreList = {QStringLiteral("K2IGN")};
     }

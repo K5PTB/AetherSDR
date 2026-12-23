@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <cmath>
+#include <optional>
 #include <type_traits>
 
 namespace AetherSDR {
@@ -46,6 +47,56 @@ constexpr float kNoCarrierWatts = 0.0011f;
 constexpr qint64 kCompressionSummaryLogIntervalMs = 500;
 constexpr qint64 kDirectionalMeterFreshnessMs = 500;
 constexpr int kMinTxWaveformSourceIndex = 8;
+
+// Wall-clock exponential smoothing for FWDPWR anchored to FlexRadio's 20 Hz
+// (50 ms) cadence: alpha = 1 - exp(-dt / tau) matches legacy alpha=0.50 attack
+// and alpha=0.15 decay at dt=50 ms while keeping slower pollers responsive.
+constexpr double kFwdPowerRefDtSec = 0.050;
+constexpr double kFwdPowerLegacyAttackAlpha = 0.50;
+constexpr double kFwdPowerLegacyDecayAlpha = 0.15;
+constexpr double kFwdPowerMinDtSec = 0.001;
+constexpr double kFwdPowerMaxDtSec = 2.0;
+constexpr qint64 kFwdPowerSlowGapNs = 80'000'000;
+constexpr float kFwdPowerSeedFloorWatts = 0.01f;
+
+float forwardPowerStep(float previous, float watts)
+{
+    if (previous < kFwdPowerSeedFloorWatts) {
+        return watts;
+    }
+    const float alpha = static_cast<float>(watts > previous
+        ? kFwdPowerLegacyAttackAlpha : kFwdPowerLegacyDecayAlpha);
+    return alpha * watts + (1.0f - alpha) * previous;
+}
+
+double fwdPowerAttackTauSec()
+{
+    static const double kTau = -kFwdPowerRefDtSec / std::log(1.0 - kFwdPowerLegacyAttackAlpha);
+    return kTau;
+}
+
+double fwdPowerDecayTauSec()
+{
+    static const double kTau = -kFwdPowerRefDtSec / std::log(1.0 - kFwdPowerLegacyDecayAlpha);
+    return kTau;
+}
+
+bool isRelativePowerUnit(const QString& unit)
+{
+    return unit.compare(QLatin1String("Percent"), Qt::CaseInsensitive) == 0;
+}
+
+std::optional<float> directionalPowerWatts(const QString& unit, float value)
+{
+    if (isRelativePowerUnit(unit)) {
+        return std::nullopt;
+    }
+    if (unit.compare(QLatin1String("Watts"), Qt::CaseInsensitive) == 0
+        || unit.compare(QLatin1String("W"), Qt::CaseInsensitive) == 0) {
+        return value;
+    }
+    return std::pow(10.0f, value / 10.0f) / 1000.0f;
+}
 
 float compressionValueForGauge(float compPeakDb, float maximumDb)
 {
@@ -373,7 +424,7 @@ void MeterModel::removeMeter(int index)
         // the stamp, so a FWDPWR meter re-declared within kTxMeterStaleMs would
         // otherwise report the departed meter's watts before any packet arrives.
         // A zero stamp also returns swrSampleLive() to its "no forward power" branch.
-        m_fwdPower = 0.0f;
+        m_fwdPower = {};
         m_fwdPowerInstant = 0.0f;
         m_lastFwdPowerUpdateMs = 0;
     }
@@ -648,7 +699,7 @@ void MeterModel::clear()
     m_tgxlSwr = 1.0f;
     m_lastTgxlFwdPowerUpdateMs = 0;
     m_lastTgxlSwrUpdateMs = 0;
-    m_fwdPower = 0.0f;
+    m_fwdPower = {};
     m_fwdPowerInstant = 0.0f;
     m_reflectedPower = 0.0f;
     m_swr = 1.0f;
@@ -986,6 +1037,11 @@ bool MeterModel::swrSampleLive(qint64 swrMaxAgeMs) const
         && swrAge <= swrMaxAgeMs;
     if (!swrFresh)
         return false;
+    if (isRelativePowerUnit(m_fwdPwrUnit)) {
+        const qint64 relativeAge = valueAgeMs(m_fwdPwrIdx);
+        return relativeAge >= 0 && relativeAge <= kDirectionalMeterFreshnessMs
+            && m_values.value(m_fwdPwrIdx, 0.0f) > 0.0f;
+    }
     // Backend never published forward power (HL2): SWR self-gates upstream.
     if (m_lastFwdPowerUpdateMs == 0)
         return true;
@@ -1051,7 +1107,7 @@ std::optional<float> MeterModel::fwdPowerIfLive() const
     if (age < 0 || age > kTxMeterStaleMs) {
         return std::nullopt;
     }
-    return m_fwdPower;
+    return fwdPower();
 }
 
 bool MeterModel::hasRecentTxMeters(qint64 maxAgeMs) const
@@ -1087,6 +1143,52 @@ void MeterModel::setLastSwrUpdateMsForTest(qint64 ms)
     m_valueUpdatedMs[m_swrIdx] = ms;
     m_valueReceivedNs[m_swrIdx] = ms > 0
         ? receiveMonotonicNs() - (QDateTime::currentMSecsSinceEpoch() - ms) * 1'000'000 : 0;
+}
+
+void MeterModel::ForwardPowerResponse::update(float watts, qint64 receiptNs)
+{
+    if (watts <= kNoCarrierWatts) {
+        *this = {};
+        return;
+    }
+
+    // Antenna Health needs continuity across the activity threshold. Advance
+    // its trend once per FWDPWR sample, independent of SWR-only updates.
+    trend = forwardPowerStep(trend, watts);
+    const qint64 previousNs = lastReceiptNs;
+    lastReceiptNs = receiptNs;
+    if (display < kFwdPowerSeedFloorWatts) {
+        display = watts;
+        previousIntervalFast = false;
+        return;
+    }
+    if (previousNs <= 0 || receiptNs <= previousNs) {
+        display = forwardPowerStep(display, watts);
+        return;
+    }
+
+    // An established fast stream tolerates one long gap. Slow pollers such
+    // as Icom (200 ms) pass through immediately, even without GUI smoothing.
+    const qint64 gapNs = receiptNs - previousNs;
+    const bool slow = gapNs >= kFwdPowerSlowGapNs;
+    const bool bypass = slow && !previousIntervalFast;
+    previousIntervalFast = !slow;
+    if (bypass) {
+        display = watts;
+        return;
+    }
+    const double dtSec = std::clamp(static_cast<double>(gapNs) * 1e-9,
+                                    kFwdPowerMinDtSec, kFwdPowerMaxDtSec);
+    const double tauSec = watts > display ? fwdPowerAttackTauSec() : fwdPowerDecayTauSec();
+    const float alpha = static_cast<float>(1.0 - std::exp(-dtSec / tauSec));
+    display = alpha * watts + (1.0f - alpha) * display;
+}
+
+void MeterModel::updateValuesWithReceiptForTest(const QVector<quint16>& ids,
+                                                const QVector<float>& vals,
+                                                ReceiveReceipt receipt)
+{
+    applyValues(ids, vals, receipt);
 }
 
 void MeterModel::updateReceivedValues(const ReceiveMeterBatch& batch)
@@ -1200,7 +1302,6 @@ void MeterModel::applyValues(const QVector<quint16>& ids, const QVector<Value>& 
         } else if (idx == m_fwdPwrIdx) {
             m_lastTxMeterUpdateMs = packetUpdatedMs;
             m_lastTxMeterReceivedNs = receipt.monotonicNs;
-            m_lastFwdPowerUpdateMs = m_lastTxMeterUpdateMs;
             // HONOUR THE DECLARED UNIT. This used to convert unconditionally
             // from dBm, which is right for a Flex or an HL2 and wrong for any
             // backend that publishes watts directly — an IC-705 reporting 5 W
@@ -1208,38 +1309,25 @@ void MeterModel::applyValues(const QVector<quint16>& ids, const QVector<Value>& 
             //
             // dBm remains the default for a backend that declares nothing,
             // because that is what every backend predating this field meant.
-            const bool alreadyWatts =
-                m_fwdPwrUnit.compare(QLatin1String("Watts"), Qt::CaseInsensitive) == 0
-                || m_fwdPwrUnit.compare(QLatin1String("W"), Qt::CaseInsensitive) == 0;
-            float watts = alreadyWatts ? v : std::pow(10.0f, v / 10.0f) / 1000.0f;
-            m_fwdPowerInstant = watts;
-            fwdInstantChanged = true;
-            directionalChanged = true;
-            // Fast attack (α=0.5), slow decay (α=0.15) for a stable display (#980).
-            // On unkey the radio reports 0 dBm (0.001 W, not 0), which the slow decay
-            // would approach over ~3 s; snap to zero at kNoCarrierWatts so FWDPWR drops
-            // with REFPWR (unsmoothed) instead of claiming power from an idle radio.
-            if (watts <= kNoCarrierWatts) {
-                m_fwdPower = 0.0f;
-            } else if (m_fwdPower < 0.01f) {
-                m_fwdPower = watts;  // first sample — no smoothing
-            } else {
-                float alpha = (watts > m_fwdPower) ? 0.5f : 0.15f;
-                m_fwdPower = alpha * watts + (1.0f - alpha) * m_fwdPower;
+            if (const std::optional<float> watts = directionalPowerWatts(m_fwdPwrUnit, v)) {
+                m_lastFwdPowerUpdateMs = m_lastTxMeterUpdateMs;
+                m_fwdPowerInstant = *watts;
+                m_fwdPower.update(*watts, receipt.monotonicNs);
+                fwdInstantChanged = true;
             }
+            directionalChanged = true;
             txChanged = true;
         } else if (idx == m_refPwrIdx) {
             m_lastTxMeterUpdateMs = packetUpdatedMs;
             m_lastTxMeterReceivedNs = receipt.monotonicNs;
-            m_lastReflectedPowerUpdateMs = m_lastTxMeterUpdateMs;
             // REFPWR is an independent directional-coupler reading: keep it in watts and
             // honour the declared unit, as FWDPWR does. MeterSurfaces.h advertises this
             // consumer as accepting Watts, so `liveness` reports unit agreement on it.
-            const bool refAlreadyWatts =
-                m_refPwrUnit.compare(QLatin1String("Watts"), Qt::CaseInsensitive) == 0
-                || m_refPwrUnit.compare(QLatin1String("W"), Qt::CaseInsensitive) == 0;
-            m_reflectedPower = refAlreadyWatts ? v : std::pow(10.0f, v / 10.0f) / 1000.0f;
-            directionalChanged = true;
+            if (const std::optional<float> watts = directionalPowerWatts(m_refPwrUnit, v)) {
+                m_lastReflectedPowerUpdateMs = m_lastTxMeterUpdateMs;
+                m_reflectedPower = *watts;
+                directionalChanged = true;
+            }
         } else if (idx == m_swrIdx) {
             m_lastTxMeterUpdateMs = packetUpdatedMs;
             m_lastTxMeterReceivedNs = receipt.monotonicNs;
@@ -1374,7 +1462,7 @@ void MeterModel::applyValues(const QVector<quint16>& ids, const QVector<Value>& 
 
     // sLevelChanged is now emitted per-slice inline above
     if (txChanged) {
-        emit txMetersChanged(m_fwdPower, publishedSwr, swrValid);
+        emit txMetersChanged(fwdPower(), publishedSwr, swrValid);
         if (!current()) { return; }
     }
     if (directionalChanged) {

@@ -575,6 +575,16 @@ target_include_directories(control_protocol_codec_test PRIVATE src)
 target_link_libraries(control_protocol_codec_test PRIVATE Qt6::Core)
 add_test(NAME control_protocol_codec_test COMMAND control_protocol_codec_test)
 
+# AetherD data plane, first slice: one subscriber's latest-frame-wins spectrum
+# tap and its binary frame codec. QtCore only; no socket, model or backend.
+add_executable(control_spectrum_frame_tap_test
+    tests/control_spectrum_frame_tap_test.cpp
+    src/core/control/SpectrumFrameTap.cpp
+)
+target_include_directories(control_spectrum_frame_tap_test PRIVATE src)
+target_link_libraries(control_spectrum_frame_tap_test PRIVATE Qt6::Core)
+add_test(NAME control_spectrum_frame_tap_test COMMAND control_spectrum_frame_tap_test)
+
 # Socket-free session authorization and revocation; only the real protocol
 # service/store/session are compiled. No sockets, radio models, or settings.
 add_executable(control_authorization_test
@@ -1981,6 +1991,15 @@ target_include_directories(hl2_ak4951_keyer_test PRIVATE src tests)
 target_link_libraries(hl2_ak4951_keyer_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_ak4951_keyer_test COMMAND hl2_ak4951_keyer_test)
 
+# The AK4951 gateware keyer's hang time in register 0x10 (#7870): the CW
+# break-in delay reaches it, clamped to 10 bits, only while the keyer reports
+# idle, Break In on or off alike, and never on a bare HL2.
+add_executable(hl2_ak4951_hang_time_test
+    tests/hl2_ak4951_hang_time_test.cpp)
+target_include_directories(hl2_ak4951_hang_time_test PRIVATE src tests)
+target_link_libraries(hl2_ak4951_hang_time_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_ak4951_hang_time_test COMMAND hl2_ak4951_hang_time_test)
+
 # The CL1 external reference, in the two places it fails silently: the OFF-table
 # recovery record (released only on a CONFIRMED send, kept per radio) and the
 # connect that restores "CL1 on" beside a stale manual ppb. Nothing about CL1 is
@@ -1993,6 +2012,12 @@ add_executable(hl2_cl1_reference_test
 target_include_directories(hl2_cl1_reference_test PRIVATE src tests)
 target_link_libraries(hl2_cl1_reference_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_cl1_reference_test COMMAND hl2_cl1_reference_test)
+
+add_executable(hl2_level_cal_test
+    tests/hl2_level_cal_test.cpp)
+target_include_directories(hl2_level_cal_test PRIVATE src tests)
+target_link_libraries(hl2_level_cal_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_level_cal_test COMMAND hl2_level_cal_test)
 
 # HL2 wideband bandscope (EP4) parser — the 12-bit ADC codes, the 20-bit
 # sequence counter and its forward-gap guard. Same shape as the target above:
@@ -2237,6 +2262,11 @@ target_include_directories(icom_power_derivation_test PRIVATE src)
 target_link_libraries(icom_power_derivation_test PRIVATE
     aethercore Qt6::Core Qt6::Test)
 add_test(NAME icom_power_derivation_test COMMAND icom_power_derivation_test)
+
+add_executable(icom_power_unit_test tests/icom_power_unit_test.cpp)
+target_include_directories(icom_power_unit_test PRIVATE src)
+target_link_libraries(icom_power_unit_test PRIVATE aethercore Qt6::Core)
+add_test(NAME icom_power_unit_test COMMAND icom_power_unit_test)
 
 # Socket-free CI-V identity and late TX-audio lifecycle. IcomSession is never
 # started; literal replies enter the existing injected frame-handler seam.
@@ -2885,6 +2915,15 @@ target_include_directories(hl2_slice_meter_lifecycle_test PRIVATE src tests)
 target_link_libraries(hl2_slice_meter_lifecycle_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_slice_meter_lifecycle_test COMMAND hl2_slice_meter_lifecycle_test)
 
+# The HL2 companion-board (AK4951) microphone as a transmit source (#7869):
+# the EP6 mic word for numRx 1..4, the 96/192/384 kHz sample-and-hold undone,
+# a 1 kHz tone at a known level through decode -> 48 -> 24 kHz -> TX DSP input,
+# and the PC/MIC choice with and without the codec. Socket-free.
+add_executable(hl2_codec_mic_test tests/hl2_codec_mic_test.cpp)
+target_include_directories(hl2_codec_mic_test PRIVATE src tests)
+target_link_libraries(hl2_codec_mic_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME hl2_codec_mic_test COMMAND hl2_codec_mic_test)
+
 # HL2 backend seam on a default-constructed backend: capabilities, link edges,
 # span policy, CW hang ownership, tune drive and its health rows, notch ids,
 # FFT AVG reaching an injected receiver chain. Binds nothing: link edges are MetisClient's own signals emitted in-process.
@@ -2929,6 +2968,13 @@ add_executable(hl2_link_stats_model_seam_test tests/hl2_link_stats_model_seam_te
 target_include_directories(hl2_link_stats_model_seam_test PRIVATE src tests)
 target_link_libraries(hl2_link_stats_model_seam_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_link_stats_model_seam_test COMMAND hl2_link_stats_model_seam_test)
+
+# The adaptive throttle on a local-shaping backend: each cap is announced
+# before its synchronous echo, so the lift restores the operator's rates.
+add_executable(adaptive_throttle_echo_order_test tests/adaptive_throttle_echo_order_test.cpp)
+target_include_directories(adaptive_throttle_echo_order_test PRIVATE src tests)
+target_link_libraries(adaptive_throttle_echo_order_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME adaptive_throttle_echo_order_test COMMAND adaptive_throttle_echo_order_test)
 
 add_executable(client_eq_test
     tests/client_eq_test.cpp
@@ -3091,6 +3137,13 @@ target_link_libraries(split_entry_policy_test PRIVATE Qt6::Core)
 target_compile_definitions(split_entry_policy_test PRIVATE
     AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME split_entry_policy_test COMMAND split_entry_policy_test)
+
+add_executable(midi_toggle_target_test tests/midi_toggle_target_test.cpp)
+target_include_directories(midi_toggle_target_test PRIVATE src)
+target_link_libraries(midi_toggle_target_test PRIVATE Qt6::Core)
+target_compile_definitions(midi_toggle_target_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME midi_toggle_target_test COMMAND midi_toggle_target_test)
 
 # The mode-filter width -> passband rule, moved out of VfoWidget; each clause
 # pins a specific radio behavior.
@@ -3941,6 +3994,37 @@ if(AETHER_BUILD_SPECTRUM_GESTURE_TEST)
     set_tests_properties(tx_waterfall_mask_filter_drag_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
 
+    add_executable(smartlink_startup_autoconnect_test
+        tests/smartlink_startup_autoconnect_test.cpp ${_spectrum_gesture_sources})
+    target_include_directories(smartlink_startup_autoconnect_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(smartlink_startup_autoconnect_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_DEFINITIONS>)
+    target_compile_options(smartlink_startup_autoconnect_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_OPTIONS>)
+    target_link_libraries(smartlink_startup_autoconnect_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,LINK_LIBRARIES>)
+    add_test(NAME smartlink_startup_autoconnect_test
+        COMMAND smartlink_startup_autoconnect_test)
+    set_tests_properties(smartlink_startup_autoconnect_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
+
+    add_executable(aether_dsp_selection_persistence_test
+        tests/aether_dsp_selection_persistence_test.cpp ${_spectrum_gesture_sources})
+    target_include_directories(aether_dsp_selection_persistence_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(aether_dsp_selection_persistence_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_DEFINITIONS>)
+    target_compile_options(aether_dsp_selection_persistence_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_OPTIONS>)
+    target_link_libraries(aether_dsp_selection_persistence_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,LINK_LIBRARIES> Qt6::Test)
+    add_test(NAME aether_dsp_selection_persistence_test
+        COMMAND aether_dsp_selection_persistence_test)
+    set_tests_properties(aether_dsp_selection_persistence_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1"
+        TIMEOUT 180)
+
     # Lock view on a real SpectrumWidget: locked gestures change nothing, a
     # dragged slice stops at the hold window. Its own executable for the same
     # reason as above (no librtlsdr needed). Socket-free: no MainWindow.
@@ -3957,6 +4041,23 @@ if(AETHER_BUILD_SPECTRUM_GESTURE_TEST)
     add_test(NAME pan_view_lock_widget_test COMMAND pan_view_lock_widget_test)
     set_tests_properties(pan_view_lock_widget_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
+
+    # Real widget without sockets. Reads QRhi-only layer flags.
+    if(AETHER_GPU_SPECTRUM)
+        add_executable(overlay_layers_widget_test
+            tests/overlay_layers_widget_test.cpp ${_spectrum_gesture_sources})
+        target_include_directories(overlay_layers_widget_test PRIVATE
+            $<TARGET_PROPERTY:AetherSDR,INCLUDE_DIRECTORIES>)
+        target_compile_definitions(overlay_layers_widget_test PRIVATE
+            $<TARGET_PROPERTY:AetherSDR,COMPILE_DEFINITIONS>)
+        target_compile_options(overlay_layers_widget_test PRIVATE
+            $<TARGET_PROPERTY:AetherSDR,COMPILE_OPTIONS>)
+        target_link_libraries(overlay_layers_widget_test PRIVATE
+            $<TARGET_PROPERTY:AetherSDR,LINK_LIBRARIES>)
+        add_test(NAME overlay_layers_widget_test COMMAND overlay_layers_widget_test)
+        set_tests_properties(overlay_layers_widget_test PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
+    endif()
 endif()
 
 # SpectrumTraceBins (header-only): the `get tracedebug <pan> bins` reply (#5806).
@@ -6335,6 +6436,17 @@ if(TARGET Qt6::SerialPort)
     add_test(NAME serial_open_state_test COMMAND serial_open_state_test)
 endif()
 
+if(TARGET Qt6::SerialPort AND UNIX)
+    add_library(serial_line_fake SHARED tests/serial_line_fake.cpp)
+    target_link_libraries(serial_line_fake PRIVATE ${CMAKE_DL_LIBS})
+    add_executable(serial_output_line_test tests/serial_output_line_test.cpp)
+    target_include_directories(serial_output_line_test PRIVATE src tests)
+    target_link_libraries(serial_output_line_test PRIVATE
+        serial_line_fake aethercore Qt6::Core Qt6::SerialPort)
+    add_test(NAME serial_output_line_test COMMAND serial_output_line_test)
+    set_tests_properties(serial_output_line_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+endif()
+
 add_executable(spectrum_preview_logic_test
     tests/spectrum_preview_logic_test.cpp
 )
@@ -8646,6 +8758,13 @@ target_compile_definitions(automation_tracedebug_bins_test PRIVATE
 target_link_libraries(automation_tracedebug_bins_test PRIVATE aethercore Qt6::Widgets)
 add_test(NAME automation_tracedebug_bins_test COMMAND automation_tracedebug_bins_test)
 set_tests_properties(automation_tracedebug_bins_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# `get panstats` selector/property validation and model discovery (#3960):
+# meta-object pans, no QLocalServer listener, no radio and no sockets.
+add_executable(automation_panstats_test tests/automation_panstats_test.cpp)
+target_include_directories(automation_panstats_test PRIVATE src)
+target_link_libraries(automation_panstats_test PRIVATE aethercore Qt6::Widgets)
+add_test(NAME automation_panstats_test COMMAND automation_panstats_test)
+set_tests_properties(automation_panstats_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # `get tracedebug <pan> bins` across Receive Sync on/off, pan and zoom (#6720):
 # real ReceivePresentationSync, queue, FrameCapture and bridge; no socket.
 add_executable(tracedebug_bins_held_frame_scenario_test
@@ -8763,6 +8882,15 @@ add_executable(adif_parser_test
 target_include_directories(adif_parser_test PRIVATE src)
 target_link_libraries(adif_parser_test PRIVATE Qt6::Core)
 add_test(NAME adif_parser_test COMMAND adif_parser_test)
+
+# #8064: callsign -> DXCC entity lookups follow cty.dat's rules, against the
+# bundled resources/cty.dat, and the spot worked-status built on them.
+add_executable(cty_dat_parser_test tests/cty_dat_parser_test.cpp)
+target_include_directories(cty_dat_parser_test PRIVATE src)
+target_compile_definitions(cty_dat_parser_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(cty_dat_parser_test PRIVATE aethercore Qt6::Core)
+add_test(NAME cty_dat_parser_test COMMAND cty_dat_parser_test)
 
 add_executable(shortcut_manager_test
     tests/shortcut_manager_test.cpp
@@ -9226,6 +9354,15 @@ target_include_directories(ax25_link_timing_test PRIVATE src tests)
 target_link_libraries(ax25_link_timing_test PRIVATE Qt6::Core)
 add_test(NAME ax25_link_timing_test COMMAND ax25_link_timing_test)
 
+# When the modem's queued frames may key, and per-client KISS parameters.
+add_executable(csma_gate_test
+    tests/csma_gate_test.cpp
+    src/core/tnc/KissFraming.cpp
+)
+target_include_directories(csma_gate_test PRIVATE src)
+target_link_libraries(csma_gate_test PRIVATE Qt6::Core)
+add_test(NAME csma_gate_test COMMAND csma_gate_test)
+
 add_executable(pms_mailbox_test
     $<TARGET_OBJECTS:aether_test_tx_coordinator>
     tests/pms_mailbox_test.cpp
@@ -9299,6 +9436,7 @@ add_executable(tnc_terminal_test
     src/core/tnc/Ax25.cpp
     src/core/tnc/Ax25Connection.cpp
     src/core/tnc/HeardList.cpp
+    src/core/tnc/AnsiTerminalBuffer.cpp
     src/core/tnc/TncTerminal.cpp
     # HeardList now emits qCWarning(lcAx25) on persistence failure; pull in
     # LogManager + its deps so the category symbol resolves.
@@ -9309,6 +9447,52 @@ add_executable(tnc_terminal_test
 target_include_directories(tnc_terminal_test PRIVATE src)
 target_link_libraries(tnc_terminal_test PRIVATE Qt6::Core)
 add_test(NAME tnc_terminal_test COMMAND tnc_terminal_test)
+
+add_executable(tnc_terminal_widget_test
+    tests/tnc_terminal_widget_test.cpp
+    src/gui/TncTerminalWidget.cpp
+    src/core/tnc/AnsiTerminalBuffer.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(tnc_terminal_widget_test PRIVATE src tests)
+target_link_libraries(tnc_terminal_widget_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+add_test(NAME tnc_terminal_widget_test COMMAND tnc_terminal_widget_test)
+set_tests_properties(tnc_terminal_widget_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(ax25_conok_dialog_test
+    tests/ax25_conok_dialog_test.cpp
+    src/gui/Ax25HfPacketDecodeDialog.cpp
+    src/gui/TncTerminalWidget.cpp
+    src/gui/AprsRateGraph.cpp
+    src/gui/DStarAccessibility.cpp
+    src/gui/DStarModemPage.cpp
+    src/gui/Data2gMonitorPage.cpp
+    src/gui/HfGatewayPage.cpp
+    src/gui/AprsMessagesDialog.cpp
+    src/gui/AprsSymbolIcons.cpp
+    src/gui/CanonPrompt.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ax25_conok_dialog_test PRIVATE src tests)
+target_link_libraries(ax25_conok_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ax25_conok_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME ax25_conok_dialog_test COMMAND ax25_conok_dialog_test)
+set_tests_properties(ax25_conok_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
 
 add_executable(cwx_speed_modifier_test
     tests/cwx_speed_modifier_test.cpp
@@ -9586,6 +9770,14 @@ add_executable(tci_sql_level_test tests/tci_sql_level_test.cpp)
 target_include_directories(tci_sql_level_test PRIVATE src tests)
 target_link_libraries(tci_sql_level_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME tci_sql_level_test COMMAND tci_sql_level_test)
+
+add_executable(tci_spot_lifetime_test tests/tci_spot_lifetime_test.cpp)
+target_include_directories(tci_spot_lifetime_test PRIVATE src tests)
+target_compile_definitions(tci_spot_lifetime_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(tci_spot_lifetime_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME tci_spot_lifetime_test COMMAND tci_spot_lifetime_test)
+
 # TCI hw_sensors_enable / hw_sensors (TCI 2.1 §HW_SENSORS): a TciClient text
 # sink attached to the production onTextMessage(). Socket-free: nothing is
 # bound, opened or keyed.
@@ -9604,8 +9796,8 @@ target_link_libraries(hl2_pan_center_range_test PRIVATE
     aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_pan_center_range_test COMMAND hl2_pan_center_range_test)
 
-# TCI agc_gain in dB (TCI 2.1 §AGC_GAIN): socket-free stub backend and
-# TciProtocol driven by command text. Nothing is bound, opened or keyed.
+# TCI agc_gain in dB and agc_mode words (TCI 2.1 §AGC_GAIN, §AGC_MODE): socket-free
+# stub backend and TciProtocol driven by command text. Nothing is bound, opened or keyed.
 add_executable(tci_agc_gain_test tests/tci_agc_gain_test.cpp)
 target_include_directories(tci_agc_gain_test PRIVATE src tests)
 target_link_libraries(tci_agc_gain_test PRIVATE aethercore Qt6::Core Qt6::Network)
@@ -9627,6 +9819,14 @@ target_include_directories(rigctl_mode_list_rprt_test PRIVATE src tests)
 target_link_libraries(rigctl_mode_list_rprt_test PRIVATE
     aethercore Qt6::Core Qt6::Network)
 add_test(NAME rigctl_mode_list_rprt_test COMMAND rigctl_mode_list_rprt_test)
+
+# rigctl `f` answers the nearest Hz, not the truncated one, for a slice whose
+# stepped frequency sits a hair below it. Stub backend, no socket, nothing keyed.
+add_executable(rigctl_get_freq_round_test tests/rigctl_get_freq_round_test.cpp)
+target_include_directories(rigctl_get_freq_round_test PRIVATE src tests)
+target_link_libraries(rigctl_get_freq_round_test PRIVATE
+    aethercore Qt6::Core Qt6::Network)
+add_test(NAME rigctl_get_freq_round_test COMMAND rigctl_get_freq_round_test)
 
 # MON and VOX on the rigctl and TCI roads refuse where the radio declares no
 # txMonitorControl / voxControl. Injected backend, no socket, nothing keyed.
@@ -9778,6 +9978,14 @@ add_executable(flex_lan_bind_address_test tests/flex_lan_bind_address_test.cpp)
 target_include_directories(flex_lan_bind_address_test PRIVATE src)
 target_link_libraries(flex_lan_bind_address_test PRIVATE Qt6::Core Qt6::Network)
 add_test(NAME flex_lan_bind_address_test COMMAND flex_lan_bind_address_test)
+
+# Socket-free SmartLink account, transport and certificate lifecycle.
+add_executable(flex_wan_session_test tests/flex_wan_session_test.cpp)
+target_include_directories(flex_wan_session_test PRIVATE src tests)
+target_link_libraries(flex_wan_session_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(flex_wan_session_test PROPERTIES AUTOMOC ON)
+add_test(NAME flex_wan_session_test COMMAND flex_wan_session_test)
+set_tests_properties(flex_wan_session_test PROPERTIES TIMEOUT 30)
 
 # Socket-free production LAN lifecycle, cancellation and Demo integration.
 add_executable(flex_lan_session_test tests/flex_lan_session_test.cpp)
@@ -11768,6 +11976,31 @@ if(TARGET Qt6::SerialPort)
     add_test(NAME serial_cw_key_baseline_test COMMAND serial_cw_key_baseline_test)
 endif()
 
+if(NOT WIN32)
+    set(_serial_win32_close_dir "${CMAKE_CURRENT_BINARY_DIR}/serial_win32_close")
+    set(_serial_win32_close_moc
+        "${_serial_win32_close_dir}/serial_port_controller_win32_moc.inc")
+    file(MAKE_DIRECTORY "${_serial_win32_close_dir}")
+    add_custom_command(
+        OUTPUT "${_serial_win32_close_moc}"
+        COMMAND Qt6::moc -DQ_OS_WIN
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/core/SerialPortController.h"
+            -o "${_serial_win32_close_moc}"
+        DEPENDS src/core/SerialPortController.h
+        VERBATIM
+    )
+    add_executable(serial_win32_close_test
+        tests/serial_win32_close_test.cpp
+        "${_serial_win32_close_moc}"
+    )
+    set_target_properties(serial_win32_close_test PROPERTIES AUTOMOC OFF)
+    target_include_directories(serial_win32_close_test PRIVATE
+        src src/core tests tests/win32_serial "${_serial_win32_close_dir}")
+    target_link_libraries(serial_win32_close_test PRIVATE aethercore Qt6::Core)
+    add_test(NAME serial_win32_close_test COMMAND serial_win32_close_test)
+    set_tests_properties(serial_win32_close_test PROPERTIES TIMEOUT 60)
+endif()
+
 add_executable(pan_layout_dialog_size_test
     tests/pan_layout_dialog_size_test.cpp
     src/gui/PanLayoutDialog.cpp
@@ -12490,6 +12723,10 @@ add_executable(hl2_client_side_spots_declaration_test tests/hl2_client_side_spot
 target_include_directories(hl2_client_side_spots_declaration_test PRIVATE src tests)
 target_link_libraries(hl2_client_side_spots_declaration_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_client_side_spots_declaration_test COMMAND hl2_client_side_spots_declaration_test)
+add_executable(receive_only_client_side_spots_test tests/receive_only_client_side_spots_test.cpp)
+target_include_directories(receive_only_client_side_spots_test PRIVATE src tests)
+target_link_libraries(receive_only_client_side_spots_test PRIVATE aethercore Qt6::Core)
+add_test(NAME receive_only_client_side_spots_test COMMAND receive_only_client_side_spots_test)
 add_executable(hl2_band_memory_test
     tests/hl2_band_memory_test.cpp
 )
@@ -12900,6 +13137,13 @@ add_executable(radiomodel_spot_status_test tests/radiomodel_spot_status_test.cpp
 target_include_directories(radiomodel_spot_status_test PRIVATE src tests)
 target_link_libraries(radiomodel_spot_status_test PRIVATE aethercore Qt6::Core)
 add_test(NAME radiomodel_spot_status_test COMMAND radiomodel_spot_status_test)
+add_executable(spot_duplicates_test
+    tests/spot_duplicates_test.cpp
+    src/models/SpotModel.cpp
+)
+target_include_directories(spot_duplicates_test PRIVATE src)
+target_link_libraries(spot_duplicates_test PRIVATE Qt6::Core)
+add_test(NAME spot_duplicates_test COMMAND spot_duplicates_test)
 
 # RadioModel's own client-owned state on an ANAN: the master-volume read-back,
 # the restored line-out level, and the Tuning-domain step. Socket-free, through
@@ -13079,6 +13323,38 @@ target_link_libraries(vfo_meter_overlay_invalidation_test PRIVATE
 add_test(NAME vfo_meter_overlay_invalidation_test
          COMMAND vfo_meter_overlay_invalidation_test)
 set_tests_properties(vfo_meter_overlay_invalidation_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(vfo_frequency_size_test
+    tests/vfo_frequency_size_test.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
+    src/gui/FrequencyEntryParser.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
+    $<TARGET_OBJECTS:aether_test_slice_color_manager>
+    $<TARGET_OBJECTS:aether_test_slice_label>
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
+    src/gui/SmartMtrConfig.cpp
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
+)
+target_include_directories(vfo_frequency_size_test PRIVATE src tests)
+target_compile_definitions(vfo_frequency_size_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(vfo_frequency_size_test PRIVATE
+    aethercore Qt6::Widgets Qt6::Test
+)
+add_test(NAME vfo_frequency_size_test
+         COMMAND vfo_frequency_size_test)
+set_tests_properties(vfo_frequency_size_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Socket-free: the VFO DAX list names a reserved slot's channel (#7139).
@@ -13913,9 +14189,12 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    hl2_codec_mic_test
+    adaptive_throttle_echo_order_test
     dsp_advanced_parameters_test
     dsp_advanced_parameters_gui_test
     automation_pan_close_reason_test
+    flex_wan_session_test
     flex_command_session_test
     flex_lan_session_test
     flex_receive_path_test
@@ -13957,6 +14236,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tci_rx_volume_test
     hl2_bandstack_digital_agc_test
     tci_sql_level_test
+    tci_spot_lifetime_test
     tci_hw_sensors_test
     hl2_pan_center_range_test
     tci_agc_gain_test
@@ -14095,8 +14375,10 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_gain_restore_test
     hl2_rx_only_tx_chain_test
     hl2_automation_no_tx_gate_test
+    serial_output_line_test
     serial_cw_key_baseline_test
     serial_open_state_test
+    serial_win32_close_test
     hl2_receive_only_mode_key_test
     hl2_persist_restart_test
     hl2_tx_mode_reconnect_test
@@ -14117,6 +14399,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tx_processing_settings_test
     hl2_mode_vocabulary_test
     hl2_client_side_spots_declaration_test
+    receive_only_client_side_spots_test
     hl2_gain_split_test
     hl2_auto_gain_law_test
     hl2_adc_age_gate_test
@@ -14197,6 +14480,8 @@ set(AETHER_SETTINGS_CONSUMERS
     pms_mailbox_test
     aprs_messenger_test
     tnc_terminal_test
+    tnc_terminal_widget_test
+    ax25_conok_dialog_test
     cwx_speed_modifier_test
     cwx_drain_watch_test
     cwx_quote_test
@@ -14287,6 +14572,7 @@ set(AETHER_AUTOMATION_SERVER_TESTS
     automation_ft8_verb_test
     automation_gauge_verb_test
     automation_tracedebug_bins_test
+    automation_panstats_test
     tracedebug_bins_held_frame_scenario_test
     automation_persist_diagnostics_test
     automation_server_gesture_test

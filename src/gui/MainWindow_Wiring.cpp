@@ -1615,6 +1615,7 @@ void MainWindow::syncActiveSliceSquelchLineToSpectrums()
         const bool eligible = DisplaySquelchRouting::scaleForSlice(owner,
             m_radioModel).has_value();
         sw->setSquelchLine(owner && eligible && owner->squelchOn()
+            && !owner->squelchAwaitingModeReport()
             && kiwiSdrProfileForPan(panId).isEmpty() && !sw->kiwiSdrWaterfallActive(),
             owner ? owner->squelchLevel() : 0);
     };
@@ -2503,13 +2504,18 @@ void MainWindow::onSliceAdded(SliceModel* s)
     });
     // Each pan renders its own slice's accepted threshold, including updates
     // to background Auto receivers.
-    connect(s, &SliceModel::squelchChanged, this, [this, s](bool on, int level) {
+    const auto syncSquelchLine = [this, s] {
         if (s != squelchSliceForPan(s->panId())) { return; }
         if (SpectrumWidget* sw = spectrumForSlice(s)) {
             const bool eligible = DisplaySquelchRouting::scaleForSlice(s, m_radioModel).has_value();
-            sw->setSquelchLine(on && eligible && !sw->kiwiSdrWaterfallActive(), level);
+            sw->setSquelchLine(s->squelchOn() && eligible && !s->squelchAwaitingModeReport()
+                && kiwiSdrProfileForPan(s->panId()).isEmpty() && !sw->kiwiSdrWaterfallActive(),
+                s->squelchLevel());
         }
-    });
+    };
+    connect(s, &SliceModel::squelchChanged, this, syncSquelchLine);
+    // A periodic same-mode poll must never restart a manual line's hide timer.
+    connect(s, &SliceModel::squelchModeReportSettled, this, syncSquelchLine);
     // The squelch scale is per mode (an HL2 FM gate has no dB place).
     connect(s, &SliceModel::modeChanged, this, [this, s](const QString&) {
         if (!DisplaySquelchRouting::scaleForSlice(s,
@@ -2522,8 +2528,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
                 && published->controlUnavailableModes.contains(s->mode())
                 && !isCwMode(s->mode())
                 && (s->squelchOn() || s->displayAutoSquelch())) {
-                s->setRestoreManualSquelchAfterMode(true);
-                s->setSquelch(false, s->squelchLevel());
+                s->suspendSquelchForDataMode();
             }
             s->setDisplayAutoSquelch(false);
         } else if (s != activeSlice() && !s->externalReceiveReplacementActive()
@@ -2655,7 +2660,10 @@ void MainWindow::onSliceAdded(SliceModel* s)
     });
     connect(s, &SliceModel::rttyShiftChanged, this, [this, s](int) {
         pushSliceOverlay(s);
-        if (s->sliceId() == m_activeSliceId) refreshRttyDecodeState();
+        if (s->sliceId() == m_activeSliceId) {
+            refreshRttyDecodeState();
+            pushRxFilterCutoffsToEq();
+        }
     });
 
     connect(s, &SliceModel::ritChanged, this, [this, s](bool, int) { pushSliceOverlay(s); });
@@ -5089,10 +5097,14 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         auto* s = &m_radioModel.spotModel();
         const bool showMemories =
             AppSettings::instance().value("IsMemorySpotsEnabled", "False").toString() == "True";
+        const QHash<int, int> duplicates = s->duplicateSpots();
         QVector<SpectrumWidget::SpotMarker> markers;
         for (const auto& spot : s->spots()) {
             if (spot.source == "Memory" && !showMemories)
                 continue;
+            if (duplicates.contains(spot.index)) {
+                continue;
+            }
             qint64 tsMs = 0;
             if (spot.source != "Memory") {
                 tsMs = (spot.timestamp.isValid() && spot.timestamp.toMSecsSinceEpoch() > 0)
@@ -5821,8 +5833,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         // matching SmartSDR. addSliceOnPan honors the radio's max-slices
         // limit via sliceCreateFailed. Fixes #3086.
         const QString panId = resolveClickedPanId();
-        if (!panId.isEmpty())
+        if (m_bandRecallSelection.allowsClickToCreate(panId, QDateTime::currentMSecsSinceEpoch())) {
             m_radioModel.addSliceOnPan(panId, mhz);
+        }
     });
     connect(sw, &SpectrumWidget::kiwiSpotClicked,
             this, [this, resolveSpectrumTuneTarget, resolveClickedPanId](double mhz, const QString& mode, int loHz, int hiHz) {
@@ -5833,8 +5846,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             // that slice lives on a different pan (#3086). slice create is
             // async, so the mode/filter below cannot target the new slice.
             const QString panId = resolveClickedPanId();
-            if (!panId.isEmpty())
+            if (m_bandRecallSelection.allowsClickToCreate(panId, QDateTime::currentMSecsSinceEpoch())) {
                 m_radioModel.addSliceOnPan(panId, mhz);
+            }
             return;
         }
         queueActiveSliceForSpectrumTarget(target->sliceId());
@@ -6145,7 +6159,11 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             }
         }
     });
-    connect(sw, &SpectrumWidget::spotRemoveRequested, this, [this](int spotIndex) {
+    connect(sw, &SpectrumWidget::spotRemoveRequested, this, [this, sw](int spotIndex) {
+        const QList<int> duplicates = m_radioModel.spotModel().duplicateSpots().keys(spotIndex);
+        for (int duplicate : duplicates) {
+            emit sw->spotRemoveRequested(duplicate);
+        }
         // Only a radio-owned spot reaches the wire. Passive-local and
         // TCI-injected spots are client-side and are dropped from the model
         // here; TCI IDs are positive (TciProtocol::cmdSpot, from 10000 up),
