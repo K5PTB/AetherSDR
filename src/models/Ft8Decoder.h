@@ -20,6 +20,7 @@ struct Ft8DecoderSettings {
     int     highHz = 4000;
     QString myCall;
     QString myGrid;
+    int     expectedExchange = 0;   // WSJT-X's nexp_decode: the contest exchange to try (Ft8Contest::nexpDecode)
     Ft8MultithreadSettings multithread;
 };
 

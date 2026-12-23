@@ -3,6 +3,7 @@
 
 #include "core/AdifParser.h"
 #include "core/DxccColorProvider.h"
+#include "models/Ft8CabrilloLog.h"
 #include "models/Ft8Log.h"
 #include "models/Ft8ToolConfig.h"
 #include "models/Ft8QsoLogger.h"
@@ -10,6 +11,8 @@
 #include "models/Ft8UdpServer.h"
 
 #include <QCoreApplication>
+#include <QDataStream>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QElapsedTimer>
@@ -19,6 +22,7 @@
 #include <QTimeZone>
 #include <QThread>
 
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 
@@ -108,21 +112,43 @@ void adif()
           "Logged ADIF text: MessageClient.cpp:675 with our program id");
 }
 
+// logbook.cpp:119-181: what a contest adds to the record.
+void contestAdif()
+{
+    struct Case { Ft8SpecOp op; const char* sent; const char* rcvd; const char* tail; const char* name; };
+    const Case cases[] = {
+        {Ft8SpecOp::NaVhf, "EM13", "FN42", "", "a grid exchange adds nothing"},
+        {Ft8SpecOp::Rtty, "549 0017", "579 WI", " <stx:4>0017 <state:2>WI", "FT Roundup: my number, their state"},
+        {Ft8SpecOp::Rtty, "549 NJ", "579 0123", " <srx:4>0123", "...their number"},
+        {Ft8SpecOp::EuVhf, "540001 EM13KL", "570012 JO65AB", " <stx:4>0001 <srx:4>0012", "EU VHF: the numbers after the reports"},
+        {Ft8SpecOp::FieldDay, "6A SNJ", "3A WI", " <contest_id:14>ARRL-FIELD-DAY <SRX_STRING:5>3A WI <class:2>3A <arrl_sect:2>WI", "Field Day: class and section"},
+    };
+    for (const Case& c : cases) {
+        Ft8LogQso q = sampleQso();
+        const QByteArray plain = Ft8Log::qsoToAdif(q);
+        q.contest = c.op;
+        q.xSent = QLatin1String(c.sent);
+        q.xRcvd = QLatin1String(c.rcvd);
+        check(Ft8Log::qsoToAdif(q) == plain + c.tail, c.name);
+    }
+}
+
 void decision()
 {
     Ft8ToolConfig::Logging l;
     check(l.promptToLog == false && l.autoLog && l.contestingOnly,
           "the stored defaults are PromptToLog off, AutoLog on, ContestingOnly on (Configuration.cpp:2608-2610)");
-    check(Ft8Log::decide(l) == Ft8Log::Action::Prompt,
+    check(Ft8Log::decide(l, Ft8SpecOp::None) == Ft8Log::Action::Prompt,
           "defaults: a completed QSO opens the dialog (AutoLog is on, but ContestingOnly blocks the silent log, logqso.cpp:353)");
+    check(Ft8Log::decide(l, Ft8SpecOp::FieldDay) == Ft8Log::Action::Auto, "...in a contest it is logged at once");
     l.contestingOnly = false;
-    check(Ft8Log::decide(l) == Ft8Log::Action::Auto, "AutoLog on and Contesting only off: logged without the dialog");
+    check(Ft8Log::decide(l, Ft8SpecOp::None) == Ft8Log::Action::Auto, "AutoLog on and Contesting only off: logged without the dialog");
     l.promptToLog = true;
-    check(Ft8Log::decide(l) == Ft8Log::Action::Auto, "...Prompt on as well: AutoLog still wins, as in initLogQSO");
+    check(Ft8Log::decide(l, Ft8SpecOp::None) == Ft8Log::Action::Auto, "...Prompt on as well: AutoLog still wins, as in initLogQSO");
     l.autoLog = false;
-    check(Ft8Log::decide(l) == Ft8Log::Action::Prompt, "Prompt only: the dialog");
+    check(Ft8Log::decide(l, Ft8SpecOp::None) == Ft8Log::Action::Prompt, "Prompt only: the dialog");
     l.promptToLog = false;
-    check(Ft8Log::decide(l) == Ft8Log::Action::None, "neither: nothing is logged (mainwindow.cpp:8113 never starts the timer)");
+    check(Ft8Log::decide(l, Ft8SpecOp::None) == Ft8Log::Action::None, "neither: nothing is logged (mainwindow.cpp:8113 never starts the timer)");
 }
 
 void dialogDefaults()
@@ -136,7 +162,7 @@ void dialogDefaults()
     c.off = utc(2026, 12, 10, 15, 24, 30);
     Ft8ToolConfig::Logging l;
     auto make = [&] { return Ft8Log::initialQso(c, QStringLiteral("FT8"), 14075500, QStringLiteral("20m"),
-                                                 QStringLiteral("W5XYZ"), QStringLiteral("EM13"), l); };
+                                                 QStringLiteral("W5XYZ"), QStringLiteral("EM13"), l, {}); };
     Ft8LogQso q = make();
     check(q.grid == QLatin1String("FN42AB") && q.comments.isEmpty() && q.mode == QLatin1String("FT8")
               && q.operatorCall.isEmpty() && q.band == QLatin1String("20m") && q.freqHz == 14075500,
@@ -309,6 +335,58 @@ void loggedQso()
 }
 
 // Ours: the app's ADIF log (SpotHub > Display) gets the QSO too.
+// A contest QSO is in the contest log and the ADIF log, or in neither.
+void contestQso()
+{
+    QTemporaryDir dir;
+    Ft8CabrilloLog contest;
+    contest.setPath(Ft8CabrilloLog::filePath(dir.path()));
+    Ft8QsoLogger logger;
+    logger.setLogDir(dir.path());
+    logger.setContestLog(&contest);
+    UdpPeer server;
+    Ft8UdpServer udp;
+    Ft8ToolConfig::Network nw;
+    nw.udpServer = QStringLiteral("127.0.0.1");
+    nw.udpPort = server.socket.localPort();
+    udp.setConfig(nw);
+    udp.start();
+    logger.setUdp(&udp);
+    QByteArray record;
+    QObject::connect(&logger, &Ft8QsoLogger::logged, [&record](const Ft8LogQso&, const QByteArray& adif) { record = adif; });
+    Ft8LogQso q = sampleQso();
+    QString error;
+    check(logger.log(q, &error) && contest.qsos().isEmpty(), "outside a contest the contest log stays empty");
+    q.contest = Ft8SpecOp::Rtty;
+    q.xSent = QStringLiteral("549 nj");
+    q.rptSent.clear();
+    record.clear();
+    check(!logger.log(q, &error) && error.contains(QLatin1String("exchange")) && record.isEmpty() && contest.qsos().isEmpty(),
+          "a contest QSO without the exchange received is not logged, and says why");
+    q.xRcvd = QStringLiteral("579 wi ");
+    check(logger.log(q, &error) && contest.qsos().size() == 1
+              && contest.qsos().first() == Ft8CabrilloQso{14075500, QStringLiteral("FT8"), q.off.toSecsSinceEpoch(), QStringLiteral("K1ABC"),
+                                                          QStringLiteral("549 NJ"), QStringLiteral("579 WI")},
+          "with both it is in the contest log");
+    check(record.contains("<rst_sent:3>549") && record.contains("<rst_rcvd:3>579") && record.contains("<state:2>WI"),
+          "...and in the ADIF log, with the exchange's reports");
+    check(waitFor([&] {
+              QByteArray both;   // as the datagram has them, one after the other
+              QDataStream ds(&both, QIODevice::WriteOnly);
+              ds << QByteArray("549 NJ") << QByteArray("579 WI");
+              return std::any_of(server.got.cbegin(), server.got.cend(), [&both](const QByteArray& d) { return d.contains(both); });
+          }), "...and QSO Logged has both");
+    q.contest = Ft8SpecOp::NaVhf;
+    q.xSent = QStringLiteral("EM13");
+    q.xRcvd = QStringLiteral("EN37");
+    check(logger.log(q, &error) && record.contains("<gridsquare:4>EN37"), "in a grid contest the grid is the exchange's");
+
+    check(QFile::remove(logger.logPath()) && QDir().mkdir(logger.logPath()), "(the ADIF log can't be written)");
+    check(!logger.log(q, &error) && error.contains(logger.logPath()) && contest.qsos().size() == 2, "then the contest log doesn't keep it either");
+    contest.setPath(contest.path());
+    check(contest.qsos().size() == 2, "...nor its file");
+}
+
 void appLog()
 {
     QTemporaryDir dir;
@@ -350,10 +428,12 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     adif();
+    contestAdif();
     decision();
     dialogDefaults();
     logFile();
     loggedQso();
+    contestQso();
     appLog();
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

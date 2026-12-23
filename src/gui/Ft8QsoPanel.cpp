@@ -187,6 +187,13 @@ void Ft8QsoPanel::build()
     m_report->setRange(-50, 49);
     m_report->setPrefix(tr("Report "));
     m_report->setToolTip(tr("The report you send, in dB (WSJT-X's Report box). Changing it rewrites Tx2 and Tx3."));
+    // sbSerialNumber (mainwindow.ui:2033).
+    m_serial = new QSpinBox(this);
+    m_serial->setObjectName(QStringLiteral("ft8Serial"));
+    m_serial->setRange(1, 4095);
+    m_serial->setPrefix(tr("Tx# "));
+    m_serial->setToolTip(tr("The serial number you send. It goes up by one after each logged contest QSO."));
+    m_serial->hide();
     m_genStd = plainButton(tr("Generate Std Msgs"), "ft8GenStd", this);
     m_genStd->setToolTip(tr("Make Tx1 to Tx6 from the DX Call, DX Grid and report (Alt+G)"));
     m_txOffset = new QSpinBox(this);
@@ -274,8 +281,8 @@ void Ft8QsoPanel::build()
     }
     // One height for every control of the left grid: the window's sheet trims their padding, and a combo or
     // spin box keeps a tall hint under it, so those are capped (the Tx5 combo is capped the same way, at +10).
-    for (QWidget* w : std::initializer_list<QWidget*>{m_dxCall, m_dxGrid, m_report, m_txOffset, m_rxOffset,
-                                                       m_respond, m_cqField}) {
+    for (QWidget* w : std::initializer_list<QWidget*>{m_dxCall, m_dxGrid, m_report, m_serial, m_txOffset,
+                                                       m_rxOffset, m_respond, m_cqField}) {
         w->setProperty("compact", true);
         if (qobject_cast<QLineEdit*>(w) == nullptr) {
             w->setMaximumHeight(compactHeightCap());
@@ -325,14 +332,14 @@ void Ft8QsoPanel::build()
     addLeftRow(1, {m_enable, m_halt});
     addLeftRow(2, {m_tune, m_logQso});
     addLeftRow(3, {m_autoSeq, m_hold, m_txFirst});
-    addLeftRow(4, {m_callCq, m_cqField});
+    addLeftRow(4, {m_callCq, m_cqField, m_serial});
     addLeftRow(5, {m_waitCall, m_dxCall, m_reply});
     addLeftRow(6, {m_pounce, m_respond});
     lg->setRowStretch(7, 1);
     // The TX and RX offsets and the report have no box on screen: the waterfall's markers show and set the offsets, and
     // the report is the decoder's. The boxes are kept, hidden, as the DX Grid's is: they hold the values.
     for (QSpinBox* box : {m_txOffset, m_rxOffset, m_report}) box->hide();
-    for (QWidget* w : std::initializer_list<QWidget*>{m_waitCall, m_dxCall, m_dxGrid, m_report,
+    for (QWidget* w : std::initializer_list<QWidget*>{m_waitCall, m_dxCall, m_dxGrid, m_report, m_serial,
                                                        m_txOffset, m_rxOffset, m_reply, m_pounce,
                                                        m_autoSeq, m_respond, m_hold, m_txFirst, m_callCq, m_cqField}) {
         fitToContent(w);
@@ -416,6 +423,12 @@ void Ft8QsoPanel::build()
     connect(m_dxGrid, &QLineEdit::textEdited, this, &Ft8QsoPanel::onDxGridEdited);
     connect(m_dxGrid, &QLineEdit::textChanged, this, [this] { refreshCard(); });   // typed, or set by a decode
     connect(m_report, &QSpinBox::valueChanged, this, &Ft8QsoPanel::onReportChanged);
+    connect(m_serial, &QSpinBox::valueChanged, this, [this](int n) {
+        m_gen.setSerial(n, m_syncing == 0);
+        if (m_syncing != 0) return;
+        applyUpdate(m_seq.regenerate());
+        emit sequencingChanged();
+    });
     connect(m_genStd, &QPushButton::clicked, this, &Ft8QsoPanel::onGenerate);
     connect(m_enable, &QPushButton::clicked, this, &Ft8QsoPanel::onEnableClicked);
     connect(m_halt, &QPushButton::clicked, this, [this] { doHalt(); });
@@ -615,6 +628,13 @@ void Ft8QsoPanel::setConfig(const Ft8ToolConfig& cfg, const QString& myCall, con
     m_miles = cfg.display.miles;
     refreshCard();
     m_gen.setStation(m_myCall, myGrid);
+    m_contest = cfg.contest;
+    const Ft8SpecOp contest = Ft8Contest::activity(m_contest);
+    m_gen.setContest(m_contest);
+    m_serial->setMaximum(Ft8Contest::maxSerial(contest));
+    m_serial->setValue(m_tx.serialNumber);
+    m_serial->setVisible(Ft8Contest::usesSerial(contest, m_contest.rttyExchange));
+    fitCqRow();                       // the CQ field makes room for the serial number
 
     m_txOffset->setRange(cfg.waterfall.startHz, cfg.waterfall.endHz);
     m_rxOffset->setRange(cfg.waterfall.startHz, cfg.waterfall.endHz);
@@ -639,11 +659,13 @@ void Ft8QsoPanel::setConfig(const Ft8ToolConfig& cfg, const QString& myCall, con
     m_tx5->setEditText(tx5);
     m_gen.setSignOff(m_tx.tx5Text);
     fillCqField();
-    m_gen.setCqWord(m_cqField->currentText().trimmed().toUpper());   // none where this call allows none
+    m_gen.setCqWord(m_cqField->currentText().trimmed().toUpper());   // none where this call or contest allows none
 
     applySeqSettings();
+    // Tx1 is back when the contest changes (3663); then every contest but EU VHF does without it (8238-8253).
     // Whether an ordinary QSO starts with it is a setting (ours: WSJT-X forgets it).
-    m_gen.setTx1Enabled(!m_tx.skipTx1 || !m_gen.elideTx1Allowed());
+    m_gen.setTx1Enabled(!Ft8Contest::startsWithTx2(contest)
+                        && (!m_tx.skipTx1 || !m_gen.elideTx1Allowed()));
     // Tx1..Tx6 made again for this call and grid (Tx5 is kept unless the DX call changed).
     m_seq.regenerate();
     refreshTxBoxes();
@@ -666,6 +688,8 @@ void Ft8QsoPanel::applySeqSettings()
     s.disableTxOn73 = m_tx.disableTxAfter73;
     s.quickCall = m_tx.quickCall;
     s.sendRR73 = m_tx.sendRR73 || s.ft4;
+    s.contest = Ft8Contest::activity(m_contest);
+    s.zz00 = m_log.zz00;
     m_seq.setSettings(s);
     refreshReplyButton(m_seq.state());   // a change of mode, My Call or Wait features clears a Reply arm
 }
@@ -776,6 +800,14 @@ void Ft8QsoPanel::refreshReplyButton(const Ft8SeqUpdate& u)
 
 void Ft8QsoPanel::finishQso(const QString& call)
 {
+    if (Ft8Contest::activity(m_contest) != Ft8SpecOp::None) {   // 10670
+        m_gen.serialLogged(call);
+        {
+            SyncGuard guard(m_syncing);
+            m_serial->setValue(m_serial->value() + 1);
+        }
+        emit sequencingChanged();
+    }
     if (Ft8Message::baseCall(call) != Ft8Message::baseCall(m_seq.dxCall())) return;
     m_seq.clearQsoStart();
     if (m_tx.clearDxCall) {
@@ -977,12 +1009,13 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
     if (u.qsoComplete) {
         qCInfo(lcFt8Qso) << "QSO complete:" << u.qsoComplete->dxCall << u.qsoComplete->dxGrid
                          << "sent" << u.qsoComplete->rptSent << "rcvd" << u.qsoComplete->rptRcvd;
-        const Ft8Log::Action action = Ft8Log::decide(m_log);
+        const Ft8Log::Action action = Ft8Log::decide(m_log, Ft8Contest::activity(m_contest));
         if (action != Ft8Log::Action::None) {
             m_seq.onLogQsoOpened();
             emit logQsoRequested(*u.qsoComplete, action == Ft8Log::Action::Auto);
         }
     }
+    if (!u.hint.isEmpty()) emit status(u.hint);
     // A call the sequencer set (a pick, a clear) is looked up at once; one still being typed waits for its timer.
     updateLookup(m_seq.dxCall() != m_typedCall);
     refreshState();
@@ -1292,10 +1325,20 @@ void Ft8QsoPanel::refitToFonts()
         m_bigCombos[1]->setFixedWidth(ownWidth(m_bigCombos[1]));
         m_bigCombos[0]->setFixedWidth(m_columnWidth - gap - ownWidth(m_bigCombos[1]));
     }
-    m_cqField->setFixedWidth(m_columnWidth - leftSide - gap);
+    fitCqRow();
     for (QWidget* w : std::as_const(m_bigCombos)) w->setFixedHeight(bigHeight);
     m_leftGrid->invalidate();   // the hints above are the new ones
     m_refitting = false;
+}
+
+// The CQ field takes what Call CQ leaves of the column's width, less the serial number a contest shows beside it.
+void Ft8QsoPanel::fitCqRow()
+{
+    if (m_columnWidth <= 0) return;
+    constexpr int gap = 4;
+    int room = m_columnWidth - m_callCq->minimumWidth() - gap;
+    if (!m_serial->isHidden()) room -= m_serial->sizeHint().width() + gap;
+    m_cqField->setFixedWidth(std::max(room, 40));
 }
 
 // The QRZ card reaches down to the foot of Tx6. Read from where the Tx column's grid has put its rows, each time it does:
@@ -1502,6 +1545,7 @@ void Ft8QsoPanel::onRr73DoubleClick()
 // pack as a standard one must keep it.
 void Ft8QsoPanel::onTx1DoubleClick()
 {
+    if (Ft8Contest::startsWithTx2(Ft8Contest::activity(m_contest))) return;
     onToggleTx1(m_gen.elideTx1Allowed() ? !m_gen.tx1Enabled() : true);
     m_tx.skipTx1 = !m_gen.tx1Enabled();
     emit sequencingChanged();
@@ -1674,7 +1718,9 @@ void Ft8QsoPanel::refreshCqRow(bool usable, const QString& why)
     const bool good = !wordAllowed || word.isEmpty() || ft8IsCqWord(word);
     const bool hasCq = !m_seq.txSet().tx[5].isEmpty();        // no grid, no CQ
     m_cqField->setEnabled(wordAllowed);
-    m_cqField->setToolTip(wordAllowed ? cqFieldTip() : tr("Your callsign leaves no room for a word after CQ"));
+    m_cqField->setToolTip(wordAllowed ? cqFieldTip()
+                          : Ft8Contest::activity(m_contest) != Ft8SpecOp::None ? tr("A contest sends its own word after CQ")
+                                                                              : tr("Your callsign leaves no room for a word after CQ"));
     m_callCq->setEnabled(usable && good && hasCq);
     m_callCq->setToolTip(!usable       ? why
                          : !hasCq      ? tr("Enter your grid in Settings to call CQ")
@@ -1757,6 +1803,8 @@ void Ft8QsoPanel::onDecodeDoubleClicked(const Ft8SeqDecode& decode, Qt::Keyboard
 
 // ---- offsets -----------------------------------------------------------------------------------
 
+void Ft8QsoPanel::setSerialNumber(int n) { m_serial->setValue(n); }
+
 void Ft8QsoPanel::collect(Ft8ToolConfig::Transmit& t) const
 {
     t.autoSeq = m_autoSeq->isChecked();
@@ -1767,6 +1815,7 @@ void Ft8QsoPanel::collect(Ft8ToolConfig::Transmit& t) const
     t.skipTx1 = m_tx.skipTx1;
     t.cqWords = m_tx.cqWords;
     t.txOffsetHz = m_txOffset->value();
+    t.serialNumber = m_serial->value();
     t.outAttenuation = m_power.value();
     t.pwrBandTxTable = m_power.txTable();
     t.pwrBandTuneTable = m_power.tuneTable();

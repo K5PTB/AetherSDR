@@ -20,7 +20,7 @@ void Ft8QsoGen::setCqTypeFromTx6(const QString& tx6Text)
 
 bool Ft8QsoGen::cqWordAllowed() const
 {
-    return elideTx1Allowed();
+    return elideTx1Allowed() && Ft8Contest::activity(m_contest) == Ft8SpecOp::None;
 }
 
 void Ft8QsoGen::setCqWord(const QString& word)
@@ -31,6 +31,11 @@ void Ft8QsoGen::setCqWord(const QString& word)
 bool Ft8QsoGen::elideTx1Allowed() const
 {
     return !m_myCall.isEmpty() && ft8IsStdCall(m_myCall);
+}
+
+void Ft8QsoGen::serialLogged(const QString& call)
+{
+    if (ft8BaseCallsign(call.trimmed().toUpper()) == m_serialCall) m_serialCall.clear();
 }
 
 Ft8QsoTxSet Ft8QsoGen::generate(const Ft8QsoGenInput& in)
@@ -44,12 +49,22 @@ Ft8QsoTxSet Ft8QsoGen::generate(const Ft8QsoGenInput& in)
     m.cqType = m_cqType;
     m.unconditional = in.unconditional;
     m.lastCallsign = m_lastCallsign;
+    m.contest = Ft8Contest::activity(m_contest);
+    m.fieldDayExchange = m_contest.fieldDayExchange;
+    m.rttyExchange = m_contest.rttyExchange;
+    if (const QString his = ft8BaseCallsign(in.dxCall.trimmed().toUpper()); his.isEmpty() || his != m_serialCall) {
+        m_serialCall = his;
+        m_serialGiven = m_serial;
+    }
+    m.serial = m_serialGiven;
+    if (m_contest.individualContestName) m.cqName = m_contest.contestName;
+    m.tuMessage = in.tuMessage;
     const Ft8StdMsgs out = ft8GenStdMsgs(m);
     m_lastCallsign = out.lastCallsign;
 
     Ft8QsoTxSet set;
     set.tx = out.tx;
-    if (out.tx5Updated && !m_signOff.isEmpty()) set.tx[4] = m_signOff;
+    if (out.tx5Updated && !m_signOff.isEmpty() && m.contest == Ft8SpecOp::None) set.tx[4] = m_signOff;
     set.tx1Enabled = m_tx1Enabled;
     set.keepTx5 = !out.tx5Updated && !(in.unconditional && in.dxCall.trimmed().isEmpty());
     return set;

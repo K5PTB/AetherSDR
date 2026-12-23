@@ -84,6 +84,8 @@ private:
     QWidget* buildLoggingPage();
     QWidget* buildNetworkPage();
     void syncNetworkControls();
+    QWidget* buildContestPage();
+    void syncContestControls();
     void updateTerritoryCounts();
     void showCountryNames();
     void syncFilterHighlights();
@@ -110,6 +112,7 @@ private:
     QTreeWidgetItem* m_filtersPage{nullptr};
     QTreeWidgetItem* m_alertsPage{nullptr};
     QTreeWidgetItem* m_loggingPage{nullptr};
+    QTreeWidgetItem* m_contestPage{nullptr};
     QTreeWidgetItem* m_networkPage{nullptr};
     QTreeWidgetItem* m_frequenciesPage{nullptr};
     QTreeWidgetItem* m_savingPage{nullptr};
@@ -262,6 +265,14 @@ private:
     QCheckBox* m_promptLog{nullptr};
     QCheckBox* m_autoLog{nullptr};
     QCheckBox* m_contestingOnly{nullptr};
+    QCheckBox* m_contestComments{nullptr};
+    QButtonGroup* m_activity{nullptr};   // by Ft8SpecOp
+    QLineEdit* m_fdExchange{nullptr};
+    QLineEdit* m_rttyExchange{nullptr};
+    QCheckBox* m_ownContestName{nullptr};
+    QLineEdit* m_contestName{nullptr};
+    QLabel* m_contestNote{nullptr};
+    QLabel* m_contestError{nullptr};
     QLineEdit* m_opCall{nullptr};
     QCheckBox* m_dbComments{nullptr};
     QCheckBox* m_log4{nullptr};

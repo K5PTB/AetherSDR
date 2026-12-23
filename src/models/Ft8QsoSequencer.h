@@ -20,8 +20,9 @@
 // The Tx1 to Tx6 texts come from a generator the caller supplies (Ft8QsoGen); it is called where WSJT-X calls
 // genStdMsgs.
 //
-// Not here yet: the contest activities, Fox and Hound. Not ported: the modes other than FT8 and FT4, Q65 Pileup and
-// SuperFox, Full Duplex, the averaged-message auto reply (7289-7310) and WSJT-X's lookup and display side effects.
+// Not here yet: Fox and Hound. Not ported: the modes other than FT8 and FT4, Q65 Pileup and SuperFox, Full Duplex, the
+// averaged-message auto reply (7289-7310), the NCCC Sprint's sequence (9117-9135), the disabled "TU;" queue (9176-9195)
+// and WSJT-X's lookup and display side effects.
 //
 // Deliberate differences from WSJT-X:
 //  - A decode turns Enable Tx on only while the operator has armed Reply, Wait & Call or pounce
@@ -40,9 +41,15 @@
 //    not picked, as in WSJT-X.
 //  - "In the log" (7041, 7078, 7110) is the call in the ADIF log on any band; WSJT-X looks for it anywhere in
 //    wsjtx.log.
+//  - A contest exchange belongs to one station: it is forgotten when DX Call becomes another. WSJT-X keeps it until a QSO
+//    is logged, and so can log the exchange of the station before. Only the station being worked sets the exchange
+//    received (in WSJT-X any EU VHF caller does, 7528), and the exchange sent is read from the message that went out.
+//  - An exchange after "TU; " is read like any other; WSJT-X misses its R and sends the exchange again.
+//  - A contest's exchange in another activity shows a hint, not a message box (9065-9088).
 //  - A free text is a "73 message" only with a word that is exactly 73 or RR73.
 //  - A decode that is not off the air now (`simulated`: a saved file) never turns Enable Tx on, not even double-clicked.
 
+#include "models/Ft8Contest.h"
 #include "models/Ft8Respond.h"
 
 #include <QDateTime>
@@ -107,6 +114,7 @@ struct Ft8QsoGenInput {
     int report = 0;             // dB to send (rptSpinBox)
     bool sendRR73 = false;
     bool unconditional = false; // rewrite Tx5 even if the call is unchanged
+    bool tuMessage = false;     // "TU; " before Tx3 (FT Roundup in FT4)
 };
 
 struct Ft8SeqSettings {
@@ -126,6 +134,8 @@ struct Ft8SeqSettings {
     bool quickCall = true;          // "Double-click on call sets Tx enable" (QuickCall)
     bool sendRR73 = false;          // Tx4 is RR73 instead of RRR (m_send_RR73)
     bool clearDxGrid = false;       // clearDX also clears DX Grid (clear_DXgrid)
+    Ft8SpecOp contest = Ft8SpecOp::None;
+    bool zz00 = false;              // "Fill missing grids with ZZ00", for the exchange of a grid contest
 };
 
 // What the operator would log. Times are UTC.
@@ -137,6 +147,8 @@ struct Ft8QsoComplete {
     QDateTime on;
     QDateTime off;
     int txFreq = 0;                 // audio offset
+    QString xSent;                  // the contest exchanges
+    QString xRcvd;
 };
 
 struct Ft8SeqUpdate {
@@ -155,6 +167,7 @@ struct Ft8SeqUpdate {
     bool enableTx = false;          // turn Enable Tx on (quick call)
     bool disableTx = false;         // turn Enable Tx off (after 73, Halt)
     bool haltTx = false;            // stop the over in progress now
+    QString hint;                   // something to tell the operator (a contest exchange came, and no contest is on)
     QString haltReason;             // why, when the sequencer itself stops it (shown as the stop's status)
     bool restartTx = false;         // an over is in progress: restart it with txMessage
     bool messagesChanged = false;   // the Tx1..Tx6 texts were regenerated
@@ -233,13 +246,17 @@ public:
     Ft8SeqUpdate onGenerateStdMsgs();              // "Generate Std Msgs"
     Ft8SeqUpdate onClearDx();                      // F4
     Ft8SeqUpdate onAbortQso();                     // Esc
-    Ft8SeqUpdate regenerate(bool unconditional = false);
+    Ft8SeqUpdate regenerate(bool unconditional = false, bool doubleClicked = false);
 
     // The QSO as the Log QSO button would log it (on_logQSOButton_clicked, 10545-10590): the times
     // default as emitQsoComplete does. Nothing is marked logged.
     Ft8QsoComplete currentQso() const;
-    // acceptQSO's "m_dateTimeQSOOn = QDateTime {}" (10683).
-    void clearQsoStart() { m_qsoOn = QDateTime(); }
+    // The QSO was logged (acceptQSO, 10683-10697): its start and its exchanges are done with.
+    void clearQsoStart()
+    {
+        m_qsoOn = QDateTime();
+        clearExchange();
+    }
 
     // State.
     Ft8QsoProgress progress() const { return m_progress; }
@@ -268,6 +285,14 @@ public:
     static bool isStandard(const QString& message);            // stdmsg_: packs as something other than free text
     static bool isCallsign(const QString& call);               // Radio::is_callsign
     static bool is73Message(const QString& message);           // message_is_73, 315-321
+    // The exchange at the end of a message, "579 NJ", "6A SNJ" or "570123 JO65AB" (9054-9080), and the contest that
+    // sends it (None: there is none). `roger`: an R stands before it.
+    struct Exchange {
+        Ft8SpecOp contest = Ft8SpecOp::None;
+        bool roger = false;
+        QString text;
+    };
+    static Exchange exchangeOf(const QString& message);
 
 private:
     struct Parsed;
@@ -276,6 +301,11 @@ private:
                         Ft8SeqUpdate& u);
     void autoSequence(const Ft8SeqDecode& d, int startTol, int stopTol, Ft8SeqUpdate& u);
     void captureReport(const Parsed& p);
+    void clearExchange()
+    {
+        m_xSent.clear();
+        m_xRcvd.clear();
+    }
     void setNtx(int n);                    // m_ntx = n, plus the radio button's toggled() effects
     // Replying (we call them) and Report (we answer their call) start a QSO: its completion is reported afresh.
     // Without this only a session's first QSO was ever reported (no prompt, no auto log, no UDP log) unless the DX
@@ -318,6 +348,10 @@ private:
     QString m_dxGrid;
     QString m_rptSent;
     QString m_rptRcvd;
+    QString m_xSent;                // the exchange sent to and received from the station in DX Call (m_xSent, m_xRcvd)
+    QString m_xRcvd;
+    QDateTime m_ft4OverAt;          // the last FT4 over (m_dateTimeSentTx3), and the last RR73 to me (m_dateTimeRcvdRR73)
+    QDateTime m_ft4Rr73At;
     int m_report = 0;
     bool m_txFirst = false;
     int m_txFreq = 1500;

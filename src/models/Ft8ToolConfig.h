@@ -236,6 +236,7 @@ struct Ft8ToolConfig {
         bool clearDxGrid = false;       // "clear_DXgrid": clears DX Grid only
         bool sendRR73 = false;          // "RR73"
         int txOffsetHz = 1500;          // "TxFreq"
+        int serialNumber = 1;           // "SerialNumber": the next one a contest sends
         QStringList macros = {QStringLiteral("TNX 73 GL")};   // "Macros" (:2509)
         // Ours: what WSJT-X sets for one QSO in its Tx rows, kept here so a QSO needs none of them.
         bool skipTx1 = false;           // start with the report (Tx2)
@@ -284,6 +285,7 @@ struct Ft8ToolConfig {
         bool contestingOnly = true;     // "ContestingOnly" (:2610): log automatically in a contest only
         QString opCall;                 // "OpCall" (:2662): the operator, when not the station call
         bool reportInComments = false;  // "dBtoComments" (:2586)
+        bool contestInComments = false; // "specOptoComments" (:2587)
         bool log4DigitGrids = false;    // "Log4digitGrids" (:2612)
         bool zz00 = false;              // "ZZ00" (:2611): log ZZ00 for a missing grid
         // Ours: a logged QSO also goes to the app's ADIF log (SpotHub > Display), which the spot colors and these
@@ -317,6 +319,23 @@ struct Ft8ToolConfig {
         } remember;
         bool operator==(const Logging&) const = default;
     } logging;
+
+    // The Special Operating Activity page: the contests (WSJT-X's Settings > Advanced).
+    struct Contest {
+        bool enabled = false;                 // "SpecialOpActivity"
+        int selected = 1;                     // "SelectedActivity", WSJT-X's id (Ft8SpecOp). One not here is kept
+        QString fieldDayExchange;             // "Field_Day_Exchange": "6A SNJ"
+        QString rttyExchange;                 // "RTTY_Exchange": "NJ", or "DX" for a serial number
+        bool individualContestName = false;   // "Individual_Contest_Name": CQ <name>, and the comments
+        QString contestName;                  // "Contest_Name", at most 4 characters
+        // The Export Cabrillo window's memory (widgets/ExportCabrillo.cpp:27-56).
+        struct Cabrillo {
+            QString location, contest, callsign, categoryOperator, categoryTransmitter, categoryPower,
+                categoryAssisted, categoryBand, claimedScore, operators, club, name, address1, address2;
+            bool operator==(const Cabrillo&) const = default;
+        } cabrillo;
+        bool operator==(const Contest&) const = default;
+    } contest;
 
     struct Network {
         QString udpServer = QStringLiteral("127.0.0.1");   // "UDPServer": an address or a host name; empty: off

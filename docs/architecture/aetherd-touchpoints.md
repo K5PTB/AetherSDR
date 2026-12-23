@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 353 touchpoint headers (255 core, 98 models) — 353/353 tagged, 0/353 converted.
+**Totals:** 355 touchpoint headers (255 core, 100 models) — 355/355 tagged, 0/355 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -289,9 +289,11 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/FlexWaveformModel.h` | 2 | vendor(flex) — Flex waveform/WFP status mirror with typed management intents; the backend encodes commands. | unconverted |
 | `models/Ft8AlertPlayer.h` | 2 | ui-support — FT8/FT4 alert sounds: plays short built-in tones on the desktop's audio output; no radio state. | unconverted |
 | `models/Ft8Alerts.h` | 2 | ui-support — FT8/FT4 alert rules (My Call, CQ, new DXCC ...) deciding which decode sounds an alert; presentation of decodes, no radio state. | unconverted |
+| `models/Ft8CabrilloLog.h` | 2 | universal — The FT8/FT4 contest log and its Cabrillo export: a file beside the ADIF log; radio-agnostic. | unconverted |
+| `models/Ft8Contest.h` | 1 | universal — The FT8/FT4 contests' names, exchanges and logging rules (WSJT-X's); radio-agnostic. | unconverted |
 | `models/Ft8DecodeFilter.h` | 2 | universal — WSJT-X decode filters (hide, show-only, CQ only, ignore lists) applied to decoded messages; radio-agnostic. | unconverted |
 | `models/Ft8FalseDecodeFilter.h` | 1 | universal — WSJT-X false-decode checks (ALLCALL7, callsign sanity) on jt9 output; radio-agnostic. | unconverted |
-| `models/Ft8FrequencyList.h` | 2 | universal — FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties. | unconverted |
+| `models/Ft8FrequencyList.h` | 3 | universal — FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties. | unconverted |
 | `models/Ft8Highlighter.h` | 3 | ui-support — Colors decodes by WSJT-X's highlight rules for the tables, waterfall labels and map; presentation, no radio state. | unconverted |
 | `models/Ft8Jt9Version.h` | 2 | universal — Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state. | unconverted |
 | `models/Ft8KeyMap.h` | 1 | ui-support — The FT8/FT4 window's keyboard commands (WSJT-X's): a key in, a command out; no radio state. | unconverted |
@@ -313,7 +315,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/Ft8RxPaneRule.h` | 1 | ui-support — Which decodes the RX/QSO pane shows; presentation, no radio state. | unconverted |
 | `models/Ft8Saver.h` | 2 | universal — Writes ALL.TXT and the slot .wav files, and removes old ones; radio-agnostic record keeping. | unconverted |
 | `models/Ft8StdMessages.h` | 1 | universal — FT8/FT4 message text rules (standard and compound calls, free text); radio-agnostic protocol logic. | unconverted |
-| `models/Ft8ToolConfig.h` | 5 | ui-support — The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state. | unconverted |
+| `models/Ft8ToolConfig.h` | 6 | ui-support — The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state. | unconverted |
 | `models/Ft8TxController.h` | 5 | universal — Keys FT8/FT4 overs and Tune. Reaches the radio only through RadioModel's generated-transmit route and TxController, as the WSPR beacon does; no wire commands of its own. | unconverted |
 | `models/Ft8TxEncoder.h` | 1 | universal — Message text to FT8/FT4 channel symbols, or why it can't be sent; radio-agnostic. | unconverted |
 | `models/Ft8TxLevel.h` | 1 | universal — The Pwr slider's attenuation as an audio level; radio-agnostic. | unconverted |

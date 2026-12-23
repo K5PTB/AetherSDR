@@ -51,13 +51,19 @@ Ft8StdMsgs ft8GenStdMsgs(const Ft8StdMsgInput& in)
     out.lastCallsign = in.lastCallsign;
     const QString myCall = in.myCall.trimmed().toUpper();
     const QString hisCall = in.dxCall.trimmed().toUpper();
-    const QString myGrid = in.myGrid.trimmed().toUpper().left(4);
+    const QString wholeGrid = in.myGrid.trimmed().toUpper();
+    const QString myGrid = wholeGrid.left(4);
     if (myCall.isEmpty()) return out;
 
     // genCQMsg (9466-9527): Tx6.
     if (!myGrid.isEmpty()) {
         out.tx[5] = ft8IsStdCall(myCall) ? QStringLiteral("%1 %2 %3").arg(in.cqType, myCall, myGrid)
                                          : QStringLiteral("%1 %2").arg(in.cqType, myCall);
+        // 9505-9526: a contest's word replaces what followed CQ, "DX" for one.
+        if (in.contest != Ft8SpecOp::None && ft8IsStdCall(myCall)) {
+            const QString word = in.cqName.isEmpty() ? Ft8Contest::cqWord(in.contest) : in.cqName;
+            out.tx[5] = QStringLiteral("CQ %1 %2 %3").arg(word, myCall, myGrid);
+        }
         out.tx[5] = out.tx[5].toUpper();
     }
 
@@ -91,9 +97,29 @@ Ft8StdMsgs ft8GenStdMsgs(const Ft8StdMsgInput& in)
     }
     out.tx[0] = tx1.toUpper();
 
+    // 9617-9666: the report, or a contest's exchange in its place.
+    QString exchange;
+    const QString rs = QStringLiteral("5%1").arg(qBound(2, (in.report + 36) / 6, 9));
+    const auto serial = [&in] { return QStringLiteral("%1").arg(in.serial, 4, 10, QLatin1Char('0')); };
+    switch (in.contest) {
+    case Ft8SpecOp::NaVhf:
+    case Ft8SpecOp::WwDigi:
+    case Ft8SpecOp::ArrlDigi: exchange = myGrid; break;
+    case Ft8SpecOp::FieldDay: exchange = in.fieldDayExchange; break;
+    case Ft8SpecOp::Rtty:
+        exchange = rs + QStringLiteral("9 ")
+                   + (Ft8Contest::usesSerial(in.contest, in.rttyExchange) ? serial() : in.rttyExchange);
+        break;
+    case Ft8SpecOp::EuVhf:
+        t = QStringLiteral("<%1> <%2> ").arg(hisCall, myCall);
+        exchange = rs + serial() + QLatin1Char(' ') + wholeGrid;
+        break;
+    case Ft8SpecOp::None: break;
+    }
     const QString rpt = ft8FormatReport(in.report);
-    out.tx[1] = (t + rpt).toUpper();                                  // 9655
-    out.tx[2] = (t + "R" + rpt).toUpper();                            // 9656
+    out.tx[1] = (t + (exchange.isEmpty() ? rpt : exchange)).toUpper();                    // 9655
+    out.tx[2] = (t + (exchange.isEmpty() ? "R" + rpt : "R " + exchange)).toUpper();       // 9656
+    if (in.tuMessage && in.contest == Ft8SpecOp::Rtty) out.tx[2].prepend(QStringLiteral("TU; "));
 
     const QString closing = in.sendRR73 ? "RR73" : "RRR";
     QString tx4 = t0 + closing;                                       // 9699

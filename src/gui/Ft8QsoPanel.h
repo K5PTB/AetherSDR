@@ -130,6 +130,8 @@ public:
     QLabel* watchdogLabel() const;
     // The window's own persisted state, written into `t` (the other fields of `t` are left alone).
     void collect(Ft8ToolConfig::Transmit& t) const;
+    // The next serial number a contest sends. The box shows only in a contest that uses one.
+    void setSerialNumber(int n);
     Ft8QsoSequencer& sequencer() { return m_seq; }
     const Ft8QsoSequencer& sequencer() const { return m_seq; }
 
@@ -252,6 +254,7 @@ private:
     void setPounce(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge);
     void setReply(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge);
     void refreshReplyButton(const Ft8SeqUpdate& u);
+    void fitCqRow();
     static QString cqFieldTip();
     void fillCqField();
     void refreshCqRow(bool usable, const QString& why);
@@ -279,6 +282,7 @@ private:
     Ft8QsoPort* m_port = nullptr;
     Ft8ToolConfig::Transmit m_tx;       // the Transmit page's options in force
     Ft8ToolConfig::Logging m_log;       // the Logging page's
+    Ft8ToolConfig::Contest m_contest;   // the Special Operating Activity page's
     Ft8Mode m_mode = Ft8Mode::Ft8;
     QString m_myCall;
     QString m_myGrid;
@@ -312,6 +316,7 @@ private:
     QLineEdit* m_dxCall{nullptr};
     QLineEdit* m_dxGrid{nullptr};
     QSpinBox* m_report{nullptr};
+    QSpinBox* m_serial{nullptr};
     QPushButton* m_genStd{nullptr};
     QLineEdit* m_txEdit[6]{};          // Tx5 is the combo's line edit
     QComboBox* m_tx5{nullptr};
