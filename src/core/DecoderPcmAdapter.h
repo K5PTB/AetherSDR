@@ -25,7 +25,7 @@ struct DecoderPcmBlock {
     // the producers' hand-over stamps (PcmFrame::producedMs) and the sample count, so a consumer
     // that processes the block late still knows when it was heard. Accurate to about the
     // producer's delivery jitter (a packet or two, tens of ms); it excludes the radio's and the
-    // network's own latency, which no stamp on this side can see. Re-anchored on `discontinuity`.
+    // network's own latency, which no stamp on this side can see. Re-anchored on `discontinuity`; a wall clock that is set takes effect with the next frame.
     qint64 captureMs = 0;
     bool discontinuity = false;
     bool current() const { return source.current(); }
@@ -73,8 +73,8 @@ private:
     quint64 m_segmentFirstInputSample = 0;
     quint64 m_inputEndSample = 0;
     quint64 m_outputSamples = 0;
-    // Wall clock of segment input sample 0: the smallest (least delayed) offset seen, creeping up
-    // by kAnchorCreep per ms of audio so a sample clock slower than the wall clock is followed.
+    // Steady clock of segment input sample 0: the smallest (least delayed) offset seen, creeping up
+    // by kAnchorCreep per ms of audio so a sample clock slower than the steady clock is followed.
     static constexpr double kAnchorCreep = 2e-4;   // 200 ppm
     double m_anchorMs = 0;
     double m_anchorRelMs = 0;   // audio ms since the segment start when m_anchorMs was last set

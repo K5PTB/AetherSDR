@@ -33,6 +33,9 @@ namespace AetherSDR {
 class RadioModel;
 class SliceModel;
 struct DecoderPcmBlock;
+struct Ft8DecodedMessage;
+struct Ft8DecoderSettings;
+struct Ft8DecoderSlot;
 
 struct Ft8PocDecode {
     QString mode = QStringLiteral("FT8");   // "FT8" or "FT4": the mode of the slot it was decoded in
@@ -206,9 +209,11 @@ private:
     void advanceReplay();
     void finishReplay(const QString& why);
     void deliverInjection(const Injection& injection, qint64 slotStartMs, Ft8Mode mode, qint64 nowMs);
-    void onStdout();
-    void startStage(int stage, double triggerS);
-    void finishStage();
+    Ft8DecoderSettings decoderSettings() const;
+    void onDecoderRunning(bool on);
+    void onDecoded(const Ft8DecoderSlot& slot, int pass, const Ft8DecodedMessage& message);
+    void onPassFinished(const Ft8DecoderSlot& slot, int pass, int decodes, bool last);
+    void onDecoderIdle();
     // Saving: run `job` on the writer thread, and report a failure on the GUI thread.
     void queueWrite(std::function<QString()> job);
     void resolveSave(qint64 slotStartMs);

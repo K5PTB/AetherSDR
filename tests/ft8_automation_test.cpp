@@ -390,6 +390,8 @@ void twoDecodersApart(const QString& jt9)
     check(a.model.start(), "decoders: the first starts");
     settle(1000);
     check(a.model.isRunning(), "decoders: (the first is running)");
+    QStringList refused;
+    QObject::connect(&b.model, &Ft8Jt9PocModel::statusChanged, [&](const QString& t) { refused << t; });
     b.model.start();
     settle(1500);
     check(a.model.isRunning(), "decoders: a second decoder starting never stops the first");
@@ -405,6 +407,8 @@ void twoDecodersApart(const QString& jt9)
         std::printf("      decoders: %d and %d decodes\n", int(a.decodes.size()), int(b.decodes.size()));
         check(!a.decodes.isEmpty() && a.decodes.size() == b.decodes.size(), "decoders: each decodes the slot, the same decodes");
     } else {
+        // Only the system's shared-memory limit may refuse it, never a name the first one holds.
+        check(!refused.join(QLatin1Char(' ')).contains(QLatin1String("already exists")), "decoders: the second has its own memory");
         std::printf("      decoders: no room for a second 48 MB block here (another decoder is running): the side-by-side "
                     "replay was not run\n");
     }

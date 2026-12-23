@@ -1401,6 +1401,9 @@ set(MODEL_SOURCES
     src/models/Ft8LogUploads.cpp # FT8 PoC logging (local branch poc/ft8-jt9)
     src/models/Ft8LogSecrets.cpp # FT8 PoC logging (local branch poc/ft8-jt9)
     src/models/Ft8QsoLogger.cpp # FT8 PoC logging (local branch poc/ft8-jt9)
+    src/models/Ft8Decoder.h
+    src/models/Ft8Jt9Decoder.cpp
+    src/models/Ft8Jt9Decoder.h
     src/models/Ft8Jt9PocModel.cpp # FT8 PoC (local branch poc/ft8-jt9)
     src/models/Ft8Jt9Version.cpp # FT8 PoC: jt9 release detection and install paths
     src/models/Data2gReceiveModel.cpp
