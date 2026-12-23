@@ -693,6 +693,102 @@ void filtersPageRoundTrip()
     }
 }
 
+void networkPageRoundTrip()
+{
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* server = find<QLineEdit>(d, "ft8CfgUdpServer");
+        auto* port = find<QSpinBox>(d, "ft8CfgUdpPort");
+        auto* accept = find<QCheckBox>(d, "ft8CfgUdpAccept");
+        check(server && server->text() == QLatin1String("127.0.0.1") && port && port->value() == 2237
+                  && find<QSpinBox>(d, "ft8CfgUdpTtl")->value() == 1 && accept && !accept->isChecked()
+                  && server->isEnabled() && port->isEnabled() && accept->isEnabled(),
+              "WSJT-X's defaults are shown, enabled");
+        check(!find<QSpinBox>(d, "ft8CfgUdpTtl")->isEnabled() && !find<QListWidget>(d, "ft8CfgUdpInterfaces")->isEnabled(),
+              "the hop count and interfaces follow a multicast address: off for 127.0.0.1");
+        check(!find<QCheckBox>(d, "ft8CfgUdpNotify")->isEnabled() && !find<QCheckBox>(d, "ft8CfgUdpRestore")->isEnabled(),
+              "the two window options need Accept UDP requests");
+        auto* pskOn = find<QCheckBox>(d, "ft8CfgPskEnabled");
+        auto* pskTcp = find<QCheckBox>(d, "ft8CfgPskTcp");
+        check(pskOn && pskTcp && pskOn->isEnabled() && pskTcp->isEnabled() && !pskOn->isChecked() && !pskTcp->isChecked(),
+              "PSK Reporter: both checkboxes work, off at WSJT-X's defaults");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().network == Ft8ToolConfig::Network(), "OK without edits returns the defaults");
+    }
+    {   // The PSK Reporter checkboxes round trip, and the hidden host and port pass through untouched.
+        Ft8ToolConfig in = configured();
+        in.pskReporter.host = QStringLiteral("127.0.0.1");
+        in.pskReporter.port = 14739;
+        Ft8ConfigDialog d(in, QString(), QString());
+        find<QCheckBox>(d, "ft8CfgPskEnabled")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgPskTcp")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8ToolConfig::PskReporter p = d.config().pskReporter;
+        check(d.result() == QDialog::Accepted && p.enabled && p.tcp && p.host == QLatin1String("127.0.0.1") && p.port == 14739,
+              "PSK Reporter: the edits come back, the hidden host and port are kept");
+    }
+    {
+        Ft8ToolConfig in = configured();
+        in.network.udpServer = QStringLiteral("224.0.0.1");
+        in.network.udpInterfaces = {QStringLiteral("lo0"), QStringLiteral("no-such-if0")};
+        Ft8ConfigDialog d(in, QString(), QString());
+        check(find<QSpinBox>(d, "ft8CfgUdpTtl")->isEnabled() && find<QListWidget>(d, "ft8CfgUdpInterfaces")->isEnabled(),
+              "a multicast address enables the interfaces and the hop count");
+        auto* list = find<QListWidget>(d, "ft8CfgUdpInterfaces");
+        bool keptMissing = false;
+        for (int i = 0; i < list->count(); ++i)
+            keptMissing |= list->item(i)->data(Qt::UserRole).toString() == QLatin1String("no-such-if0")
+                           && list->item(i)->checkState() == Qt::Checked;
+        check(keptMissing, "a chosen interface that is not up now stays listed and checked");
+        find<QLineEdit>(d, "ft8CfgUdpServer")->setText(QStringLiteral(" 192.168.1.20 "));
+        find<QSpinBox>(d, "ft8CfgUdpPort")->setValue(2238);
+        find<QSpinBox>(d, "ft8CfgUdpTtl")->setValue(2);
+        find<QCheckBox>(d, "ft8CfgUdpAccept")->setChecked(true);
+        check(find<QCheckBox>(d, "ft8CfgUdpNotify")->isEnabled(), "Accept UDP requests enables the window options");
+        find<QCheckBox>(d, "ft8CfgUdpNotify")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgUdpRestore")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8ToolConfig::Network n = d.config().network;
+        check(d.result() == QDialog::Accepted && n.udpServer == QLatin1String("192.168.1.20") && n.udpPort == 2238
+                  && n.udpTtl == 2 && n.acceptRequests && n.notify && n.restoreWindow
+                  && n.udpInterfaces.contains(QLatin1String("no-such-if0")),
+              "the edits come back, and the unavailable interface is kept");
+    }
+    {   // An interface that exists can be chosen and unchosen.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* list = find<QListWidget>(d, "ft8CfgUdpInterfaces");
+        if (list->count() > 0) {
+            const QString name = list->item(0)->data(Qt::UserRole).toString();
+            list->item(0)->setCheckState(Qt::Checked);
+            find<QPushButton>(d, "ft8CfgOk")->click();
+            check(d.config().network.udpInterfaces == QStringList({name}), "a checked interface comes back by name");
+        } else {
+            std::printf("[skip] no multicast-capable interface on this machine\n");
+        }
+    }
+    for (const char* bad : {"255.255.255.255", "not a host!", "-bad"}) {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QLineEdit>(d, "ft8CfgUdpServer")->setText(QString::fromLatin1(bad));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgNetworkError")->text().isEmpty(),
+              bad);
+    }
+    {   // An empty server is allowed: the UDP server is off.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QLineEdit>(d, "ft8CfgUdpServer")->setText(QString());
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config().network.udpServer.isEmpty(), "an empty server is allowed (off)");
+    }
+    {   // The antennas for PSK Reporter.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QPushButton>(d, "ft8CfgStationAdd")->click();
+        find<QTableWidget>(d, "ft8CfgStationTable")->item(0, 1)->setText(QStringLiteral("Dipole"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().frequencies.stations == QList<Ft8StationItem>({{QStringLiteral("20m"), QStringLiteral("Dipole")}}),
+              "a Station Information row comes back");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -716,6 +812,7 @@ int main(int argc, char** argv)
     alertsPageRoundTrip();
     colorsPageRoundTrip();
     filtersPageRoundTrip();
+    networkPageRoundTrip();
 
     return g_failures ? 1 : 0;
 }

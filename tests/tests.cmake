@@ -9022,6 +9022,16 @@ target_include_directories(ft8_alerts_test PRIVATE src)
 target_link_libraries(ft8_alerts_test PRIVATE aethercore Qt6::Core Qt6::Gui)
 add_test(NAME ft8_alerts_test COMMAND ft8_alerts_test)
 
+# FT8/FT4 reporting: the WSJT-X UDP server and the PSK Reporter spotter. Loopback sockets only.
+add_executable(ft8_udp_test tests/ft8_udp_test.cpp)
+target_include_directories(ft8_udp_test PRIVATE src)
+target_link_libraries(ft8_udp_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Network)
+add_test(NAME ft8_udp_test COMMAND ft8_udp_test)
+add_executable(ft8_pskreporter_test tests/ft8_pskreporter_test.cpp)
+target_include_directories(ft8_pskreporter_test PRIVATE src)
+target_link_libraries(ft8_pskreporter_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Network)
+add_test(NAME ft8_pskreporter_test COMMAND ft8_pskreporter_test)
+
 # DxccColorProvider: what the FT8/FT4 window asks of the log is built on request, off the GUI thread.
 add_executable(dxcc_color_provider_test tests/dxcc_color_provider_test.cpp)
 target_include_directories(dxcc_color_provider_test PRIVATE src)

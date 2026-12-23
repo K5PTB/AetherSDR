@@ -685,6 +685,80 @@ int testAlerts()
     return 0;
 }
 
+// The UDP server, at WSJT-X's defaults (Configuration.cpp:2663-2672).
+int testNetwork()
+{
+    using namespace AetherSDR;
+    const Ft8ToolConfig d;
+    if (d.network.udpServer != "127.0.0.1" || d.network.udpPort != 2237 || !d.network.udpInterfaces.isEmpty()
+        || d.network.udpTtl != 1 || d.network.acceptRequests || d.network.notify || d.network.restoreWindow)
+        return fail("Network defaults: 127.0.0.1:2237, loopback, TTL 1, requests not accepted");
+
+    Ft8ToolConfig c;
+    c.network.udpServer = "  224.0.0.1 ";
+    c.network.udpPort = 70000;
+    c.network.udpTtl = 400;
+    c.network.udpInterfaces = {" en0 ", "", "lo0", "en0"};
+    c.network.acceptRequests = true;
+    c.network.notify = true;
+    c.network.restoreWindow = true;
+    c.normalize();
+    if (c.network.udpServer != "224.0.0.1") return fail("the server is trimmed");
+    if (c.network.udpPort != 65534 || c.network.udpTtl != 255) return fail("port and TTL are clamped to WSJT-X's maximums");
+    if (c.network.udpInterfaces != QStringList({"en0", "lo0"})) return fail("interfaces are trimmed and unique");
+    c.network.udpPort = -5;
+    c.network.udpTtl = -1;
+    c.normalize();
+    if (c.network.udpPort != 0 || c.network.udpTtl != 0) return fail("negative values clamp to 0");
+    c.network.udpPort = 2238;
+    c.network.udpTtl = 3;
+    const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c));
+    if (!(back == c)) return fail("the Network section round trips");
+
+    const Ft8ToolConfig bad = Ft8ToolConfig::fromDocument(parse(R"({"sets":{"Default":{"network":{"udpServer":5,"udpPort":"x","udpInterfaces":[1,"en1",null],"acceptRequests":"yes"}}}})"));
+    if (bad.network.udpServer != "127.0.0.1" || bad.network.udpPort != 2237 || bad.network.acceptRequests)
+        return fail("wrong types read as the defaults");
+    if (bad.network.udpInterfaces != QStringList({"en1"})) return fail("only string interface names are read");
+    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"network":{"future":1}}}})"), c);
+    if (kept["sets"].toObject()["Default"].toObject()["network"].toObject()["future"].toInt() != 1)
+        return fail("unknown keys in the network section survive");
+    return 0;
+}
+
+// PSK Reporter, at WSJT-X's defaults (Configuration.cpp:2498-2499, PSKReporter.cpp:34-35), and its antennas.
+int testPskReporter()
+{
+    using namespace AetherSDR;
+    const Ft8ToolConfig d;
+    if (d.pskReporter.enabled || d.pskReporter.tcp || d.pskReporter.host != "report.pskreporter.info"
+        || d.pskReporter.port != 4739)
+        return fail("PskReporter defaults: off, UDP, report.pskreporter.info:4739");
+    Ft8ToolConfig c;
+    c.pskReporter.enabled = true;
+    c.pskReporter.tcp = true;
+    c.pskReporter.host = "127.0.0.1";
+    c.pskReporter.port = 14739;
+    const Ft8ToolConfig back = Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c));
+    if (!(back == c)) return fail("the PskReporter section round trips, hidden host and port included");
+    c.pskReporter.host = "   ";
+    c.pskReporter.port = 70000;
+    c.normalize();
+    if (c.pskReporter.host != "report.pskreporter.info" || c.pskReporter.port != 4739)
+        return fail("an empty host or an impossible port normalizes to the defaults");
+    const Ft8ToolConfig bad = Ft8ToolConfig::fromDocument(parse(R"({"sets":{"Default":{"pskReporter":{"enabled":"yes","host":5,"port":"x"}}}})"));
+    if (bad.pskReporter != Ft8ToolConfig::PskReporter()) return fail("wrong types read as the defaults");
+    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"pskReporter":{"future":1}}}})"), c);
+    if (kept["sets"].toObject()["Default"].toObject()["pskReporter"].toObject()["future"].toInt() != 1)
+        return fail("unknown keys in the pskReporter section survive");
+
+    c.frequencies.stations = {{"20m", " Vertical "}, {"", "Dipole"}, {"2m", ""}, {"2m", ""}};
+    c.normalize();
+    if (c.frequencies.stations != QList<Ft8StationItem>({{"20m", "Vertical"}, {"2m", ""}}))
+        return fail("antennas are trimmed, and a row without a band or repeated goes");
+    if (!(Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c)) == c)) return fail("Station Information round trips");
+    return 0;
+}
+
 int main()
 {
     if (int rc = testMultithread()) return rc;
@@ -695,6 +769,8 @@ int main()
     if (int rc = testAlerts()) return rc;
     if (int rc = testFrequencies()) return rc;
     if (int rc = testSaving()) return rc;
+    if (int rc = testNetwork()) return rc;
+    if (int rc = testPskReporter()) return rc;
     if (int rc = testNormalize()) return rc;
     if (int rc = testUnknownKeysSurvive()) return rc;
     if (int rc = testBadInput()) return rc;

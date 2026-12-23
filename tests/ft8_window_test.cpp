@@ -1,6 +1,6 @@
 // The FT8/FT4 window, offscreen, with a stand-in decoder: what a decode does in the panes, on the waterfall and
 // on the map, the band and mode controls, the layout it remembers, and that it decodes only while it is open.
-// No radio, audio device, jt9 or socket.
+// No radio, audio device or jt9; the UDP server talks to a loopback socket.
 #include "core/AppSettings.h"
 #include "core/DxccColorProvider.h"
 #include "gui/Ft8WaterfallWidget.h"
@@ -9,6 +9,7 @@
 #include "models/Ft8Decoder.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8ReceiveModel.h"
+#include "models/Ft8UdpMessages.h"
 #include "models/Ft8WsjtxCredit.h"
 #include "models/RadioModel.h"
 
@@ -18,6 +19,7 @@
 #include <QCheckBox>
 #include <QApplication>
 #include <QComboBox>
+#include <QDataStream>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -28,7 +30,9 @@
 #include <QTableWidget>
 #include <QThread>
 #include <QToolButton>
+#include <QUdpSocket>
 
+#include <algorithm>
 #include <cstdio>
 
 namespace AetherSDR {
@@ -95,6 +99,41 @@ private:
     bool m_running = false;
 };
 
+// A program that listens to the window's UDP server, and asks it things.
+struct UdpPeer {
+    QUdpSocket socket;
+    QList<QByteArray> received;
+    quint16 from = 0;
+    UdpPeer()
+    {
+        socket.bind(QHostAddress::LocalHost, 0);
+        QObject::connect(&socket, &QUdpSocket::readyRead, [this] {
+            while (socket.hasPendingDatagrams()) {
+                QByteArray d(int(socket.pendingDatagramSize()), Qt::Uninitialized);
+                socket.readDatagram(d.data(), d.size(), nullptr, &from);
+                received.append(d);
+            }
+        });
+    }
+    int count(Ft8Udp::Type type) const
+    {
+        return int(std::count_if(received.begin(), received.end(), [type](const QByteArray& d) {
+            Ft8Udp::Request r;
+            return Ft8Udp::parse(d, &r) && r.type == type;
+        }));
+    }
+    template <typename... Fields> void ask(Ft8Udp::Type type, const Fields&... fields)
+    {
+        QByteArray d;
+        QDataStream ds(&d, QIODevice::WriteOnly);
+        ds.setVersion(QDataStream::Qt_5_4);
+        ds << Ft8Udp::kMagic << Ft8Udp::kMaxSchema << quint32(type) << QByteArray("AetherSDR-FT8");
+        (ds << ... << fields);
+        socket.writeDatagram(d, QHostAddress::LocalHost, from);
+        settle();
+    }
+};
+
 QTableWidget* tableNamed(QWidget& w, const char* name)
 {
     for (QTableWidget* t : w.findChildren<QTableWidget*>()) {
@@ -121,12 +160,15 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
     OfflineMapNetwork offline;
+    UdpPeer peer;
     AppSettings::instance().load();
     {
         Ft8ToolConfig c;
         c.station.myCall = QStringLiteral("K1ABC");
         c.station.myGrid = QStringLiteral("FN42");
         c.saving.allTxt = Ft8ToolConfig::Saving::AllTxt::Disabled;
+        c.network.udpPort = peer.socket.localPort();
+        c.network.acceptRequests = true;
         c.save();
         // A LoTW list of today: the window doesn't download one.
         QFile lotw(Ft8LotwUsers::cachePath());
@@ -231,6 +273,22 @@ int main(int argc, char** argv)
         }
         check(legend, "the map's legend names the rule of its stations, in the color of their dots");
 
+        // The UDP server hears what Band activity shows, and its requests act on the window.
+        check(peer.count(Ft8Udp::Heartbeat) == 1 && peer.count(Ft8Udp::Status) >= 1 && peer.count(Ft8Udp::Decode) == 4,
+              "the UDP server gets a Heartbeat, the Status and the four decodes");
+        const QColor before = ink(band, rowOf(band, "CQ W1AW FN31"));
+        peer.ask(Ft8Udp::HighlightCallsign, QByteArray("W1AW"), QColor(255, 255, 0), QColor(), false);
+        check(ink(band, rowOf(band, "CQ W1AW FN31")) == QColor(255, 255, 0) && ink(band, rowOf(band, "CQ IT9XYZ JM68")) != QColor(255, 255, 0),
+              "Highlight Callsign recolors the call's row, and no other");
+        peer.ask(Ft8Udp::HighlightCallsign, QByteArray("W1AW"), QColor(), QColor(), false);
+        check(ink(band, rowOf(band, "CQ W1AW FN31")) == before, "...and without a color gives it its own back");
+        peer.ask(Ft8Udp::Location, QByteArray("GRID:EM10"));
+        check(model.myGrid() == QLatin1String("EM10") && model.config().station.myGrid == QLatin1String("FN42"),
+              "Location changes the grid for this session, not the setting");
+        peer.ask(Ft8Udp::Configure, QByteArray(), Ft8Udp::kNotApplicable, QByteArray(), false, Ft8Udp::kNotApplicable, quint32(1800));
+        check(waterfall && waterfall->rxOffset() == 1800, "Configure moves the receive offset");
+        peer.ask(Ft8Udp::Configure, QByteArray(), Ft8Udp::kNotApplicable, QByteArray(), false, Ft8Udp::kNotApplicable, quint32(1500));
+
         // Filters apply from the next decode on; the rows shown stay.
         const int shown = band->rowCount();
         auto* cqOnly = window.findChild<QToolButton*>(QStringLiteral("ft8CqOnlyChip"));
@@ -243,6 +301,7 @@ int main(int argc, char** argv)
         decoder->finish(3);
         settle();
         check(mapSub && mapSub->text().startsWith(QLatin1String("3 stations")), "...from the map as well");
+        check(peer.count(Ft8Udp::Decode) == 5, "...and from the UDP server");
         cqOnly->click();
         {
             Ft8ToolConfig cfg = model.config();
@@ -295,12 +354,15 @@ int main(int argc, char** argv)
         // Clear, then the layout the next window gets.
         auto* clear = window.findChild<QToolButton*>(QStringLiteral("ft8ClearChip"));
         clear->click();
+        settle();
+        check(peer.count(Ft8Udp::Clear) == 1, "Clear is sent to the UDP server");
         check(band->rowCount() == 0 && rx->rowCount() > 0, "Clear erases Band activity and leaves the Rx Frequency pane");
         band->horizontalHeader()->resizeSection(0, 140);
         settle(50);
         window.hide();
         settle(50);
         check(!model.isRunning(), "closing the window stops decoding");
+        check(peer.count(Ft8Udp::Close) == 1, "...and says Close to the UDP server");
         Ft8Window again(&model, &dxcc);
         again.show();
         settle();

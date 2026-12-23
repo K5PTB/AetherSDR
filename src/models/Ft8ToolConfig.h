@@ -189,6 +189,7 @@ struct Ft8ToolConfig {
     // it equal again.
     struct Frequencies {
         QList<Ft8FrequencyItem> list = Ft8FrequencyList::defaults();
+        QList<Ft8StationItem> stations;   // Station Information; none by default
         bool operator==(const Frequencies&) const = default;
     } frequencies;
 
@@ -207,6 +208,35 @@ struct Ft8ToolConfig {
         QString allTxtDir;                 // the ALL.TXT directory; empty: the default
         bool operator==(const Saving&) const = default;
     } saving;
+
+    // The Network Services page's UDP server (WSJT-X's Settings > Reporting > UDP Server).
+    // Stored defaults are WSJT-X v3.0.2's (Configuration.cpp:2663-2672): 127.0.0.1 port 2237, the
+    // loopback interface, a hop count of 1, requests not accepted. Set the server to a multicast
+    // group such as 224.0.0.1 to reach other listeners (and AetherSDR's own WSJT-X spot listener).
+    struct Network {
+        QString udpServer = QStringLiteral("127.0.0.1");   // "UDPServer": an address or a host name; empty: off
+        int udpPort = 2237;                // "UDPServerPort": 0 sends nothing
+        QStringList udpInterfaces;         // "UDPInterface": outgoing interfaces for a multicast group; empty: loopback
+        int udpTtl = 1;                    // "UDPTTL": multicast hop count
+        bool acceptRequests = false;       // "AcceptUDPRequests"
+        bool notify = false;               // "udpWindowToFront": an accepted request brings the window forward
+        bool restoreWindow = false;        // "udpWindowRestore": ... and restores it when minimized
+        bool operator==(const Network&) const = default;
+    } network;
+
+    // The Network Services page's PSK Reporter group (WSJT-X's Settings > Reporting). Stored defaults
+    // are WSJT-X v3.0.2's (Configuration.cpp:2498-2499, PSKReporter.cpp:34-35): off, UDP, and
+    // report.pskreporter.info port 4739. The host and port have no control in the settings window: they
+    // exist so the tests can point the spotter at a localhost socket, and so a hand edit can too.
+    struct PskReporter {
+        static constexpr const char* kDefaultHost = "report.pskreporter.info";
+        static constexpr int kDefaultPort = 4739;
+        bool enabled = false;                          // "PSKReporter": spot decodes
+        bool tcp = false;                              // "PSKReporterTCPIP"
+        QString host = QLatin1String(kDefaultHost);    // hidden
+        int port = kDefaultPort;                       // hidden
+        bool operator==(const PskReporter&) const = default;
+    } pskReporter;
 
     // The Alerts page (WSJT-X's Settings > Alerts). Stored defaults are WSJT-X v3.0.2's
     // (Configuration.cpp:2686-2701): audio alerts off and every category off. `categories` holds
