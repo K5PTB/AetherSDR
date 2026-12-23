@@ -828,6 +828,35 @@ int testTransmit()
     return 0;
 }
 
+// Logging, at WSJT-X's defaults (Configuration.cpp:2585-2669), and the three "after QSO" settings.
+int testLogging()
+{
+    using namespace AetherSDR;
+    const Ft8ToolConfig d;
+    if (d.logging.promptToLog || !d.logging.autoLog || !d.logging.contestingOnly || d.logging.reportInComments
+        || d.logging.log4DigitGrids || d.logging.zz00 || !d.logging.addToAppLog || d.logging.n1mm
+        || d.logging.n1mmServer != "127.0.0.1" || d.logging.n1mmPort != 2333 || d.logging.remember != Ft8ToolConfig::Logging::Remember())
+        return fail("the Logging defaults");
+    Ft8ToolConfig c;
+    Ft8ToolConfig::Logging& l = c.logging;
+    l.promptToLog = l.reportInComments = l.log4DigitGrids = l.zz00 = l.n1mm = true;
+    l.autoLog = l.contestingOnly = l.addToAppLog = false;
+    l.opCall = "K5ABC";
+    l.n1mmServer = "192.168.1.5";
+    l.n1mmPort = 2444;
+    l.remember = {true, true, true, true, true, true, "50", "QSL via LoTW", "SAT", "AO-91", "B", "14.0741"};
+    c.transmit.rxToTxAfterQso = c.transmit.clearDxCall = c.transmit.clearDxGrid = true;
+    if (!(Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c)) == c)) return fail("the Logging settings round trip");
+    l.opCall = " k5abc ";
+    l.n1mmPort = 99999;
+    c.normalize();
+    if (l.opCall != "K5ABC" || l.n1mmPort != 65534) return fail("the Logging settings are normalized");
+    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"logging":{"cloudlog":true}}}})"), c);
+    if (!kept["sets"].toObject()["Default"].toObject()["logging"].toObject()["cloudlog"].toBool())
+        return fail("unknown keys in the logging section survive");
+    return 0;
+}
+
 int main()
 {
     if (int rc = testMultithread()) return rc;
@@ -841,6 +870,7 @@ int main()
     if (int rc = testNetwork()) return rc;
     if (int rc = testPskReporter()) return rc;
     if (int rc = testTransmit()) return rc;
+    if (int rc = testLogging()) return rc;
     if (int rc = testNormalize()) return rc;
     if (int rc = testUnknownKeysSurvive()) return rc;
     if (int rc = testBadInput()) return rc;

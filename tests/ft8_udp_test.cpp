@@ -14,6 +14,7 @@
 #include <QNetworkDatagram>
 #include <QStandardPaths>
 #include <QThread>
+#include <QTimeZone>
 #include <QNetworkInterface>
 #include <QUdpSocket>
 
@@ -273,6 +274,40 @@ void requestParsing()
               && r.type == Ft8Udp::Configure && r.cfgMode == QLatin1String("FT4") && r.cfgRxDf == 1234
               && r.cfgDxCall == QLatin1String("W1AW") && r.cfgDxGrid == QLatin1String("FN31") && r.cfgGenerateMessages,
           "Configure request: the mode, the Rx offset, the DX call and grid, Generate");
+
+    // QSO Logged and Logged ADIF.
+    Ft8Udp::QsoLoggedFields q;
+    q.timeOff = QDateTime(QDate(2026, 12, 10), QTime(15, 24, 30), QTimeZone::UTC);
+    q.dxCall = QStringLiteral("K1ABC");
+    q.dxGrid = QStringLiteral("FN42");
+    q.txFrequencyHz = 14075500;
+    q.mode = QStringLiteral("FT8");
+    q.reportSent = QStringLiteral("-05");
+    q.reportReceived = QStringLiteral("-10");
+    q.txPower = QStringLiteral("50");
+    q.comments = QStringLiteral("hi");
+    q.name = QStringLiteral("Bob");
+    q.timeOn = QDateTime(QDate(2026, 12, 10), QTime(15, 23, 45), QTimeZone::UTC);
+    q.operatorCall = QStringLiteral("K5ABC");
+    q.myCall = QStringLiteral("W5XYZ");
+    q.myGrid = QStringLiteral("EM13");
+    q.propMode = QStringLiteral("SAT");
+    q.satellite = QStringLiteral("AO-91");
+    q.satMode = QStringLiteral("B");
+    q.freqRx = QStringLiteral("14.0741");
+    // A QDateTime in the Qt 5.4 stream: the date as its Julian day (qint64), the time in milliseconds
+    // (quint32), then the time spec byte (UTC is 1). 2026-12-10 is Julian day 2461385.
+    const QByteArray expected = Raw(3, 5, "AetherSDR-FT8")
+        .u64(2461385).u32(((15 * 60 + 24) * 60 + 30) * 1000).u8(1)   // Date & Time Off
+        .str("K1ABC").str("FN42").u64(14075500).str("FT8").str("-05").str("-10").str("50").str("hi").str("Bob")
+        .u64(2461385).u32(((15 * 60 + 23) * 60 + 45) * 1000).u8(1)   // Date & Time On
+        .str("K5ABC").str("W5XYZ").str("EM13").str("").str("").str("SAT").str("AO-91").str("B").str("14.0741")
+        .bytes;
+    check(Ft8Udp::qsoLogged(QStringLiteral("AetherSDR-FT8"), 3, q) == expected,
+          "QSO Logged: every field in MessageClient::qso_logged's order, the times as UTC date-times");
+    check(Ft8Udp::loggedAdif(QStringLiteral("AetherSDR-FT8"), 3, "<call:1>X <EOR>")
+              == Raw(3, 12, "AetherSDR-FT8").str("<call:1>X <EOR>").bytes,
+          "Logged ADIF: the text as one UTF-8 string");
 
     // Reply names a decode by everything its row says. One difference and it is another decode.
     Ft8Decode d;

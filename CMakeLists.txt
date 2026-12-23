@@ -1380,8 +1380,10 @@ set(MODEL_SOURCES
     src/models/Ft8UdpMessages.cpp
     src/models/Ft8UdpServer.cpp
     src/models/Ft8Pack77.cpp
+    src/models/Ft8Log.cpp
     src/models/Ft8PowerMemory.cpp
     src/models/Ft8QsoGen.cpp
+    src/models/Ft8QsoLogger.cpp
     src/models/Ft8QsoSequencer.cpp
     src/models/Ft8StdMessages.cpp
     src/models/Ft8TxController.cpp
@@ -1563,6 +1565,7 @@ set(GUI_SOURCES
     src/gui/AprsMessagesDialog.cpp
     src/gui/Ft8Window.cpp
     src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8LogQsoDialog.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8QrzCard.cpp
     src/gui/Ft8ConfigDialog.cpp

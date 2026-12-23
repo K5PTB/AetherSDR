@@ -3,8 +3,11 @@
 #include "CtyDatParser.h"
 #include "DxccWorkedStatus.h"
 #include "WorkedBefore.h"
+#include "AdifParser.h"
 
 #include <QObject>
+#include <QSet>
+#include <QVector>
 #include <QColor>
 #include <QString>
 #include <QThread>
@@ -14,7 +17,6 @@
 namespace AetherSDR {
 
 struct QsoRecord;
-class AdifParser;
 
 // ---------------------------------------------------------------------------
 // DxccColorProvider
@@ -65,6 +67,12 @@ public:
     void enableWorkedBefore();
     const WorkedBefore& workedBefore() const { return m_workedBefore; }
 
+    // The FT8/FT4 window's own log, beside the imported one: read on the parse thread and kept through every
+    // import. A QSO that is in both counts once. Both calls turn worked-before on.
+    void loadOwnLog(const QString& path);
+    // A QSO just logged there: the answers know it at once. importFinished follows.
+    void addQso(QsoRecord record);
+
     // Configurable colors (loaded/saved via AppSettings externally)
     QColor colorNewDxcc{0xFF, 0x30, 0x30};   // bright red
     QColor colorNewBand{0xFF, 0x8C, 0x00};   // orange
@@ -87,8 +95,16 @@ private:
 
     CtyDatParser    m_ctyParser;
     DxccWorkedStatus m_workedStatus;
-    WorkedBefore     m_workedBefore;
-    bool             m_workedBeforeEnabled{false};
+    // Which QSO a record is: the call, band, mode and date.
+    static QString qsoKey(const QsoRecord& r);
+    bool learnOwn(const QsoRecord& record);
+    void learn(const QsoRecord& record);
+
+    WorkedBefore       m_workedBefore;
+    bool               m_workedBeforeEnabled{false};
+    QVector<QsoRecord> m_own;          // the FT8/FT4 window's QSOs
+    QSet<QString>      m_ownKeys;
+    QSet<QString>      m_importKeys;   // the last import's
     QString          m_importPath;
     bool             m_enabled{false};
 

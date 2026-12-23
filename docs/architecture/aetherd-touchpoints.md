@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 349 touchpoint headers (255 core, 94 models) — 349/349 tagged, 0/349 converted.
+**Totals:** 351 touchpoint headers (255 core, 96 models) — 351/351 tagged, 0/351 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -295,6 +295,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/Ft8Highlighter.h` | 3 | ui-support — Colors decodes by WSJT-X's highlight rules for the tables, waterfall labels and map; presentation, no radio state. | unconverted |
 | `models/Ft8Jt9Version.h` | 2 | universal — Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state. | unconverted |
 | `models/Ft8KeyMap.h` | 1 | ui-support — The FT8/FT4 window's keyboard commands (WSJT-X's): a key in, a command out; no radio state. | unconverted |
+| `models/Ft8Log.h` | 3 | universal — The ADIF record of a QSO, the tool's log file and what the Log QSO window starts with (WSJT-X's rules); radio-agnostic. | unconverted |
 | `models/Ft8LotwUsers.h` | 2 | ui-support — The LoTW users list (download and lookup) for highlighting; external reference data, no radio state. | unconverted |
 | `models/Ft8MapSelection.h` | 1 | ui-support — Which stations the FT8/FT4 map shows (time span, highlighted or CQs only); presentation, no radio state. | unconverted |
 | `models/Ft8Message.h` | 3 | universal — Parses FT8/FT4 message text (calls, grids, reports, CQ forms); radio-agnostic protocol logic. | unconverted |
@@ -302,6 +303,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/Ft8PowerMemory.h` | 1 | ui-support — The FT8/FT4 window's Pwr slider value per band, for transmit and for Tune; an audio level, no radio state. | unconverted |
 | `models/Ft8PskReporterSpotter.h` | 1 | ui-support — Reports the stations the FT8/FT4 window decoded to PSK Reporter; an outbound service, no radio state. | unconverted |
 | `models/Ft8QsoGen.h` | 1 | universal — Makes a QSO's standard FT8/FT4 messages from the calls, grid and report; radio-agnostic. | unconverted |
+| `models/Ft8QsoLogger.h` | 1 | universal — What happens when a QSO is logged: the log files, worked-before and the UDP messages; no radio state. | unconverted |
 | `models/Ft8QsoSequencer.h` | 2 | universal — The FT8/FT4 QSO sequencer: decodes and operator actions in, the next message and requests to enable or stop transmit out. It keys nothing itself; no radio state. | unconverted |
 | `models/Ft8ReceiveModel.h` | 4 | universal — The FT8/FT4 receive model: cuts receive audio into UTC slots, hands them to a decoder (Ft8Decoder), and saves and replays slots. Receive audio arrives through DecoderAudioModel; no transmit path. | unconverted |
 | `models/Ft8ReplayFile.h` | 1 | universal — Reads saved slot .wav files for replay through jt9; radio-agnostic. | unconverted |
@@ -309,7 +311,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/Ft8RxPaneRule.h` | 1 | ui-support — Which decodes the RX/QSO pane shows; presentation, no radio state. | unconverted |
 | `models/Ft8Saver.h` | 2 | universal — Writes ALL.TXT and the slot .wav files, and removes old ones; radio-agnostic record keeping. | unconverted |
 | `models/Ft8StdMessages.h` | 1 | universal — FT8/FT4 message text rules (standard and compound calls, free text); radio-agnostic protocol logic. | unconverted |
-| `models/Ft8ToolConfig.h` | 4 | ui-support — The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state. | unconverted |
+| `models/Ft8ToolConfig.h` | 5 | ui-support — The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state. | unconverted |
 | `models/Ft8TxController.h` | 5 | universal — Keys FT8/FT4 overs and Tune. Reaches the radio only through RadioModel's generated-transmit route and TxController, as the WSPR beacon does; no wire commands of its own. | unconverted |
 | `models/Ft8TxEncoder.h` | 1 | universal — Message text to FT8/FT4 channel symbols, or why it can't be sent; radio-agnostic. | unconverted |
 | `models/Ft8TxLevel.h` | 1 | universal — The Pwr slider's attenuation as an audio level; radio-agnostic. | unconverted |

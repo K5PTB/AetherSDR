@@ -168,7 +168,7 @@ void noCallNoTransmit()
 void answerACq()
 {
     Rig r;
-    QSignalSpy complete(&r.panel, &Ft8QsoPanel::qsoComplete);
+    QSignalSpy complete(&r.panel, &Ft8QsoPanel::logQsoRequested);
     r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
     check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && r.w<QLineEdit>("ft8DxGrid")->text() == QLatin1String("FN31"),
           "the double-click fills DX Call and DX Grid");
@@ -507,7 +507,7 @@ void bridgeMarkers()
         check(b.port.enableWithController == 1 && b.port.enableCalls == 1 && b.next() == 6, "with it, it arms through the bridge's controller");
     }
     bool plain = true;
-    for (const char* name : {"ft8GenStd", "ft8HaltTx", "ft8DxCall", "ft8DxGrid", "ft8Report", "ft8TxOffset",
+    for (const char* name : {"ft8GenStd", "ft8LogQso", "ft8HaltTx", "ft8DxCall", "ft8DxGrid", "ft8Report", "ft8TxOffset",
                              "ft8RxOffset", "ft8AutoSeq", "ft8Respond", "ft8CqField", "ft8HoldTx", "ft8TxFirst", "ft8TxNext1", "ft8TxNext6",
                              "ft8Tx1Text", "ft8Tx5", "ft8Tx6Text"}) {
         QWidget* w = r.panel.findChild<QWidget*>(QLatin1String(name));
@@ -517,7 +517,7 @@ void bridgeMarkers()
             plain = false;
         }
     }
-    check(plain, "Generate Std Msgs, Halt Tx, DX Call, the boxes and the Next radios are not marked (Halt must always work)");
+    check(plain, "Generate Std Msgs, Log QSO, Halt Tx, DX Call, the boxes and the Next radios are not marked (Halt must always work)");
     check(r.panel.findChild<QPushButton*>("ft8TxNow3") && r.panel.findChild<QPushButton*>("ft8Tx5") == nullptr,
           "(Tx5 is a combo, not a button)");
 
@@ -1406,6 +1406,69 @@ void everyStopClearsEveryArm()
     }
 }
 
+// A CQ answered, up to our 73 starting: the QSO is complete.
+void completeQso(Rig& r)
+{
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    r.overStarts();
+    r.overEnds();
+    r.panel.onDecode(dec(QStringLiteral("W5XYZ W1AW -10"), -12, 1000));
+    r.overStarts();
+    r.overEnds();
+    r.panel.onDecode(dec(QStringLiteral("W5XYZ W1AW RR73"), -12, 1000));
+    r.overStarts();
+}
+
+void logging()
+{
+    struct Case { bool prompt, automatic, contestingOnly; int asked; bool silent; const char* name; };
+    const Case cases[] = {
+        {false, true, true, 1, false, "the defaults: a completed QSO asks for the Log QSO window, once"},
+        {true, false, true, 1, false, "Prompt me to log: the window"},
+        {false, true, false, 1, true, "Log automatically, not in contests only: no window"},
+        {false, false, true, 0, false, "neither: nothing"},
+    };
+    for (const Case& c : cases) {
+        Ft8ToolConfig cfg = config();
+        cfg.logging.promptToLog = c.prompt;
+        cfg.logging.autoLog = c.automatic;
+        cfg.logging.contestingOnly = c.contestingOnly;
+        Rig r(cfg);
+        QSignalSpy asked(&r.panel, &Ft8QsoPanel::logQsoRequested);
+        completeQso(r);
+        check(asked.size() == c.asked && (c.asked == 0 || asked.first().at(1).toBool() == c.silent), c.name);
+    }
+    {
+        Rig r;
+        QSignalSpy asked(&r.panel, &Ft8QsoPanel::logQsoRequested);
+        r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+        r.w<QPushButton>("ft8LogQso")->click();
+        check(asked.size() == 1 && !asked.first().at(1).toBool() && asked.first().first().value<Ft8QsoComplete>().dxCall == QLatin1String("W1AW")
+                  && asked.first().first().value<Ft8QsoComplete>().dxGrid == QLatin1String("FN31"),
+              "the Log QSO button asks for the window, with the DX call and grid");
+        check(!r.port.enabled && !r.enable()->isChecked(), "...and with Auto Seq turns Enable Tx off first");
+        QKeyEvent altQ(QEvent::KeyPress, Qt::Key_Q, Qt::AltModifier);
+        check(r.panel.handleKey(&altQ) && asked.size() == 2, "Alt+Q is the same button");
+    }
+    Ft8ToolConfig cfg = config();
+    cfg.transmit.clearDxCall = true;
+    cfg.transmit.rxToTxAfterQso = true;
+    Rig r(cfg);
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    r.panel.setTxOffset(1800);
+    r.panel.finishQso(QStringLiteral("K1ABC"));
+    check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && r.panel.rxOffset() == 1000,
+          "logging an earlier QSO leaves the station being worked now alone");
+    r.panel.finishQso(QStringLiteral("W1AW"));
+    check(r.w<QLineEdit>("ft8DxCall")->text().isEmpty() && r.panel.rxOffset() == 1800, "Clear DX Call and Rx to Tx act when its QSO is logged");
+    cfg.transmit.clearDxCall = false;
+    cfg.transmit.clearDxGrid = true;
+    Rig g(cfg);
+    g.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+    g.panel.finishQso(QStringLiteral("W1AW"));
+    check(g.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && g.w<QLineEdit>("ft8DxGrid")->text().isEmpty(), "Clear DX Grid clears only the grid");
+}
+
 // The field beside Call CQ, as an operator leaves it: typed, then Return.
 void typeCq(Rig& r, const QString& word)
 {
@@ -1540,6 +1603,7 @@ int main(int argc, char** argv)
     stationControlsRow();
     waitFeatures();
     replyButton();
+    logging();
     everyStopClearsEveryArm();
     callCq();
     messageSettings();

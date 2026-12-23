@@ -432,6 +432,9 @@ void Ft8ConfigDialog::buildPages()
     m_savingPage = addPage(reporting, tr("Saving"),
                            QStringLiteral("save saving wav audio all.txt directory folder files remove split yearly monthly"),
                            buildSavingPage());
+    m_loggingPage = addPage(reporting, tr("Logging"),
+                            QStringLiteral("log qso adif n1mm udp prompt automatically contest op call operator grid zz00 comments"),
+                            buildLoggingPage());
     m_networkPage = addPage(reporting, tr("Network Services"),
                             QStringLiteral("network services udp server port multicast ttl interface accept requests notify gridtracker jtalert psk reporter"),
                             buildNetworkPage());
@@ -876,6 +879,12 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
     adifPath->setPlaceholderText(tr("No ADIF log chosen: every New rule reads as new"));
     lv->addWidget(formRow(tr("ADIF log:"), adifPath));
     lv->addWidget(hint(tr("Chosen in Settings > SpotHub... > Display (the log the spot colors use).")));
+    m_addToAppLog = new QCheckBox(tr("Add QSOs logged here to this ADIF log"));
+    m_addToAppLog->setObjectName(QStringLiteral("ft8CfgAddToAppLog"));
+    m_addToAppLog->setChecked(m_result.logging.addToAppLog);
+    m_addToAppLog->setToolTip(tr("Not in WSJT-X. Keeps the highlights and the spot colors current without exporting your log "
+                                 "again. A QSO always goes to this window's own log (wsjtx_log.adi) as well."));
+    lv->addWidget(m_addToAppLog);
     auto* logRow = new QHBoxLayout;
     auto* rescan = plainButton(tr("Rescan ADIF Log"));
     rescan->setObjectName(QStringLiteral("ft8CfgRescan"));
@@ -1514,6 +1523,73 @@ void Ft8ConfigDialog::applyFrequencyFilter()
 // REPORTING > Network Services. The UDP Server group is WSJT-X's (Configuration.ui): the address
 // and port of a program such as GridTracker or JTAlert, and what it may ask of us. The outgoing
 // interfaces and the hop count matter only for a multicast address, so they follow it.
+// WSJT-X's Settings > Reporting > Logging (Configuration.ui).
+QWidget* Ft8ConfigDialog::buildLoggingPage()
+{
+    const Ft8ToolConfig::Logging& lg = m_result.logging;
+    const auto check = [](const QString& text, const char* object, bool on, const QString& tip) {
+        auto* c = new QCheckBox(text);
+        c->setObjectName(QLatin1String(object));
+        c->setChecked(on);
+        c->setToolTip(tip);
+        return c;
+    };
+
+    QVBoxLayout* v = nullptr;
+    QGroupBox* log = makeGroup(tr("Logging"), &v);
+    m_promptLog = check(tr("Prompt me to log QSO"), "ft8CfgLogPrompt", lg.promptToLog,
+                        tr("A completed QSO opens the Log QSO window."));
+    m_autoLog = check(tr("Log automatically"), "ft8CfgLogAuto", lg.autoLog,
+                      tr("A completed QSO is logged at once, without the Log QSO window."));
+    m_contestingOnly = check(tr("Contesting only"), "ft8CfgLogContestingOnly", lg.contestingOnly,
+                             tr("Log automatically in a contest only. Any other completed QSO opens the Log QSO window."));
+    auto* autoRow = new QWidget;
+    auto* ar = new QHBoxLayout(autoRow);
+    ar->setContentsMargins(0, 0, 0, 0);
+    ar->addWidget(m_autoLog);
+    ar->addWidget(m_contestingOnly);
+    ar->addStretch(1);
+    v->addWidget(m_promptLog);
+    v->addWidget(autoRow);
+    // One or the other, or neither (Configuration.cpp:4545-4556).
+    connect(m_promptLog, &QCheckBox::toggled, this, [this](bool on) { if (on) m_autoLog->setChecked(false); });
+    connect(m_autoLog, &QCheckBox::toggled, this, [this](bool on) {
+        if (on) m_promptLog->setChecked(false);
+        m_contestingOnly->setEnabled(on);
+    });
+    m_contestingOnly->setEnabled(lg.autoLog);
+    m_opCall = new QLineEdit(lg.opCall);
+    m_opCall->setObjectName(QStringLiteral("ft8CfgLogOpCall"));
+    m_opCall->setToolTip(tr("The operator's callsign, if it is not the station's."));
+    v->addWidget(formRow(tr("Op Call:"), m_opCall));
+    m_dbComments = check(tr("dB reports to comments"), "ft8CfgLogDbComments", lg.reportInComments,
+                         tr("The mode and both reports go in the comments."));
+    m_log4 = check(tr("Log 4-digit grids"), "ft8CfgLog4", lg.log4DigitGrids, tr("A 6-digit grid is shortened."));
+    m_zz00 = check(tr("Fill missing grids with 'ZZ00'"), "ft8CfgLogZz00", lg.zz00,
+                   tr("Logs 'ZZ00' when the other station sent no grid."));
+    for (QCheckBox* c : {m_dbComments, m_log4, m_zz00}) v->addWidget(c);
+    v->addWidget(hint(tr("QSOs are appended to wsjtx_log.adi in the folder ALL.TXT is in (Saving page), "
+                         "never to WSJT-X's own log.")));
+
+    QVBoxLayout* nv = nullptr;
+    QGroupBox* n1mm = makeGroup(tr("Secondary UDP Server (deprecated)"), &nv);
+    m_n1mmEnabled = check(tr("Enable logged contact ADIF broadcast"), "ft8CfgN1mm", lg.n1mm,
+                          tr("Sends each logged QSO as ADIF to the address and port below."));
+    nv->addWidget(m_n1mmEnabled);
+    m_n1mmServer = new QLineEdit(lg.n1mmServer);
+    m_n1mmServer->setObjectName(QStringLiteral("ft8CfgN1mmServer"));
+    nv->addWidget(formRow(tr("Server IP address:"), m_n1mmServer));
+    m_n1mmPort = new QSpinBox;
+    m_n1mmPort->setObjectName(QStringLiteral("ft8CfgN1mmPort"));
+    m_n1mmPort->setRange(0, 65534);
+    m_n1mmPort->setValue(lg.n1mmPort);
+    m_n1mmPort->setToolTip(tr("2333 for N1MM Logger+. 0 sends nothing."));
+    nv->addWidget(formRow(tr("Server port number:"), m_n1mmPort));
+    m_loggingError = errorLabel("ft8CfgLoggingError");
+    nv->addWidget(m_loggingError);
+    return scrollPage({log, n1mm});
+}
+
 QWidget* Ft8ConfigDialog::buildNetworkPage()
 {
     const Ft8ToolConfig::Network& nw = m_result.network;
@@ -1711,6 +1787,13 @@ QWidget* Ft8ConfigDialog::buildTransmitPage()
     m_monitorLast = check(tr("Monitor returns to last used frequency"), "ft8CfgMonitorLast", t.monitorLastUsed,
                           tr("Opening the window tunes the slice back to the dial frequency the FT8 window last used (and sets DIGU)"));
     v->addWidget(m_monitorLast);
+    m_rxToTx = check(tr("Set Rx frequency to Tx frequency after QSO"), "ft8CfgRxToTx", t.rxToTxAfterQso);
+    m_clearDxCall = check(tr("Clear DX Call after QSO"), "ft8CfgClearDxCall", t.clearDxCall);
+    m_clearDxGrid = check(tr("Clear DX Grid after QSO"), "ft8CfgClearDxGrid", t.clearDxGrid);
+    for (QCheckBox* c : {m_rxToTx, m_clearDxCall, m_clearDxGrid}) {
+        c->setToolTip(tr("When the QSO is logged"));
+        v->addWidget(c);
+    }
     m_waitFeatures = check(tr("Enable Wait features"), "ft8CfgWaitFeatures", t.waitFeatures,
                            tr("The Reply, Pounce and DX Call (Wait & Call) buttons. Each waits only once you press "
                               "it: Reply answers the DX Call station when it calls you while Enable Tx is off, once, "
@@ -2052,6 +2135,21 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
     }
     Ft8ToolConfig::Transmit& tx = c.transmit;
     tx.monitorLastUsed = m_monitorLast->isChecked();
+    tx.rxToTxAfterQso = m_rxToTx->isChecked();
+    tx.clearDxCall = m_clearDxCall->isChecked();
+    tx.clearDxGrid = m_clearDxGrid->isChecked();
+    Ft8ToolConfig::Logging& lg = c.logging;
+    lg.addToAppLog = m_addToAppLog->isChecked();
+    lg.promptToLog = m_promptLog->isChecked();
+    lg.autoLog = m_autoLog->isChecked();
+    lg.contestingOnly = m_contestingOnly->isChecked();
+    lg.opCall = m_opCall->text();
+    lg.reportInComments = m_dbComments->isChecked();
+    lg.log4DigitGrids = m_log4->isChecked();
+    lg.zz00 = m_zz00->isChecked();
+    lg.n1mm = m_n1mmEnabled->isChecked();
+    lg.n1mmServer = m_n1mmServer->text();
+    lg.n1mmPort = m_n1mmPort->value();
     tx.watchdogMinutes = m_txWatchdog->value();
     tx.tuneWatchdog = m_tuneWatchdog->isChecked();
     tx.tuneWatchdogS = m_tuneWatchdogS->value();
@@ -2174,7 +2272,8 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
 
 void Ft8ConfigDialog::onOk()
 {
-    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError, m_networkError}) e->clear();
+    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError, m_networkError,
+                      m_loggingError}) e->clear();
 
     const QString call = m_myCall->text().trimmed().toUpper();
     const QString grid = m_myGrid->text().trimmed().toUpper();
@@ -2201,6 +2300,10 @@ void Ft8ConfigDialog::onOk()
 
     // The UDP server: an address or a host name, empty for none; never the IPv4 broadcast address
     // (WSJT-X: "IPv4 broadcast not supported").
+    if (m_n1mmEnabled->isChecked() && QHostAddress(m_n1mmServer->text().trimmed()).isNull()) {
+        fail(m_loggingPage, m_loggingError, tr("Not an IP address"), m_n1mmServer);
+        return;
+    }
     const QString udpServer = m_udpServer->text().trimmed();
     if (!udpServer.isEmpty()) {
         static const QRegularExpression hostName(QStringLiteral(R"(^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$)"));

@@ -8,11 +8,16 @@ void DxccWorkedStatus::load(const QVector<QsoRecord>& records)
     m_worked.clear();
     m_totalQsos = 0;
     for (const auto& r : records) {
-        if (r.dxccPrefix.isEmpty() || r.band.isEmpty() || r.modeGroup.isEmpty())
-            continue;
-        m_worked[r.dxccPrefix][r.band].insert(r.modeGroup);
-        ++m_totalQsos;
+        add(r);
     }
+}
+
+void DxccWorkedStatus::add(const QsoRecord& r)
+{
+    if (r.dxccPrefix.isEmpty() || r.band.isEmpty() || r.modeGroup.isEmpty())
+        return;
+    m_worked[r.dxccPrefix][r.band].insert(r.modeGroup);
+    ++m_totalQsos;
 }
 
 void DxccWorkedStatus::clear()
