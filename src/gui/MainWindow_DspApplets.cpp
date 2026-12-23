@@ -445,8 +445,8 @@ void MainWindow::noticeVoiceKeyWithoutInput()
                                    : m_radioModel.transmitModel().txSliceMode();
     const bool voiceKey = isMicVoiceKey(
         m_radioModel.isOperatorTransmitting(),
-        m_radioModel.transmitModel().activePttSource()
-            == TransmitModel::PttSource::Wspr,
+        TransmitModel::isGeneratedPttSource(
+            m_radioModel.transmitModel().activePttSource()),
         txMode, m_audio && m_audio->isRadeMode());
     if (!voiceKey) {
         return;
@@ -541,7 +541,7 @@ bool MainWindow::computerMicVoiceKeyed() const
     const bool pcAudioOn = AppSettings::instance()
         .value("PcAudioEnabled", "True").toString() == "True";
     return isMicVoiceKey(m_radioModel.isOperatorTransmitting(),
-                         tx.activePttSource() == TransmitModel::PttSource::Wspr, txMode, rade)
+                         TransmitModel::isGeneratedPttSource(tx.activePttSource()), txMode, rade)
         && computerMicFeedsTransmit(m_radioModel.backendCapabilities(), tx.micSelection(),
                                     tx.daxOn(), pcAudioOn, voiceKeyerPlaying, rade);
 }

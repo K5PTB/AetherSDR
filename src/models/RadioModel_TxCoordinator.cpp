@@ -223,7 +223,7 @@ bool RadioModel::playbackTakesKeyDown(const TxCoordinator::Request* request,
         || (request && m_txCoordinator.isIndependentRequest(*request))) {
         return false;
     }
-    if (source != TransmitModel::PttSource::Dax && source != TransmitModel::PttSource::Wspr) {
+    if (source != TransmitModel::PttSource::Dax && !TransmitModel::isGeneratedPttSource(source)) {
         m_playbackOnAir.stop();
     }
     // Ended before it keyed: no transmit edge follows to put back a MOX button
@@ -927,7 +927,7 @@ bool RadioModel::pttForMicrophone() const
     if (activities == 0) { return true; }
     const TransmitModel::PttSource source = m_transmitModel.activePttSource();
     return (activities & static_cast<unsigned>(TxActivity::Mox)) != 0
-        && source != TransmitModel::PttSource::Dax && source != TransmitModel::PttSource::Wspr;
+        && source != TransmitModel::PttSource::Dax && !TransmitModel::isGeneratedPttSource(source);
 }
 
 // A TUNE this client admitted and still holds. A tune state decoded off the

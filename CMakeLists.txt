@@ -1409,6 +1409,7 @@ set(CORE_SOURCES
     src/core/ClientPhaseRotator.cpp
     src/core/ClientFinalLimiter.cpp
     src/core/ClientTxTestTone.cpp
+    src/core/Ft8TxGenerator.cpp
     src/core/WsprBeacon.cpp
     src/core/ClientQuindarTone.cpp
     src/core/QuindarLocalSink.cpp
@@ -1744,6 +1745,7 @@ set(MODEL_SOURCES
     src/models/Ft8QsoGen.cpp
     src/models/Ft8QsoSequencer.cpp
     src/models/Ft8StdMessages.cpp
+    src/models/Ft8TxController.cpp
     src/models/Ft8TxEncoder.cpp
     src/models/Ft8TxWaveform.cpp
     src/models/Ft8Saver.cpp

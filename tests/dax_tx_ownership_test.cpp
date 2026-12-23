@@ -8,6 +8,7 @@
 #include "core/RigctlProtocol.h"
 #include "core/SmartCatProtocol.h"
 #include "core/AudioEngine.h"
+#include "core/Ft8TxGenerator.h"
 #include "core/backends/flex/FlexTxAudio.h"
 #include "core/DaxTxChain.h"
 #include "core/DaxTxFeedCounters.h"
@@ -1044,6 +1045,15 @@ void feedDropsAreCountedByReason()
     check(dropped("wspr_active") == 1
           && feed().value("last_drop").toString() == QLatin1String("wspr_active"),
           "audio fed while the WSPR beacon is sending is counted as wspr_active");
+
+    // So does the built-in FT8/FT4 transmitter for its over.
+    f.audio.ft8TxGenerator()->start(Ft8Mode::Ft8, std::vector<float>(24000, 0.1f), -20.0f, 0);
+    f.audio.feedDaxTxAudio(pcm, context);
+    f.audio.ft8TxGenerator()->stop();
+    show("FT8 over active");
+    check(dropped("ft8_active") == 1 && dropped("wspr_active") == 1
+          && feed().value("last_drop").toString() == QLatin1String("ft8_active"),
+          "audio fed while an FT8 over is sending is counted as ft8_active");
 
     // DAX bridge audio (Linux and macOS) is refused before feedDaxTxAudio()
     // while RADE owns transmit audio or the engine's DAX TX mode is off, and

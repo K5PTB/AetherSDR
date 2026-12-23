@@ -83,6 +83,7 @@ class ClientTxTestTone;
 class RxClientEffects;
 class ClientQuindarTone;
 class WsprBeacon;
+class Ft8TxGenerator;
 class GeneratedTxSource;
 class QuindarLocalSink;
 class CwSidetoneGenerator;
@@ -624,15 +625,19 @@ public:
     // on its own paced DAX/VITA-49 path, so speech processing and microphone
     // callback rates cannot distort or shorten the four-tone frame.
     WsprBeacon* wsprBeacon() { return m_wsprBeacon.get(); }
+    // The FT8/FT4 transmitter's source, on the same pump.
+    Ft8TxGenerator* ft8TxGenerator() { return m_ft8Tx.get(); }
     // One paced pump serves every generated source (GeneratedTxSource). A source
-    // other than the one already being pumped is refused, never interleaved.
+    // other than the one already being pumped is refused, never interleaved. False
+    // means that nothing is pumped for this caller: one that has keyed must unkey.
     // The WSPR names below are thin wrappers over these.
-    void startGeneratedPump(GeneratedTxSource* source, const TxCoordinator::Context& context);
+    bool startGeneratedPump(GeneratedTxSource* source, const TxCoordinator::Context& context);
     Q_INVOKABLE void stopGeneratedPump();
     void stopGeneratedPumpIfCurrent(const TxCoordinator::Context& context);
-    void startWsprPump(const TxCoordinator::Context& context);
+    bool startWsprPump(const TxCoordinator::Context& context);
     Q_INVOKABLE void stopWsprPump();
     void stopWsprPumpIfCurrent(const TxCoordinator::Context& context);
+    [[nodiscard]] bool startFt8Pump(const TxCoordinator::Context& context);
 
     // Quindar tone generator (#2262).  Sits AFTER the user DSP chain
     // and PC mic gain but BEFORE the final brickwall limiter, so the
@@ -1311,6 +1316,8 @@ private:
     qint64 txCaptureNowMs() const;
     bool tciAudioFresh() const;
     void pumpGeneratedSource();
+    // A built-in generator is sending: external DAX and TCI audio is dropped meanwhile.
+    bool generatedSourceActive() const;
     // `markExternalSource` arms the TCI active-audio timer (it means "a TCI/DAX
     // client is feeding"); `source` is the origin tag forwarded to the backend.
     // They are SEPARATE because they stopped agreeing: the AX.25 modem and the
@@ -1730,6 +1737,7 @@ private:
     std::unique_ptr<ClientFinalLimiter> m_clientFinalLimiterTx;
     std::unique_ptr<ClientTxTestTone>   m_clientTxTestTone;
     std::unique_ptr<WsprBeacon>         m_wsprBeacon;
+    std::unique_ptr<Ft8TxGenerator>     m_ft8Tx;
     std::unique_ptr<ClientQuindarTone>  m_clientQuindarTone;
     std::unique_ptr<TxVoiceProcessor>   m_txVoiceProcessor;
     // Audio-thread-loaded pointer for the post-final-limiter monitor

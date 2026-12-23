@@ -834,6 +834,7 @@ public:
         Wspr,
         RxPlayback,
         Rtty,
+        Ft8,
     };
     void acquireTransmitDax(DaxTxFlagHolder who);
     void releaseTransmitDax(DaxTxFlagHolder who);
@@ -853,8 +854,21 @@ public:
     // Why a voice transmission may not start now, as MOX would say it.
     QString voiceTransmitRefusal() const { return localPttInterlockMessage(TransmitModel::PttSource::Mox); }
     bool transmitDaxHeldBy(DaxTxFlagHolder who) const;
-    bool prepareWsprTransmit(const TxCoordinator::Request& input);
-    void releaseWsprTransmit(const TxCoordinator::Request& input);
+    // The built-in generated-audio transmitters (the WSPR beacon and FT8/FT4)
+    // share one route: a `dax_tx` stream the client owns, or the seam-audio
+    // arm of a host-modulating backend. One claim at a time: a second prepare
+    // for another request is refused. `reason` names the transmitter
+    // (DaxTxRequestReason::WsprBeacon or ::Ft8); anything else is refused.
+    // The WSPR names below are thin wrappers over these.
+    bool prepareGeneratedTransmit(const TxCoordinator::Request& input, DaxTxRequestReason reason);
+    void releaseGeneratedTransmit(const TxCoordinator::Request& input);
+    // The PTT source a claim made for `reason` keys with.
+    static TransmitModel::PttSource generatedPttSource(DaxTxRequestReason reason);
+    bool prepareWsprTransmit(const TxCoordinator::Request& input)
+    {
+        return prepareGeneratedTransmit(input, DaxTxRequestReason::WsprBeacon);
+    }
+    void releaseWsprTransmit(const TxCoordinator::Request& input) { releaseGeneratedTransmit(input); }
 
     // Revisions of controls the beacon switched off. A later edit, including
     // an edit back to the same value, supersedes the corresponding restore.
@@ -867,16 +881,17 @@ public:
     };
     bool suspendWsprProcessing(WsprProcessing& saved, const RadioControlFence& current);
     void restoreWsprProcessing(WsprProcessing saved, const RadioControlFence& current);
-    // "The WSPR beacon's transmit-audio route is ready." On a Flex that is
+    // "The generated-audio transmit route is ready." On a Flex that is
     // literally a `dax_tx` stream; on a seam-audio backend (HL2 or Icom) there
     // is no stream to own — the pump feeds the backend through
     // txFinalMonitorPcmReady → submitTxAudio, which needs nothing created.
     //
-    // The dialog polls this every 50 ms while transmitting and aborts the frame
-    // if it goes false, so the host-modulated flag must stay latched from
-    // prepareWsprTransmit() to releaseWsprTransmit() rather than being derived
-    // from anything that can flicker.
-    bool hasWsprTxStream() const;
+    // The transmitter polls this every 50 ms while transmitting and aborts the
+    // frame if it goes false, so the host-modulated flag must stay latched from
+    // prepareGeneratedTransmit() to releaseGeneratedTransmit() rather than being
+    // derived from anything that can flicker.
+    bool hasGeneratedTxStream() const;
+    bool hasWsprTxStream() const { return hasGeneratedTxStream(); }
     QJsonObject troubleshootingSnapshot() const;
 
     // Memory channel cache
@@ -2226,15 +2241,15 @@ private:
     void refreshDaxTxOwnershipGuards();
     bool daxTxOwnershipWritten() const;
     void interruptDaxTxOwnership(const QString& reason);
-    bool beginDaxTxOwnership(bool take, bool wspr);
+    bool beginDaxTxOwnership(bool take, bool generated);
     void continueDaxTxOwnership();
     void completeDaxTxOwnership();
     void expireDaxTxOwnership(quint64 ticket);
     // `maybeSelected`: a take went out, or had been confirmed, and the radio can
     // still report the stream selected. The beacon then keeps its hand-back.
     void finishDaxTxOwnership(bool success, const QString& reason, bool maybeSelected = false);
-    void releaseWsprDaxTxOwnership();
-    void finishWsprDaxTxRelease();
+    void releaseGeneratedDaxTxOwnership();
+    void finishGeneratedDaxTxRelease();
     bool acceptDaxTxCreate(quint32 id, quint64 startRevision);
     // A stream status's model rules: remote audio ownership, then (unless that
     // replaced the backend) the DAX stream trace and the DAX RX registry.
@@ -3552,15 +3567,19 @@ private:
     std::shared_ptr<std::atomic_bool> m_hardwareDaxLive;
     int m_hardwareDaxSlice{-1};
     QString m_hardwareDaxSource;
-    bool        m_wsprTxOwnershipRequested{false};
-    TxCoordinator::Request m_wsprTxInput;
-    bool        m_wsprTxTransition{false};
-    bool        m_wsprTxYieldAfterUse{false};
-    bool        m_wsprTxReleaseWhenReady{false};
-    // The beacon armed against a seam-audio backend, so it borrowed no Flex DAX
-    // stream and no `transmit dax`. Latched by prepareWsprTransmit() and the
-    // only thing releaseWsprTransmit() has to undo on that path.
-    bool        m_wsprTxSeamAudioArmed{false};
+    // Which transmitter holds the claim below (WsprBeacon or Ft8); the reason
+    // beginDaxTxOwnership() creates the stream for, and the PTT source a
+    // retired claim's request is aborted with.
+    DaxTxRequestReason m_generatedTxReason{DaxTxRequestReason::WsprBeacon};
+    bool        m_generatedTxOwnershipRequested{false};
+    TxCoordinator::Request m_generatedTxInput;
+    bool        m_generatedTxTransition{false};
+    bool        m_generatedTxYieldAfterUse{false};
+    bool        m_generatedTxReleaseWhenReady{false};
+    // The transmitter armed against a seam-audio backend, so it borrowed no Flex
+    // DAX stream and no `transmit dax`. Latched by prepareGeneratedTransmit() and
+    // the only thing releaseGeneratedTransmit() has to undo on that path.
+    bool        m_generatedTxSeamAudioArmed{false};
     quint32     m_daxTxClientHandle{0};
     bool        m_daxTxCreatePending{false};
     // acquireTransmitDax() table: a bit per DaxTxFlagHolder, the flag the

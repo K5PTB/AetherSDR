@@ -113,6 +113,7 @@ QString RadioModel::txTimeoutKeyingSource() const
     case TransmitModel::PttSource::Cat: return QStringLiteral("CAT");
     case TransmitModel::PttSource::Atu: return QStringLiteral("ATU");
     case TransmitModel::PttSource::Wspr: return QStringLiteral("WSPR");
+    case TransmitModel::PttSource::Ft8: return QStringLiteral("FT8");
     }
     return QStringLiteral("unknown");
 }
