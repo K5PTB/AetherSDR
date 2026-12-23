@@ -81,6 +81,7 @@ struct Ft8ToolConfig {
 
     // The map's live look controls (its Display panel).
     struct Map {
+        QString view = QStringLiteral("hear");   // "hear": stations decoded here; "heardBy": stations that reported my signal
         int ageMinutes = 2;                 // a station leaves this long after its last decode, 1-30; 0 = Live: the last slot only
         QString show = QStringLiteral("all");   // "all", "highlighted" (a color rule matched), "cq" (last message a CQ)
         bool labels = true;                 // callsign labels on the markers

@@ -66,6 +66,7 @@ public:
         QString pathGroup;       // non-empty groups related hover paths
         bool    hoverShowsPathGroup{false};
         QString clickInfo;      // rich text shown on click (empty = none)
+        QString id;             // the owner's own key for it, never shown
     };
 
     explicit MapView(
@@ -106,6 +107,8 @@ public:
     // callsigns match their dots and paths).
     void setColoredMarkerLabels(bool colored, const QColor& homeLabel = {});
     bool coloredMarkerLabels() const { return m_coloredMarkerLabels; }
+    // On: a double-click with a mouse on a marker emits markerDoubleClicked, and is not the map's own. Off by default.
+    void setMarkerDoubleClickEnabled(bool enabled) { m_markerDoubleClick = enabled; }
     void setBasemapBrightness(int percent);
     void setCityLightsBrightness(int percent);
     // The path forecast: heat above the city lights and below the weather, and
@@ -142,6 +145,7 @@ public:
 signals:
     void imageOverlayViewChanged();
     void markerClicked(const MapView::Marker& marker);
+    void markerDoubleClicked(const MapView::Marker& marker);
     // A left click away from every marker. The first click of a double-click
     // counts too; mapDoubleClicked() follows it.
     void mapClicked(double lat, double lon);
@@ -228,6 +232,7 @@ private:
     int m_hoverMarkerIndex{-1};
     QLabel* m_hoverCard{nullptr};
     MapMarkerBatchItem* m_markerBatch{nullptr};
+    bool m_markerDoubleClick{false};
     bool m_coloredMarkerLabels{false};
     bool m_basemapDark{false};
     QColor m_homeLabelColor;   // the station's own label when the labels are colored

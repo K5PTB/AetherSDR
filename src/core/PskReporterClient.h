@@ -5,7 +5,9 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
+#include <QUrlQuery>
 #include <QVector>
 
 class QNetworkReply;
@@ -26,6 +28,7 @@ struct PskReporterSpot {
     qint64  frequencyHz{0};
     int     snr{-999};        // dB, -999 = not reported
     qint64  flowStartSeconds{0};
+    qint64  txStartSeconds{0};  // when the transmission began (live feed only), 0 = not given
 };
 
 struct PskReporterMonitor {
@@ -67,6 +70,11 @@ public:
     // A second client for a callsign the map also follows must not share its
     // on-disk spot cache. Call before start().
     void setCacheEnabled(bool enabled) { m_cacheEnabled = enabled; }
+    // Only the reports of the callsign's own signal, not what that station
+    // heard: a narrower live subscription, and an HTTP backfill for the call
+    // rather than the all-stations snapshot. Its cache is a file of its own.
+    // Set it before start().
+    void setSentReportsOnly(bool only) { m_sentOnly = only; }
 
     // Lookback window (seconds): how far back spots are backfilled and
     // retained/displayed. Clamped to the PSK Reporter 24h API ceiling.
@@ -135,6 +143,8 @@ private:
     void saveHttpThrottleState() const;
     static qint64 rateLimitBackoffMs(int consecutiveRateLimits);
     QueryScope httpQueryScope() const;
+    QUrlQuery httpQuery() const;
+    QStringList mqttTopics() const;
     static bool appendHttpResponseChunk(QByteArray& response,
                                         const QByteArray& chunk);
     static ParsedHttpSnapshot parseHttpSnapshot(const QByteArray& xml);
@@ -170,6 +180,8 @@ private:
     bool   m_running{false};
     bool   m_httpPollingEnabled{true};
     bool   m_cacheEnabled{true};
+    bool   m_sentOnly{false};
+    bool   m_offline{false};           // test isolation; false in production
     bool   m_fetchInFlight{false};
     QPointer<QNetworkReply> m_queryReply;
     quint64 m_queryGeneration{0};

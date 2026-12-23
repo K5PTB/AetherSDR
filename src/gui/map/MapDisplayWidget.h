@@ -59,6 +59,7 @@ public:
     QString homeLabel() const { return m_homeLabel; }
 
     void setMarkers(const QVector<Marker>& markers);
+    const QVector<Marker>& markers() const { return m_markers; }
     void clearMarkers();
     void setPathsVisible(bool visible);
     bool pathsVisible() const;
@@ -71,6 +72,7 @@ public:
     void setBasemapDarkEnabled(bool enabled);
     // The flat map's marker labels in their markers' colors (MapView::setColoredMarkerLabels).
     void setColoredMarkerLabels(bool colored, const QColor& homeLabel = {});
+    void setMarkerDoubleClickEnabled(bool enabled);   // both projections (MapView::setMarkerDoubleClickEnabled)
     void setBasemapBrightness(int percent);
     void setCityLightsBrightness(int percent);
     void setCityLightsFaintLights(int percent);
@@ -106,6 +108,7 @@ signals:
     void radarProviderStatusChanged(const QString& status);
     void cityLightsStatusChanged(const QString& status);
     void markerClicked(const MapDisplayWidget::Marker& marker);
+    void markerDoubleClicked(const MapDisplayWidget::Marker& marker);
     // A single left click away from every marker, known once no second click
     // has turned it into a zoom.
     void mapClicked(double lat, double lon);
@@ -144,6 +147,7 @@ private:
     CityLightsSource* m_cityLightsSource{nullptr};
     bool m_cityLightsVisible{false};
     bool m_basemapDarkEnabled{false};
+    bool m_markerDoubleClick{false};
     int m_basemapBrightness{100};
     int m_cityLightsBrightness{CityLightsShading::kDefaultBrightness};
     int m_cityLightsFaintLights{CityLightsShading::kDefaultFaintLights};

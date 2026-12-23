@@ -53,6 +53,8 @@ MapDisplayWidget::MapDisplayWidget(QWidget* parent)
     m_stack->addWidget(m_flatView);
     connect(m_flatView, &MapView::markerClicked,
             this, &MapDisplayWidget::markerClicked);
+    connect(m_flatView, &MapView::markerDoubleClicked,
+            this, &MapDisplayWidget::markerDoubleClicked);
     connect(m_flatView, &MapView::mapClicked, this, &MapDisplayWidget::beginMapClick);
     m_clickTimer = new QTimer(this);
     m_clickTimer->setSingleShot(true);
@@ -291,6 +293,15 @@ void MapDisplayWidget::setColoredMarkerLabels(bool colored, const QColor& homeLa
     m_flatView->setColoredMarkerLabels(colored, homeLabel);
 }
 
+void MapDisplayWidget::setMarkerDoubleClickEnabled(bool enabled)
+{
+    m_markerDoubleClick = enabled;
+    m_flatView->setMarkerDoubleClickEnabled(enabled);
+    if (m_globeView != nullptr) {
+        m_globeView->setMarkerDoubleClickEnabled(enabled);
+    }
+}
+
 void MapDisplayWidget::setBasemapDarkEnabled(bool enabled)
 {
     m_basemapDarkEnabled = enabled;
@@ -474,6 +485,9 @@ void MapDisplayWidget::ensureGlobeView()
     m_stack->addWidget(m_globeView);
     connect(m_globeView, &GlobeMapView::markerClicked,
             this, &MapDisplayWidget::markerClicked);
+    connect(m_globeView, &GlobeMapView::markerDoubleClicked,
+            this, &MapDisplayWidget::markerDoubleClicked);
+    m_globeView->setMarkerDoubleClickEnabled(m_markerDoubleClick);
     connect(m_globeView, &GlobeMapView::rendererUnavailable,
             this, &MapDisplayWidget::handleGlobeUnavailable);
     connect(m_globeView, &GlobeMapView::imageOverlayViewChanged,

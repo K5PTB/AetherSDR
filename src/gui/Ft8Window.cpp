@@ -21,6 +21,7 @@
 #include "core/CtyDatParser.h"
 #include "core/DxccColorProvider.h"
 #include "core/MaidenheadLocator.h"
+#include "core/PskReporterClient.h"
 #include "core/ThemeManager.h"
 #include "map/MapDisplayWidget.h"
 #include "GuardedSlider.h"
@@ -48,6 +49,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUrl>
+#include <QMap>
 #include <QMenu>
 #include <QComboBox>
 #include <QKeyEvent>
@@ -73,6 +75,7 @@
 #include <QResizeEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStyledItemDelegate>
@@ -87,6 +90,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 Q_DECLARE_LOGGING_CATEGORY(lcFt8)
 
@@ -234,7 +238,8 @@ static QString ft8Acknowledgments()
     return QObject::tr("User interface inspired by the FT8 page of the OpenX6X00 configurator.\n"
                        "Country data: cty.dat by Jim Reisert, AD1C (country-files.com).\n"
                        "LoTW user list: ARRL Logbook of The World.\n"
-                       "Reception reports: PSK Reporter (pskreporter.info), by Philip Gladstone, N1DQ.\n"
+                       "Reception reports: PSK Reporter (pskreporter.info), by Philip Gladstone, N1DQ; its live feed "
+                       "(mqtt.pskreporter.info), by Tom Fanning, M0LTE.\n"
                        "Map data %1 OpenStreetMap contributors.").arg(QChar(0x00A9));
 }
 
@@ -597,6 +602,15 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_spanBtn->setText(tr("Near"));
     m_spanBtn->setToolTip(tr("Near: the stations around you. World: the whole map. Click to switch."));
     connect(m_spanBtn, &QToolButton::clicked, this, [this] { setMapNear(!m_mapNear); });
+    m_viewBtn = new QToolButton(bodyWidget());
+    m_viewBtn->setObjectName(QStringLiteral("ft8MapViewBtn"));
+    m_viewBtn->setProperty("chip", true);
+    m_viewBtn->setText(heardByView() ? tr("Sent") : tr("Heard"));
+    m_viewBtn->setToolTip(tr("Heard: the stations decoded here. Sent: the stations that reported my signal to PSK "
+                             "Reporter. Click to switch."));
+    connect(m_viewBtn, &QToolButton::clicked, this, [this] { setMapView(!heardByView()); });
+    connect(m_map, &MapDisplayWidget::markerDoubleClicked, this,
+            [this](const MapDisplayWidget::Marker& m) { onMapStationDoubleClicked(m.id); });
     m_mapDisplayBtn = new QToolButton(bodyWidget());
     m_mapDisplayBtn->setObjectName(QStringLiteral("ft8MapDisplayBtn"));
     m_mapDisplayBtn->setText(tr("Display"));
@@ -605,7 +619,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_mapPanel = buildMapPanel();
     connect(m_mapDisplayBtn, &QToolButton::clicked, this, &Ft8Window::showMapPanel);
     applyMapLook();
-    QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_spanBtn, m_mapDisplayBtn});
+    applyMapClicks();
+    QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_spanBtn, m_viewBtn, m_mapDisplayBtn});
 
     m_activity = makeTable(bodyWidget());
     m_clearChip = new QToolButton(bodyWidget());
@@ -903,8 +918,10 @@ void Ft8Window::setTxController(Ft8TxController* ctl)
     });
     connect(ctl, &Ft8TxController::enabledChanged, m_qsoPanel, &Ft8QsoPanel::onEnabledChanged);
     connect(ctl, &Ft8TxController::tuningChanged, m_qsoPanel, &Ft8QsoPanel::onTuningChanged);
-    connect(ctl, &Ft8TxController::overStarted, this, [this](const QString& message, qint64) {
+    connect(ctl, &Ft8TxController::overStarted, this, [this](const QString& message, qint64 slotStartMs) {
         noteTransmitted(message);
+        m_myOverSlotMs = slotStartMs;
+        if (heardByView()) refreshMap();   // Live: the reports of this over from now on
         m_qsoPanel->onOverStarted(message);
     });
     connect(ctl, &Ft8TxController::overFinished, m_qsoPanel, [this](const QString&, bool) { m_qsoPanel->onOverFinished(); });
@@ -1141,6 +1158,8 @@ void Ft8Window::keyPressEvent(QKeyEvent* event)
 
 void Ft8Window::startMonitoringAtOpen()
 {
+    m_heardByOn = true;
+    syncHeardBy();
     if (m_model->isRunning()) {
         return;
     }
@@ -1422,6 +1441,8 @@ void Ft8Window::hideEvent(QHideEvent* event)
         m_qsoPanel->dropArms();
         m_qsoPanel->clearCqWord();   // yesterday's "POTA" must not go out today
         m_model->stop();
+        m_heardByOn = false;
+        if (m_heardByClient) m_heardByClient->stop();
     }
 }
 
@@ -1454,6 +1475,8 @@ void Ft8Window::tick()
     // Without My Call nothing can be sent: the header says so while it has nothing else to say.
     if (m_txCtl && m_myCall.isEmpty() && warningText().isEmpty())
         showWarning(tr("My Call is not set: enter your callsign in Settings before transmitting"));
+    syncHeardBy();
+    if (std::exchange(m_heardByNew, false) && m_heardByClient) readHeardBy(m_heardByClient->spots());
     if (currentMapBand() != m_mapBand) refreshMap();   // the band changed: its stations at once
     sendUdpStatus();
 }
@@ -1556,6 +1579,7 @@ void Ft8Window::applyMode()
     m_waterfall->setMode(mode);
     m_qsoPanel->setConfig(m_model->config(), m_model->myCall(), m_model->myGrid());   // FT4: RR73, 7.5 s slots
     pushTxSettings();                                                                 // a new mode halts transmit
+    if (heardByView()) refreshMap();   // the reports are those of one mode
     rebuildBandCombo();
     sendUdpStatus();
 }
@@ -1866,6 +1890,7 @@ void Ft8Window::applyWaterfallConfig(const Ft8ToolConfig& cfg)
     m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
     m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
     m_waterfall->setLabelDoubleClickEnabled(m_model->config().decoder.labelDoubleClick);
+    applyMapClicks();
     m_qsoPanel->setRxOffset(m_model->config().decoder.rxOffsetHz);
     updateRxSubtitle();
     syncDisplayControls();
@@ -2032,6 +2057,171 @@ void Ft8Window::setMapBandWithoutSlice(const QString& band)
     if (currentMapBand() != m_mapBand) refreshMap();
 }
 
+bool Ft8Window::heardByView() const
+{
+    return m_model->config().map.view == QLatin1String("heardBy");
+}
+
+void Ft8Window::setMapView(bool heardBy)
+{
+    Ft8ToolConfig cfg = m_model->config();
+    cfg.map.view = heardBy ? QStringLiteral("heardBy") : QStringLiteral("hear");
+    m_model->setConfig(cfg);
+    saveSoon();
+    m_viewBtn->setText(heardBy ? tr("Sent") : tr("Heard"));
+    applyMapClicks();
+    refreshMap();
+}
+
+// One option for the waterfall's callsigns and the map's stations. A station in the Sent view has no decode here to
+// answer.
+void Ft8Window::applyMapClicks()
+{
+    const Ft8ToolConfig::Decoder& d = m_model->config().decoder;
+    m_map->setMarkerDoubleClickEnabled(d.labelDoubleClick && !d.disableWaterfallClicks && !heardByView());
+}
+
+// As a double-click on the Band activity line of the station's last decode.
+void Ft8Window::onMapStationDoubleClicked(const QString& call)
+{
+    const auto it = m_stations.constFind(call);
+    if (it != m_stations.cend()) m_qsoPanel->onDecodeDoubleClicked(seqDecode(it->decode, true), QGuiApplication::keyboardModifiers());
+}
+
+// ---- the Sent view: who reported my signal ------------------------------------------
+
+void Ft8Window::setHeardByClient(PskReporterClient* client)
+{
+    if (m_heardByClient) {
+        m_heardByClient->stop();
+        m_heardByClient->disconnect(this);
+    }
+    m_heardByClient = client;
+    if (!client) return;
+    client->setSentReportsOnly(true);
+    client->setLookbackSeconds(30 * 60);   // the longest "Stations stay"
+    // The live feed sends its reports one by one, in bursts: they are read at the next tick.
+    connect(client, &PskReporterClient::spotsUpdated, this, [this] { m_heardByNew = true; });
+    connect(client, &PskReporterClient::statusChanged, this, [this](const QString& text) {
+        m_heardByStatus = text;
+        if (heardByView()) m_mapSub->setToolTip(text);
+    });
+    syncHeardBy();
+}
+
+void Ft8Window::syncHeardBy()
+{
+    if (!m_heardByClient || !m_heardByOn) return;
+    const QString call = m_model->myCall().trimmed().toUpper();
+    if (m_heardByClient->isRunning() && m_heardByClient->callsign() == call) return;
+    if (call.isEmpty()) {
+        // Without a call the client would ask for everyone's reports.
+        if (m_heardByClient->isRunning()) {
+            m_heardByClient->stop();
+            readHeardBy({});
+        }
+        return;
+    }
+    m_heardByClient->stop();
+    m_heardByClient->setCallsign(call);
+#ifdef HAVE_MQTT
+    m_heardByClient->start(PskReporterClient::kLiveMqtt);
+#else
+    m_heardByClient->start(PskReporterClient::kMinPollMs);
+#endif
+    m_heardByNew = true;
+}
+
+// The band, the mode and the age are applied when the map is drawn, so a change of those needs no new report.
+void Ft8Window::readHeardBy(const QVector<PskReporterSpot>& spots)
+{
+    // The hover card guesses whether its text is HTML, and a receiver's name is whatever its owner typed.
+    static const QRegularExpression notInACall(QStringLiteral("[^A-Z0-9/_.-]"));
+    const QString mine = m_model->myCall().trimmed().toUpper();
+    m_heardBy.clear();
+    for (const PskReporterSpot& sp : spots) {
+        HeardByReport r;
+        r.call = sp.receiverCallsign.toUpper().remove(notInACall).left(20);
+        if (mine.isEmpty() || r.call.isEmpty() || sp.senderCallsign.trimmed().toUpper() != mine
+            || !MaidenheadLocator::toLatLon(sp.receiverLocator, r.lat, r.lon)) {
+            continue;
+        }
+        r.mode = sp.mode.trimmed().toUpper();
+        r.freqHz = sp.frequencyHz;
+        r.snr = sp.snr;
+        r.heardS = sp.flowStartSeconds;
+        r.overS = sp.txStartSeconds > 0 ? sp.txStartSeconds : sp.flowStartSeconds;
+        m_heardBy.append(r);
+    }
+    if (heardByView()) refreshMap();
+}
+
+// The path from my station to a marker, in the marker's color.
+static void addPath(MapDisplayWidget::Marker& marker, bool on, double fromLat, double fromLon)
+{
+    marker.pathEnabled = on;
+    if (!on) return;
+    marker.hasPathOrigin = true;
+    marker.pathFromLat = fromLat;
+    marker.pathFromLon = fromLon;
+}
+
+// One marker for each station that reported my signal on this band and in this mode, colored by its report.
+void Ft8Window::refreshHeardByMap()
+{
+    const Ft8ToolConfig::Map& mapCfg = m_model->config().map;
+    const bool live = mapCfg.ageMinutes == 0;
+    const qint64 oldestS = QDateTime::currentSecsSinceEpoch() - qint64(mapCfg.ageMinutes) * 60;
+    const double slotLenS = double(Ft8ModeInfo::slotMs(m_model->mode())) / 1000.0;
+    const QString mode = Ft8ModeInfo::name(m_model->mode());
+    m_mapBand = currentMapBand();
+
+    QMap<QString, HeardByReport> latest;
+    for (const HeardByReport& r : m_heardBy) {
+        if (m_mapBand.isEmpty() || BandSettings::bandForFrequency(double(r.freqHz) / 1.0e6) != m_mapBand || r.mode != mode)
+            continue;
+        if (live ? !Ft8MapSelection::ofMyOver(r.overS, m_myOverSlotMs / 1000, slotLenS) : r.heardS < oldestS) continue;
+        const auto have = latest.constFind(r.call);
+        if (have == latest.cend() || r.heardS >= have->heardS) latest.insert(r.call, r);
+    }
+
+    QVector<MapDisplayWidget::Marker> markers;
+    for (const HeardByReport& r : std::as_const(latest)) {
+        MapDisplayWidget::Marker mk;
+        mk.id = r.call;
+        mk.lat = r.lat;
+        mk.lon = r.lon;
+        mk.label = mapCfg.labels ? r.call : QString();
+        mk.tooltip = tr("%1  %2\nheard me on %3 MHz at %4 UTC")
+                         .arg(r.call, r.snr == -999 ? tr("SNR not reported") : tr("%1 dB").arg(Ft8WaterfallWidget::snrText(r.snr)),
+                              QString::number(double(r.freqHz) / 1.0e6, 'f', 3),
+                              QDateTime::fromSecsSinceEpoch(r.heardS, QTimeZone::UTC).toString(QStringLiteral("hh:mm")));
+        mk.color = token(Ft8MapSelection::snrToken(r.snr));
+        addPath(mk, mapCfg.paths && m_haveHome, m_homeLat, m_homeLon);
+        markers.append(mk);
+    }
+    m_map->setMarkers(markers);
+    const auto color = [](int snr) { return token(Ft8MapSelection::snrToken(snr)); };
+    setMapLegend({{tr("0 dB or better"), color(0)},
+                  {tr("-1 to -10 dB"), color(-10)},
+                  {tr("-11 to -15 dB"), color(-15)},
+                  {tr("-16 to -20 dB"), color(-20)},
+                  {tr("below -20 dB"), color(-21)}});
+    m_mapSub->setToolTip(m_heardByStatus);
+    if (m_model->myCall().trimmed().isEmpty()) {
+        m_mapSub->setText(tr("My Call is not set"));
+        return;
+    }
+    setMapSubtitle(int(markers.size()), live, mapCfg.ageMinutes);
+}
+
+void Ft8Window::setMapLegend(const QVector<QPair<QString, QColor>>& legend)
+{
+    if (legend == m_legend) return;
+    m_legend = legend;
+    m_map->setLegend(legend);
+}
+
 void Ft8Window::setMapSubtitle(int stations, bool live, int ageMinutes)
 {
     const QString count = stations == 1 ? tr("1 station") : tr("%1 stations").arg(stations);
@@ -2048,6 +2238,11 @@ void Ft8Window::setMapNear(bool near)
 
 void Ft8Window::refreshMap()
 {
+    if (heardByView()) {
+        refreshHeardByMap();
+        return;
+    }
+    m_mapSub->setToolTip(QString());
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const Ft8ToolConfig::Map& mapCfg = m_model->config().map;
     QVector<MapDisplayWidget::Marker> markers;
@@ -2073,9 +2268,10 @@ void Ft8Window::refreshMap()
         MapDisplayWidget::Marker mk;
         mk.lat = it->lat;
         mk.lon = it->lon;
+        mk.id = it.key();
         mk.label = mapCfg.labels ? it.key() : QString();   // without it, the tooltip names the station
         const QString rule = it->priority == Station::kNoRule ? QString() : highlightName(it->rule);
-        mk.tooltip = (mapCfg.labels ? QString() : it.key() + QStringLiteral("  ")) + Ft8WaterfallWidget::snrText(it->snr) + QStringLiteral(" dB")
+        mk.tooltip = (mapCfg.labels ? QString() : it.key() + QStringLiteral("  ")) + Ft8WaterfallWidget::snrText(it->decode.snr) + QStringLiteral(" dB")
                      + (rule.isEmpty() ? QString() : QStringLiteral("  ") + rule);
         mk.color = mapMarkerColor(it->color);
         if (it->priority == Station::kNoRule) {
@@ -2084,21 +2280,13 @@ void Ft8Window::refreshMap()
             seen.append(it->rule);
             legend.append({rule, mk.color});
         }
-        mk.pathEnabled = mapCfg.paths && m_haveHome;   // in the highlight color: the marker's
-        if (mk.pathEnabled) {
-            mk.hasPathOrigin = true;
-            mk.pathFromLat = m_homeLat;
-            mk.pathFromLon = m_homeLon;
-        }
+        addPath(mk, mapCfg.paths && m_haveHome, m_homeLat, m_homeLon);
         markers.append(mk);
         ++it;
     }
     m_map->setMarkers(markers);
     if (anyOther || legend.isEmpty()) legend.prepend({tr("Other"), plain});
-    if (legend != m_legend) {
-        m_legend = legend;
-        m_map->setLegend(legend);
-    }
+    setMapLegend(legend);
     setMapSubtitle(int(markers.size()), live, mapCfg.ageMinutes);
 }
 
@@ -2336,8 +2524,8 @@ void Ft8Window::noteDecode(const Ft8Decode& d, const Ft8Message& msg, const Ft8H
         st->color = QColor(hl.color);
     }
     st->heardMs = d.slotStartMs;
+    st->decode = d;
     st->cq = msg.cq;
-    st->snr = d.snr;
     st->band = BandSettings::bandForFrequency(d.dialMhz);
 }
 
