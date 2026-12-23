@@ -454,6 +454,7 @@ QTableWidget#ft8Table {
     font-family: "SF Mono", "Menlo", "Consolas", monospace;
     font-size: 13px;
 }
+QTableWidget#ft8Table::item { padding: 2px 4px; }
 QHeaderView::section { padding: 3px 6px; font-size: 11px; }
 /* A divider between columns: where a drag resizes one. */
 QTableView QHeaderView::section:horizontal { border-right: 1px solid {{color.canon.muted}}; }
@@ -806,6 +807,12 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     // Live map: the slot just decoded to the end replaces the one shown.
     connect(m_model, &Ft8ReceiveModel::slotDecodesFinal, this, [this](qint64 slotStartMs) {
         m_liveSlotMs = slotStartMs;
+        const int utc = Ft8ModeInfo::nutc(slotStartMs);
+        const auto it = m_headers.constFind(utc);
+        if (it != m_headers.constEnd()) {
+            m_subSlot = utc;
+            m_activitySub->setText(tr("%1 in the last slot").arg(it->decodes));
+        }
         refreshMap();
     });
     // A map double-click: the shared map reports a press on a marker (markerClicked); the double-click that follows
@@ -2371,9 +2378,13 @@ QStringList Ft8Window::decodeCells(const Ft8Decode& d, const Ft8Message& msg) co
     QString country;
     const bool cqCall = msg.cq || Ft8DecodeFilter::isCqMessage(d.message, cfg.highlight.also73);
     if (dp.showDxcc && m_cty && msg.hasSender() && (cqCall || dp.dxccAllMessages))
-        if (const DxccEntity* e = m_cty->entityForCallsign(msg.from))
-            country = dp.principalPrefix ? e->displayPrefix
-                                           : Ft8Highlighter::countryName(e->name, cfg.highlight.includeWae);
+        if (const DxccEntity* e = m_cty->entityForCallsign(msg.from)) {
+            const DxccEntity* dxcc = cfg.highlight.includeWae ? nullptr : m_cty->entityByPrefix(e->dxccPrefix);
+            if (dxcc) e = dxcc;
+            country = dp.principalPrefix ? e->displayPrefix : e->name;
+            // cty.dat names the ARRL's Turkey for the half that is no WAE entity.
+            if (!cfg.highlight.includeWae && country == QLatin1String("Asiatic Turkey")) country = QStringLiteral("Turkey");
+        }
 
     // Distance and azimuth only for a message that carries a grid.
     QString dist, az;
@@ -2520,10 +2531,6 @@ void Ft8Window::onStageFinished(int slotUtc, int stage, int decodes, double star
     refreshMap();
     auto it = m_headers.find(slotUtc);
     if (it == m_headers.end() || it->row < 0 || it->row >= m_activity->rowCount()) return;
-    if (stage == 50) {
-        m_subSlot = slotUtc;
-        m_activitySub->setText(tr("%1 in the last slot").arg(it->decodes));
-    }
     if (stage == 47 && decodes == 0) return;   // the subtraction-only stage
     const QString part = QStringLiteral("%1: %2 @ %3 s").arg(stage).arg(decodes).arg(doneS, 0, 'f', 1);
     it->stages = it->stages.isEmpty() ? part : it->stages + QStringLiteral(" · ") + part;

@@ -14,6 +14,7 @@
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSharedMemory>
 #include <QThread>
 #include <QTimeZone>
@@ -23,6 +24,11 @@
 #include <cstring>
 #include <functional>
 #include <utility>
+
+#ifdef Q_OS_UNIX
+#include <cerrno>
+#include <csignal>
+#endif
 
 Q_DECLARE_LOGGING_CATEGORY(lcFt8)
 
@@ -129,6 +135,38 @@ private:
     }
 };
 
+QString runsFolder() { return QDir::tempPath() + QStringLiteral("/aethersdr-ft8"); }
+
+// A run that ended in a crash leaves its shared memory behind on macOS and Linux, and perhaps its jt9. macOS has
+// room for only two decoders' worth, and each run has a key of its own, so nothing would ever free it. The runs
+// whose process is gone are found by their folders (<time>-<pid>-<run>). Each one's jt9 is told to quit, as
+// WSJT-X tells an orphaned one (main.cpp); the memory is freed when the last user, the caller, lets go of it.
+std::vector<std::unique_ptr<QSharedMemory>> claimDeadRuns()
+{
+    std::vector<std::unique_ptr<QSharedMemory>> claimed;
+#ifdef Q_OS_UNIX
+    static const QRegularExpression name(QStringLiteral("^\\d{6}_\\d{6}-((\\d+)-\\d+)$"));
+    for (const QFileInfo& folder : QDir(runsFolder()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QRegularExpressionMatch m = name.match(folder.fileName());
+        if (!m.hasMatch()) continue;
+        const auto pid = pid_t(m.captured(2).toLongLong());
+        if (pid <= 0 || ::kill(pid, 0) == 0 || errno != ESRCH) continue;   // alive, or not ours to judge
+        auto left = std::make_unique<QSharedMemory>(
+            QSharedMemory::legacyNativeKey(kKeyStem + QLatin1Char('-') + m.captured(1)));
+        if (left->attach()) {
+            if (left->size() >= qsizetype(sizeof(dec_data_t)) && left->lock()) {
+                static_cast<dec_data_t*>(left->data())->ipc[1] = 999;
+                left->unlock();
+            }
+            qCInfo(lcFt8).noquote() << "releasing the shared memory of a run that ended early:" << folder.fileName();
+            claimed.push_back(std::move(left));
+        }
+        QDir(folder.absoluteFilePath()).removeRecursively();
+    }
+#endif
+    return claimed;
+}
+
 template <size_t N> void pad(char (&dst)[N], const QString& s)
 {
     const QByteArray b = s.toLatin1();
@@ -202,10 +240,23 @@ bool Ft8Jt9Decoder::start()
         return true;
     }
 
+    if (auto dead = claimDeadRuns(); !dead.empty()) {
+        // Their jt9s need a moment to go (10 ms when idle); then letting go frees the memory.
+        m_startDeferred = true;
+        auto held = std::make_shared<decltype(dead)>(std::move(dead));
+        QTimer::singleShot(300, this, [this, held] {
+            held->clear();
+            if (!m_startDeferred) return;   // stopped meanwhile
+            m_startDeferred = false;
+            start();
+        });
+        return true;
+    }
+
     const QString jt9 = program();
     if (!QFileInfo(jt9).isExecutable()) {
         emit problem(tr("jt9 not found at %1. Install WSJT-X 3.0.2 (on Linux, the official package from the "
-                              "WSJT-X website), or set its path in FT8 Settings, then close and reopen the window.").arg(jt9));
+                              "WSJT-X website), or set its path in Settings, then close and reopen the window.").arg(jt9));
         return false;
     }
     // Read the jt9's release now (cached), not in the middle of a slot. Only the releases checked are run.
@@ -214,7 +265,7 @@ bool Ft8Jt9Decoder::start()
         const QString which = jt9Version.valid() ? tr("This jt9 is from WSJT-X %1").arg(jt9Version.text())
                                                  : tr("This jt9's WSJT-X version could not be read");
         emit problem(tr("%1; the FT8 window supports WSJT-X %2. Install one of those (on Linux, the official "
-                              "package from the WSJT-X website), or set its jt9 in FT8 Settings, then close and reopen "
+                              "package from the WSJT-X website), or set its jt9 in Settings, then close and reopen "
                               "the window.").arg(which, Ft8Jt9Version::supportedText()));
         return false;
     }
@@ -228,13 +279,12 @@ bool Ft8Jt9Decoder::start()
     static int runs = 0;
     const QString run = QStringLiteral("%1-%2").arg(QCoreApplication::applicationPid()).arg(++runs);
     const QString key = kKeyStem + QLatin1Char('-') + run;
-    m_runDir = QDir::tempPath() + QStringLiteral("/aethersdr-ft8/")
+    m_runDir = runsFolder() + QLatin1Char('/')
         + QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyMMdd_hhmmss")) + QLatin1Char('-') + run;
     QDir().mkpath(m_runDir + QStringLiteral("/data"));
     QDir().mkpath(m_runDir + QStringLiteral("/temp"));
 
-    // Shared memory, as WSJT-X main.cpp:378-410 sets it up. The key is this run's own, so there is no orphaned jt9
-    // to clear from it first (WSJT-X's fixed key needs that, with a sleep).
+    // Shared memory, as WSJT-X main.cpp:378-410 sets it up.
     m_shm = std::make_unique<QSharedMemory>(QSharedMemory::legacyNativeKey(key));
     if (!m_shm->create(int(sizeof(dec_data_t)))) {
         const QString why = m_shm->errorString();
@@ -256,7 +306,7 @@ bool Ft8Jt9Decoder::start()
     m_proc = std::make_unique<QProcess>();
     QProcess* proc = m_proc.get();
     connect(proc, &QProcess::readyReadStandardOutput, this, &Ft8Jt9Decoder::readLines);
-    connect(proc, &QProcess::readyReadStandardError, this, [this, proc] {
+    connect(proc, &QProcess::readyReadStandardError, this, [proc] {
         const QByteArray err = proc->readAllStandardError().trimmed();
         if (!err.isEmpty()) qCWarning(lcFt8).noquote() << "jt9 stderr:" << QString::fromLocal8Bit(err);
     });

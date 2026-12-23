@@ -51,7 +51,7 @@ private:
     std::unique_ptr<QSharedMemory> m_shm;
     std::unique_ptr<QProcess> m_proc;
     bool m_running = false;
-    bool m_startDeferred = false;   // waiting for an earlier run's jt9 to exit
+    bool m_startDeferred = false;   // waiting for an earlier run to let go of its memory
     QString m_runDir;
 
     // The slot being filled.

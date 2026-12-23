@@ -1188,14 +1188,12 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     m_reduceFalse = new QCheckBox(tr("Reduce false decodes"));
     m_reduceFalse->setObjectName(QStringLiteral("ft8CfgReduceFalse"));
     m_reduceFalse->setToolTip(tr("Hide decodes that WSJT-X's rules judge likely false: odd message shapes "
-                                 "at low SNR, and callsigns not in ALLCALL7.TXT below -20 dB. They stay "
-                                 "in decodes.tsv."));
+                                 "at low SNR, and callsigns not in ALLCALL7.TXT below -20 dB."));
     m_reduceFalse->setChecked(m_result.decoder.reduceFalseDecodes);
     dv->addWidget(m_reduceFalse);
     m_hideAp = new QCheckBox(tr("Hide AP information"));
     m_hideAp->setObjectName(QStringLiteral("ft8CfgHideAp"));
-    m_hideAp->setToolTip(tr("Show decoded messages without the a1..a9 tag and the '?'. "
-                            "decodes.tsv keeps jt9's line."));
+    m_hideAp->setToolTip(tr("Show decoded messages without the a1..a9 tag and the '?'."));
     m_hideAp->setChecked(m_result.decoder.hideAp);
     dv->addWidget(m_hideAp);
 
