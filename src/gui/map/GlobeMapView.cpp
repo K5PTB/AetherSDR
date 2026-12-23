@@ -2541,6 +2541,14 @@ void GlobeMapView::mouseReleaseEvent(QMouseEvent* event)
 void GlobeMapView::mouseDoubleClickEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton) {
+        if (m_markerDoubleClick && event->spontaneous()) {
+            updateHover(event->position());
+            if (m_hoverMarker >= 0 && m_hoverMarker < m_markers.size()) {
+                event->accept();
+                emit markerDoubleClicked(m_markers.at(m_hoverMarker));
+                return;
+            }
+        }
         animateZoomTo(m_cameraDistance * kZoomFactor);
         event->accept();
         return;

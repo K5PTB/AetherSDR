@@ -43,7 +43,7 @@ int testDefaults()
         || !w.showLabels || w.labelKinds != "all" || w.labelFontPx != 11)
         return fail("waterfall defaults");
     if (c.map.ageMinutes != 2 || c.map.show != "all" || !c.map.labels) return fail("map defaults");
-    if (c.map.globe || c.map.paths || !c.map.dayNight || c.map.dark || c.map.brightness != 100)
+    if (c.map.view != "hear" || c.map.globe || c.map.paths || !c.map.dayNight || c.map.dark || c.map.brightness != 100)
         return fail("map view and basemap defaults");
     if (c.decoder.hideAp || c.decoder.reduceFalseDecodes) return fail("decoder display defaults");
     // WSJT-X: RxFreq 1500 (mainwindow.cpp:1872), DisableClicksOnWaterfall false (:1999).
@@ -205,6 +205,7 @@ int testRoundTrip()
     c.waterfall.showLabels = false;
     c.waterfall.labelKinds = QStringLiteral("meOnly");
     c.waterfall.labelFontPx = 13;
+    c.map.view = QStringLiteral("heardBy");
     c.map.ageMinutes = 12;
     c.map.show = QStringLiteral("cq");
     c.map.labels = false;
@@ -254,9 +255,11 @@ int testNormalize()
     c.waterfall.labelFontPx = 99;
     c.map.ageMinutes = 99;
     c.map.show = QStringLiteral("nope");
+    c.map.view = QStringLiteral("nope");
     c.display.fontFamily = QStringLiteral("  Menlo ");
     c.display.fontPt = 400;
     c.normalize();
+    if (c.map.view != "hear") return fail("an unknown map view falls back to Heard");
     if (c.map.ageMinutes != 30 || c.map.show != "all") return fail("map age clamps to 30, unknown show falls back");
     c.map.ageMinutes = 0;   // Live: a valid setting now
     c.map.show = QStringLiteral("cq");

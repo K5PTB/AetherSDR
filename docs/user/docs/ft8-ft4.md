@@ -49,6 +49,7 @@ The window decodes whenever it is open, and stops when you close it.
 - **Band activity** lists every decode. **RX/QSO** lists the messages near your receive offset, those addressed to you and those you send. **Next:** under it is the message that goes out next.
 - The waterfall shows each decoded callsign on its signal. Click a signal to move the receive offset to it, Shift-click or right-click to move the transmit offset, and Ctrl-click (Command-click on macOS) to move both. The green bracket on the frequency scale is the receive offset, the red one the transmit offset.
 - The map shows the stations that sent a grid. **Display** sets which ones and how long they stay, and the globe, paths and a dark map.
+- **Heard** above the map switches it to **Sent**: the stations that reported your signal to [PSK Reporter](https://pskreporter.info) on this band and in this mode, colored by the signal report they gave. Many receivers send their reports only every few minutes, so set **Stations stay** to 10 minutes or more. **Live** shows only the reports of your last transmission. While the window is open, AetherSDR asks PSK Reporter for the reports of your callsign, and only those.
 - **Rx**, at the bottom right, sets the level the decoder hears. About 30 dB on the meter with only noise is right; red means that the peaks may clip.
 
 ### Colors
@@ -107,7 +108,7 @@ The message goes out in your own time slots: the even ones or the odd ones. The 
 
 Double-click its line in **Band activity** or **RX/QSO**. The window fills in the call, grid, report and messages, picks the other time slots, and turns on **Enable TX**. To choose the station without transmitting, turn off **Double-click on call sets Tx enable** on the **Transmit** page of the settings.
 
-You can also double-click a callsign on the waterfall, after turning on the option for it on the **Decoder** page.
+You can also double-click a callsign on the waterfall, or a station on the map, after turning on the option for it on the **Decoder** page.
 
 With QRZ lookups set up in **Radio Setup**, the card at the right shows the station's name and address.
 

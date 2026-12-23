@@ -68,6 +68,8 @@ class Ft8SlotClock;
 class Ft8InputMeter;
 class Ft8WaterfallWidget;
 class WarningChip;
+class PskReporterClient;
+struct PskReporterSpot;
 class MapDisplayWidget;
 struct Ft8Message;
 
@@ -94,6 +96,9 @@ public:
     bool replayFiles(const QString& path, bool all, QString* error);
     // The band the map shows: the slice's. With no slice (tests), the band set here; empty: none.
     void setMapBandWithoutSlice(const QString& band);
+    // Where the map's Sent view gets the reports of my signal (null: none). Not owned. It runs while the window is
+    // open, in either view, so that a change of view shows them at once.
+    void setHeardByClient(PskReporterClient* client);
 
 signals:
     // The band selector wants the
@@ -298,6 +303,7 @@ private:
     QLabel* m_mapSub{nullptr};
     QToolButton* m_spanBtn{nullptr};   // the map's span: Near or World, one chip that alternates
     bool m_mapNear = true;
+    QToolButton* m_viewBtn{nullptr};   // Heard (decoded here) or Sent (who reported my signal), one chip that alternates
     QToolButton* m_mapDisplayBtn{nullptr};
     QFrame* m_mapPanel{nullptr};
     QSpinBox* m_mapAge{nullptr};
@@ -346,9 +352,8 @@ private:
         int priority = kNoRule;   // the best highlight rule's index in the list; kNoRule: none applies
         QString rule;             // its key
         QColor color;             // its marker color (invalid: the plain marker)
-        QString lastMessage;
+        Ft8Decode decode;      // its last one
         bool cq = false;       // its last message was a CQ
-        int snr = 0;
         QString band;          // the band of its last decode: the map shows the slice's band only
     };
     QHash<QString, Station> m_stations;   // by sender call
@@ -359,6 +364,31 @@ private:
     QString currentMapBand() const;
     QString m_mapBand;          // the band the map was last drawn for
     QString m_bandNoSlice;
+
+    // The Sent view: the stations that reported my signal to PSK Reporter.
+    struct HeardByReport {
+        QString call;
+        double lat = 0, lon = 0;
+        QString mode;
+        qint64 freqHz = 0;
+        int snr = -999;        // dB; -999: not reported
+        qint64 heardS = 0;     // when it was received, as the receiver says
+        qint64 overS = 0;      // when the transmission began, or else heardS
+    };
+    bool heardByView() const;
+    void setMapView(bool heardBy);
+    void syncHeardBy();        // the client runs for My Call while the window is open
+    void readHeardBy(const QVector<PskReporterSpot>& spots);
+    void refreshHeardByMap();
+    void setMapLegend(const QVector<QPair<QString, QColor>>& legend);
+    void applyMapClicks();     // is a double-click on a station the operator's choice of it?
+    void onMapStationDoubleClicked(const QString& call);
+    QPointer<PskReporterClient> m_heardByClient;
+    bool m_heardByOn = false;      // the window is open
+    bool m_heardByNew = false;     // reports came in since the last tick
+    QString m_heardByStatus;       // the client's own words
+    QVector<HeardByReport> m_heardBy;
+    qint64 m_myOverSlotMs = 0;     // the slot of my latest over
 
     void setMapSubtitle(int stations, bool live, int ageMinutes);
     void applyMapLook();   // Globe, Paths, Day/night, Dark map and Brightness, from the config

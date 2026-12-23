@@ -29,6 +29,24 @@ inline bool shown(const QString& show, bool highlighted, bool lastWasCq)
     return true;
 }
 
+// The theme token for the SNR a station reported for my signal (dB; -999: not reported, shown as the weakest).
+inline const char* snrToken(int snr)
+{
+    if (snr >= 0) return "color.map.snr.strong";
+    if (snr >= -10) return "color.map.snr.good";
+    if (snr >= -15) return "color.map.snr.fair";
+    if (snr >= -20) return "color.map.snr.weak";
+    return "color.map.snr.faint";
+}
+
+// "Live" for reports of my signal: does this one belong to my over in the slot that began at slotS? A report says
+// when the transmission began, or only when the receiver decoded it, which can be after the slot. Neither can be
+// later than the slot after it, and my next over is no earlier than the one after that.
+inline bool ofMyOver(qint64 reportS, qint64 slotS, double slotLenS)
+{
+    return slotS > 0 && reportS >= slotS - 1 && double(reportS) < double(slotS) + 2 * slotLenS - 1;
+}
+
 } // namespace Ft8MapSelection
 
 } // namespace AetherSDR
