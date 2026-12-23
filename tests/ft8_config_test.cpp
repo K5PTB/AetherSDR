@@ -205,6 +205,10 @@ int testRoundTrip()
     c.waterfall.showLabels = false;
     c.waterfall.labelKinds = QStringLiteral("meOnly");
     c.waterfall.labelFontPx = 13;
+    c.contest = {true, 5, QStringLiteral("6A SNJ"), QStringLiteral("DX"), true, QStringLiteral("SPRT"),
+                 {"SNJ", "ARRL-DIGI", "K5PTB", "SINGLE-OP", "ONE", "LOW", "NON-ASSISTED", "ALL", "12", "K5PTB N0ABC", "ARC", "Op", "Street", "Town"}};
+    c.transmit.serialNumber = 123;
+    c.logging.contestInComments = true;
     c.map.view = QStringLiteral("heardBy");
     c.map.ageMinutes = 12;
     c.map.show = QStringLiteral("cq");
@@ -238,6 +242,13 @@ int testRoundTrip()
 int testNormalize()
 {
     Ft8ToolConfig c;
+    if (c.contest.enabled || c.transmit.serialNumber != 1 || c.logging.contestInComments) return fail("contest defaults: off, number 1");
+    c.contest.fieldDayExchange = QStringLiteral(" 6asnj ");
+    c.contest.rttyExchange = QStringLiteral(" nj ");
+    c.contest.contestName = QStringLiteral("sprints");
+    c.contest.selected = 7;   // Hound, not here: kept for the program that has it
+    c.contest.cabrillo.name = QStringLiteral(" A\nB ");
+    c.transmit.serialNumber = 5000;
     c.station.myCall = QStringLiteral("  k5ptb ");
     c.station.myGrid = QStringLiteral("em13qcxx");
     c.decoder.depth = 9;
@@ -259,6 +270,10 @@ int testNormalize()
     c.display.fontFamily = QStringLiteral("  Menlo ");
     c.display.fontPt = 400;
     c.normalize();
+    if (c.contest.fieldDayExchange != "6A SNJ" || c.contest.rttyExchange != "NJ" || c.contest.contestName != "SPRI")
+        return fail("the contest exchanges and name are tidied");
+    if (c.contest.selected != 7 || c.contest.cabrillo.name != "A B" || c.transmit.serialNumber != 4095)
+        return fail("an activity that isn't here is kept; a Cabrillo field is one line; the serial number ends at 4095");
     if (c.map.view != "hear") return fail("an unknown map view falls back to Heard");
     if (c.map.ageMinutes != 30 || c.map.show != "all") return fail("map age clamps to 30, unknown show falls back");
     c.map.ageMinutes = 0;   // Live: a valid setting now

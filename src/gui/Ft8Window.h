@@ -55,6 +55,8 @@ class DxccColorProvider;
 class Ft8AlertPlayer;
 class Ft8LotwUsers;
 class Ft8PskReporterSpotter;
+class Ft8CabrilloLog;
+class Ft8CabrilloWindow;
 class Ft8LogQsoDialog;
 class Ft8LogSecrets;
 class Ft8LogUploads;
@@ -114,6 +116,12 @@ protected:
 
 private:
     QWidget* buildHeaderBar();
+    // The contest log (File menu).
+    Ft8SpecOp contest() const;
+    void updateContest();     // the header's chip, and what the menu offers
+    void showContestLog();
+    void exportCabrillo();
+    void resetContestLog();
     void buildStationControls();
     QWidget* buildBottomStrip();
     // A problem for the header's chip (and the log); an empty text clears it.
@@ -329,6 +337,9 @@ private:
     QLabel* m_rxGainValue{nullptr};
     Ft8SlotClock* m_clock{nullptr};
     WarningChip* m_warning{nullptr};   // the header's warning chip
+    QLabel* m_contestChip{nullptr};    // the contest that is on
+    std::unique_ptr<Ft8CabrilloLog> m_contestLog;
+    QPointer<Ft8CabrilloWindow> m_contestWindow;
     QPushButton* m_settingsBtn{nullptr};
     QAction* m_outputAction{nullptr};  // File > Show output folder
     QTimer* m_timer{nullptr};

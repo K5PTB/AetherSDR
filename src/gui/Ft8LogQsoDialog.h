@@ -46,6 +46,8 @@ private:
     QLineEdit* m_mode{nullptr};
     QLineEdit* m_sent{nullptr};
     QLineEdit* m_rcvd{nullptr};
+    QLineEdit* m_xSent{nullptr};         // a contest QSO's exchanges; null outside a contest
+    QLineEdit* m_xRcvd{nullptr};
     QDateTimeEdit* m_start{nullptr};
     QDateTimeEdit* m_end{nullptr};
     QLineEdit* m_band{nullptr};

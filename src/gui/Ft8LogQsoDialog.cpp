@@ -98,7 +98,11 @@ Ft8LogQsoDialog::Ft8LogQsoDialog(const Ft8LogQso& q, const Ft8ToolConfig::Loggin
     setGeometryKey(QStringLiteral("Ft8LogQsoDialogGeometry"));
     setAttribute(Qt::WA_DeleteOnClose);
     FramelessResizer::install(this);
-    resize(620, 590);   // every row at its natural height (ft8_log_qso_dialog_test)
+    // Every row at its natural height (ft8_log_qso_dialog_test). A contest has two more, also in a window that was kept
+    // at the size without them.
+    const int height = q.contest == Ft8SpecOp::None ? 590 : 640;
+    resize(620, height);
+    setMinimumHeight(height);
     applyCanonSheet(bodyWidget(), [] {
         return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
                + ft8ConfigRules() + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules()
@@ -135,6 +139,12 @@ Ft8LogQsoDialog::Ft8LogQsoDialog(const Ft8LogQso& q, const Ft8ToolConfig::Loggin
     addRow(tr("Sent"), m_sent);
     m_rcvd = edit("ft8LogRcvd", q.rptRcvd);
     addRow(tr("Rcvd"), m_rcvd);
+    if (q.contest != Ft8SpecOp::None) {
+        m_xSent = edit("ft8LogXSent", q.xSent);
+        addRow(tr("Exchange sent"), m_xSent);
+        m_xRcvd = edit("ft8LogXRcvd", q.xRcvd);
+        addRow(tr("Exchange received"), m_xRcvd);
+    }
     m_start = timeEdit("ft8LogStart", q.on);
     addRow(tr("Start date and time (UTC)"), m_start);
     m_end = timeEdit("ft8LogEnd", q.off);
@@ -216,6 +226,10 @@ Ft8LogQso Ft8LogQsoDialog::qso() const
     q.mode = m_mode->text();
     q.rptSent = m_sent->text();
     q.rptRcvd = m_rcvd->text();
+    if (m_xSent) {
+        q.xSent = m_xSent->text();
+        q.xRcvd = m_xRcvd->text();
+    }
     q.on = m_start->dateTime().toUTC();
     q.off = m_end->dateTime().toUTC();
     q.band = m_band->text();

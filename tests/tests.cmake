@@ -8658,6 +8658,13 @@ target_link_libraries(ft8_tx_level_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_tx_level_test COMMAND ft8_tx_level_test)
 
 # FT8/FT4 logging: the ADIF record, the log file, and where a logged QSO goes.
+# The contests: their rules and messages, a QSO in each between two stations, and the contest log.
+add_executable(ft8_contest_test tests/ft8_contest_test.cpp)
+target_include_directories(ft8_contest_test PRIVATE src)
+target_link_libraries(ft8_contest_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_contest_test COMMAND ft8_contest_test)
+set_tests_properties(ft8_contest_test PROPERTIES TIMEOUT 60)
+
 add_executable(ft8_log_test tests/ft8_log_test.cpp)
 target_include_directories(ft8_log_test PRIVATE src)
 target_link_libraries(ft8_log_test PRIVATE aethercore Qt6::Core Qt6::Network)
@@ -8693,6 +8700,7 @@ add_executable(ft8_window_test
     tests/ft8_window_test.cpp
     src/gui/Ft8Window.cpp
     src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8CabrilloWindow.cpp
     src/gui/Ft8LogQsoDialog.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8QrzCard.cpp
@@ -8736,6 +8744,7 @@ add_executable(ft8_window_tx_test
     tests/ft8_window_tx_test.cpp
     src/gui/Ft8Window.cpp
     src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8CabrilloWindow.cpp
     src/gui/Ft8LogQsoDialog.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8QrzCard.cpp
@@ -8779,6 +8788,7 @@ add_executable(ft8_window_driver EXCLUDE_FROM_ALL
     tools/ft8-wsjtx-compare/ft8_window_driver.cpp
     src/gui/Ft8Window.cpp
     src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8CabrilloWindow.cpp
     src/gui/Ft8LogQsoDialog.cpp
     src/gui/Ft8QsoPanel.cpp
     src/gui/Ft8QrzCard.cpp

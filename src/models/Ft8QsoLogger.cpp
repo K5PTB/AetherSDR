@@ -3,6 +3,7 @@
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #include "Ft8QsoLogger.h"
 
+#include "models/Ft8CabrilloLog.h"
 #include "models/Ft8UdpServer.h"
 
 #include <QCoreApplication>
@@ -12,17 +13,22 @@
 
 namespace AetherSDR {
 
-bool Ft8QsoLogger::log(const Ft8LogQso& q, QString* error)
+bool Ft8QsoLogger::log(const Ft8LogQso& qso, QString* error)
 {
+    Ft8LogQso q = qso;
     if (q.call.trimmed().isEmpty()) {
         *error = tr("Enter the call of the station you worked");
         return false;
     }
+    Ft8Contest::finalizeQso(q);
+    const bool contest = q.contest != Ft8SpecOp::None && m_contestLog;
+    if (contest && !m_contestLog->add({q.freqHz, q.mode, q.off.toSecsSinceEpoch(), q.call, q.xSent, q.xRcvd}, error)) return false;
     const QByteArray adif = Ft8Log::qsoToAdif(q);
     const QString app = QCoreApplication::applicationVersion();
     const QString version = app.isEmpty() ? QStringLiteral("dev") : app;
     QString why;
     if (!Ft8Log::appendToLog(logPath(), adif, QDateTime::currentDateTimeUtc(), version, &why)) {
+        if (contest) m_contestLog->removeLast();   // the operator tries again: once is enough
         *error = tr("Not logged: %1 cannot be written (%2)").arg(logPath(), why);
         return false;
     }
@@ -46,6 +52,8 @@ bool Ft8QsoLogger::log(const Ft8LogQso& q, QString* error)
         f.operatorCall = q.operatorCall;
         f.myCall = q.myCall;
         f.myGrid = q.myGrid;
+        f.exchangeSent = q.xSent;
+        f.exchangeReceived = q.xRcvd;
         f.propMode = q.propMode;
         f.satellite = q.satellite;
         f.satMode = q.satMode;

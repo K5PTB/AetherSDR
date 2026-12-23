@@ -132,9 +132,29 @@ void cancelAndSatellite()
 } // namespace
 
 // At the default size every field is at least its natural height.
-void fieldsFitAtDefaultSize()
+void contestExchanges()
 {
-    Ft8LogQsoDialog* d = new Ft8LogQsoDialog(sample(), {}, {});
+    Ft8LogQsoDialog plain(sample(), {}, {});
+    plain.setAttribute(Qt::WA_DeleteOnClose, false);
+    check(!find<QLineEdit>(plain, "ft8LogXSent"), "no exchange fields outside a contest");
+    Ft8LogQso q = sample();
+    q.contest = Ft8SpecOp::FieldDay;
+    q.xSent = QStringLiteral("6A SNJ");
+    Ft8LogQso logged;
+    Ft8LogQsoDialog d(q, {}, [&logged](const Ft8LogQso& l, const Ft8ToolConfig::Logging::Remember&) { logged = l; return QString(); });
+    d.setAttribute(Qt::WA_DeleteOnClose, false);
+    check(find<QLineEdit>(d, "ft8LogXSent")->text() == QLatin1String("6A SNJ") && find<QLineEdit>(d, "ft8LogXRcvd")->text().isEmpty(),
+          "a contest QSO shows both exchanges");
+    find<QLineEdit>(d, "ft8LogXSent")->setText(QStringLiteral("5A SNJ"));
+    find<QLineEdit>(d, "ft8LogXRcvd")->setText(QStringLiteral("3A WI"));
+    find<QPushButton>(d, "ft8LogOk")->click();
+    check(logged.xSent == QLatin1String("5A SNJ") && logged.xRcvd == QLatin1String("3A WI") && logged.contest == Ft8SpecOp::FieldDay,
+          "...and logs them as edited");
+}
+
+void fieldsFitAtDefaultSize(const Ft8LogQso& special)
+{
+    Ft8LogQsoDialog* d = new Ft8LogQsoDialog(special.call.isEmpty() ? sample() : special, {}, {});
     d->show();
     QApplication::processEvents();
     QStringList squeezed, tall;
@@ -163,6 +183,10 @@ int main(int argc, char** argv)
     AppSettings::instance().load();
     fieldsAndOk();
     cancelAndSatellite();
-    fieldsFitAtDefaultSize();
+    contestExchanges();
+    fieldsFitAtDefaultSize({});
+    Ft8LogQso contest = sample();
+    contest.contest = Ft8SpecOp::Rtty;
+    fieldsFitAtDefaultSize(contest);
     return g_failures ? 1 : 0;
 }

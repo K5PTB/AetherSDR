@@ -458,7 +458,7 @@ void Ft8Jt9Decoder::startStage(int stage)
     pr.n2pass = 2;
     pr.nranera = 6;
     pr.naggressive = 0;
-    pr.nexp_decode = 0;
+    pr.nexp_decode = m_settings.expectedExchange;
     pr.b_even_seq = (m_nutc % 10) == 0;
     pr.b_superfox = false;
     pr.yymmdd = replay ? int(QDateTime::fromMSecsSinceEpoch(m_slot.startMs, QTimeZone::UTC).toString(QStringLiteral("yyMMdd")).toInt()) : -1;

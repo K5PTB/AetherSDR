@@ -4,6 +4,7 @@
 #include "Ft8ToolConfig.h"
 
 #include "core/AppSettings.h"
+#include "models/Ft8Contest.h"
 #include "models/Ft8Respond.h"
 #include "models/Ft8StdMessages.h"
 
@@ -14,11 +15,30 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace AetherSDR {
 
 namespace {
 
+// The Export Cabrillo window's fields, as they are stored.
+using CabrilloField = QString Ft8ToolConfig::Contest::Cabrillo::*;
+constexpr std::pair<const char*, CabrilloField> kCabrilloFields[] = {
+    {"location", &Ft8ToolConfig::Contest::Cabrillo::location},
+    {"contest", &Ft8ToolConfig::Contest::Cabrillo::contest},
+    {"callsign", &Ft8ToolConfig::Contest::Cabrillo::callsign},
+    {"categoryOperator", &Ft8ToolConfig::Contest::Cabrillo::categoryOperator},
+    {"categoryTransmitter", &Ft8ToolConfig::Contest::Cabrillo::categoryTransmitter},
+    {"categoryPower", &Ft8ToolConfig::Contest::Cabrillo::categoryPower},
+    {"categoryAssisted", &Ft8ToolConfig::Contest::Cabrillo::categoryAssisted},
+    {"categoryBand", &Ft8ToolConfig::Contest::Cabrillo::categoryBand},
+    {"claimedScore", &Ft8ToolConfig::Contest::Cabrillo::claimedScore},
+    {"operators", &Ft8ToolConfig::Contest::Cabrillo::operators},
+    {"club", &Ft8ToolConfig::Contest::Cabrillo::club},
+    {"name", &Ft8ToolConfig::Contest::Cabrillo::name},
+    {"address1", &Ft8ToolConfig::Contest::Cabrillo::address1},
+    {"address2", &Ft8ToolConfig::Contest::Cabrillo::address2},
+};
 const QStringList kPalettes = {
     QStringLiteral("default"), QStringLiteral("blue"),      QStringLiteral("fire"),
     QStringLiteral("glacier"), QStringLiteral("grayscale"), QStringLiteral("plasma"),
@@ -452,6 +472,11 @@ void Ft8ToolConfig::normalize()
         }
         frequencies.stations = stations;
     }
+    transmit.serialNumber = std::clamp(transmit.serialNumber, 1, 4095);
+    contest.fieldDayExchange = Ft8Contest::normalizeFieldDayExchange(contest.fieldDayExchange.trimmed());
+    contest.rttyExchange = contest.rttyExchange.trimmed().toUpper();
+    contest.contestName = contest.contestName.trimmed().toUpper().left(4);
+    for (const auto& [key, field] : kCabrilloFields) contest.cabrillo.*field = (contest.cabrillo.*field).simplified();
     logging.opCall = logging.opCall.trimmed().toUpper();
     logging.cloudlogUrl = logging.cloudlogUrl.trimmed();
     logging.cloudlogStationId = std::clamp(logging.cloudlogStationId, 0, 99999);
@@ -681,6 +706,7 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
         l.contestingOnly = boolOr(lg, "contestingOnly", l.contestingOnly);
         l.opCall = stringOr(lg, "opCall", l.opCall);
         l.reportInComments = boolOr(lg, "reportInComments", l.reportInComments);
+        l.contestInComments = boolOr(lg, "contestInComments", l.contestInComments);
         l.log4DigitGrids = boolOr(lg, "log4DigitGrids", l.log4DigitGrids);
         l.zz00 = boolOr(lg, "zz00", l.zz00);
         l.addToAppLog = boolOr(lg, "addToAppLog", l.addToAppLog);
@@ -707,6 +733,19 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
         r.satellite = stringOr(rm, "satellite", r.satellite);
         r.satMode = stringOr(rm, "satMode", r.satMode);
         r.freqRx = stringOr(rm, "freqRx", r.freqRx);
+    }
+
+    const QJsonObject ct = set.value(QStringLiteral("contest")).toObject();
+    {
+        Contest& k = c.contest;
+        k.enabled = boolOr(ct, "enabled", k.enabled);
+        k.selected = intOr(ct, "selected", k.selected);
+        k.fieldDayExchange = stringOr(ct, "fieldDayExchange", k.fieldDayExchange);
+        k.rttyExchange = stringOr(ct, "rttyExchange", k.rttyExchange);
+        k.individualContestName = boolOr(ct, "individualContestName", k.individualContestName);
+        k.contestName = stringOr(ct, "contestName", k.contestName);
+        const QJsonObject cb = ct.value(QStringLiteral("cabrillo")).toObject();
+        for (const auto& [key, field] : kCabrilloFields) k.cabrillo.*field = stringOr(cb, key, k.cabrillo.*field);
     }
 
     const QJsonObject nw = set.value(QStringLiteral("network")).toObject();
@@ -746,6 +785,7 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
         t.clearDxCall = boolOr(tx, "clearDxCall", t.clearDxCall);
         t.clearDxGrid = boolOr(tx, "clearDxGrid", t.clearDxGrid);
         t.txOffsetHz = intOr(tx, "txOffsetHz", t.txOffsetHz);
+        t.serialNumber = intOr(tx, "serialNumber", t.serialNumber);
         t.outAttenuation = intOr(tx, "outAttenuation", t.outAttenuation);
         t.pwrBandTxMemory = boolOr(tx, "pwrBandTxMemory", t.pwrBandTxMemory);
         t.pwrBandTuneMemory = boolOr(tx, "pwrBandTuneMemory", t.pwrBandTuneMemory);
@@ -958,6 +998,7 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
         lg.insert(QStringLiteral("contestingOnly"), l.contestingOnly);
         lg.insert(QStringLiteral("opCall"), l.opCall);
         lg.insert(QStringLiteral("reportInComments"), l.reportInComments);
+        lg.insert(QStringLiteral("contestInComments"), l.contestInComments);
         lg.insert(QStringLiteral("log4DigitGrids"), l.log4DigitGrids);
         lg.insert(QStringLiteral("zz00"), l.zz00);
         lg.insert(QStringLiteral("addToAppLog"), l.addToAppLog);
@@ -986,6 +1027,21 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
         rm.insert(QStringLiteral("freqRx"), r.freqRx);
         lg.insert(QStringLiteral("remember"), rm);
         set.insert(QStringLiteral("logging"), lg);
+    }
+
+    {
+        const Contest& k = c.contest;
+        QJsonObject ct = set.value(QStringLiteral("contest")).toObject();
+        ct.insert(QStringLiteral("enabled"), k.enabled);
+        ct.insert(QStringLiteral("selected"), k.selected);
+        ct.insert(QStringLiteral("fieldDayExchange"), k.fieldDayExchange);
+        ct.insert(QStringLiteral("rttyExchange"), k.rttyExchange);
+        ct.insert(QStringLiteral("individualContestName"), k.individualContestName);
+        ct.insert(QStringLiteral("contestName"), k.contestName);
+        QJsonObject cb = ct.value(QStringLiteral("cabrillo")).toObject();
+        for (const auto& [key, field] : kCabrilloFields) cb.insert(QLatin1String(key), k.cabrillo.*field);
+        ct.insert(QStringLiteral("cabrillo"), cb);
+        set.insert(QStringLiteral("contest"), ct);
     }
 
     QJsonObject nw = set.value(QStringLiteral("network")).toObject();
@@ -1023,6 +1079,7 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
         tx.insert(QStringLiteral("clearDxCall"), t.clearDxCall);
         tx.insert(QStringLiteral("clearDxGrid"), t.clearDxGrid);
         tx.insert(QStringLiteral("txOffsetHz"), t.txOffsetHz);
+        tx.insert(QStringLiteral("serialNumber"), t.serialNumber);
         tx.insert(QStringLiteral("macros"), toJson(t.macros));
         tx.insert(QStringLiteral("skipTx1"), t.skipTx1);
         tx.insert(QStringLiteral("tx5Text"), t.tx5Text);

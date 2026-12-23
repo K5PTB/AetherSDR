@@ -4,6 +4,7 @@
 // clicked programmatically.
 
 #include "Ft8FakeServices.h"
+#include "models/Ft8Contest.h"
 #include "models/Ft8LogSecrets.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
@@ -958,6 +959,54 @@ void txMacrosPage()
     }
 }
 
+void contestPageRoundTrip()
+{
+    Ft8ToolConfig start = configured();
+    start.contest.selected = 7;   // an activity that isn't here, from another program
+    start.contest.enabled = true;
+    {
+        Ft8ConfigDialog d(start, QString(), QString());
+        check(find<QRadioButton>(d, "ft8CfgActivity0")->isChecked(), "an activity that isn't here shows as None");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && !d.config().contest.enabled && d.config().contest.selected == 7, "...and is off, but not forgotten");
+    }
+    Ft8ConfigDialog d(configured(), QString(), QString());
+    auto* fieldDay = find<QLineEdit>(d, "ft8CfgFdExchange");
+    auto* rtty = find<QLineEdit>(d, "ft8CfgRttyExchange");
+    auto* own = find<QCheckBox>(d, "ft8CfgOwnContestName");
+    auto* name = find<QLineEdit>(d, "ft8CfgContestName");
+    auto* error = find<QLabel>(d, "ft8CfgContestError");
+    auto* note = find<QLabel>(d, "ft8CfgContestNote");
+    auto* ok = find<QPushButton>(d, "ft8CfgOk");
+    const auto choose = [&d](Ft8SpecOp op) { find<QRadioButton>(d, QStringLiteral("ft8CfgActivity%1").arg(int(op)).toLatin1().constData())->click(); };
+    check(!fieldDay->isEnabled() && !rtty->isEnabled() && !own->isEnabled() && !name->isEnabled(), "no contest: no exchange to fill in");
+    find<QLineEdit>(d, "ft8CfgMyGrid")->setText(QStringLiteral("EM13"));
+    choose(Ft8SpecOp::EuVhf);
+    check(note->text().contains(QLatin1String("6-character")) && !fieldDay->isEnabled() && own->isEnabled(), "EU VHF asks for a 6-character grid");
+    find<QLineEdit>(d, "ft8CfgMyGrid")->setText(QStringLiteral("EM13KL"));
+    check(note->text().isEmpty(), "...until there is one");
+    choose(Ft8SpecOp::FieldDay);
+    check(fieldDay->isEnabled() && !rtty->isEnabled(), "Field Day has its exchange");
+    fieldDay->setText(QStringLiteral("6A"));
+    ok->click();
+    check(d.result() != QDialog::Accepted && !error->text().isEmpty(), "...which must be a whole one");
+    fieldDay->setText(QStringLiteral("6asnj"));
+    choose(Ft8SpecOp::Rtty);
+    check(!fieldDay->isEnabled() && rtty->isEnabled(), "FT Roundup has its own");
+    rtty->setText(QStringLiteral("ZZ"));
+    ok->click();
+    check(d.result() != QDialog::Accepted && !error->text().isEmpty(), "...a state, a province or DX");
+    rtty->setText(QStringLiteral("dx"));
+    own->click();
+    check(name->isEnabled(), "a contest's own name can be typed");
+    name->setText(QStringLiteral("sprt"));
+    ok->click();
+    const Ft8ToolConfig::Contest& c = d.config().contest;
+    check(d.result() == QDialog::Accepted && c.enabled && c.selected == int(Ft8SpecOp::Rtty) && c.fieldDayExchange == QLatin1String("6A SNJ")
+              && c.rttyExchange == QLatin1String("DX") && c.individualContestName && c.contestName == QLatin1String("SPRT"),
+          "every edited contest setting comes back");
+}
+
 void loggingPageRoundTrip()
 {
     {
@@ -972,7 +1021,7 @@ void loggingPageRoundTrip()
         check(!prompt->isChecked() && contests->isEnabled(), "...both ways");
         prompt->click();
         find<QLineEdit>(d, "ft8CfgLogOpCall")->setText(QStringLiteral("k5abc"));
-        for (const char* n : {"ft8CfgLogDbComments", "ft8CfgLog4", "ft8CfgLogZz00", "ft8CfgN1mm", "ft8CfgRxToTx", "ft8CfgClearDxCall",
+        for (const char* n : {"ft8CfgLogContestComments", "ft8CfgLogDbComments", "ft8CfgLog4", "ft8CfgLogZz00", "ft8CfgN1mm", "ft8CfgRxToTx", "ft8CfgClearDxCall",
                               "ft8CfgClearDxGrid"})
             find<QCheckBox>(d, n)->setChecked(true);
         find<QCheckBox>(d, "ft8CfgAddToAppLog")->setChecked(false);
@@ -985,7 +1034,7 @@ void loggingPageRoundTrip()
         const Ft8ToolConfig::Logging& l = d.config().logging;
         const Ft8ToolConfig::Transmit& t = d.config().transmit;
         check(d.result() == QDialog::Accepted && l.promptToLog && !l.autoLog && l.contestingOnly && l.opCall == QLatin1String("K5ABC")
-                  && l.reportInComments && l.log4DigitGrids && l.zz00 && !l.addToAppLog && l.n1mm && l.n1mmPort == 2444
+                  && l.contestInComments && l.reportInComments && l.log4DigitGrids && l.zz00 && !l.addToAppLog && l.n1mm && l.n1mmPort == 2444
                   && l.n1mmServer == QLatin1String("192.168.1.5") && t.rxToTxAfterQso && t.clearDxCall && t.clearDxGrid,
               "every edited logging setting comes back");
     }
@@ -1080,6 +1129,7 @@ int main(int argc, char** argv)
     transmitPageRoundTrip();
     txMacrosPage();
     loggingPageRoundTrip();
+    contestPageRoundTrip();
     uploadSettings();
     typedSecretsStay();
 
