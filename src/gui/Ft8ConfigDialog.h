@@ -34,6 +34,7 @@ namespace AetherSDR {
 class CtyDatParser;
 class DxccColorProvider;
 class Ft8AlertPlayer;
+class Ft8LogSecrets;
 class Ft8LotwUsers;
 
 class Ft8ConfigDialog : public CanonWindow {
@@ -49,7 +50,8 @@ public:
     Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& radioCall,
                     const QString& gpsGrid, QWidget* parent = nullptr,
                     DxccColorProvider* dxcc = nullptr, Ft8LotwUsers* lotw = nullptr,
-                    const CtyDatParser* cty = nullptr, Ft8AlertPlayer* alertPlayer = nullptr);
+                    const CtyDatParser* cty = nullptr, Ft8AlertPlayer* alertPlayer = nullptr,
+                    Ft8LogSecrets* secrets = nullptr);
 
     // The input until OK has been accepted, then the edited, normalized result.
     Ft8ToolConfig config() const { return m_result; }
@@ -266,6 +268,19 @@ private:
     QCheckBox* m_dbComments{nullptr};
     QCheckBox* m_log4{nullptr};
     QCheckBox* m_zz00{nullptr};
+    // The secrets are read when the Logging page is first shown; until then their fields are off.
+    void fillSecrets();
+    Ft8LogSecrets* m_secrets{nullptr};
+    QCheckBox* m_cloudEnabled{nullptr};
+    QLineEdit* m_cloudUrl{nullptr};
+    QLineEdit* m_cloudKey{nullptr};
+    QSpinBox* m_cloudStation{nullptr};
+    QPushButton* m_cloudTest{nullptr};
+    QLabel* m_cloudResult{nullptr};
+    QCheckBox* m_eqslEnabled{nullptr};
+    QLineEdit* m_eqslUser{nullptr};
+    QLineEdit* m_eqslPassword{nullptr};
+    QLineEdit* m_eqslNick{nullptr};
     QCheckBox* m_n1mmEnabled{nullptr};
     QLineEdit* m_n1mmServer{nullptr};
     QSpinBox* m_n1mmPort{nullptr};

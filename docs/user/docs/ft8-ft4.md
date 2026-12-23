@@ -187,6 +187,17 @@ On the **Logging** page of the settings:
 
 The **Transmit** page can clear the station or move the receive offset after a contact is logged.
 
+### Uploading
+
+The **Logging** page can also send each logged contact to **Cloudlog** or **Wavelog** and to **eQSL.cc**. Both are off by default.
+
+- **Cloudlog or Wavelog:** enter its address, an API key and your station ID. **Test API Key** checks the key. Use an `https://` address if you can: with `http://` the key can be read on the way.
+- **eQSL.cc:** enter your username, password and QTH nickname.
+
+The API key and the password are kept in the system keychain, not in the settings file. If an upload fails, the top of the window says so. The contact is still in your log, but it is not sent again: upload it from the log file yourself.
+
+### If something goes wrong
+
 If the log can't be written, the window stays open and says why. The contact is not lost or sent anywhere until it is in the file.
 
 ## Reference

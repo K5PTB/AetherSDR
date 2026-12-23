@@ -28,6 +28,7 @@ bool Ft8QsoLogger::log(const Ft8LogQso& q, QString* error)
     }
     appendToAppLog(adif, version);
     if (m_worked) m_worked(q);
+    emit logged(q, adif);
 
     if (m_udp) {
         Ft8Udp::QsoLoggedFields f;

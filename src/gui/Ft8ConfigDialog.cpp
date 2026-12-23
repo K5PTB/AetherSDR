@@ -20,6 +20,8 @@
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8ReceiveModel.h"
 #include "models/Ft8Jt9Version.h"
+#include "models/Ft8LogSecrets.h"
+#include "models/Ft8LogUploads.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
 #include "models/Ft8Respond.h"
@@ -301,7 +303,7 @@ bool gridOk(const QString& g)
 Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& radioCall,
                                  const QString& gpsGrid, QWidget* parent,
                                  DxccColorProvider* dxcc, Ft8LotwUsers* lotw, const CtyDatParser* cty,
-                                 Ft8AlertPlayer* alertPlayer)
+                                 Ft8AlertPlayer* alertPlayer, Ft8LogSecrets* secrets)
     : CanonWindow(QStringLiteral("FT8/FT4 Settings"), parent)
     , m_result(current)
     , m_original(current)
@@ -311,6 +313,7 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& ra
     , m_lotw(lotw)
     , m_cty(cty ? cty : (dxcc ? dxcc->ctyParser() : nullptr))
     , m_alertPlayer(alertPlayer)
+    , m_secrets(secrets)
 {
     setObjectName(QStringLiteral("Ft8ConfigDialog"));
     setAccessibleName(tr("FT8/FT4 Settings"));
@@ -367,6 +370,7 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& ra
         if (!item || item->data(0, Qt::UserRole).isNull()) return;
         m_pages->setCurrentIndex(item->data(0, Qt::UserRole).toInt());
         m_pageTitle->setText(item->data(0, Qt::UserRole + 2).toString());
+        if (item == m_loggingPage && m_secrets) m_secrets->whenLoaded(this, [this] { fillSecrets(); });
     });
     connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {
         const QString needle = text.trimmed().toLower();
@@ -454,7 +458,7 @@ void Ft8ConfigDialog::buildPages()
                            QStringLiteral("save saving wav audio all.txt directory folder files remove split yearly monthly"),
                            buildSavingPage());
     m_loggingPage = addPage(reporting, tr("Logging"),
-                            QStringLiteral("log qso adif n1mm udp prompt automatically contest op call operator grid zz00 comments"),
+                            QStringLiteral("log qso adif cloudlog wavelog eqsl upload n1mm udp prompt automatically contest op call operator grid zz00 comments"),
                             buildLoggingPage());
     m_networkPage = addPage(reporting, tr("Network Services"),
                             QStringLiteral("network services udp server port multicast ttl interface accept requests notify gridtracker jtalert psk reporter"),
@@ -1618,6 +1622,69 @@ QWidget* Ft8ConfigDialog::buildLoggingPage()
     v->addWidget(hint(tr("QSOs are appended to wsjtx_log.adi in the folder ALL.TXT is in (Saving page), "
                          "never to WSJT-X's own log.")));
 
+    const auto edit = [](const char* object, const QString& text, const QString& tip) {
+        auto* e = new QLineEdit(text);
+        e->setObjectName(QLatin1String(object));
+        e->setMinimumWidth(260);
+        e->setToolTip(tip);
+        return e;
+    };
+    const auto secret = [this, &edit](const char* object) {
+        auto* e = edit(object, QString(), !m_secrets ? tr("Not available here")
+                                          : m_secrets->isPersistent() ? tr("Kept in the system keychain, not in the settings.")
+                                                                      : tr("Kept until AetherSDR closes: this build has no keychain."));
+        e->setEchoMode(QLineEdit::Password);
+        e->setEnabled(false);   // until fillSecrets
+        return e;
+    };
+
+    QVBoxLayout* cv = nullptr;
+    QGroupBox* cloud = makeGroup(tr("Upload QSOs to Cloudlog or Wavelog"), &cv);
+    m_cloudEnabled = check(tr("Upload each logged QSO"), "ft8CfgCloudlog", lg.cloudlog, tr("As soon as it is logged."));
+    cv->addWidget(m_cloudEnabled);
+    m_cloudUrl = edit("ft8CfgCloudlogUrl", lg.cloudlogUrl,
+                      tr("The address of your Cloudlog or Wavelog, for example https://log.example.org. With http:// the API "
+                         "key can be read on the way."));
+    cv->addWidget(formRow(tr("API URL:"), m_cloudUrl));
+    m_cloudKey = secret("ft8CfgCloudlogKey");
+    cv->addWidget(formRow(tr("API Key:"), m_cloudKey));
+    m_cloudStation = new QSpinBox;
+    m_cloudStation->setObjectName(QStringLiteral("ft8CfgCloudlogStation"));
+    m_cloudStation->setRange(0, 99999);
+    m_cloudStation->setValue(lg.cloudlogStationId);
+    cv->addWidget(formRow(tr("Station ID:"), m_cloudStation));
+    m_cloudTest = plainButton(tr("Test API Key"));
+    m_cloudTest->setObjectName(QStringLiteral("ft8CfgCloudlogTest"));
+    m_cloudTest->setEnabled(false);
+    m_cloudResult = new QLabel;
+    m_cloudResult->setObjectName(QStringLiteral("ft8CfgCloudlogResult"));
+    auto* testRow = new QHBoxLayout;
+    testRow->addWidget(m_cloudTest);
+    testRow->addWidget(m_cloudResult, 1);
+    cv->addLayout(testRow);
+    auto* tester = new Ft8LogUploads(this);
+    connect(m_cloudTest, &QPushButton::clicked, this, [this, tester] {
+        m_cloudTest->setEnabled(false);
+        m_cloudResult->setText(tr("Testing..."));
+        tester->testCloudlog(m_cloudUrl->text(), m_cloudKey->text(), this, [this](bool, const QString& text) {
+            m_cloudTest->setEnabled(true);
+            m_cloudResult->setText(text);
+        });
+    });
+    for (QLineEdit* e : {m_cloudUrl, m_cloudKey})
+        connect(e, &QLineEdit::textEdited, this, [this] { m_cloudResult->clear(); });
+
+    QVBoxLayout* ev = nullptr;
+    QGroupBox* eqsl = makeGroup(tr("Upload QSOs to eQSL.cc"), &ev);
+    m_eqslEnabled = check(tr("Upload each logged QSO"), "ft8CfgEqsl", lg.eqsl, tr("As soon as it is logged."));
+    ev->addWidget(m_eqslEnabled);
+    m_eqslUser = edit("ft8CfgEqslUser", lg.eqslUser, QString());
+    ev->addWidget(formRow(tr("Username:"), m_eqslUser));
+    m_eqslPassword = secret("ft8CfgEqslPassword");
+    ev->addWidget(formRow(tr("Password:"), m_eqslPassword));
+    m_eqslNick = edit("ft8CfgEqslNick", lg.eqslNick, tr("The QTH nickname in your eQSL profile."));
+    ev->addWidget(formRow(tr("QTH:"), m_eqslNick));
+
     QVBoxLayout* nv = nullptr;
     QGroupBox* n1mm = makeGroup(tr("Secondary UDP Server (deprecated)"), &nv);
     m_n1mmEnabled = check(tr("Enable logged contact ADIF broadcast"), "ft8CfgN1mm", lg.n1mm,
@@ -1634,7 +1701,16 @@ QWidget* Ft8ConfigDialog::buildLoggingPage()
     nv->addWidget(formRow(tr("Server port number:"), m_n1mmPort));
     m_loggingError = errorLabel("ft8CfgLoggingError");
     nv->addWidget(m_loggingError);
-    return scrollPage({log, n1mm});
+    return scrollPage({log, cloud, eqsl, n1mm});
+}
+
+void Ft8ConfigDialog::fillSecrets()
+{
+    if (m_cloudKey->isEnabled()) return;   // filled: what was typed since stays
+    m_cloudKey->setText(m_secrets->cloudlogApiKey());
+    m_eqslPassword->setText(m_secrets->eqslPassword());
+    for (QWidget* w : {static_cast<QWidget*>(m_cloudKey), static_cast<QWidget*>(m_eqslPassword), static_cast<QWidget*>(m_cloudTest)})
+        w->setEnabled(true);
 }
 
 QWidget* Ft8ConfigDialog::buildNetworkPage()
@@ -2194,6 +2270,12 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
     lg.reportInComments = m_dbComments->isChecked();
     lg.log4DigitGrids = m_log4->isChecked();
     lg.zz00 = m_zz00->isChecked();
+    lg.cloudlog = m_cloudEnabled->isChecked();
+    lg.cloudlogUrl = m_cloudUrl->text();
+    lg.cloudlogStationId = m_cloudStation->value();
+    lg.eqsl = m_eqslEnabled->isChecked();
+    lg.eqslUser = m_eqslUser->text();
+    lg.eqslNick = m_eqslNick->text();
     lg.n1mm = m_n1mmEnabled->isChecked();
     lg.n1mmServer = m_n1mmServer->text();
     lg.n1mmPort = m_n1mmPort->value();
@@ -2347,6 +2429,10 @@ void Ft8ConfigDialog::onOk()
 
     // The UDP server: an address or a host name, empty for none; never the IPv4 broadcast address
     // (WSJT-X: "IPv4 broadcast not supported").
+    if (m_cloudEnabled->isChecked() && !Ft8LogUploads::validAddress(m_cloudUrl->text())) {
+        fail(m_loggingPage, m_loggingError, tr("Cloudlog's address must start with https:// or http://"), m_cloudUrl);
+        return;
+    }
     if (m_n1mmEnabled->isChecked() && QHostAddress(m_n1mmServer->text().trimmed()).isNull()) {
         fail(m_loggingPage, m_loggingError, tr("Not an IP address"), m_n1mmServer);
         return;
@@ -2373,6 +2459,11 @@ void Ft8ConfigDialog::onOk()
         return;
     }
     c.normalize();
+    // The secrets go to the keychain, and only a change does. A field that was never filled is not one.
+    if (m_cloudKey->isEnabled() && m_cloudKey->text().trimmed() != m_secrets->cloudlogApiKey())
+        m_secrets->setCloudlogApiKey(m_cloudKey->text().trimmed());
+    if (m_eqslPassword->isEnabled() && m_eqslPassword->text() != m_secrets->eqslPassword())
+        m_secrets->setEqslPassword(m_eqslPassword->text());
     m_result = c;
     accept();
 }

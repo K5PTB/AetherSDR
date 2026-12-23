@@ -288,6 +288,13 @@ struct Ft8ToolConfig {
         // Ours: a logged QSO also goes to the app's ADIF log (SpotHub > Display), which the spot colors and these
         // highlights read, so it is current without exporting it again.
         bool addToAppLog = true;
+        // The uploads. The API key and the password are in the keychain (Ft8LogSecrets), not here.
+        bool cloudlog = false;          // "CloudLog" (:2653): Cloudlog or Wavelog
+        QString cloudlogUrl;            // "CloudLogApiUrl" (:2654)
+        int cloudlogStationId = 1;      // "CloudLogStationID" (:2656)
+        bool eqsl = false;              // "EQSLSend" (:2503)
+        QString eqslUser;               // "EQSLUser" (:2500)
+        QString eqslNick;               // "EQSLNick" (:2502): the QTH nickname
         bool n1mm = false;              // "BroadcastToN1MM" (:2669): the secondary UDP server
         QString n1mmServer = QStringLiteral("127.0.0.1");   // "N1MMServer" (:2667): an address
         int n1mmPort = 2333;            // "N1MMServerPort" (:2668)

@@ -30,6 +30,8 @@
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8WsjtxCredit.h"
 #include "models/Ft8MapSelection.h"
+#include "models/Ft8LogSecrets.h"
+#include "models/Ft8LogUploads.h"
 #include "models/Ft8PskReporterSpotter.h"
 #include "models/Ft8QsoLogger.h"
 #include "models/Ft8TxController.h"
@@ -847,6 +849,12 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         m_dxcc->addQso(r);
     });
     connect(m_logger, &Ft8QsoLogger::warning, this, &Ft8Window::showWarning);
+    m_secrets = new Ft8LogSecrets(createDefaultKiwiSdrCredentialStore(), this);
+    connect(m_secrets, &Ft8LogSecrets::storeFailed, this, &Ft8Window::showWarning);
+    m_uploads = new Ft8LogUploads(this);
+    m_uploads->setSecrets(m_secrets);
+    connect(m_logger, &Ft8QsoLogger::logged, m_uploads, &Ft8LogUploads::upload);
+    connect(m_uploads, &Ft8LogUploads::failed, this, &Ft8Window::showWarning);
     applyLogging();
 
     m_timer = new QTimer(this);
@@ -1052,6 +1060,7 @@ void Ft8Window::applyLogging()
 {
     const QString before = m_logger->logPath();
     m_logger->setConfig(m_model->config().logging);
+    m_uploads->setConfig(m_model->config().logging);
     m_logger->setLogDir(Ft8Saver::allTxtDir(m_model->config().saving));
     if (m_dxcc && m_logger->logPath() != before) m_dxcc->loadOwnLog(m_logger->logPath());
 }
@@ -1464,7 +1473,7 @@ void Ft8Window::applyMyGrid()
 void Ft8Window::openSettings()
 {
     Ft8ConfigDialog dlg(m_model->config(), m_model->radioCallsign(), m_model->radioGpsGrid(), this, m_dxcc, m_lotw,
-                        nullptr, m_alertPlayer);
+                        nullptr, m_alertPlayer, m_secrets);
     if (dlg.exec() != QDialog::Accepted) return;
     const Ft8ToolConfig cfg = dlg.config();
     cfg.save();

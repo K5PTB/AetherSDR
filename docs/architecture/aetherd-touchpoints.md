@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 380 touchpoint headers (271 core, 109 models) — 380/380 tagged, 0/380 converted.
+**Totals:** 382 touchpoint headers (271 core, 111 models) — 382/382 tagged, 0/382 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -315,6 +315,8 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/Ft8Jt9Version.h` | 2 | universal — Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state. | unconverted |
 | `models/Ft8KeyMap.h` | 1 | ui-support — The FT8/FT4 window's keyboard commands (WSJT-X's): a key in, a command out; no radio state. | unconverted |
 | `models/Ft8Log.h` | 3 | universal — The ADIF record of a QSO, the tool's log file and what the Log QSO window starts with (WSJT-X's rules); radio-agnostic. | unconverted |
+| `models/Ft8LogSecrets.h` | 2 | ui-support — The Cloudlog API key and the eQSL password of the FT8/FT4 window, in the system keychain; no radio state. | unconverted |
+| `models/Ft8LogUploads.h` | 2 | ui-support — Sends a logged QSO to Cloudlog or Wavelog and eQSL.cc; an outbound service, no radio state. | unconverted |
 | `models/Ft8LotwUsers.h` | 2 | ui-support — The LoTW users list (download and lookup) for highlighting; external reference data, no radio state. | unconverted |
 | `models/Ft8MapSelection.h` | 1 | ui-support — Which stations the FT8/FT4 map shows (time span, highlighted or CQs only); presentation, no radio state. | unconverted |
 | `models/Ft8Message.h` | 3 | universal — Parses FT8/FT4 message text (calls, grids, reports, CQ forms); radio-agnostic protocol logic. | unconverted |

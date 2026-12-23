@@ -5,7 +5,8 @@
 // FT8/FT4 tool, logging: what happens when the operator logs a QSO (WSJT-X's acceptQSO, mainwindow.cpp:10619-10699).
 //   1. The ADIF record is appended to the tool's own log, wsjtx_log.adi.
 //   2. The app's ADIF log gets it too (not in WSJT-X; Logging::addToAppLog), and worked-before learns it.
-//   3. The UDP server sends QSO Logged and Logged ADIF; the secondary UDP server (N1MM) gets the ADIF.
+//   3. logged() goes out: the uploads (Ft8LogUploads) hang on it.
+//   4. The UDP server sends QSO Logged and Logged ADIF; the secondary UDP server (N1MM) gets the ADIF.
 // Unlike WSJT-X, a QSO that could not be written in step 1 goes nowhere: the operator still has it on screen and can
 // try again. The "after QSO" settings are the panel's.
 
@@ -38,6 +39,8 @@ public:
     bool log(const Ft8LogQso& q, QString* error);
 
 signals:
+    // In the log; `adif` is its record, without <eor>.
+    void logged(const AetherSDR::Ft8LogQso& qso, const QByteArray& adif);
     // The QSO is logged, but something after that failed.
     void warning(const QString& text);
 
