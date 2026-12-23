@@ -461,6 +461,22 @@ void captureTime()
     check(afterStall[15].captureMs == kT0 + 150 && afterStall[25].captureMs == kT0 + 250,
           "capture: frames handed over 1 s late are still dated by their sample count");
 
+    // The wall clock is set while audio flows, 1 s forward and later 3 s back (a time-sync tool).
+    // Each block follows at once, while frames that are merely late still keep their time.
+    PcmProducer steps;
+    steps.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 14, 17);
+    DecoderPcmAdapter stepped;
+    stepped.selectRoute(Lane::NativeSlice, 4);
+    bool followed = true;
+    for (int i = 0; i < 60; ++i) {
+        const qint64 wallShift = i < 20 ? 0 : i < 40 ? 1000 : -2000;
+        const qint64 steady = 5000 + 10 * (i + 1) + (i % 20 >= 10 && i % 20 < 15 ? 700 : 0);
+        const auto block = stepped.accept(*steps.produce(tenMs, std::nullopt, false,
+                                                         kT0 - 5000 + steady + wallShift, steady));
+        followed = followed && block && block->captureMs == kT0 + 10 * i + wallShift;
+    }
+    check(followed, "capture: a clock set forward or back is followed at once, late frames included");
+
     // Jitter: handed over 0..7 ms late, never early: the estimate stays within the jitter.
     PcmProducer jitter;
     jitter.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 10, 13);
