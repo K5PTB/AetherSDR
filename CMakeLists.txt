@@ -1735,6 +1735,10 @@ set(MODEL_SOURCES
     src/models/Ft8Alerts.cpp
     src/models/Ft8AlertPlayer.cpp
     src/models/Ft8LotwUsers.cpp
+    src/models/Ft8PskReporterIpfix.cpp
+    src/models/Ft8PskReporterSpotter.cpp
+    src/models/Ft8UdpMessages.cpp
+    src/models/Ft8UdpServer.cpp
     src/models/Ft8Saver.cpp
     src/models/Ft8ReplayFile.cpp
     src/models/Ft8Decoder.h

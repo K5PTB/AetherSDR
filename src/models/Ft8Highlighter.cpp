@@ -45,10 +45,44 @@ double luminance(const QColor& c)
 
 } // namespace
 
+void Ft8Highlighter::applyExternal(QList<Ft8ExternalHighlight>& list, const QString& word,
+                                   const QColor& background, const QColor& foreground, bool lastPeriodOnly,
+                                   qint64 slotStartMs)
+{
+    if (word.isEmpty() || word == QLatin1String(" ") || word == QLatin1String("0")) return;
+    if (word == QLatin1String("CLEARALL!")) {
+        list.clear();
+        return;
+    }
+    list.removeIf([&](const Ft8ExternalHighlight& h) {
+        return h.word == word || (h.lastPeriodOnly && h.slotStartMs < slotStartMs);
+    });
+    const QColor color = background.isValid() ? background : foreground;
+    if (!color.isValid()) return;   // an invalid color cancels
+    list.append({word, color.name(QColor::HexRgb), lastPeriodOnly, slotStartMs});
+    while (list.size() > kMaxExternal) list.removeFirst();
+}
+
 Ft8Highlight Ft8Highlighter::classify(const QString& message, const Ft8ToolConfig::Highlight& cfg,
                                       const Ft8HighlightContext& ctx)
 {
     Ft8Highlight out;
+    if (ctx.external && !ctx.external->isEmpty()) {
+        // Whole words, with or without the <> of a hashed call; the newest request wins.
+        QStringList bare;
+        for (const QString& w : message.split(QLatin1Char(' '), Qt::SkipEmptyParts))
+            bare.append(Ft8Message::bareCall(w).isEmpty() ? w : Ft8Message::bareCall(w));
+        for (auto it = ctx.external->crbegin(); it != ctx.external->crend(); ++it) {
+            if (it->lastPeriodOnly && it->slotStartMs != ctx.slotStartMs) continue;
+            if (!bare.contains(it->word)) continue;
+            out.matched = true;
+            out.external = true;
+            out.key = kExternalKey;
+            out.priority = kExternalPriority;
+            out.color = it->color;
+            return out;
+        }
+    }
     pick(cfg.rules, matchedKeys(message, cfg, ctx), out);
     return out;
 }

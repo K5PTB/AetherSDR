@@ -1343,6 +1343,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8PskReporterSpotter.h": {
+  "tag": "ui-support",
+  "note": "Reports the stations the FT8/FT4 window decoded to PSK Reporter; an outbound service, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8ReceiveModel.h": {
   "tag": "universal",
   "note": "The FT8/FT4 receive model: cuts receive audio into UTC slots, hands them to a decoder (Ft8Decoder), and saves and replays slots. Receive audio arrives through DecoderAudioModel; no transmit path.",
@@ -1370,6 +1376,18 @@
  "models/Ft8ToolConfig.h": {
   "tag": "ui-support",
   "note": "The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8UdpMessages.h": {
+  "tag": "universal",
+  "note": "The WSJT-X UDP message layouts as bytes; no sockets, radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8UdpServer.h": {
+  "tag": "ui-support",
+  "note": "The FT8/FT4 window as a WSJT-X UDP client for GridTracker, JTAlert and the like; decodes out, a few window requests in, no radio state.",
   "split": "",
   "confidence": "high"
  },
