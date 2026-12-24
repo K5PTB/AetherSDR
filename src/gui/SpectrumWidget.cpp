@@ -2396,6 +2396,8 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
         }
     });
 
+    setSnowEnabled(snowEnabledSetting());
+
     m_waterfallScrollTimer = new QTimer(this);
     m_waterfallScrollTimer->setTimerType(Qt::PreciseTimer);
     m_waterfallScrollTimer->setInterval(kPresentCoalesceMs);
@@ -16637,6 +16639,9 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
         QRect(wfRect.x(), wfRect.y(),
               std::min(wfContentW, waterfallTimeScaleRect(wfRect).left() - wfRect.left()),
               wfRect.height()), logicalSize);
+    prepareSnowGpu(batch, QSize(specContentW, specH),
+                   renderTarget()->pixelSize().width() / static_cast<float>(qMax(1, w)),
+                   !is3D && fftTracePointCount > 0);
     cb->resourceUpdate(batch);
 
     // Begin render pass
@@ -16787,6 +16792,12 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
         recordRenderedTrace(renderedTraceFloorDbm);
     }
 
+    // Above the trace, below the markers, scales and labels.
+    drawSnowGpu(cb, {static_cast<float>(specRect.x()) * dpr,
+                     static_cast<float>(h - specRect.bottom() - 1) * dpr,
+                     static_cast<float>(specContentW) * dpr,
+                     static_cast<float>(specRect.height()) * dpr});
+
     // Frequency-anchored overlay geometry follows the preview transform. When
     // the preview shader is unavailable, the CPU fallback refreshes this
     // texture at the target frame and the ordinary overlay pipeline draws it.
@@ -16879,6 +16890,7 @@ void SpectrumWidget::render(QRhiCommandBuffer* cb)
 void SpectrumWidget::releaseResources()
 {
     releaseWaterfallTimeMarkersGpu();
+    releaseSnowGpu();
     releaseWaterfallFramePipelineResources();
     delete m_wfPipeline;     m_wfPipeline = nullptr;
     delete m_wfSrb;          m_wfSrb = nullptr;

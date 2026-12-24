@@ -1502,6 +1502,7 @@ set(GUI_SOURCES
     src/gui/WindowRepaintScheduler.cpp
     src/gui/SpectrumWidget.cpp
     src/gui/SpectrumWidget_TimeMarkers.cpp
+    src/gui/SpectrumWidget_Snow.cpp
     src/gui/WaterfallHistoryBuffer.cpp
     src/gui/FrontEndOverloadIndicator.cpp
     src/gui/SpectrumOverlayMenu.cpp
@@ -3104,6 +3105,7 @@ if(AETHER_GPU_SPECTRUM)
             resources/shaders/spectrum.vert
             resources/shaders/spectrum.frag
             resources/shaders/panscope.frag
+            resources/shaders/snow.frag
             resources/shaders/wavescope.frag
     )
 

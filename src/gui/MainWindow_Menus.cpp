@@ -1559,6 +1559,22 @@ void MainWindow::buildMenuBar()
         }
     });
 
+    auto* snowAct = viewMenu->addAction("Let It Snow");
+    snowAct->setCheckable(true);
+    snowAct->setChecked(SpectrumWidget::snowEnabledSetting());
+    connect(snowAct, &QAction::toggled, this, [this](bool on) {
+        AppSettings::instance().setValue("ChristmasSnowEnabled", on ? "True" : "False");
+        AppSettings::instance().save();
+        if (!m_panStack) {
+            return;
+        }
+        for (PanadapterApplet* applet : m_panStack->allApplets()) {
+            if (auto* sw = applet->spectrumWidget()) {
+                sw->setSnowEnabled(on);
+            }
+        }
+    });
+
     viewMenu->addSeparator();
     auto* heartbeatBlinkAct = viewMenu->addAction("Blink Status Indicator");
     heartbeatBlinkAct->setCheckable(true);

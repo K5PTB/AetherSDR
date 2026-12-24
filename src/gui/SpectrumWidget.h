@@ -152,6 +152,10 @@ public:
     int waterfallTimeMarkerSeconds() const { return m_wfTimeMarkerSeconds; }
     void setWaterfallTimeMarkerSeconds(int seconds);
 
+    // Christmas edition: snow over the spectrum (SpectrumWidget_Snow.cpp).
+    static bool snowEnabledSetting();
+    void setSnowEnabled(bool on);
+
     QString settingsKey(const QString& base) const;
     void loadSettings();
 
@@ -1680,6 +1684,10 @@ private:
     void prepareWaterfallTimeMarkersGpu(QRhiResourceUpdateBatch* batch, const QRect& rect, const QSize& logicalSize);
     void drawWaterfallTimeMarkersGpu(QRhiCommandBuffer* cb);
     void releaseWaterfallTimeMarkersGpu();
+    bool initSnowGpu();
+    void prepareSnowGpu(QRhiResourceUpdateBatch* batch, const QSize& plotSize, float dpr, bool hasTrace);
+    void drawSnowGpu(QRhiCommandBuffer* cb, const QRhiViewport& viewport);
+    void releaseSnowGpu();
 #endif
     int waterfallHistoryCapacityRows() const;
     int maxWaterfallHistoryOffsetRows() const;
@@ -2411,6 +2419,8 @@ private:
     QString m_connectionAnimationLabel;
     QTimer* m_connectionAnimationTimer{nullptr};
     QElapsedTimer m_connectionAnimationClock;
+    QTimer* m_snowTimer{nullptr};
+    QElapsedTimer m_snowClock;
 
     // State change detector cache (per-instance, NOT static — multiple
     // panadapters have different values and static vars cause an infinite
@@ -2618,6 +2628,16 @@ private:
     QRhiShaderResourceBindings* m_wfTimeMarkerSrb{nullptr};
     QRhiBuffer* m_wfTimeMarkerVbo{nullptr};
     int m_wfTimeMarkerQuadCount{0};
+    QRhiGraphicsPipeline* m_snowPipeline{nullptr};
+    QRhiShaderResourceBindings* m_snowSrb{nullptr};
+    QRhiBuffer* m_snowUbo{nullptr};
+    QRhiTexture* m_snowCardTex{nullptr};
+    QSize m_snowCardPlot;       // plot size and scale the greeting was drawn for
+    float m_snowCardDpr{0.0f};
+    QSizeF m_snowCardSize;      // logical px; empty when the pan is too small
+    int m_snowColTexW{0};
+    bool m_snowInitAttempted{false};
+    bool m_snowFrameReady{false};
     bool m_rhiInitialized{false};
     bool m_rhiFailureForcedForAutomation{false};
     SpectrumRhiFailureState m_rhiFailure;
