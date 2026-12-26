@@ -7,6 +7,15 @@
 
 #include <QRegularExpression>
 
+namespace AetherSDR {
+
+bool ft8Hound(const Ft8ToolConfig::Contest& c, Ft8Mode mode)
+{
+    return c.enabled && mode == Ft8Mode::Ft8 && c.selected == kFt8HoundId;
+}
+
+} // namespace AetherSDR
+
 namespace AetherSDR::Ft8Contest {
 
 namespace {
@@ -184,7 +193,9 @@ QString commentsFor(Ft8SpecOp op, const Ft8ToolConfig::Contest& c, const Ft8Tool
                     const QString& current)
 {
     if (!l.contestInComments || l.reportInComments || l.remember.saveComments) return current;
-    if (op == Ft8SpecOp::None) return {};                                                       // 346-349
+    if (op == Ft8SpecOp::None) {                                                                // 340-349
+        return ft8Hound(c, Ft8Mode::Ft8) ? QStringLiteral("F/H mode") : QString();
+    }
     if (!c.individualContestName) return commentName(op);                                       // 304-338
     return c.contestName.isEmpty() ? current : c.contestName + QStringLiteral(" Contest");      // 296-303
 }

@@ -49,6 +49,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThreadPool>
+#include <QToolButton>
 #include <QTimer>
 #include <QTimeZone>
 
@@ -714,6 +715,32 @@ void contestQso(const QString& dir)
     none.save();   // for the rigs after this one
 }
 
+// A Hound in the window.
+void houndWindow()
+{
+    {
+        Rig r([](Ft8ToolConfig& c) {
+            c.contest = {};
+            c.contest.enabled = true;
+            c.contest.selected = kFt8HoundId;
+        });
+        auto* all = r.w<QToolButton>("ft8RxAllChip");
+        check(r.w<QLabel>("ft8ContestChip")->text() == QLatin1String("Hound") && all->isVisible() && r.decoder->settings.expectedExchange == 7
+                  && r.decoder->settings.highHz == 1000, "Hound: decodes below 1000 Hz");
+        all->click();
+        check(r.decoder->settings.highHz == r.model->config().waterfall.endHz && r.model->config().contest.houndRxAll, "...or everything, with Rx All");
+        r.w<QComboBox>("ft8Mode")->setCurrentText(QStringLiteral("FT4"));
+        emit r.w<QComboBox>("ft8Mode")->activated(1);
+        check(!all->isVisible() && !r.w<QLabel>("ft8ContestChip")->isVisible(), "in FT4 there is no Hound");
+    }
+    Rig r([](Ft8ToolConfig& c) {
+        c.contest = {};
+        c.decoder.mode = QStringLiteral("FT8");
+    });
+    check(!r.w<QToolButton>("ft8RxAllChip")->isVisible() && r.decoder->settings.highHz > 1000, "without it everything is decoded");
+    r.model->config().save();   // for the rigs after this one
+}
+
 void uploads()
 {
     Ft8Fake::HttpServer eqsl;
@@ -900,6 +927,7 @@ int main(int argc, char** argv)
     waterfallStopsForSilentOver();
     logQso(logs.path());
     contestQso(logs.path());
+    houndWindow();
     uploads();
     size();
     controlsLayout();

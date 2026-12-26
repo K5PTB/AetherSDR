@@ -670,6 +670,7 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
         k.rttyExchange = stringOr(ct, "rttyExchange", k.rttyExchange);
         k.individualContestName = boolOr(ct, "individualContestName", k.individualContestName);
         k.contestName = stringOr(ct, "contestName", k.contestName);
+        k.houndRxAll = boolOr(ct, "houndRxAll", k.houndRxAll);
         const QJsonObject cb = ct.value(QStringLiteral("cabrillo")).toObject();
         for (const auto& [key, field] : kCabrilloFields) k.cabrillo.*field = stringOr(cb, key, k.cabrillo.*field);
     }
@@ -964,6 +965,7 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
         ct.insert(QStringLiteral("rttyExchange"), k.rttyExchange);
         ct.insert(QStringLiteral("individualContestName"), k.individualContestName);
         ct.insert(QStringLiteral("contestName"), k.contestName);
+        ct.insert(QStringLiteral("houndRxAll"), k.houndRxAll);
         QJsonObject cb = ct.value(QStringLiteral("cabrillo")).toObject();
         for (const auto& [key, field] : kCabrilloFields) cb.insert(QLatin1String(key), k.cabrillo.*field);
         ct.insert(QStringLiteral("cabrillo"), cb);

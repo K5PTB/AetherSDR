@@ -334,6 +334,7 @@ struct Ft8ToolConfig {
                 categoryAssisted, categoryBand, claimedScore, operators, club, name, address1, address2;
             bool operator==(const Cabrillo&) const = default;
         } cabrillo;
+        bool houndRxAll = false;              // "RxAll": a Hound decodes above 1000 Hz as well
         bool operator==(const Contest&) const = default;
     } contest;
 

@@ -20,7 +20,8 @@
 // The Tx1 to Tx6 texts come from a generator the caller supplies (Ft8QsoGen); it is called where WSJT-X calls
 // genStdMsgs.
 //
-// Not here yet: Fox and Hound. Not ported: the modes other than FT8 and FT4, Q65 Pileup and SuperFox, Full Duplex, the
+// The Hound of FT8's DXpedition mode is here (7385-7428, hound_reply 14261, 7811-7840, 8321-8336). Not ported: the Fox,
+// SuperFox, the modes other than FT8 and FT4, Q65 Pileup, Full Duplex, the
 // averaged-message auto reply (7289-7310), the NCCC Sprint's sequence (9117-9135), the disabled "TU;" queue (9176-9195)
 // and WSJT-X's lookup and display side effects.
 //
@@ -46,6 +47,8 @@
 //    received (in WSJT-X any EU VHF caller does, 7528), and the exchange sent is read from the message that went out.
 //  - An exchange after "TU; " is read like any other; WSJT-X misses its R and sends the exchange again.
 //  - A contest's exchange in another activity shows a hint, not a message box (9065-9088).
+//  - A Hound answers its Fox only while Enable Tx is on or Reply is armed (hound_reply turns it on regardless), and only
+//    the station in DX Call is its Fox. It logs on the Fox's RR73 after it has sent its R and report, not on any RR73.
 //  - A free text is a "73 message" only with a word that is exactly 73 or RR73.
 //  - A decode that is not off the air now (`simulated`: a saved file) never turns Enable Tx on, not even double-clicked.
 
@@ -135,6 +138,7 @@ struct Ft8SeqSettings {
     bool sendRR73 = false;          // Tx4 is RR73 instead of RRR (m_send_RR73)
     bool clearDxGrid = false;       // clearDX also clears DX Grid (clear_DXgrid)
     Ft8SpecOp contest = Ft8SpecOp::None;
+    bool hound = false;             // FT8 DXpedition mode, calling the Fox
     bool zz00 = false;              // "Fill missing grids with ZZ00", for the exchange of a grid contest
 };
 
@@ -181,6 +185,7 @@ struct Ft8SeqUpdate {
     std::optional<int> txFreq;      // new Tx audio offset
     std::optional<int> rxFreq;      // new Rx audio offset
     std::optional<Ft8QsoComplete> qsoComplete;
+    bool houndExpired = false;      // a Hound called for five minutes: Enable Tx went off
 };
 
 class Ft8QsoSequencer {
@@ -226,6 +231,8 @@ public:
     Ft8SeqUpdate onDxCallButton(bool checked);
     // A right-click on the DX Call button (10161): DX Call, DX Grid and Tx5 are cleared and the points reset.
     Ft8SeqUpdate onDxCallButtonRightClick();
+    // A Hound calls for five minutes after Enable Tx; the minutes left when they are two or fewer, else -1 (8321-8336).
+    int houndMinutesLeft() const;
     // A right-click on Enable Tx (10228): pounce on or off. Needs a respond pick and Wait features; it never
     // arms by itself, only a CQ picked afterwards does.
     Ft8SeqUpdate onPounceToggle();
@@ -301,6 +308,9 @@ private:
                         Ft8SeqUpdate& u);
     void autoSequence(const Ft8SeqDecode& d, int startTol, int stopTol, Ft8SeqUpdate& u);
     void captureReport(const Parsed& p);
+    void houndDecode(const Ft8SeqDecode& d, Ft8SeqUpdate& u);
+    void houndTxFreq(Ft8SeqUpdate& u);
+    int messageNumber() const { return m_s.hound && m_ntx != 3 ? 1 : m_ntx; }   // a Hound sends Tx1 or Tx3 (7888)
     void clearExchange()
     {
         m_xSent.clear();
@@ -382,6 +392,10 @@ private:
     int m_maxDb = -28;              // maxdBPoints
     int m_newRank = 0;              // CQ: New Ones: 1 a new call on the band, 2 a new DXCC
     int m_minDb = 99;               // mindBPoints
+    // Hound
+    QDateTime m_enabledAt;          // Enable Tx last went on (m_tAutoOn)
+    int m_foxHz = 0;                // where the Fox called us (m_nFoxFreq)
+    int m_tx3Sent = 0;              // overs with Tx3 since (m_nSentFoxRrpt)
 };
 
 } // namespace AetherSDR

@@ -1580,6 +1580,44 @@ void logging()
     check(g.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && g.w<QLineEdit>("ft8DxGrid")->text().isEmpty(), "Clear DX Grid clears only the grid");
 }
 
+void houndControls()
+{
+    Ft8ToolConfig cfg = config();
+    cfg.contest.enabled = true;
+    cfg.contest.selected = kFt8HoundId;
+    cfg.transmit.txFirst = true;
+    cfg.transmit.respondCq = 1;
+    Rig r(cfg);
+    const auto now = [&r](int n) { return r.w<QPushButton>(QStringLiteral("ft8TxNow%1").arg(n).toLatin1().constData())->isEnabled(); };
+    check(now(1) && !now(2) && now(3) && !now(4) && !now(5) && !now(6), "Hound: only Tx1 and Tx3 can be sent");
+    check(!r.w<QPushButton>("ft8TxFirst")->isChecked() && !r.w<QPushButton>("ft8TxFirst")->isEnabled() && r.w<QPushButton>("ft8HoldTx")->isChecked()
+              && !r.w<QPushButton>("ft8AutoSeq")->isEnabled() && !r.w<QComboBox>("ft8Respond")->isEnabled() && !r.w<QPushButton>("ft8Pounce")->isEnabled(),
+          "...in the second slot, with the offset held, and no picks");
+    r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ KH7Z AJ10"), -8, 500, 30), Qt::NoModifier);
+    check(r.port.enabled && r.panel.nextMessage() == QLatin1String("KH7Z W5XYZ EM10") && r.panel.txOffset() >= 1000, "a double-click on the Fox calls it, above 1000 Hz");
+    auto* watchdog = r.w<QLabel>("ft8TxWatchdog");
+    r.panel.refreshState();
+    check(watchdog->text().contains(QLatin1String(" WD:")), "the Tx watchdog's minutes");
+    r.panel.sequencer().setClock([] { return QDateTime::currentDateTimeUtc().addSecs(200); });
+    r.panel.refreshState();
+    check(watchdog->text() == QLatin1String(" HWD:2m "), "...and the Hound's own, when they are nearly over");
+    r.panel.sequencer().setClock({});
+    r.panel.onDecode(dec(QStringLiteral("W5XYZ KH7Z -12"), -9, 512, 60));
+    check(r.panel.nextMessage() == QLatin1String("KH7Z W5XYZ R-09") && r.panel.txOffset() == 512, "its report is answered where it was");
+    r.overStarts();
+    r.overEnds();
+    QSignalSpy asked(&r.panel, &Ft8QsoPanel::logQsoRequested);
+    r.panel.onDecode(dec(QStringLiteral("W5XYZ KH7Z RR73"), -9, 512, 90));
+    check(asked.size() == 1 && !r.port.enabled, "its RR73 logs the QSO and ends the calling");
+    Ft8ToolConfig::Transmit t = cfg.transmit;
+    r.panel.collect(t);
+    check(t.txFirst && !t.holdTxFreq && t.txOffsetHz == cfg.transmit.txOffsetHz, "what the mode sets is not kept as the operator's choice");
+    cfg.contest.enabled = false;
+    r.panel.setConfig(cfg, cfg.station.myCall, cfg.station.myGrid);
+    check(r.w<QPushButton>("ft8TxFirst")->isChecked() && r.w<QPushButton>("ft8TxFirst")->isEnabled() && !r.w<QPushButton>("ft8HoldTx")->isChecked() && now(2),
+          "without it everything is as before");
+}
+
 void contests()
 {
     Ft8ToolConfig cfg = config();
@@ -1793,6 +1831,7 @@ int main(int argc, char** argv)
     replyButton();
     logging();
     contests();
+    houndControls();
     everyStopClearsEveryArm();
     callCq();
     callCqLight();

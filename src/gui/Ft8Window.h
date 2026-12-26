@@ -123,6 +123,7 @@ private:
     void showContestLog();
     void exportCabrillo();
     void resetContestLog();
+    bool hound() const { return ft8Hound(m_model->config().contest, m_model->mode()); }
     void buildStationControls();
     QWidget* buildBottomStrip();
     QWidget* makeCard(const QString& title, QLabel** subtitle, QWidget* content,
@@ -343,6 +344,7 @@ private:
     QLabel* m_contestChip{nullptr};    // the contest that is on
     std::unique_ptr<Ft8CabrilloLog> m_contestLog;
     QPointer<Ft8CabrilloWindow> m_contestWindow;
+    QToolButton* m_rxAllChip{nullptr};         // a Hound's "Rx All Freqs"
     QPushButton* m_settingsBtn{nullptr};
     QAction* m_outputAction{nullptr};  // File > Show output folder
     QTimer* m_timer{nullptr};

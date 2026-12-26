@@ -622,6 +622,7 @@ void Ft8QsoPanel::setConfig(const Ft8ToolConfig& cfg, const QString& myCall, con
     m_serial->setVisible(Ft8Contest::usesSerial(contest, m_contest.rttyExchange));
     fitCqRow();                       // the CQ field makes room for the serial number
 
+    m_hound = ft8Hound(m_contest, m_mode);
     m_txOffset->setRange(cfg.waterfall.startHz, cfg.waterfall.endHz);
     m_rxOffset->setRange(cfg.waterfall.startHz, cfg.waterfall.endHz);
     m_txOffset->setValue(m_tx.txOffsetHz);
@@ -638,6 +639,10 @@ void Ft8QsoPanel::setConfig(const Ft8ToolConfig& cfg, const QString& myCall, con
     m_respond->setCurrentIndex(qBound(0, m_tx.respondCq, kFt8RespondCount - 1));
     m_hold->setChecked(m_tx.holdTxFreq);
     m_txFirst->setChecked(m_tx.txFirst);
+    if (m_hound) {   // set_mode (11064-11070): the Fox has the first slot, the Hounds the second
+        m_hold->setChecked(true);
+        m_txFirst->setChecked(false);
+    }
     // Tx5's list is the Tx Macros page; the text in the box stays.
     const QString tx5 = m_tx5->lineEdit()->text();
     m_tx5->clear();
@@ -651,7 +656,7 @@ void Ft8QsoPanel::setConfig(const Ft8ToolConfig& cfg, const QString& myCall, con
     // Tx1 is back when the contest changes (3663); then every contest but EU VHF does without it (8238-8253).
     // Whether an ordinary QSO starts with it is a setting (ours: WSJT-X forgets it).
     m_gen.setTx1Enabled(!Ft8Contest::startsWithTx2(contest)
-                        && (!m_tx.skipTx1 || !m_gen.elideTx1Allowed()));
+                        && (m_hound || !m_tx.skipTx1 || !m_gen.elideTx1Allowed()));
     // Tx1..Tx6 made again for this call and grid (Tx5 is kept unless the DX call changed).
     m_seq.regenerate();
     refreshTxBoxes();
@@ -665,7 +670,8 @@ void Ft8QsoPanel::applySeqSettings()
     s.myCall = m_myCall;
     s.ft4 = m_mode == Ft8Mode::Ft4;
     s.autoSeq = m_autoSeq->isChecked();
-    s.respond = ft8RespondFromIndex(m_respond->currentIndex());
+    s.respond = m_hound ? Ft8Respond::None : ft8RespondFromIndex(m_respond->currentIndex());
+    s.hound = m_hound;
     s.waitFeatures = m_tx.waitFeatures;
     s.replyWaitMinutes = m_tx.watchdogMinutes > 0 ? m_tx.watchdogMinutes : 6;
     s.myGrid = m_myGrid;
@@ -723,7 +729,13 @@ void Ft8QsoPanel::applyUsable()
     // While on the air only Halt and the offsets stay live; the rest wait for the over to end.
     m_enable->setEnabled(usable);
     m_tune->setEnabled(usable);
-    for (QPushButton* now : m_now) now->setEnabled(usable);
+    for (int i = 0; i < 6; ++i) {
+        const bool sent = !m_hound || i == 0 || i == 2;   // a Hound sends Tx1 and Tx3 only (11073-11080)
+        m_now[i]->setEnabled(usable && sent);
+        m_next[i]->setEnabled(sent);
+    }
+    m_autoSeq->setEnabled(!m_hound);
+    m_txFirst->setEnabled(!m_hound);
     m_genStd->setEnabled(true);
     m_halt->setEnabled(m_port != nullptr);
     const QString enableTip = tr("Arm transmit: the next Tx message goes out in your Tx slot (Alt+N). Red while armed. "
@@ -739,10 +751,10 @@ void Ft8QsoPanel::applyUsable()
     // mainwindow.cpp:12992-13003).
     const bool offsetFree = !keyed || m_tx.allowTxQsy;
     m_txOffset->setEnabled(offsetFree);
-    m_hold->setEnabled(offsetFree);
+    m_hold->setEnabled(offsetFree && !m_hound);
     // The respond box is WSJT-X's, shown with Auto Seq (on_cbAutoSeq_toggled, mainwindow.cpp:14092).
-    m_respond->setEnabled(m_autoSeq->isChecked());
-    const bool pounceable = usable && m_autoSeq->isChecked() && m_tx.waitFeatures
+    m_respond->setEnabled(m_autoSeq->isChecked() && !m_hound);
+    const bool pounceable = usable && !m_hound && m_autoSeq->isChecked() && m_tx.waitFeatures
         && ft8RespondFromIndex(m_respond->currentIndex()) != Ft8Respond::None;
     // A pounce that is on can always be turned off.
     m_pounce->setEnabled(pounceable || m_pounce->isChecked());
@@ -862,9 +874,11 @@ void Ft8QsoPanel::refreshState()
     emit stateChanged(state, keyed);
     const bool wd = m_port && m_tx.watchdogMinutes > 0 && (m_port->isEnabled() || m_port->isTuning());
     const int left = wd ? m_port->watchdogMinutesLeft() : 0;
-    m_watchdog->setText(wd ? tr(" WD:%1m ").arg(left) : QString());
+    // A Hound's own five minutes, when they are nearly over (8321-8336).
+    const int houndLeft = m_seq.houndMinutesLeft();
+    m_watchdog->setText(!wd ? QString() : houndLeft > 0 ? tr(" HWD:%1m ").arg(houndLeft) : tr(" WD:%1m ").arg(left));
     m_watchdog->setVisible(wd);
-    m_watchdog->setProperty("warn", wd && left <= 1);
+    m_watchdog->setProperty("warn", wd && (left <= 1 || houndLeft == 1));
     m_watchdog->style()->unpolish(m_watchdog);
     m_watchdog->style()->polish(m_watchdog);
     if (m_port) {
@@ -955,7 +969,7 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
             m_autoSeq->setChecked(true);
             m_respond->setCurrentIndex(int(Ft8Respond::First));
         }
-        m_respond->setEnabled(m_autoSeq->isChecked());
+        m_respond->setEnabled(m_autoSeq->isChecked() && !m_hound);
         syncWaitButtons(u);
     }
     // Offsets and the checkboxes tell the panel's owner, so these are outside the guard.
@@ -1013,6 +1027,7 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
         if (m_cqArmed && m_port && m_port->isEnabled()) setEnabledTx(false, nullptr);
     }
     if (!u.hint.isEmpty()) emit status(u.hint);
+    if (u.houndExpired) emit status(tr("A Hound calls for five minutes: click Enable TX to go on"));
     // A call the sequencer set (a pick, a clear) is looked up at once; one still being typed waits for its timer.
     updateLookup(m_seq.dxCall() != m_typedCall);
     refreshState();
@@ -1705,16 +1720,18 @@ void Ft8QsoPanel::fillCqField()
 // Whether the field may be used, and whether what it says can be sent.
 void Ft8QsoPanel::refreshCqRow(bool usable, const QString& why)
 {
+    const bool cqAllowed = !m_hound;
     const bool wordAllowed = m_gen.cqWordAllowed();
     const QString word = m_cqField->currentText().trimmed().toUpper();
     const bool good = !wordAllowed || word.isEmpty() || ft8IsCqWord(word);
     const bool hasCq = !m_seq.txSet().tx[5].isEmpty();        // no grid, no CQ
-    m_cqField->setEnabled(wordAllowed);
-    m_cqField->setToolTip(wordAllowed ? cqFieldTip()
+    m_cqField->setEnabled(cqAllowed && wordAllowed);
+    m_cqField->setToolTip(wordAllowed || !cqAllowed ? cqFieldTip()
                           : Ft8Contest::activity(m_contest) != Ft8SpecOp::None ? tr("A contest sends its own word after CQ")
                                                                               : tr("Your callsign leaves no room for a word after CQ"));
-    m_callCq->setEnabled(m_cqArmed || (usable && good && hasCq));   // lit, a click turns it off
+    m_callCq->setEnabled(m_cqArmed || (usable && cqAllowed && good && hasCq));   // lit, a click turns it off
     m_callCq->setToolTip(!usable       ? why
+                         : !cqAllowed  ? tr("Not as a Hound")
                          : !hasCq      ? tr("Enter your grid in Settings to call CQ")
                          : !good       ? tr("The field takes 1 to 4 letters or 3 digits")
                                        : tr("Call CQ: sends Tx6 in your next Tx slot and turns Enable TX on. The box below "
@@ -1817,12 +1834,14 @@ void Ft8QsoPanel::collect(Ft8ToolConfig::Transmit& t) const
 {
     t.autoSeq = m_autoSeq->isChecked();
     t.respondCq = m_respond->currentIndex();
-    t.holdTxFreq = m_hold->isChecked();
-    t.txFirst = m_txFirst->isChecked();
     t.sendRR73 = m_tx.sendRR73;
     t.skipTx1 = m_tx.skipTx1;
     t.cqWords = m_tx.cqWords;
-    t.txOffsetHz = m_txOffset->value();
+    if (!m_hound) {   // a Hound's are the mode's, not the operator's choice (1520)
+        t.holdTxFreq = m_hold->isChecked();
+        t.txFirst = m_txFirst->isChecked();
+        t.txOffsetHz = m_txOffset->value();
+    }
     t.serialNumber = m_serial->value();
     t.outAttenuation = m_power.value();
     t.pwrBandTxTable = m_power.txTable();

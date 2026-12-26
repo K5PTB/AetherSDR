@@ -35,8 +35,10 @@ struct Ft8RxPaneRule {
     }
 
     // True when the decode belongs in the Rx Frequency pane.
-    static bool shows(const QString& message, const QString& myCall, int audioHz, int rxHz)
+    // A Hound sees only what is for it (7306-7309).
+    static bool shows(const QString& message, const QString& myCall, int audioHz, int rxHz, bool hound = false)
     {
+        if (hound) return forUs(message, myCall);
         return forUs(message, myCall) || std::abs(audioHz - rxHz) <= kTolHz;
     }
 };

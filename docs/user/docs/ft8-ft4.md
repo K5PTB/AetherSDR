@@ -226,6 +226,17 @@ Contest contacts go in the ADIF log like any other, and also in a contest log. I
 2. **Contest log...** shows the contacts.
 3. **Export Cabrillo log...** asks for the header lines and where to save the file. Check the file against the contest's rules before you send it: the window doesn't work out the score, and every contact is in it, duplicates too.
 
+## Calling a DXpedition (Hound)
+
+Some DXpeditions use FT8's Fox and Hound mode: one station, the Fox, answers several callers, the Hounds, at once. **Hound** is for calling such a station, in FT8 only. Choose it on the **Special Operating Activity** page of the settings, and **None** afterwards. Being the Fox, and **SuperFox**, aren't supported: use WSJT-X for them.
+
+1. Choose **Hound**, and tune to the frequency the DXpedition announced.
+2. Double-click one of the Fox's messages. You call it above 1000 Hz, in the second half of each half-minute.
+3. When the Fox sends you a report, the window answers on the Fox's frequency. The Fox's **RR73** ends the contact and logs it.
+
+- A Hound calls for five minutes, then **Enable TX** goes off. Click it again to go on.
+- The window decodes only below 1000 Hz, where the Fox is. **Rx All** above **Band activity** shows the other Hounds too.
+
 ## Reference
 
 ### File menu

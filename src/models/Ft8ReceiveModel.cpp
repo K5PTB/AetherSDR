@@ -289,6 +289,10 @@ Ft8DecoderSettings Ft8ReceiveModel::decoderSettings() const
     s.myCall = myCall();
     s.myGrid = myGrid();
     s.expectedExchange = Ft8Contest::nexpDecode(Ft8Contest::activity(c.contest));
+    if (ft8Hound(c.contest, Ft8ModeInfo::fromName(c.decoder.mode))) {
+        s.expectedExchange = kFt8HoundId;                                         // mainwindow.cpp:5495
+        if (!c.contest.houndRxAll) s.highHz = std::min(s.highHz, 1000);           // 5437: the Fox is below, other Hounds above
+    }
     s.multithread = c.decoder.multithread;
     return s;
 }

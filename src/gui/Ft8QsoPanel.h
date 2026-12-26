@@ -283,6 +283,7 @@ private:
     Ft8ToolConfig::Transmit m_tx;       // the Transmit page's options in force
     Ft8ToolConfig::Logging m_log;       // the Logging page's
     Ft8ToolConfig::Contest m_contest;   // the Special Operating Activity page's
+    bool m_hound = false;
     Ft8Mode m_mode = Ft8Mode::Ft8;
     QString m_myCall;
     QString m_myGrid;

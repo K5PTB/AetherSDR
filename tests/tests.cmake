@@ -9233,6 +9233,12 @@ target_link_libraries(ft8_contest_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_contest_test COMMAND ft8_contest_test)
 set_tests_properties(ft8_contest_test PROPERTIES TIMEOUT 60)
 
+# FT8 DXpedition mode: a Hound calling a Fox.
+add_executable(ft8_hound_test tests/ft8_hound_test.cpp)
+target_include_directories(ft8_hound_test PRIVATE src)
+target_link_libraries(ft8_hound_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_hound_test COMMAND ft8_hound_test)
+
 add_executable(ft8_log_test tests/ft8_log_test.cpp)
 target_include_directories(ft8_log_test PRIVATE src)
 target_link_libraries(ft8_log_test PRIVATE aethercore Qt6::Core Qt6::Network)

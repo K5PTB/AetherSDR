@@ -658,7 +658,20 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         applyWaterfallConfig(cfg);   // from the next decode on, as WSJT-X's cbBypass (no redraw)
     });
     syncFilterChips();
-    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_cqChip, m_bpChip, m_clearChip});
+    m_rxAllChip = new QToolButton(bodyWidget());
+    m_rxAllChip->setObjectName(QStringLiteral("ft8RxAllChip"));
+    m_rxAllChip->setText(tr("Rx All"));
+    m_rxAllChip->setProperty("chip", true);
+    m_rxAllChip->setCheckable(true);
+    m_rxAllChip->setToolTip(tr("A Hound decodes below 1000 Hz only, where the Fox is. On: the other Hounds above it too."));
+    connect(m_rxAllChip, &QToolButton::toggled, this, [this](bool on) {
+        if (m_syncing) return;
+        Ft8ToolConfig cfg = m_model->config();
+        cfg.contest.houndRxAll = on;
+        m_model->setConfig(cfg);
+        saveSoon();
+    });
+    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_rxAllChip, m_cqChip, m_bpChip, m_clearChip});
 
     m_qso = makeTable(bodyWidget());
     // The operator's column widths: a drag marks the table (the Message column stops following the pane) and
@@ -1160,10 +1173,16 @@ Ft8SpecOp Ft8Window::contest() const { return Ft8Contest::activity(m_model->conf
 
 void Ft8Window::updateContest()
 {
-    m_contestChip->setText(Ft8Contest::shortName(contest()));
-    m_contestChip->setToolTip(tr("%1. Settings, Special Operating Activity, changes it.").arg(Ft8Contest::pageName(contest())));
-    m_contestChip->setVisible(contest() != Ft8SpecOp::None);
+    const QString name = hound() ? tr("Hound") : Ft8Contest::shortName(contest());
+    m_contestChip->setText(name);
+    m_contestChip->setToolTip(tr("%1. Settings, Special Operating Activity, changes it.")
+                                  .arg(hound() ? name : Ft8Contest::pageName(contest())));
+    m_contestChip->setVisible(!name.isEmpty());
     if (m_contestWindow) m_contestWindow->refresh();
+    m_syncing = true;
+    m_rxAllChip->setChecked(m_model->config().contest.houndRxAll);
+    m_syncing = false;
+    m_rxAllChip->setVisible(hound());
 }
 
 void Ft8Window::showContestLog()
@@ -1656,6 +1675,7 @@ void Ft8Window::applyMode()
     m_clock->setStages(m_model->stageSeconds());
     m_waterfall->setMode(mode);
     m_qsoPanel->setConfig(m_model->config(), m_model->myCall(), m_model->myGrid());   // FT4: RR73, 7.5 s slots
+    updateContest();                                                                  // Hound is FT8's
     pushTxSettings();                                                                 // a new mode halts transmit
     if (heardByView()) refreshMap();   // the reports are those of one mode
     rebuildBandCombo();
@@ -2509,7 +2529,7 @@ void Ft8Window::onDecoded(const Ft8Decode& d)
     m_fdr.noteShown(d.raw, fdr);
     // ALL.TXT, as WSJT-X writes it: before the display filters.
     m_model->saveDecode(d);
-    m_psk->addDecode(d, d.mode);   // every decode, shown or not, as WSJT-X
+    if (!hound()) m_psk->addDecode(d, d.mode);   // every decode, shown or not, but a Hound's (7431)
     m_lastDecodeSlotMs = std::max(m_lastDecodeSlotMs, d.slotStartMs);
     const Ft8Message msg = Ft8Message::parse(d.message);
     const bool toMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.to) == m_myCall;
@@ -2541,7 +2561,7 @@ void Ft8Window::onDecoded(const Ft8Decode& d)
     const Ft8QsoSequencer& seq = m_qsoPanel->sequencer();
     const bool quiet = seq.pounce();
     if (!listDropped(d)
-        && (fromMe || (!quiet && Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz)))) {
+        && (fromMe || (!quiet && Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz, hound())))) {
         addQsoHeader(d);
         const int row = addRow(m_qso, m_qso->rowCount(), cells, QColor(), false);
         applyHighlight(m_qso, row, hl);
@@ -2912,7 +2932,7 @@ Ft8FalseDecodeFilter::Context Ft8Window::fdrContext(const Ft8Decode& d) const
     Ft8FalseDecodeFilter::Context c;
     c.reduceFalseDecodes = m_model->config().decoder.reduceFalseDecodes;
     c.mode = Ft8ModeInfo::fromName(d.mode);
-    c.specOpNone = contest() == Ft8SpecOp::None;
+    c.specOpNone = contest() == Ft8SpecOp::None && !hound();
     const Ft8MultithreadSettings mt = m_model->effectiveMultithread();
     c.multithread = c.mode == Ft8Mode::Ft8 && mt.enabled;
     c.multithreadEarly = c.multithread && mt.decoderStart < 2;   // 2-Stage, 3-Stage (Ft8StageSchedule)
@@ -3068,7 +3088,7 @@ void Ft8Window::sendUdpStatus()
         s.transmitting = m_txCtl->isTransmitting();
         s.txMessage = m_txCtl->currentMessage();
     }
-    s.specialOp = quint8(contest());
+    s.specialOp = hound() ? quint8(kFt8HoundId) : quint8(contest());
     s.deCall = m_model->myCall();
     s.deGrid = m_model->myGrid();
     m_udp->setStatus(s);
