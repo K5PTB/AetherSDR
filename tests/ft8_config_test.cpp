@@ -219,7 +219,7 @@ int testRoundTrip()
     c.decoder.rxGainDb = -23;
     c.decoder.mode = QStringLiteral("FT4");
     c.decoder.disableWaterfallClicks = true;
-    c.display = {true, false, false, false, true, true, true, true, true, true, false,
+    c.display = {true, false, false, false, true, true, true, true, true, true, false, false,
                  QStringLiteral("Courier"), 12};
 
     const QJsonObject doc = Ft8ToolConfig::toDocument({}, c);
@@ -759,6 +759,75 @@ int testPskReporter()
     return 0;
 }
 
+// Transmit, at WSJT-X's defaults (Configuration.cpp:2486-2685, mainwindow.cpp:1481-1975).
+int testTransmit()
+{
+    using namespace AetherSDR;
+    using Tx = Ft8ToolConfig::Transmit;
+    const Tx d;
+    if (d.watchdogMinutes != 6 || !d.tuneWatchdog || d.tuneWatchdogS != 90 || !d.disableTxAfter73 || !d.quickCall
+        || d.forceCall1st || d.allowTxQsy || d.alternateBindings || !d.progressRed || !d.waitFeatures || d.txDelayS != 0.2
+        || d.autoSeq || d.respondCq != 0 || d.holdTxFreq || d.txFirst || d.sendRR73 || d.txOffsetHz != 1500
+        || d.outAttenuation != 0 || d.pwrBandTxMemory || d.pwrBandTuneMemory || d.monitorLastUsed || d.lastDialHz != 0
+        || d.macros != QStringList{"TNX 73 GL"} || d.skipTx1 || !d.tx5Text.isEmpty()
+        || d.cqWords != QStringList({"DX", "NA", "POTA", "SOTA"}))
+        return fail("the Transmit defaults are WSJT-X's");
+    Ft8ToolConfig c;
+    Tx& x = c.transmit;
+    x.watchdogMinutes = 0;
+    x.tuneWatchdog = x.disableTxAfter73 = x.quickCall = x.progressRed = x.waitFeatures = false;
+    x.forceCall1st = x.allowTxQsy = x.alternateBindings = x.autoSeq = x.holdTxFreq = x.txFirst = x.sendRR73 = true;
+    x.pwrBandTxMemory = x.pwrBandTuneMemory = x.monitorLastUsed = true;
+    x.tuneWatchdogS = 30;
+    x.txDelayS = 0.4;
+    x.respondCq = 5;
+    x.skipTx1 = true;
+    x.tx5Text = "GL 73";
+    x.cqWords = QStringList{"TX", "290"};
+    x.txOffsetHz = 2000;
+    x.outAttenuation = 123;
+    x.lastDialHz = 5760174000;   // past 32 bits
+    x.macros = QStringList{"73 GL", "QRZ?"};
+    x.pwrBandTxTable = {{"20m", 60}, {"40m", 150}};
+    x.pwrBandTuneTable = {{"20m", 300}};
+    c.decoder.labelDoubleClick = true;
+    c.display.txToRxPane = !Ft8ToolConfig().display.txToRxPane;
+    c.filters.forWaitAndPounceOnly = c.filters.ignoreWorkedBand = c.filters.ignoreWorkedToday = c.filters.ignoreIgnored = true;
+    if (!(Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c)) == c)) return fail("the Transmit settings round trip");
+    c.transmit.macros.clear();
+    if (!Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c)).transmit.macros.isEmpty())
+        return fail("a macro list emptied by the operator stays empty");
+
+    x.outAttenuation = 900;
+    x.pwrBandTxTable = {{"20m", -5}, {"40m", 9999}, {"  ", 10}};
+    x.watchdogMinutes = 500;
+    x.tuneWatchdogS = 0;
+    x.txDelayS = 3.0;
+    x.txOffsetHz = 9000;
+    x.respondCq = 6;
+    x.tx5Text = "GOOD LUCK";
+    x.cqWords = QStringList{" pota", "", "K5", "POTA", "TOOLONG", "12"};
+    x.macros = QStringList{"  tnx 73 ", "", "gl"};
+    c.normalize();
+    if (x.watchdogMinutes != 99 || x.tuneWatchdogS != 1 || x.txDelayS != 0.5 || x.txOffsetHz != c.waterfall.endHz || x.respondCq != 0)
+        return fail("out-of-range Transmit values are clamped");
+    if (x.outAttenuation != 450 || x.pwrBandTxTable != QMap<QString, int>({{"20m", 0}, {"40m", 450}}))
+        return fail("the power and its memory are clamped, and a row without a band goes");
+    if (!x.tx5Text.isEmpty()) return fail("a sign-off without the word 73 would never end a QSO");
+    if (x.cqWords != QStringList{"POTA"}) return fail("only words that can follow CQ, once each, upper case");
+    for (const char* bad : {"TNX 73 GL OM ES", "TNX 730", "73!", ""})
+        if (!Ft8ToolConfig::Transmit::signOffText(bad).isEmpty()) return fail("not a sign-off");
+    if (Ft8ToolConfig::Transmit::signOffText("  gl  73 ") != "GL 73") return fail("a sign-off is upper case and trimmed");
+    if (x.macros != QStringList{"TNX 73", "GL"}) return fail("macros are trimmed, upper case, none empty");
+    const Ft8ToolConfig bad = Ft8ToolConfig::fromDocument(
+        parse(R"({"sets":{"Default":{"transmit":{"quickCall":"yes","respond":"x","watchdogMinutes":[],"txDelayS":"no"}}}})"));
+    if (bad.transmit != Tx()) return fail("wrong types read as the defaults");
+    const QJsonObject kept = Ft8ToolConfig::toDocument(parse(R"({"sets":{"Default":{"transmit":{"future":1}}}})"), c);
+    if (kept["sets"].toObject()["Default"].toObject()["transmit"].toObject()["future"].toInt() != 1)
+        return fail("unknown keys in the transmit section survive");
+    return 0;
+}
+
 int main()
 {
     if (int rc = testMultithread()) return rc;
@@ -771,6 +840,7 @@ int main()
     if (int rc = testSaving()) return rc;
     if (int rc = testNetwork()) return rc;
     if (int rc = testPskReporter()) return rc;
+    if (int rc = testTransmit()) return rc;
     if (int rc = testNormalize()) return rc;
     if (int rc = testUnknownKeysSurvive()) return rc;
     if (int rc = testBadInput()) return rc;

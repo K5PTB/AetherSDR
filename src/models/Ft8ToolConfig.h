@@ -11,6 +11,7 @@
 
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -50,6 +51,9 @@ struct Ft8ToolConfig {
         int rxGainDb = 0;
         // WSJT-X's "DisableClicksOnWaterfall" (default off): a click then does not set the Rx offset.
         bool disableWaterfallClicks = false;
+        // Ours, default off: a double-click on a waterfall callsign works that decode as a
+        // double-click on its Band activity row does (Enable TX as "Double-click on call sets Tx enable" says).
+        bool labelDoubleClick = false;
         // The Decode menu's multithreaded FT8 decoder and its parameters (WSJT-X's
         // defaults; needs jt9 3.0.2 or later). Ft8StageSchedule.h turns them into stages.
         Ft8MultithreadSettings multithread;
@@ -104,6 +108,7 @@ struct Ft8ToolConfig {
         bool showAzimuth = false;          // "showAzimuth"
         bool eraseOnBandChange = false;    // "erase_BandActivity"
         bool alternateErase = true;        // "AlternateEraseButtonBehavior"
+        bool txToRxPane = true;            // "Tx2QSO": "Tx messages to Rx frequency window"
         QString fontFamily;                // "DecodedTextFont"; empty: the default monospace
         int fontPt = 0;                    // 0: the default size
         bool operator==(const Display&) const = default;
@@ -174,9 +179,18 @@ struct Ft8ToolConfig {
         std::array<bool, 4> hideTerritory{};         // "HideTerritory1-4"
         QStringList ignoreList;                      // WSJT-X's ignore.list file
         bool cqOnly = false;                         // "CQonly" (the Band Activity chip)
-        // "BypassFilters" (the BP chip): the filters below stop hiding decodes;
+        // "BypassFilters" (the BP chip): the filters below stop hiding decodes and stop keeping them out of the picks;
         // CQ only is not bypassed (mainwindow.cpp:2705, 8454).
         bool bypass = false;
+        // "FiltersForWaitAndPounceOnly" (Configuration.cpp:2649): a filtered decode stays on screen, and the
+        // filters only keep it out of the Wait and pounce picks (CQ: First and the others).
+        bool forWaitAndPounceOnly = false;
+        // The "Ignore" items of WSJT-X's Filters menu (mainwindow.cpp:1640-1642, 2975-3012): a station that
+        // is worked before on the band ("IgnoreB4", only while Enable Tx or pounce is on), worked today
+        // ("IgnoreToday") or on the Ignore List ("IgnoreIgnored") is never picked or answered by the picks.
+        bool ignoreWorkedBand = false;
+        bool ignoreWorkedToday = false;
+        bool ignoreIgnored = false;
         bool operator==(const Filters&) const = default;
 
         // The seven continents WSJT-X can hide, in its menu's order.
@@ -192,6 +206,52 @@ struct Ft8ToolConfig {
         QList<Ft8StationItem> stations;   // Station Information; none by default
         bool operator==(const Frequencies&) const = default;
     } frequencies;
+
+    // The Transmit page, the Tx Macros page, and the main-window checkboxes WSJT-X persists.
+    // Stored defaults are WSJT-X v3.0.2's (Configuration.cpp:2486-2683, mainwindow.cpp:1714-1963).
+    struct Transmit {
+        bool monitorLastUsed = false;   // "MonitorLastUsed": Start tunes to the last dial used
+        qint64 lastDialHz = 0;          // the dial when the tool last stopped; 0: none yet
+        int watchdogMinutes = 6;        // "TxWatchdog" (:2625); 0 = Disabled
+        bool tuneWatchdog = true;       // "TuneWatchdog" (:2626)
+        int tuneWatchdogS = 90;         // "TuneWatchdogTime" (:2627)
+        bool disableTxAfter73 = true;   // "73TxDisable" (:2622)
+        bool quickCall = true;          // "QuickCall" (:2621): a double-click on a call enables Tx
+        bool forceCall1st = false;      // "ForceCallFirst" (:2623)
+        bool allowTxQsy = false;        // "TxQSYAllowed" (:2505)
+        bool progressRed = true;        // "ProgressBarRed" (:2506)
+        bool alternateBindings = false; // "AlternateBindings" (:2624)
+        double txDelayS = 0.2;          // "TxDelay" (:2486), 0 to 0.5 s
+        // The main window's own boxes (mainwindow.cpp:1714, 1885, 1548, 1723, 1901, 1963).
+        bool autoSeq = false;           // "AutoSeq"
+        // "RespondCQ" (mainwindow.cpp:1481, 1723): the respond combo, 0 "CQ: None", 1 "CQ: First", 2 "CQ: Max Dist",
+        // 3 "CQ: Max dB", 4 "CQ: Min dB"; ours, 5 "CQ: New Ones" (Ft8Respond).
+        int respondCq = 0;
+        bool waitFeatures = true;       // "WaitFeaturesEnabled" (Configuration.cpp:2633)
+        bool holdTxFreq = false;        // "HoldTxFreq"
+        bool txFirst = false;           // "TxFirst": Tx even/1st
+        bool sendRR73 = false;          // "RR73"
+        int txOffsetHz = 1500;          // "TxFreq"
+        QStringList macros = {QStringLiteral("TNX 73 GL")};   // "Macros" (:2509)
+        // Ours: what WSJT-X sets for one QSO in its Tx rows, kept here so a QSO needs none of them.
+        bool skipTx1 = false;           // start with the report (Tx2)
+        QString tx5Text;                // the sign-off made for each new station; empty: "<his> <mine> 73"
+        // What the CQ field offers. What it says is never kept: yesterday's POTA is not today's.
+        QStringList cqWords = {QStringLiteral("DX"), QStringLiteral("NA"), QStringLiteral("POTA"), QStringLiteral("SOTA")};
+        static constexpr int kMaxCqWords = 20;
+        // A free text that may stand in for Tx5: at most 13 characters, and one word of it is 73, by which Auto Seq knows
+        // that the QSO is over (without it Tx5 would go out until the watchdog). Anything else is empty.
+        static QString signOffText(const QString& text);
+        // The Pwr slider: "OutAttenuation" (mainwindow.cpp:1975), tenths of a dB, 0..450; and
+        // "Remember power settings by band" (Configuration.cpp:2678-2679) with its per-band tables
+        // ("pwrBandTxMemory", "pwrBandTuneMemory", mainwindow.cpp:1994-1995), keyed by band name.
+        int outAttenuation = 0;
+        bool pwrBandTxMemory = false;
+        bool pwrBandTuneMemory = false;
+        QMap<QString, int> pwrBandTxTable;
+        QMap<QString, int> pwrBandTuneTable;
+        bool operator==(const Transmit&) const = default;
+    } transmit;
 
     // The Saving page (WSJT-X's Save menu): the .wav of each slot, and ALL.TXT. Stored defaults
     // are WSJT-X v3.0.2's (mainwindow.cpp:1867-1870, 1832-1835): Save None, no cleanup,

@@ -409,6 +409,14 @@ void testSimulatedNeverArms()
     u = c.seq.onDecode(d);
     CHECK(!u.processed && !u.enableTx, "Wait & Call ignores a simulated CQ");
 
+    Rig q(Ft8Respond::None);
+    d = dec(QStringLiteral("CQ W1AW FN31"), -9);
+    d.simulated = true;
+    u = q.seq.onDoubleClick(d, {});
+    CHECK(u.processed && !u.enableTx && !q.seq.txEnabled() && q.seq.dxCall() == QLatin1String("W1AW"),
+          "a double-click on a simulated CQ chooses the station and arms nothing");
+    u = q.seq.onUdpReply(d, {});
+    CHECK(!u.enableTx && !q.seq.txEnabled(), "nor does a UDP Reply to it");
 
     // An armed QSO may still choose among simulated callers (it is armed by the operator).
     Rig armed(Ft8Respond::MaxDb);

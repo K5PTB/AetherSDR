@@ -143,6 +143,7 @@
 #endif
 #include "Ax25HfPacketDecodeDialog.h"
 #include "Ft8Window.h"
+#include "models/Ft8TxController.h"
 #include "PskReporterMapDialog.h"
 #include "FlexControlDialog.h"
 #include "CwxPanel.h"
@@ -4599,6 +4600,10 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // already destroyed the RadioModel the beacon's PTT-off goes through.
     if (m_pskReporterMapDialog && m_pskReporterMapDialog->isVisible()) {
         m_pskReporterMapDialog->reject();
+    }
+    // The same for an FT8 over or an armed Enable Tx: halted while the radio can still be told.
+    if (m_ft8Tx) {
+        m_ft8Tx->shutdown();
     }
     // SplitterState no longer saved (2-pane layout uses stretch factors)
     // ConnPanelCollapsed removed — panel is now a popup dialog

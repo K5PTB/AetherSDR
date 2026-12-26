@@ -18,6 +18,7 @@
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QListWidget;
 class QTableWidget;
 class QLabel;
@@ -69,6 +70,10 @@ private:
     QWidget* buildFiltersPage();
     QWidget* buildAlertsPage();
     QWidget* buildFrequenciesPage();
+    QWidget* buildTransmitPage();
+    QWidget* buildMacrosPage();
+    void checkMacros();
+    QStringList macroTexts() const;
     QWidget* buildSavingPage();
     void addFrequencyRow(const Ft8FrequencyItem& item);
     void applyFrequencyFilter();
@@ -116,6 +121,7 @@ private:
     QCheckBox* m_enableAp{nullptr};
     QSpinBox* m_rxOffset{nullptr};
     QCheckBox* m_disableClicks{nullptr};
+    QCheckBox* m_labelDoubleClick{nullptr};
     QLineEdit* m_jt9Path{nullptr};
     QLabel* m_jt9Version{nullptr};     // the WSJT-X release behind that jt9, read-only
     QSpinBox* m_startHz{nullptr};
@@ -143,6 +149,7 @@ private:
     QCheckBox* m_showAzimuth{nullptr};
     QCheckBox* m_eraseOnBand{nullptr};
     QCheckBox* m_alternateErase{nullptr};
+    QCheckBox* m_txToRxPane{nullptr};
     QPushButton* m_fontButton{nullptr};
     QLabel* m_fontLabel{nullptr};
     // Colors
@@ -168,6 +175,37 @@ private:
     QCheckBox* m_callingOnly{nullptr};
     QCheckBox* m_twoDays{nullptr};
     QCheckBox* m_cqOnly{nullptr};
+    QCheckBox* m_forWaitAndPounce{nullptr};
+    QCheckBox* m_ignoreWorkedBand{nullptr};
+    QCheckBox* m_ignoreWorkedToday{nullptr};
+    QCheckBox* m_ignoreIgnored{nullptr};
+    // Transmit
+    QSpinBox* m_txWatchdog{nullptr};
+    QCheckBox* m_tuneWatchdog{nullptr};
+    QSpinBox* m_tuneWatchdogS{nullptr};
+    QCheckBox* m_disableAfter73{nullptr};
+    QCheckBox* m_quickCall{nullptr};
+    QCheckBox* m_forceCall1st{nullptr};
+    QCheckBox* m_allowTxQsy{nullptr};
+    QCheckBox* m_monitorLast{nullptr};
+    QCheckBox* m_waitFeatures{nullptr};
+    QCheckBox* m_progressRed{nullptr};
+    QCheckBox* m_altBindings{nullptr};
+    QCheckBox* m_seqAuto{nullptr};
+    QCheckBox* m_skipTx1{nullptr};
+    QComboBox* m_tx4{nullptr};
+    QComboBox* m_tx5Choice{nullptr};
+    QLineEdit* m_cqWords{nullptr};
+    void fillTx5Choice(const QStringList& macros, const QString& current);
+    QComboBox* m_seqRespond{nullptr};
+    QCheckBox* m_seqHold{nullptr};
+    QCheckBox* m_seqTxFirst{nullptr};
+    QDoubleSpinBox* m_txDelay{nullptr};
+    QCheckBox* m_pwrTxMemory{nullptr};
+    QCheckBox* m_pwrTuneMemory{nullptr};
+    // Tx Macros
+    QListWidget* m_macros{nullptr};
+    QLabel* m_macrosNote{nullptr};
     QCheckBox* m_hideWorkedBand{nullptr};
     QCheckBox* m_hideWorkedToday{nullptr};
     QCheckBox* m_hideIgnored{nullptr};

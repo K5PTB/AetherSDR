@@ -1169,6 +1169,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8KeyMap.h": {
+  "tag": "ui-support",
+  "note": "The FT8/FT4 window's keyboard commands (WSJT-X's): a key in, a command out; no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8LotwUsers.h": {
   "tag": "ui-support",
   "note": "The LoTW users list (download and lookup) for highlighting; external reference data, no radio state.",
@@ -1193,9 +1199,27 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8PowerMemory.h": {
+  "tag": "ui-support",
+  "note": "The FT8/FT4 window's Pwr slider value per band, for transmit and for Tune; an audio level, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8PskReporterSpotter.h": {
   "tag": "ui-support",
   "note": "Reports the stations the FT8/FT4 window decoded to PSK Reporter; an outbound service, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8QsoGen.h": {
+  "tag": "universal",
+  "note": "Makes a QSO's standard FT8/FT4 messages from the calls, grid and report; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8QsoSequencer.h": {
+  "tag": "universal",
+  "note": "The FT8/FT4 QSO sequencer: decodes and operator actions in, the next message and requests to enable or stop transmit out. It keys nothing itself; no radio state.",
   "split": "",
   "confidence": "high"
  },
@@ -1211,6 +1235,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8Respond.h": {
+  "tag": "universal",
+  "note": "The CQ response choices (None, First, Max Dist, Max dB, Min dB, New Ones); radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8RxPaneRule.h": {
   "tag": "ui-support",
   "note": "Which decodes the RX/QSO pane shows; presentation, no radio state.",
@@ -1223,9 +1253,39 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8StdMessages.h": {
+  "tag": "universal",
+  "note": "FT8/FT4 message text rules (standard and compound calls, free text); radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8ToolConfig.h": {
   "tag": "ui-support",
   "note": "The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8TxController.h": {
+  "tag": "universal",
+  "note": "Keys FT8/FT4 overs and Tune. Reaches the radio only through RadioModel's generated-transmit route and TxController, as the WSPR beacon does; no wire commands of its own.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8TxEncoder.h": {
+  "tag": "universal",
+  "note": "Message text to FT8/FT4 channel symbols, or why it can't be sent; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8TxLevel.h": {
+  "tag": "universal",
+  "note": "The Pwr slider's attenuation as an audio level; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8TxTiming.h": {
+  "tag": "universal",
+  "note": "When an FT8/FT4 over keys and unkeys in its UTC slot, and the Tx watchdog; pure time arithmetic.",
   "split": "",
   "confidence": "high"
  },

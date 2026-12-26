@@ -8,8 +8,10 @@
 // drawn on its signal once jt9 has decoded it. A busy slot has more calls than
 // fit side by side, so labels stack in rows down the slot's traces (calls to
 // me first, then CQs, then the strongest); a signal left without room gets a
-// tick, and hovering over any signal lists the calls on it. A bracket on the
-// frequency scale strip above the plot mark the Rx audio offset (green). A click on the strip or the plot sets it.
+// tick, and hovering over any signal lists the calls on it. Brackets on the
+// frequency scale strip above the plot mark the Rx audio offset (green) and, below it, the Tx
+// offset (red). A click on the strip or the plot: a plain
+// left click sets Rx; Shift-click or a right click sets Tx; Ctrl-click sets both (WSJT-X's plotter).
 
 #include "models/Ft8Mode.h"
 #include "models/Ft8ToolConfig.h"
@@ -64,22 +66,35 @@ public:
     // The Rx offset marker, drawn on the frequency scale strip: a bracket one signal wide (50 Hz FT8, 83 Hz FT4) from `hz`.
     void setRxOffset(int hz);
     int rxOffset() const { return m_rxHz; }
+    // The Tx offset marker, a red bracket under the Rx one, on the frequency scale.
+    void setTxOffset(int hz);
+    int txOffset() const { return m_txHz; }
     // When off, a click does nothing (WSJT-X's "Disable clicks on waterfall");
     // Alt+click still sets the offset, as in WSJT-X.
     void setClicksEnabled(bool enabled);
 
     QSize sizeHint() const override { return {620, 320}; }
 
+    // A double-click on a callsign label works its decode (Settings, default off).
+    void setLabelDoubleClickEnabled(bool on) { m_labelDoubleClick = on; }
     // A line was left out because we were transmitting. The time until the next line is cut out of the time scale, not drawn as blank rows,
     // so the waterfall carries on where it stopped and slot lines, times and labels stay true.
     void pauseForTransmit() { m_pausePending = true; }
     // How far back from the newest row a time is drawn, in ms of the time scale (paused time left out).
     qint64 shownMs(qint64 utcMs) const;
     qint64 msForShown(qint64 shown) const;   // the inverse: the time drawn `shown` ms of time scale back
+    // Where the last paint drew a label (empty if it did not): for tests.
+    QRect labelRect(qint64 slotStartMs, const QString& call) const;
+
 signals:
     // A click on the plot: the audio offset under the pointer, rounded to a whole Hz and kept inside the
-    // range.
+    // range. Plain left: Rx. Shift-left or right: Tx only. Ctrl-left (Command on macOS): Rx and Tx.
     void rxOffsetClicked(int hz);
+    void txOffsetClicked(int hz);
+    void rxTxOffsetClicked(int hz);
+    // A callsign label was double-clicked with the mouse: the decode it names, by its slot, its
+    // sender and its offset - the very label under the pointer, so stacked labels are told apart.
+    void labelDoubleClicked(qint64 slotStartMs, const QString& call, int hz);   // only while enabled (below)
 
 protected:
     bool event(QEvent* event) override;
@@ -87,6 +102,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
 
 private:
     QRect plotRect() const;
@@ -104,6 +120,7 @@ private:
     int m_lowHz = 100;
     int m_highHz = 3100;
     int m_rxHz = 1500;
+    int m_txHz = 1500;
     bool m_clicksEnabled = true;
     Ft8Mode m_mode = Ft8Mode::Ft8;
     int m_columns = 960;                      // kColumnHz each
@@ -127,6 +144,16 @@ private:
         QColor color;
     };
     std::deque<Label> m_labels;
+    // The label boxes the last paint drew, for a double-click to find the one under the pointer.
+    struct LabelHit {
+        QRect box;
+        qint64 slotStartMs;
+        int hz;
+        QString call;
+    };
+    std::vector<LabelHit> m_hits;
+    bool m_swallowRelease = false;
+    bool m_labelDoubleClick = false;   // Settings, default off
     bool m_pausePending = false;       // a line was left out for a transmission
     std::vector<std::pair<qint64, qint64>> m_pauses;   // paused (start, end] spans, oldest first   // the release that ends a label double-click is not an Rx click
 };
