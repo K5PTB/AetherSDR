@@ -42,7 +42,7 @@ constexpr int kMaxSlotSamples = 15 * Ft8ModeInfo::kSampleRate;   // FT8's slot, 
 // run that starts while the last one's jt9 is still exiting, never share a decoder (RFC #8044 condition 4).
 const QString kKeyStem = QStringLiteral("aethersdr-ft8");
 
-// A stopped run's jt9 and its shared memory, until the jt9 has exited: it was told to quit (ipc[1] = 999), which it
+// A stopped run's jt9 and its shared memory, until the jt9 has exited: it was told to quit (Ft8Jt9Ipc::quit), which it
 // sees within 10 ms when idle (jt9a.f90) or after the decode in progress. Nothing here waits on the GUI thread; a
 // jt9 still there after 3 s is killed. The memory is released only after the jt9 has gone, so the segment is
 // removed with it (a detach while jt9 is attached would leave it behind on macOS and Linux).
@@ -154,8 +154,8 @@ std::vector<std::unique_ptr<QSharedMemory>> claimDeadRuns()
         auto left = std::make_unique<QSharedMemory>(
             QSharedMemory::legacyNativeKey(kKeyStem + QLatin1Char('-') + m.captured(1)));
         if (left->attach()) {
-            if (left->size() >= qsizetype(sizeof(dec_data_t)) && left->lock()) {
-                static_cast<dec_data_t*>(left->data())->ipc[1] = 999;
+            if (left->size() >= Ft8Jt9Ipc().totalBytes() && left->lock()) {
+                Ft8Jt9Ipc::quit(left->data());
                 left->unlock();
             }
             qCInfo(lcFt8).noquote() << "releasing the shared memory of a run that ended early:" << folder.fileName();
@@ -211,16 +211,15 @@ QVector<double> Ft8Jt9Decoder::passSeconds(Ft8Mode mode) const
     return out;
 }
 
-dec_data_t* Ft8Jt9Decoder::dd() { return static_cast<dec_data_t*>(m_shm->data()); }
+dec_data_t* Ft8Jt9Decoder::dd() { return m_ipc.payload(m_shm->data()); }
 
-void Ft8Jt9Decoder::tell(int stage, int start, int done)
+void Ft8Jt9Decoder::withLock(const std::function<void()>& fn)
 {
     if (!m_shm || !m_shm->isAttached()) return;
-    m_shm->lock();
-    dd()->ipc[0] = stage;
-    if (start >= 0) dd()->ipc[1] = start;
-    if (done >= 0) dd()->ipc[2] = done;
-    m_shm->unlock();
+    const bool lock = m_ipc.needsLock();
+    if (lock) m_shm->lock();
+    fn();
+    if (lock) m_shm->unlock();
 }
 
 bool Ft8Jt9Decoder::start()
@@ -285,20 +284,19 @@ bool Ft8Jt9Decoder::start()
     QDir().mkpath(m_runDir + QStringLiteral("/temp"));
 
     // Shared memory, as WSJT-X main.cpp:378-410 sets it up.
+    m_incompatible = false;
+    m_ipc = Ft8Jt9Ipc(jt9Version.hasGenerationIpc() ? Ft8Jt9Ipc::Form::Wsjtx32 : Ft8Jt9Ipc::Form::Wsjtx30);
     m_shm = std::make_unique<QSharedMemory>(QSharedMemory::legacyNativeKey(key));
-    if (!m_shm->create(int(sizeof(dec_data_t)))) {
+    if (!m_shm->create(m_ipc.totalBytes())) {
         const QString why = m_shm->errorString();
         m_shm.reset();
         qCWarning(lcFt8).noquote() << "shared memory not created:" << why;
         emit problem(tr("Shared memory (%1 MB) not available: %2. On macOS jt9 needs "
                               "kern.sysv.shmmax raised, as WSJT-X's installer does. Close and reopen the window to try again.")
-                           .arg(sizeof(dec_data_t) / 1000000).arg(why));
+                           .arg(m_ipc.totalBytes() / 1000000).arg(why));
         return false;
     }
-    m_shm->lock();
-    std::memset(m_shm->data(), 0, sizeof(dec_data_t));
-    m_shm->unlock();
-    tell(0, 0, 0);
+    withLock([this] { m_ipc.initialize(m_shm->data()); });
 
     // jt9, with WSJT-X's arguments (mainwindow.cpp:1110-1134).
     QProcessEnvironment penv = QProcessEnvironment::systemEnvironment();
@@ -313,7 +311,17 @@ bool Ft8Jt9Decoder::start()
     connect(proc, &QProcess::finished, this, [this, proc](int code, QProcess::ExitStatus status) {
         if (!m_running || m_proc.get() != proc) return;   // stop() asked for it, or an earlier run's
         qCWarning(lcFt8) << "jt9 exited" << code << status;
+        readLines();   // what it said last
+        if (!m_running || m_proc.get() != proc) return;   // a receiver of its last decodes stopped us
+        const QString release = Ft8Jt9Version::detect(proc->program()).text();
+        const bool incompatible = m_incompatible;
         stop();
+        if (incompatible) {
+            emit problem(tr("This jt9 is from WSJT-X %1, but its interface is not the one the FT8 window knows. Install "
+                                  "WSJT-X 3.0.2, or set its jt9 in Settings, then close and reopen the window.")
+                               .arg(release));
+            return;
+        }
         emit problem(tr("jt9 exited unexpectedly (code %1). Decoding stopped: close and reopen the window to restart it.").arg(code));
     });
     // A start that fails later than start() itself (no waitForStarted on the GUI thread).
@@ -355,7 +363,7 @@ void Ft8Jt9Decoder::stop()
     if (!m_running) return;
     m_running = false;
     // jt9 is told to quit and left to exit on its own; the reaper releases the memory once it has.
-    tell(0, 999, -1);
+    withLock([this] { Ft8Jt9Ipc::quit(m_shm->data()); });
     if (m_proc) Jt9Reaper::reap(std::move(m_proc), std::move(m_shm));
     m_shm.reset();
     discard();
@@ -481,13 +489,15 @@ void Ft8Jt9Decoder::startStage(int stage)
     m_busySlot = m_slot;
     m_busyStage = stage;
     m_busyDecodes = 0;
-    tell(stage, 1, -1);
+    bool asked = false;
+    withLock([&] { asked = m_ipc.requestDecode(m_shm->data(), stage); });
+    if (!asked) qCWarning(lcFt8) << "jt9 was not ready for stage" << stage;   // it has quit, or is about to
     emit passStarted(m_busySlot, stage);
 }
 
 void Ft8Jt9Decoder::finishStage()
 {
-    tell(m_busyStage, -1, 1);   // decodeDone(): we saw it finish
+    withLock([this] { m_ipc.acknowledge(m_shm->data(), m_busyStage); });   // decodeDone(): we saw it finish
     m_busy = false;
     const Ft8DecoderSlot slot = m_busySlot;   // a receiver may stop us or start another slot
     emit passFinished(slot, m_busyStage, m_busyDecodes, m_busyLast);
@@ -507,8 +517,13 @@ void Ft8Jt9Decoder::readLines()
     while (m_proc && m_proc->canReadLine()) {
         const QString line = QString::fromLatin1(m_proc->readLine()).trimmed();
         if (line.isEmpty()) continue;
-        if (line.startsWith(QStringLiteral("<DecodeFinished>"))) {
-            if (m_busy) finishStage();
+        // 3.2's jt9a.f90, before it quits: "jt9a: Incompatible shared-memory protocol version." or "... layout."
+        if (line.startsWith(QStringLiteral("jt9a: Incompatible shared-memory"))) {
+            m_incompatible = true;
+            continue;
+        }
+        if (Ft8Jt9Ipc::isStatusLine(line)) {
+            if (m_busy && m_ipc.isFinished(line)) finishStage();
             continue;
         }
         if (!m_busy) continue;   // a late line after stop/reset

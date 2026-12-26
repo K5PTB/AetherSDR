@@ -2,7 +2,8 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 // FT8/FT4 tool.
-// dec_data_t copied verbatim from WSJT-X v3.0.0 (tag v3.0.0, ab976b1) commons.h.
+// dec_data_t copied from WSJT-X v3.0.0 (tag v3.0.0, ab976b1) commons.h, without its first member, int ipc[3]: the
+// control words before it differ between releases (Ft8Jt9Ipc.h). The rest is the same in 3.0.0 to 3.0.2 and 3.2.0-rc1.
 // GPL-3.0-or-later, (C) Joe Taylor K1JT and the WSJT Development Team. It MUST match
 // lib/jt9com.f90 of the jt9 it talks to: this is a private ABI, not a stable interface.
 #pragma once
@@ -11,7 +12,6 @@
 #define NTMAX 30*60
 #define RX_SAMPLE_RATE 12000
 typedef struct dec_data {
-  int   ipc[3];
   float ss[184*NSMAX];
   float savg[NSMAX];
   float sred[5760];
@@ -103,3 +103,4 @@ typedef struct dec_data {
     int ndecoderstart;      //=m_FT8DecoderStart; (mainwindow.cpp)
   } params;
 } dec_data_t;
+static_assert(alignof(dec_data_t) == alignof(int), "it follows the control words with no gap");

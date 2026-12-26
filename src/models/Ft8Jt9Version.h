@@ -13,8 +13,8 @@
 // Anything else is "unknown", which gates like an old version.
 //
 // The multithreaded FT8 decoder needs 3.0.2: 3.0.0's live path leaves npts1
-// unset (lib/jt9a.f90), 3.0.2 fixes it. A "-devel" or "-rc" suffix counts as its
-// number.
+// unset (lib/jt9a.f90), 3.0.2 fixes it. A "-devel" or "-rc1" suffix counts as
+// its number.
 //
 // Results are cached per jt9 path for the life of the process.
 
@@ -27,16 +27,24 @@ struct Ft8Jt9Version {
     int major = -1;
     int minor = -1;
     int patch = -1;
+    int rc = 0;             // the "-rcN" of a release candidate, for text(); 0: none
 
     bool valid() const { return major >= 0; }
-    QString text() const;   // "3.0.2", or empty when unknown
+    QString text() const;   // "3.0.2", "3.2.0-rc1", or empty when unknown
     bool atLeast(int maj, int min, int pat) const;
     bool supportsMultithread() const { return atLeast(3, 0, 2); }
-    // The releases whose jt9 interface has been checked (RFC #8044 condition 1): 3.0.0, 3.0.1 and 3.0.2. Any other
-    // jt9, older, newer or unknown, is refused: 3.3.0 replaces the interface (native shared memory, --ipc-lock, a
-    // versioned dec_data).
-    bool supported() const { return major == 3 && minor == 0 && patch >= 0 && patch <= 2; }
-    // "3.0.0, 3.0.1 and 3.0.2", for messages.
+    // The releases whose jt9 interface has been checked (RFC #8044 condition 1): 3.0.0, 3.0.1, 3.0.2, and
+    // 3.2.0, checked as 3.2.0-rc1 and accepted in every form (release candidates and the final). Its control words
+    // carry a protocol version: a jt9 with another one quits, and the window says so (Ft8Jt9Decoder::readLines).
+    // Any other jt9, older, newer or unknown, is refused. 3.3.0 replaces the interface (native shared memory,
+    // --ipc-lock, a versioned dec_data).
+    bool supported() const
+    {
+        return major == 3 && ((minor == 0 && patch >= 0 && patch <= 2) || (minor == 2 && patch == 0));
+    }
+    // The control words of 3.2 (Ft8Jt9Ipc.h), not 3.0's.
+    bool hasGenerationIpc() const { return atLeast(3, 2, 0); }
+    // "3.0.0, 3.0.1, 3.0.2 and 3.2.0", for messages.
     static QString supportedText();
     bool operator==(const Ft8Jt9Version&) const = default;
 

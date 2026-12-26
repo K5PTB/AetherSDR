@@ -29,12 +29,14 @@ QHash<QString, Ft8Jt9Version>& cache()
 
 QString Ft8Jt9Version::supportedText()
 {
-    return QStringLiteral("3.0.0, 3.0.1 and 3.0.2");
+    return QStringLiteral("3.0.0, 3.0.1, 3.0.2 and 3.2.0");
 }
 
 QString Ft8Jt9Version::text() const
 {
-    return valid() ? QStringLiteral("%1.%2.%3").arg(major).arg(minor).arg(patch) : QString();
+    if (!valid()) return {};
+    const QString number = QStringLiteral("%1.%2.%3").arg(major).arg(minor).arg(patch);
+    return rc > 0 ? number + QStringLiteral("-rc%1").arg(rc) : number;
 }
 
 bool Ft8Jt9Version::atLeast(int maj, int min, int pat) const
@@ -47,10 +49,10 @@ bool Ft8Jt9Version::atLeast(int maj, int min, int pat) const
 
 Ft8Jt9Version Ft8Jt9Version::parseText(const QString& text)
 {
-    static const QRegularExpression re(R"((?<![\d.])(\d+)\.(\d+)\.(\d+))");
+    static const QRegularExpression re(R"((?<![\d.])(\d+)\.(\d+)\.(\d+)(?:-rc(\d+))?)");
     const QRegularExpressionMatch m = re.match(text);
     if (!m.hasMatch()) return {};
-    return {m.captured(1).toInt(), m.captured(2).toInt(), m.captured(3).toInt()};
+    return {m.captured(1).toInt(), m.captured(2).toInt(), m.captured(3).toInt(), m.captured(4).toInt()};
 }
 
 Ft8Jt9Version Ft8Jt9Version::parseInfoPlist(const QString& xml)

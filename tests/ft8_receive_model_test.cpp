@@ -3,7 +3,7 @@
 //     stand-in decoder (Ft8Decoder), so it needs no WSJT-X;
 //   - replay files: names, mode rule, folders;
 //   - the jt9 releases accepted, and the multithreaded gate;
-//   - with an installed WSJT-X 3.0.0, 3.0.1 or 3.0.2: two committed synthetic slots and two off-air slots
+//   - with an installed WSJT-X of a supported release: two committed synthetic slots and two off-air slots
 //     decoded through the model's real receive path, and two decoders side by side. Without one, exit 77.
 // Nothing here opens a radio, an audio device or a socket. AETHER_FT8_JT9 names a jt9 to use instead of the
 // installed one.
@@ -302,7 +302,7 @@ void replayFiles()
 
 // The multithreaded decoder needs a jt9 from WSJT-X 3.0.2: below that, or unknown, a stored "on" is kept in
 // the config but the model does not act on it.
-// RFC #8044 condition 1: a jt9 from any release but WSJT-X 3.0.0, 3.0.1 or 3.0.2, or of a release that cannot be read,
+// RFC #8044 condition 1: a jt9 from any release but the supported ones, or of a release that cannot be read,
 // is refused at start, with a message naming its release and the supported ones, and is never launched. (The "jt9"
 // here is a script that does nothing, its release fixed by the cache: were the gate to fail, launching it is harmless.)
 void versionGate()
@@ -340,11 +340,42 @@ void versionGate()
         const bool started = model.start();
         const QString text = said.join(QLatin1Char('\n'));
         check(!started && !model.isRunning() && text.contains(QLatin1String(c.says))
-                  && text.contains(QLatin1String("supports WSJT-X 3.0.0, 3.0.1 and 3.0.2"))
+                  && text.contains(QLatin1String("supports WSJT-X 3.0.0, 3.0.1, 3.0.2 and 3.2.0"))
                   && text.contains(QLatin1String("official package")),
               qPrintable(QStringLiteral("version gate: %1 is refused, saying so").arg(QLatin1String(c.says))));
     }
     V::clearCache();
+}
+
+// A 3.2.0 jt9 whose control words are not the ones we know says so and quits (3.2.0-rc1's lib/jt9a.f90): the window
+// tells the operator that, not just that jt9 exited.
+void incompatibleJt9()
+{
+#ifndef Q_OS_WIN
+    QTemporaryDir dir;
+    const QString exe = dir.filePath(QStringLiteral("fake-jt9"));
+    QFile f(exe);
+    check(f.open(QIODevice::WriteOnly)
+              && f.write("#!/bin/sh\necho ' jt9a: Incompatible shared-memory protocol version.'\nexit 0\n") > 0,
+          "(the stand-in jt9 is written)");
+    f.close();
+    f.setPermissions(f.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
+    Ft8Jt9Version::setCachedForTest(exe, {3, 2, 0, 2});
+    RadioModel radio;
+    Ft8ReceiveModel model(radio);
+    Ft8ToolConfig cfg;
+    cfg.decoder.jt9Path = exe;
+    model.setConfig(cfg);
+    QStringList said;
+    QObject::connect(&model, &Ft8ReceiveModel::statusChanged, [&said](const QString& t) { said << t; });
+    check(model.start(), "3.2.0-rc2 is accepted");
+    settle(1500);
+    const QString text = said.join(QLatin1Char('\n'));
+    check(!model.isRunning() && text.contains(QLatin1String("from WSJT-X 3.2.0-rc2, but its interface"))
+              && !text.contains(QLatin1String("exited unexpectedly")),
+          "an incompatible jt9: decoding stops, and the message says why");
+    Ft8Jt9Version::clearCache();
+#endif
 }
 
 void multithreadGate()
@@ -648,6 +679,7 @@ int main(int argc, char** argv)
     savedSlots();
     replayFiles();
     versionGate();
+    incompatibleJt9();
     multithreadGate();
     crashedRunIsCleanedUp(argv[0]);
     QString jt9;

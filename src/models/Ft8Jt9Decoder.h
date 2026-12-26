@@ -4,8 +4,10 @@
 #pragma once
 
 #include "Ft8Decoder.h"
+#include "Ft8Jt9Ipc.h"
 #include "Ft8StageSchedule.h"
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -14,8 +16,8 @@ class QSharedMemory;
 
 namespace AetherSDR {
 
-// WSJT-X's own jt9 (3.0.0, 3.0.1 or 3.0.2), run as WSJT-X runs it: a child process that reads the
-// audio and its orders from shared memory (Ft8Jt9DecData.h) and prints its decodes.
+// WSJT-X's own jt9 (Ft8Jt9Version::supported), run as WSJT-X runs it: a child process that reads the
+// audio and its orders from shared memory (Ft8Jt9DecData.h, Ft8Jt9Ipc.h) and prints its decodes.
 class Ft8Jt9Decoder final : public Ft8Decoder {
     Q_OBJECT
 public:
@@ -39,7 +41,7 @@ public:
 
 private:
     dec_data_t* dd();
-    void tell(int stage, int start, int done);   // jt9's ipc[3]; -1 leaves a field as it is
+    void withLock(const std::function<void()>& fn);   // under the memory's lock, where this jt9 uses it
     void startStage(int stage);
     void finishStage();
     void readLines();
@@ -49,6 +51,8 @@ private:
 
     // This run's decoder: created at start, handed to the reaper at stop.
     std::unique_ptr<QSharedMemory> m_shm;
+    Ft8Jt9Ipc m_ipc;                // how this jt9 is told what to do
+    bool m_incompatible = false;    // this jt9 said that it does not know them
     std::unique_ptr<QProcess> m_proc;
     bool m_running = false;
     bool m_startDeferred = false;   // waiting for an earlier run to let go of its memory
