@@ -128,6 +128,12 @@ public:
     // bottom strip (reparenting them). Hidden in a standalone panel, which has no room for them.
     QWidget* powerControl() const;
     QLabel* watchdogLabel() const;
+    // The Tx rows and the QRZ card can be hidden (the window's View menu); a panel on its own shows both. The rows are
+    // there all the same while Auto is off, when nothing else picks the message. With the card
+    // hidden no station is looked up.
+    void setTxRowsWanted(bool on);
+    bool txRowsForced() const;
+    void setQrzShown(bool on);
     // The window's own persisted state, written into `t` (the other fields of `t` are left alone).
     void collect(Ft8ToolConfig::Transmit& t) const;
     // The next serial number a contest sends. The box shows only in a contest that uses one.
@@ -268,6 +274,7 @@ private:
     void bumpOffsets(int rxDelta, int txDelta);
     bool txUsable() const;
     void applyUsable();
+    void placeTxRows();
     void setEnableChecked(bool on);
     QString stateText() const;
     int compactHeightCap() const;
@@ -284,6 +291,8 @@ private:
     Ft8ToolConfig::Logging m_log;       // the Logging page's
     Ft8ToolConfig::Contest m_contest;   // the Special Operating Activity page's
     bool m_hound = false;
+    bool m_txRowsWanted = true;
+    QWidget* m_txColumn{nullptr};       // Tx1 to Tx6
     Ft8Mode m_mode = Ft8Mode::Ft8;
     QString m_myCall;
     QString m_myGrid;

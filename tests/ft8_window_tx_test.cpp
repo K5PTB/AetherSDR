@@ -36,7 +36,11 @@
 #include <QGeoView/QGVProjection.h>
 
 #include <QAction>
+#include <QAction>
 #include <QApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMenu>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -498,6 +502,15 @@ void sentLive()
     const FlatMap m(r);
     if (!markers.isEmpty()) { m.doubleClick(m.at(markers.last().lat, markers.last().lon)); }
     check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW"), "Sent: a double-click on a station that reported me calls nobody");
+    r.window->refreshSlice();   // the window's tick
+    check(client.isRunning(), "(the reports are asked for)");
+    auto* map = r.window->findChild<QAction*>(QStringLiteral("ft8ViewMap"));
+    map->trigger();
+    r.window->refreshSlice();
+    check(!client.isRunning(), "with the map hidden PSK Reporter is not asked");
+    map->trigger();
+    r.window->refreshSlice();
+    check(client.isRunning(), "...and is again with the map");
     r.window->setHeardByClient(nullptr);
 }
 
@@ -852,6 +865,103 @@ void controlsLayout()
     }
 }
 
+// View: every panel named, the ones that can be hidden, where RX/QSO is, and that the next window has it the same.
+void viewMenu()
+{
+    const auto saved = [] {
+        return Ft8Panels::fromJson(QJsonDocument::fromJson(AppSettings::instance().value(QStringLiteral("Ft8WindowLayout")).toString().toUtf8())
+                                       .object().value(QLatin1String("panels")).toObject());
+    };
+    const auto plain = [](Ft8ToolConfig& c) {
+        c.contest = {};
+        c.transmit.autoSeq = true;
+        c.decoder.labelDoubleClick = false;
+        c.decoder.mode = QStringLiteral("FT8");
+    };
+    AppSettings::instance().setValue(QStringLiteral("Ft8WindowLayout"), QString());
+    {
+        Rig r(plain);
+        auto* menu = r.w<QMenu>("ft8ViewMenu");
+        check(menu && r.w<QPushButton>("ft8ViewBtn")->menu() == menu, "(View has its menu)");
+        const auto act = [&](const char* name) {
+            emit menu->aboutToShow();
+            return menu->findChild<QAction*>(QLatin1String(name));
+        };
+        const auto pick = [&](const char* name) { act(name)->trigger(); settle(50); };
+        const auto shown = [&](const char* name) { return r.w<QWidget>(name)->isVisible(); };
+        for (const char* name : {"ft8ViewWaterfall", "ft8ViewRxQso", "ft8ViewControls"})
+            check(act(name)->isChecked() && !act(name)->isEnabled() && act(name)->toolTip() == QLatin1String("Always shown"),
+                  "the waterfall, RX/QSO and the controls: ticked, greyed, and why");
+        check(shown("ft8Map") && r.band()->isVisible() && shown("ft8QrzCard") && !shown("ft8QsoTxColumn"), "at first all is shown but Tx1 to Tx6");
+        check(act("ft8ViewMap")->isChecked() && act("ft8ViewActivity")->isChecked() && act("ft8ViewQrz")->isChecked()
+                  && !act("ft8ViewTxRows")->isChecked() && act("ft8ViewRxBelow")->isChecked(), "...and the menu says so");
+        auto* waterfall = r.w<Ft8WaterfallWidget>("ft8Waterfall");
+        const auto at = [&](QWidget* w) { return w->mapTo(r.window.get(), QPoint(0, 0)); };
+        check(at(r.rx()).y() > at(waterfall).y() + waterfall->height(), "RX/QSO is below the waterfall");
+
+        check(!act("ft8ViewRxBeside")->isChecked(), "...one place for RX/QSO, not both");
+        pick("ft8ViewRxBeside");
+        check(at(r.rx()).x() > at(waterfall).x() + waterfall->width() - 1 && at(r.rx()).y() < at(waterfall).y() + waterfall->height(), "...or beside it");
+        check(at(r.w<QWidget>("ft8Map")).y() > at(waterfall).y() + waterfall->height() && r.window->minimumSizeHint().width() <= 1024,
+              "...with the map in its place below, still on a 1024-wide screen");
+        check(act("ft8ViewRxBeside")->isChecked() && !act("ft8ViewRxBelow")->isChecked(), "...and only that is ticked");
+        pick("ft8ViewRxBelow");
+        check(at(r.rx()).y() > at(waterfall).y() + waterfall->height() && at(r.w<QWidget>("ft8Map")).y() < at(waterfall).y() + waterfall->height(), "...and back");
+
+        // Auto off: nothing else picks the message, so the rows are there whatever the menu says.
+        r.w<QPushButton>("ft8AutoSeq")->setChecked(false);
+        check(shown("ft8QsoTxColumn") && act("ft8ViewTxRows")->isChecked() && !act("ft8ViewTxRows")->isEnabled(), "without Auto the Tx rows are shown, and can't be hidden");
+        r.w<QPushButton>("ft8AutoSeq")->setChecked(true);
+        check(!shown("ft8QsoTxColumn"), "...with it they go again");
+        pick("ft8ViewTxRows");
+        check(shown("ft8QsoTxColumn"), "the operator can have them all the time");
+        pick("ft8ViewTxRows");
+
+        // The three panels alone: one column.
+        check(!waterfall->labelDoubleClickEnabled(), "(the callsigns on the waterfall can't be double-clicked: the setting is off)");
+        for (const char* name : {"ft8ViewMap", "ft8ViewActivity", "ft8ViewQrz"}) pick(name);
+        check(!shown("ft8Map") && !r.band()->isVisible() && !shown("ft8QrzCard") && shown("ft8Waterfall") && r.rx()->isVisible() && shown("ft8EnableTx"),
+              "the map, Band activity and the QRZ card are hidden");
+        check(waterfall->labelDoubleClickEnabled(), "without Band activity the callsigns on the waterfall can be double-clicked");
+        r.window->resize(r.window->minimumSizeHint());
+        settle();
+        auto* strip = r.w<QWidget>("ft8BottomStrip");
+        const auto y = [&](const char* name) { return r.w<QWidget>(name)->mapTo(strip, QPoint(0, 0)).y(); };
+        check(r.window->width() <= 600 && waterfall->width() >= 480, "the window is one narrow column");
+        check(y("ft8SlotClock") > y("ft8SettingsBtn") + r.w<QWidget>("ft8SettingsBtn")->height() / 2 && r.w<QWidget>("ft8SlotClock")->width() >= 225,
+              "...its foot takes a second line, and the clock is whole");
+        r.window->resize(1200, 800);
+        settle();
+        check(std::abs(y("ft8SlotClock") - y("ft8SettingsBtn")) < 10, "...and one line in a wide window");
+        pick("ft8ViewRxBeside");
+        check(!r.w<QWidget>("ft8BottomSplit")->isVisible() && r.rx()->isVisible(), "beside the waterfall with nothing below: one row");
+        check(saved() == Ft8Panels{false, false, false, false, true}, "all of it is saved");
+        r.window->hide();
+    }
+    {
+        Rig r(plain);
+        check(!r.w<QWidget>("ft8Map")->isVisible() && !r.band()->isVisible() && !r.w<QWidget>("ft8QrzCard")->isVisible() && r.rx()->isVisible(),
+              "the next window has the same panels");
+        {
+            auto* menu = r.w<QMenu>("ft8ViewMenu");
+            emit menu->aboutToShow();
+            auto* waterfall = r.w<QWidget>("ft8Waterfall");
+            check(r.rx()->mapTo(r.window.get(), QPoint(0, 0)).x() > waterfall->mapTo(r.window.get(), QPoint(0, 0)).x() + waterfall->width() - 1
+                      && menu->findChild<QAction*>(QStringLiteral("ft8ViewRxBeside"))->isChecked()
+                      && !menu->findChild<QAction*>(QStringLiteral("ft8ViewRxBelow"))->isChecked(),
+                  "...and RX/QSO in the same place, the menu too");
+        }
+        r.window->findChild<QMenu*>(QStringLiteral("ft8ViewMenu"))->findChild<QAction*>(QStringLiteral("ft8ViewReset"))->trigger();
+        settle();
+        check(r.w<QWidget>("ft8Map")->isVisible() && r.band()->isVisible() && r.w<QWidget>("ft8QrzCard")->isVisible() && saved() == Ft8Panels{},
+              "Reset layout brings everything back");
+        auto* waterfall = r.w<Ft8WaterfallWidget>("ft8Waterfall");
+        check(!waterfall->labelDoubleClickEnabled(), "...and the setting for the callsigns counts again");
+        r.window->hide();
+    }
+    AppSettings::instance().setValue(QStringLiteral("Ft8WindowLayout"), QString());
+}
+
 // "Next:" under the RX/QSO pane.
 void nextTransmission()
 {
@@ -962,6 +1072,7 @@ int main(int argc, char** argv)
     uploads();
     size();
     controlsLayout();
+    viewMenu();
     nextTransmission();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

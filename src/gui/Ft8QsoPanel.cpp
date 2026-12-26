@@ -393,9 +393,11 @@ void Ft8QsoPanel::build()
     fitToContent(m_genStd);
     grid->addWidget(m_genStd, 0, 1, 1, 2, Qt::AlignLeft);
     grid->setRowStretch(7, 1);
+    m_txColumn = middle;
     root->addWidget(middle, 0);
     m_qrz = new Ft8QrzCard(this);
     root->addWidget(m_qrz, 0);   // as tall as the controls on the left
+    root->addStretch(0);         // the room at the right without the Tx rows (placeTxRows)
     m_next[5]->setChecked(true);
     m_tx5->setToolTip(tr("Tx5: 73 or a macro (Settings, Tx Macros). Double-click Next or Tx5 to remake it."));
     m_next[0]->setToolTip(tr("Send Tx1 next (Ctrl+1). Double-click to leave Tx1 out and start at Tx2."));
@@ -712,8 +714,39 @@ void Ft8QsoPanel::setReplaying(bool on)
     refreshState();
 }
 
+bool Ft8QsoPanel::txRowsForced() const
+{
+    return !m_autoSeq->isChecked();
+}
+
+void Ft8QsoPanel::setTxRowsWanted(bool on)
+{
+    m_txRowsWanted = on;
+    placeTxRows();
+}
+
+// Without the Tx rows the card is next to the controls, and grows to its widest before any room is left at the right.
+void Ft8QsoPanel::placeTxRows()
+{
+    const bool shown = m_txRowsWanted || txRowsForced();
+    m_txColumn->setVisible(shown);
+    auto* root = static_cast<QHBoxLayout*>(layout());
+    root->setStretch(0, shown ? 1 : 0);
+    root->setStretch(root->indexOf(m_qrz), shown ? 0 : 100);
+    root->setStretch(root->count() - 1, shown ? 0 : 1);
+}
+
+void Ft8QsoPanel::setQrzShown(bool on)
+{
+    if (on == !m_qrz->isHidden()) return;
+    m_qrz->setVisible(on);
+    m_lookupCall.clear();   // the station worked meanwhile
+    updateLookup(true);
+}
+
 void Ft8QsoPanel::applyUsable()
 {
+    placeTxRows();
     const bool usable = txUsable();
     QString why;
     if (m_replaying) {
@@ -1446,7 +1479,7 @@ void Ft8QsoPanel::updateLookup(bool now)
         refreshCard();
         return;
     }
-    if (!m_lookup) {
+    if (!m_lookup || m_qrz->isHidden()) {   // no lookup for a card that is not shown
         m_qrz->showLocal(key);
         refreshCard();
         return;

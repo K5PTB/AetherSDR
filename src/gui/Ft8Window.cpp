@@ -52,6 +52,7 @@
 #include <QJsonObject>
 #include <QUrl>
 #include <QMap>
+#include <QActionGroup>
 #include <QMenu>
 #include <QComboBox>
 #include <QKeyEvent>
@@ -126,6 +127,10 @@ const char kActivityColsKey[] = "activityColumns";
 const char kRxColsKey[] = "rxColumns";
 const char kTopSplitKey[] = "topSplit";
 const char kPaneSplitKey[] = "paneSplit";
+// The same two with RX/QSO beside the waterfall: another arrangement, with shares of its own.
+const char kTopBesideSplitKey[] = "topSplitRxBeside";
+const char kPaneBesideSplitKey[] = "paneSplitRxBeside";
+const char kPanelsKey[] = "panels";
 
 QJsonObject savedLayout()
 {
@@ -261,6 +266,57 @@ static void showAboutFt8(QWidget* window)
     box->setDefaultButton(box->addButton(QObject::tr("OK"), CanonMessageBox::Role::Accept));
     box->open();
 }
+
+// The bottom strip: two groups on one line, or on two when the window is too narrow for one.
+class WrappingStrip : public QWidget {
+public:
+    explicit WrappingStrip(QWidget* parent) : QWidget(parent)
+    {
+        m_lines = new QBoxLayout(QBoxLayout::LeftToRight, this);
+        m_lines->setContentsMargins(0, 0, 0, 0);
+        m_lines->setSpacing(kGap);
+        for (QHBoxLayout** group : {&m_first, &m_second}) {
+            *group = new QHBoxLayout;
+            (*group)->setSpacing(kGap);
+            m_lines->addLayout(*group, group == &m_first ? 1 : 0);
+        }
+    }
+    QHBoxLayout* first() const { return m_first; }
+    QHBoxLayout* second() const { return m_second; }
+    // As narrow as the wider group: the window may shrink to that, and the strip then takes a second line.
+    QSize minimumSizeHint() const override
+    {
+        return {std::max(m_first->minimumSize().width(), m_second->minimumSize().width()), m_lines->minimumSize().height()};
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QWidget::resizeEvent(event);
+        wrap();
+    }
+    bool event(QEvent* event) override
+    {
+        const bool done = QWidget::event(event);
+        if (event->type() == QEvent::LayoutRequest) wrap();   // the watchdog came or went
+        return done;
+    }
+
+private:
+    void wrap()
+    {
+        const bool two = width() < m_first->minimumSize().width() + kGap + m_second->minimumSize().width();
+        const auto direction = two ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+        if (m_lines->direction() == direction) return;
+        m_lines->setDirection(direction);
+        updateGeometry();
+    }
+
+    static constexpr int kGap = 10;
+    QBoxLayout* m_lines;
+    QHBoxLayout* m_first{nullptr};
+    QHBoxLayout* m_second{nullptr};
+};
 
 // The header's credit to WSJT-X, right-justified against the close button: one line, with WSJT-X's own copyright
 // notice in its tooltip, and in a message box on a click (as WSJT-X's Help > Copyright Notice shows it).
@@ -484,8 +540,8 @@ QPushButton[big="true"], QComboBox[big="true"] { font-size: 15px; font-weight: 7
 QComboBox { combobox-popup: 0; }
 /* The dial is on none of the frequency list's entries: the band selector says "Other" in bold red (syncBandCombo). */
 QComboBox[offList="true"] { color: {{color.accent.danger}}; font-weight: 700; }
-/* File is a push button with a menu, like Settings beside it; no arrow. */
-QPushButton#ft8FileBtn::menu-indicator { image: none; width: 0px; }
+/* File and View are push buttons with a menu, like Settings beside them; no arrow. */
+QPushButton#ft8FileBtn::menu-indicator, QPushButton#ft8ViewBtn::menu-indicator { image: none; width: 0px; }
 QFrame#ft8QrzCard {
     background: {{color.canon.nested}};
     border: 1px solid {{color.canon.line}};
@@ -672,6 +728,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         saveSoon();
     });
     QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_rxAllChip, m_cqChip, m_bpChip, m_clearChip});
+    m_activityCard = activityCard;
 
     m_qso = makeTable(bodyWidget());
     // The operator's column widths: a drag marks the table (the Message column stops following the pane) and
@@ -706,7 +763,6 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     updateRxSubtitle();
     m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
     m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
-    m_waterfall->setLabelDoubleClickEnabled(m_model->config().decoder.labelDoubleClick);
     connect(m_waterfall, &Ft8WaterfallWidget::rxOffsetClicked, this, &Ft8Window::onRxOffsetClicked);
     // Shift-click or right-click: Tx only; Ctrl-click: both (CPlotter::mouseReleaseEvent). The Tx offset stays where
     // it is while its box is disabled (setFreq4).
@@ -724,17 +780,16 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_lotw = new Ft8LotwUsers(this);
     m_lotw->load(m_model->config().highlight.lotwUrl);
 
+    // Two rows of two; applyPanels() puts the map and RX/QSO in the second place of one row or the other.
+    m_waterfallCard = waterfallCard;
+    m_mapCard = mapCard;
+    m_qsoCard = qsoCard;
     auto* top = new QSplitter(Qt::Horizontal, bodyWidget());
     top->setObjectName(QStringLiteral("ft8TopSplit"));
     top->addWidget(waterfallCard);
-    top->addWidget(mapCard);
-    top->setStretchFactor(0, 3);
-    top->setStretchFactor(1, 2);
     auto* bottom = new QSplitter(Qt::Horizontal, bodyWidget());
+    bottom->setObjectName(QStringLiteral("ft8BottomSplit"));
     bottom->addWidget(activityCard);
-    bottom->addWidget(qsoCard);
-    bottom->setStretchFactor(0, 3);
-    bottom->setStretchFactor(1, 2);
     auto* panes = new QSplitter(Qt::Vertical, bodyWidget());
     panes->addWidget(top);
     panes->addWidget(bottom);
@@ -746,6 +801,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     }
     root->addWidget(panes, 1);
     m_topSplit = top;
+    m_bottomSplit = bottom;
     m_paneSplit = panes;
     m_splitTimer = new QTimer(this);
     m_splitTimer->setSingleShot(true);
@@ -760,9 +816,12 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_waterfall->setTxOffset(m_qsoPanel->txOffset());
     root->addWidget(m_qsoPanel);
     buildStationControls();
+    buildViewMenu();
     root->addWidget(buildBottomStrip());
     m_activity->viewport()->installEventFilter(this);
     m_qso->viewport()->installEventFilter(this);
+    m_panels = Ft8Panels::fromJson(savedLayout().value(QLatin1String(kPanelsKey)).toObject());
+    applyPanels();
     m_qsoPanel->useLookupService();
     connect(m_qsoPanel, &Ft8QsoPanel::stateChanged, this, [this](const QString&, bool keyed) { showNextTx(keyed); });
     connect(m_qsoPanel, &Ft8QsoPanel::sequencingChanged, this, &Ft8Window::onPanelSequencingChanged);
@@ -1377,23 +1436,26 @@ void Ft8Window::buildStationControls()
     m_settingsBtn->setToolTip(tr("My call and grid, decoder, waterfall range and the rest"));
     m_settingsBtn->setAccessibleName(tr("FT8 settings"));
     connect(m_settingsBtn, &QPushButton::clicked, this, &Ft8Window::openSettings);
-    for (QWidget* w : {static_cast<QWidget*>(m_fileBtn), static_cast<QWidget*>(m_settingsBtn)}) {
-        w->setProperty("compact", true);
-        w->setSizePolicy(QSizePolicy::Fixed, w->sizePolicy().verticalPolicy());
+    m_panelsBtn = new QPushButton(tr("View"), bodyWidget());
+    m_panelsBtn->setObjectName(QStringLiteral("ft8ViewBtn"));
+    m_panelsBtn->setAutoDefault(false);
+    m_panelsBtn->setToolTip(tr("Which panels are shown, and where"));
+    for (QPushButton* b : {m_fileBtn, m_panelsBtn, m_settingsBtn}) {
+        b->setProperty("compact", true);
+        b->setSizePolicy(QSizePolicy::Fixed, b->sizePolicy().verticalPolicy());
     }
     m_qsoPanel->setStationControls(m_band, m_mode);
 }
 
-// The bottom strip, along the window's foot: File and Settings at the left; the Tx power, the Rx gain, the input
+// The bottom strip, along the window's foot (two lines in a narrow window): File, View and Settings at the left; the Tx power, the Rx gain, the input
 // level meter, the slot clock and the Tx watchdog at the right. The power and the watchdog are the QSO panel's.
 QWidget* Ft8Window::buildBottomStrip()
 {
-    auto* strip = new QWidget(bodyWidget());
+    auto* strip = new WrappingStrip(bodyWidget());
     strip->setObjectName(QStringLiteral("ft8BottomStrip"));
-    auto* row = new QHBoxLayout(strip);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(10);
+    QHBoxLayout* row = strip->first();
     row->addWidget(m_fileBtn);
+    row->addWidget(m_panelsBtn);
     row->addWidget(m_settingsBtn);
     row->addStretch(1);
     QWidget* pwr = m_qsoPanel->powerControl();
@@ -1427,6 +1489,7 @@ QWidget* Ft8Window::buildBottomStrip()
         showRxGain();
         connect(m_rxGain, &QSlider::valueChanged, this, &Ft8Window::onRxGainMoved);
     }
+    row = strip->second();
     m_meter = new Ft8InputMeter(strip);
     row->addWidget(m_meter);
     m_clock = new Ft8SlotClock(strip);
@@ -1481,6 +1544,132 @@ constexpr int kMinShare = 150;
 constexpr int kMaxShare = 850;
 }
 
+// ---- the View menu --------------------------------------------------------------------------
+
+// Every panel is named. The three that are always shown are ticked and greyed, so that it is plain they can't be hidden.
+void Ft8Window::buildViewMenu()
+{
+    auto* menu = new QMenu(m_panelsBtn);
+    menu->setObjectName(QStringLiteral("ft8ViewMenu"));
+    menu->setToolTipsVisible(true);
+    const auto item = [&](const QString& text, const char* name) {
+        QAction* a = menu->addAction(text);
+        a->setObjectName(QLatin1String(name));
+        a->setCheckable(true);
+        a->setChecked(true);
+        return a;
+    };
+    for (const auto& [text, name] : {std::pair{tr("Waterfall"), "ft8ViewWaterfall"}, std::pair{tr("RX/QSO"), "ft8ViewRxQso"},
+                                     std::pair{tr("Controls"), "ft8ViewControls"}}) {
+        QAction* a = item(text, name);
+        a->setEnabled(false);
+        a->setToolTip(tr("Always shown"));
+    }
+    menu->addSeparator();
+    const auto choice = [&](const QString& text, const char* name, bool Ft8Panels::* field) {
+        QAction* a = item(text, name);
+        connect(a, &QAction::triggered, this, [this, field](bool on) {
+            Ft8Panels p = m_panels;
+            p.*field = on;
+            setPanels(p);
+        });
+        return a;
+    };
+    QAction* map = choice(tr("Map"), "ft8ViewMap", &Ft8Panels::map);
+    QAction* activity = choice(tr("Band activity"), "ft8ViewActivity", &Ft8Panels::activity);
+    QAction* qrz = choice(tr("QRZ card"), "ft8ViewQrz", &Ft8Panels::qrz);
+    QAction* txRows = choice(tr("Tx1 to Tx6"), "ft8ViewTxRows", &Ft8Panels::txRows);
+    menu->addSeparator();
+    auto* place = new QActionGroup(menu);
+    QAction* below = item(tr("RX/QSO below the waterfall"), "ft8ViewRxBelow");
+    QAction* beside = item(tr("RX/QSO beside the waterfall"), "ft8ViewRxBeside");
+    beside->setChecked(false);   // a group doesn't clear a tick that was there before it: both would stay
+    for (QAction* a : {below, beside}) {
+        place->addAction(a);
+        connect(a, &QAction::triggered, this, [this, a, beside] {
+            Ft8Panels p = m_panels;
+            p.rxBeside = a == beside;
+            setPanels(p);
+        });
+    }
+    menu->addSeparator();
+    QAction* reset = menu->addAction(tr("Reset layout"), this, &Ft8Window::resetLayout);
+    reset->setObjectName(QStringLiteral("ft8ViewReset"));
+    reset->setToolTip(tr("The panels, their sizes and the column widths as they came"));
+    // What each says now. One that is needed whatever the operator chose is ticked and greyed, and says why.
+    connect(menu, &QMenu::aboutToShow, this, [=, this] {
+        map->setChecked(m_panels.map);
+        activity->setChecked(m_panels.activity);
+        qrz->setChecked(m_panels.qrz);
+        const bool forced = m_qsoPanel->txRowsForced();
+        txRows->setChecked(m_panels.txRows || forced);
+        txRows->setEnabled(!forced);
+        txRows->setToolTip(forced ? tr("Shown while Auto is off") : QString());
+        (m_panels.rxBeside ? beside : below)->setChecked(true);
+    });
+    m_panelsBtn->setMenu(menu);
+}
+
+void Ft8Window::setPanels(const Ft8Panels& panels)
+{
+    if (panels == m_panels) return;
+    if (m_splitRestored) saveSplitters();   // the shares of the arrangement left
+    m_panels = panels;
+    QJsonObject layout = savedLayout();
+    layout.insert(QLatin1String(kPanelsKey), m_panels.toJson());
+    saveLayout(layout);
+    applyPanels();
+    if (m_splitRestored) QTimer::singleShot(0, this, &Ft8Window::applySplitters);   // once the panes have their sizes
+}
+
+void Ft8Window::applyPanels()
+{
+    if (!m_bottomSplit || !m_qsoPanel) return;   // not built yet
+    QWidget* besideWaterfall = m_panels.rxBeside ? m_qsoCard : m_mapCard;
+    QWidget* belowWaterfall = m_panels.rxBeside ? m_mapCard : m_qsoCard;
+    if (m_topSplit->indexOf(besideWaterfall) != 1 || m_bottomSplit->indexOf(belowWaterfall) != 1) {
+        m_topSplit->insertWidget(1, besideWaterfall);
+        m_bottomSplit->insertWidget(1, belowWaterfall);
+        for (QSplitter* s : {m_topSplit, m_bottomSplit}) {
+            s->setStretchFactor(0, 3);
+            s->setStretchFactor(1, 2);
+        }
+    }
+    m_mapCard->setVisible(m_panels.map);
+    m_activityCard->setVisible(m_panels.activity);
+    m_qsoCard->setVisible(true);
+    m_bottomSplit->setVisible(m_panels.activity || !m_panels.rxBeside || m_panels.map);
+    m_qsoPanel->setTxRowsWanted(m_panels.txRows);
+    m_qsoPanel->setQrzShown(m_panels.qrz);
+    applyLabelClicks();
+}
+
+// Without Band activity the callsigns on the waterfall are what there is to double-click, whatever the setting says.
+void Ft8Window::applyLabelClicks()
+{
+    m_waterfall->setLabelDoubleClickEnabled(m_model->config().decoder.labelDoubleClick || m_activityCard->isHidden());
+}
+
+void Ft8Window::resetLayout()
+{
+    m_splitTimer->stop();
+    m_colTimer->stop();
+    m_panels = {};
+    saveLayout({});
+    applyPanels();
+    for (QTableWidget* t : {m_activity, m_qso}) {
+        applyColumnWidths(t);
+        fitMessageColumn(t);
+    }
+    const auto share = [](QSplitter* s, int first, int second) {
+        const int total = s->orientation() == Qt::Horizontal ? s->width() : s->height();
+        s->setSizes({total * first / (first + second), total * second / (first + second)});
+    };
+    share(m_topSplit, 3, 2);
+    share(m_bottomSplit, 3, 2);
+    share(m_paneSplit, 1, 1);
+}
+
 void Ft8Window::showEvent(QShowEvent* event)
 {
     CanonWindow::showEvent(event);
@@ -1493,17 +1682,28 @@ void Ft8Window::restoreSplitters()
 {
     if (m_splitRestored) return;
     m_splitRestored = true;
-    const auto apply = [layout = savedLayout()](QSplitter* s, const char* key) {
-        const int share = layout.value(QLatin1String(key)).toInt();
+    applySplitters();
+}
+
+void Ft8Window::applySplitters()
+{
+    const auto apply = [layout = savedLayout()](QSplitter* s, const char* key, int unsaved) {
+        const int share = layout.value(QLatin1String(key)).toInt(unsaved);
         if (share <= 0) return;   // nothing saved: the stretch factors' layout stands
+        if (s->count() < 2 || s->widget(0)->isHidden() || s->widget(1)->isHidden()) return;   // one pane has it all
         const QList<int> now = s->sizes();
         const int total = now.value(0) + now.value(1);
         if (total <= 0) return;
         const int first = total * std::clamp(share, kMinShare, kMaxShare) / 1000;
         s->setSizes({first, total - first});
     };
-    apply(m_topSplit, kTopSplitKey);
-    apply(m_paneSplit, kPaneSplitKey);
+    if (m_panels.rxBeside) {
+        apply(m_topSplit, kTopBesideSplitKey, 600);
+        apply(m_paneSplit, kPaneBesideSplitKey, 500);
+    } else {
+        apply(m_topSplit, kTopSplitKey, 0);
+        apply(m_paneSplit, kPaneSplitKey, 0);
+    }
 }
 
 void Ft8Window::saveSplitters()
@@ -1512,13 +1712,14 @@ void Ft8Window::saveSplitters()
     if (!m_splitRestored) return;   // never write the constructed layout over the saved one
     QJsonObject layout = savedLayout();
     const auto store = [&layout](QSplitter* s, const char* key) {
+        if (s->count() < 2 || s->widget(0)->isHidden() || s->widget(1)->isHidden()) return;   // no share to keep
         const QList<int> now = s->sizes();
         const int total = now.value(0) + now.value(1);
         if (total <= 0) return;
         layout.insert(QLatin1String(key), std::clamp(now.value(0) * 1000 / total, kMinShare, kMaxShare));
     };
-    store(m_topSplit, kTopSplitKey);
-    store(m_paneSplit, kPaneSplitKey);
+    store(m_topSplit, m_panels.rxBeside ? kTopBesideSplitKey : kTopSplitKey);
+    store(m_paneSplit, m_panels.rxBeside ? kPaneBesideSplitKey : kPaneSplitKey);
     saveLayout(layout);
 }
 
@@ -1990,7 +2191,7 @@ void Ft8Window::applyWaterfallConfig(const Ft8ToolConfig& cfg)
     m_waterfall->setConfig(m_model->config().waterfall);
     m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
     m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
-    m_waterfall->setLabelDoubleClickEnabled(m_model->config().decoder.labelDoubleClick);
+    applyLabelClicks();
     applyMapClicks();
     m_qsoPanel->setRxOffset(m_model->config().decoder.rxOffsetHz);
     updateRxSubtitle();
@@ -2213,6 +2414,10 @@ void Ft8Window::setHeardByClient(PskReporterClient* client)
 void Ft8Window::syncHeardBy()
 {
     if (!m_heardByClient || !m_heardByOn) return;
+    if (!m_panels.map) {   // nobody sees the reports
+        if (m_heardByClient->isRunning()) m_heardByClient->stop();
+        return;
+    }
     const QString call = m_model->myCall().trimmed().toUpper();
     if (m_heardByClient->isRunning() && m_heardByClient->callsign() == call) return;
     if (call.isEmpty()) {

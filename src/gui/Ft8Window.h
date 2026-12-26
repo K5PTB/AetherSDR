@@ -11,6 +11,7 @@
 // The window keys nothing itself: MainWindow gives it the transmit engine (setTxController), and hiding it halts
 // transmit and clears every arm (RFC #8044, condition 2).
 
+#include "Ft8Panels.h"
 #include "CanonWindow.h"
 #include "models/Ft8Alerts.h"
 #include "models/Ft8DecodeFilter.h"
@@ -126,11 +127,17 @@ private:
     bool hound() const { return ft8Hound(m_model->config().contest, m_model->mode()); }
     void buildStationControls();
     QWidget* buildBottomStrip();
+    void buildViewMenu();
+    void setPanels(const Ft8Panels& panels);   // the operator's choice: applied and saved
+    void applyPanels();
+    void applyLabelClicks();
+    void resetLayout();
     QWidget* makeCard(const QString& title, QLabel** subtitle, QWidget* content,
                       const QList<QWidget*>& headerRight = {});
     // The two main splitters' positions, kept as the first pane's share of the whole (so a window of
     // another size does not collapse a pane), in AppSettings next to the geometry key.
     void restoreSplitters();
+    void applySplitters();
     void saveSplitters();
     void onRunningChanged(bool running);
     void onSlotStarted(int slotUtc, const QString& band, double dialMhz, bool decoding);
@@ -290,8 +297,15 @@ private:
     QToolButton* m_displayBtn{nullptr};
     QFrame* m_displayPanel{nullptr};
     QTimer* m_saveTimer{nullptr};     // debounces saving the look controls
-    QSplitter* m_topSplit{nullptr};   // waterfall | map
-    QSplitter* m_paneSplit{nullptr};  // that row over everything below it
+    Ft8Panels m_panels;               // what the View menu shows, and where RX/QSO is
+    QWidget* m_waterfallCard{nullptr};
+    QWidget* m_mapCard{nullptr};
+    QWidget* m_activityCard{nullptr};
+    QWidget* m_qsoCard{nullptr};
+    QSplitter* m_topSplit{nullptr};     // waterfall | map, or waterfall | RX/QSO
+    QSplitter* m_bottomSplit{nullptr};  // Band activity | RX/QSO, or Band activity | map
+    QSplitter* m_paneSplit{nullptr};    // the first over the second
+    QPushButton* m_panelsBtn{nullptr};  // View
     QTimer* m_colTimer{nullptr};      // debounces saving the column widths
     QVector<int> m_colDefault[2];     // each table's computed default widths (Band activity, Rx Frequency)
     int m_columnsBusy = 0;            // the window is setting column widths itself, not the operator

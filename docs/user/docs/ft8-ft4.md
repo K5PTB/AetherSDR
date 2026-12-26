@@ -150,7 +150,7 @@ Each is off when the window opens. **Halt TX**, a watchdog, a transmit fault, a 
 
 ### The messages
 
-The window makes **Tx1** to **Tx6** for each contact, and **Auto** picks among them. You need the rows only to step in, or without **Auto**. Under **Messages** on the **Transmit** page of the settings you can leave out **Tx1**, choose **RRR** or **RR73** for **Tx4**, and choose a sign-off for **Tx5** from your **Tx Macros**. The sign-off must contain the word `73`.
+The window makes **Tx1** to **Tx6** for each contact, and **Auto** picks among them. You need the rows only to step in, or without **Auto**. Show them with **View > Tx1 to Tx6**. Under **Messages** on the **Transmit** page of the settings you can leave out **Tx1**, choose **RRR** or **RR73** for **Tx4**, and choose a sign-off for **Tx5** from your **Tx Macros**. The sign-off must contain the word `73`.
 
 ### Stopping
 
@@ -251,6 +251,16 @@ Some DXpeditions use FT8's Fox and Hound mode: one station, the Fox, answers sev
 - The window decodes only below 1000 Hz, where the Fox is. **Rx All** above **Band activity** shows the other Hounds too.
 
 ## Reference
+
+### View menu
+
+**View**, at the bottom of the window, chooses the panels. The waterfall, **RX/QSO** and the controls are always shown. You can hide the map, **Band activity**, the QRZ card and **Tx1 to Tx6**.
+
+- **Tx1 to Tx6** starts hidden. The rows appear by themselves while **Auto** is off, because you then choose each message.
+- With **Band activity** hidden, double-click a callsign on the waterfall to answer it.
+- While the map is hidden, the window doesn't ask PSK Reporter who heard you. While the QRZ card is hidden, it doesn't look stations up.
+- **RX/QSO beside the waterfall** gives a short, wide window. **RX/QSO below the waterfall** gives a tall, narrow one when the other panels are hidden.
+- **Reset layout** brings back the panels, their sizes and the column widths.
 
 ### File menu
 

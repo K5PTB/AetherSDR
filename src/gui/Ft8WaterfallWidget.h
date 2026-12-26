@@ -80,6 +80,7 @@ public:
 
     // A double-click on a callsign label works its decode (Settings, default off).
     void setLabelDoubleClickEnabled(bool on) { m_labelDoubleClick = on; }
+    bool labelDoubleClickEnabled() const { return m_labelDoubleClick; }
     // A line was left out because we were transmitting. The time until the next line is cut out of the time scale, not drawn as blank rows,
     // so the waterfall carries on where it stopped and slot lines, times and labels stay true.
     void pauseForTransmit() { m_pausePending = true; }

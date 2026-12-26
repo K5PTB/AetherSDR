@@ -872,6 +872,16 @@ void qrzCard()
 
 void qrzNoLookupFunction()
 {
+    {   // A hidden card looks nobody up; shown again, it has the station worked meanwhile.
+        Rig r;
+        LookupLog log;
+        r.panel.setLookupFunction(log.fn());
+        r.panel.setQrzShown(false);
+        r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
+        check(log.calls.isEmpty(), "no lookup while the card is hidden");
+        r.panel.setQrzShown(true);
+        check(log.calls == QStringList{QStringLiteral("W1AW")} && r.panel.qrzCard()->call() == QLatin1String("W1AW"), "...one when it is shown again");
+    }
     {
         Rig r;   // no lookup function: nothing is looked up, nothing breaks
         r.panel.onDecodeDoubleClicked(dec(QStringLiteral("CQ W1AW FN31"), -8, 1000), Qt::NoModifier);
