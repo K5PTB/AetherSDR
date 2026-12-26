@@ -63,7 +63,10 @@ int main(int argc, char** argv)
     check(V::parseText("WSJT-X 3.0.0") == V{3, 0, 0}, "parse: wsjtx_app_version output 3.0.0");
     check(V::parseText("WSJT-X 3.0.2\n") == V{3, 0, 2}, "parse: 3.0.2 with a newline");
     check(V::parseText("v3.0.2-devel") == V{3, 0, 2}, "parse: v3.0.2-devel counts as 3.0.2");
-    check(V::parseText("WSJT-X 3.1.0-rc1 r7a2c") == V{3, 1, 0}, "parse: 3.1.0-rc1");
+    check(V::parseText("WSJT-X 3.1.0-rc1 r7a2c") == V{3, 1, 0, 1}, "parse: 3.1.0-rc1");
+    check(V::parseText("WSJT-X 3.2.0-rc1") == V{3, 2, 0, 1} && V::parseText("WSJT-X 3.2.0") == V{3, 2, 0},
+          "parse: 3.2.0-rc1 keeps its -rc1");
+    check(V{3, 2, 0, 1}.text() == QLatin1String("3.2.0-rc1") && V{3, 0, 2}.text() == QLatin1String("3.0.2"), "text: with its -rc1");
     check(!V::parseText("").valid() && !V::parseText("WSJT-X").valid() && !V::parseText("3.0").valid(),
           "parse: no version, or two numbers, is unknown");
     check(V::parseInfoPlist(plist("v3.0.2", "3.0.2")) == V{3, 0, 2}, "plist: CFBundleShortVersionString v3.0.2");
@@ -81,10 +84,15 @@ int main(int argc, char** argv)
     check(!V{}.supportsMultithread(), "gate: unknown is off");
     // RFC #8044 condition 1: only the releases checked are run.
     check(V{3, 0, 0}.supported() && V{3, 0, 1}.supported() && V{3, 0, 2}.supported(), "supported: 3.0.0, 3.0.1, 3.0.2");
+    check(V{3, 2, 0, 1}.supported() && V{3, 2, 0, 2}.supported() && V{3, 2, 0}.supported() && V{3, 2, 0, 1}.supportsMultithread(),
+          "supported: 3.2.0, its release candidates too, multithreaded too");
+    check(!V{3, 2, 1}.supported() && !V{3, 3, 0, 1}.supported(), "not supported: 3.2.1, 3.3.0-rc1");
+    check(V{3, 2, 0, 1}.hasGenerationIpc() && !V{3, 0, 2}.hasGenerationIpc() && !V{}.hasGenerationIpc(),
+          "control words: 3.2's from 3.2.0-rc1, 3.0's before it");
     check(!V{2, 7, 0}.supported() && !V{3, 0, 3}.supported() && !V{3, 1, 0}.supported() && !V{3, 3, 0}.supported()
               && !V{4, 0, 0}.supported() && !V{}.supported(),
           "not supported: 2.7.0 (a Linux distribution's), 3.0.3, 3.1.0, 3.3.0, 4.0.0, unknown");
-    check(V::supportedText() == QLatin1String("3.0.0, 3.0.1 and 3.0.2"), "supported: the text the messages use");
+    check(V::supportedText() == QLatin1String("3.0.0, 3.0.1, 3.0.2 and 3.2.0"), "supported: the text the messages use");
 
     // Detection from fixtures.
     QTemporaryDir tmp;

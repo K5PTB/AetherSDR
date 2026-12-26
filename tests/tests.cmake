@@ -8625,6 +8625,12 @@ target_include_directories(ft8_stage_schedule_test PRIVATE src)
 target_link_libraries(ft8_stage_schedule_test PRIVATE Qt6::Core)
 add_test(NAME ft8_stage_schedule_test COMMAND ft8_stage_schedule_test)
 
+# The control words jt9 is driven by, WSJT-X 3.0's and 3.2's. Pure header.
+add_executable(ft8_jt9_ipc_test tests/ft8_jt9_ipc_test.cpp)
+target_include_directories(ft8_jt9_ipc_test PRIVATE src)
+target_link_libraries(ft8_jt9_ipc_test PRIVATE Qt6::Core)
+add_test(NAME ft8_jt9_ipc_test COMMAND ft8_jt9_ipc_test)
+
 # Which WSJT-X release a jt9 came from, and where a stock install keeps it.
 add_executable(ft8_jt9_version_test tests/ft8_jt9_version_test.cpp)
 target_include_directories(ft8_jt9_version_test PRIVATE src)
@@ -8672,7 +8678,7 @@ set_tests_properties(ft8_window_test PROPERTIES
     TIMEOUT 120)
 
 # FT8/FT4 receive model and decoder: slots with a stand-in decoder, replay files, the accepted jt9 releases, and,
-# with an installed WSJT-X 3.0.0-3.0.2, decodes against jt9's own. Exit 77 (skipped) without one.
+# with an installed WSJT-X of a supported release, decodes against jt9's own. Exit 77 (skipped) without one.
 add_executable(ft8_receive_model_test tests/ft8_receive_model_test.cpp)
 target_include_directories(ft8_receive_model_test PRIVATE src tests)
 target_link_libraries(ft8_receive_model_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)

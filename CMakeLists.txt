@@ -1372,6 +1372,7 @@ set(MODEL_SOURCES
     src/models/Ft8Decoder.h
     src/models/Ft8Jt9Decoder.cpp
     src/models/Ft8Jt9Decoder.h
+    src/models/Ft8Jt9Ipc.h
     src/models/Ft8ReceiveModel.cpp
     src/models/Ft8Jt9Version.cpp
     src/models/Data2gReceiveModel.cpp

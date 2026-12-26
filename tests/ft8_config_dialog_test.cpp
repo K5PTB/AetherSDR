@@ -314,8 +314,8 @@ void multithreadRoundTrip()
     path->setText(QStringLiteral("/fake/jt9-unknown"));
     check(!on->isEnabled() && !find<QComboBox>(d, "ft8CfgMtCycles")->isEnabled(),
           "jt9 of unknown version: the multithreaded options are disabled");
-    // RFC #8044 condition 1: a release outside 3.0.0-3.0.2, or an unknown one, is marked not supported; 3.0.0 is not.
-    check(find<QLabel>(d, "ft8CfgJt9Version")->text().contains(QLatin1String("not supported (use WSJT-X 3.0.0, 3.0.1 and 3.0.2)")),
+    // RFC #8044 condition 1: a release outside those checked, or an unknown one, is marked not supported; 3.0.0 is not.
+    check(find<QLabel>(d, "ft8CfgJt9Version")->text().contains(QLatin1String("not supported (use WSJT-X 3.0.0, 3.0.1, 3.0.2 and 3.2.0)")),
           "jt9 of unknown version: the label says it is not supported, and which are");
     Ft8Jt9Version::setCachedForTest(QStringLiteral("/fake/jt9-330"), {3, 3, 0});
     path->setText(QStringLiteral("/fake/jt9-330"));
