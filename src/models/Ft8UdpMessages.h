@@ -85,9 +85,26 @@ struct Request {
     QColor foreground;
     bool lastPeriodOnly = false;
     QString location;           // Location
+    // Reply: the decode it names, as the Decode message sent it.
+    quint32 replyTimeMs = 0;
+    qint32 replySnr = 0;
+    double replyDeltaTime = 0;
+    quint32 replyDeltaFreq = 0;
+    QString replyMode;
+    QString replyMessage;
+    bool replyLowConfidence = false;
+    quint8 replyModifiers = 0;  // Qt's keyboard-modifier byte: Shift 0x02, Ctrl 0x04, Alt 0x08
+    // HaltTx
+    bool haltAutoOnly = false;
+    // FreeText
+    QString freeText;
+    bool freeTextSend = false;  // a field missing from the datagram reads as false (QDataStream), as in WSJT-X
     // Configure: a quint32 field left at kNotApplicable and an empty string mean "no change"
     QString cfgMode;
     quint32 cfgRxDf = kNotApplicable;
+    QString cfgDxCall;
+    QString cfgDxGrid;
+    bool cfgGenerateMessages = false;
 };
 
 // False when the datagram is not a WSJT-X message at all (magic), has a schema newer than
@@ -97,9 +114,9 @@ bool parse(const QByteArray& datagram, Request* out);
 
 // What the tool does with a request.
 enum class Disposition {
-    Accept,    // Replay, Clear, HighlightCallsign, Location, Configure
-    Refuse,    // Close and SwitchConfiguration (it never closes the program or switches configurations),
-               // AnnotationInfo (a Fox's), and the ones that transmit: Reply, HaltTx, FreeText
+    Accept,    // Replay, Clear, HighlightCallsign, Location, Reply, HaltTx, FreeText, Configure
+    Refuse,    // Close and SwitchConfiguration (it never closes the program or switches configurations), and
+               // AnnotationInfo (a Fox's)
     Ignore,    // not a request (Heartbeat, or a message only a client sends) or an unknown type
 };
 Disposition dispositionOf(Type type);

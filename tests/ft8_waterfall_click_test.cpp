@@ -26,6 +26,8 @@ private slots:
         m_w->resize(1000, 400);   // plot: x 0..999 over 100..3100 Hz (default range)
         m_w->show();
         m_spy = std::make_unique<QSignalSpy>(m_w.get(), &Ft8WaterfallWidget::rxOffsetClicked);
+        m_txSpy = std::make_unique<QSignalSpy>(m_w.get(), &Ft8WaterfallWidget::txOffsetClicked);
+        m_bothSpy = std::make_unique<QSignalSpy>(m_w.get(), &Ft8WaterfallWidget::rxTxOffsetClicked);
     }
 
     void plainClickEmitsHz()
@@ -58,6 +60,12 @@ private slots:
         axisPress.ignore();
         QApplication::sendEvent(m_w.get(), &axisPress);
         QVERIFY2(axisPress.isAccepted(), "a press on the scale strip is a click, as on the plot");
+        // The right button is a Tx offset click: its press must be accepted for its release to come back.
+        QMouseEvent right(QEvent::MouseButtonPress, at, m_w->mapToGlobal(at), Qt::RightButton, Qt::RightButton,
+                          Qt::NoModifier);
+        right.ignore();
+        QApplication::sendEvent(m_w.get(), &right);
+        QVERIFY2(right.isAccepted(), "a right press in the plot must be accepted so the release comes back");
         QMouseEvent middle(QEvent::MouseButtonPress, at, m_w->mapToGlobal(at), Qt::MiddleButton, Qt::MiddleButton,
                            Qt::NoModifier);
         middle.ignore();
@@ -78,22 +86,33 @@ private slots:
         QVERIFY(AetherSDR::Ft8WaterfallWidget::labelColor(QColor(QStringLiteral("#66ff66"))) != ink);
     }
 
-    // The scale strip carries the Rx bracket, so a click there sets the offset like the plot does.
+    // The scale strip carries the Rx/Tx brackets, so a click there sets the offsets like the plot does.
     void axisClickActsLikeThePlot()
     {
         QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, QPoint(500, 5));   // the scale strip
         QCOMPARE(m_spy->count(), 1);
         QCOMPARE(m_spy->at(0).at(0).toInt(), 1600);
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(250, 5));
+        QCOMPARE(m_txSpy->count(), 1);
+        QCOMPARE(m_txSpy->at(0).at(0).toInt(), 850);
+        QTest::mouseClick(m_w.get(), Qt::RightButton, Qt::NoModifier, QPoint(250, 5));
+        QCOMPARE(m_txSpy->count(), 2);
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ControlModifier, QPoint(750, 5));
+        QCOMPARE(m_bothSpy->count(), 1);
+        QCOMPARE(m_bothSpy->at(0).at(0).toInt(), 2350);
         QTest::mouseClick(m_w.get(), Qt::MiddleButton, Qt::NoModifier, QPoint(500, 200));
-        QTest::mouseClick(m_w.get(), Qt::RightButton, Qt::NoModifier, QPoint(500, 200));
-        QCOMPARE(m_spy->count(), 1);   // the other buttons do nothing
+        QCOMPARE(m_spy->count() + m_txSpy->count() + m_bothSpy->count(), 4);   // the middle button does nothing
     }
 
-    // The bracket is drawn on the scale strip (rows 0..21) in the theme's success accent, and nowhere on the image.
-    void bracketIsDrawnOnTheScaleStrip()
+    // The brackets are drawn on the scale strip (rows 0..21) and nowhere on the image: green
+    // (the theme's success accent) shows in the strip at the Rx offset, red at the Tx offset, and the
+    // image's top rows hold neither. Checked by a grab of the widget.
+    void bracketsAreDrawnOnTheScaleStrip()
     {
         const QColor green = AetherSDR::ThemeManager::instance().color(QStringLiteral("color.accent.success"));
+        const QColor red = AetherSDR::ThemeManager::instance().color(QStringLiteral("color.accent.danger"));
         m_w->setRxOffset(1000);
+        m_w->setTxOffset(1000);   // coincident: both must still show
         const QImage shot = m_w->grab().toImage();
         const auto count = [&](const QColor& c, int y0, int y1) {
             int n = 0;
@@ -107,8 +126,56 @@ private slots:
         };
         constexpr int kStrip = 22;
         QVERIFY2(count(green, 0, kStrip) > 20, "the Rx bracket is green on the scale strip");
+        QVERIFY2(count(red, 0, kStrip) > 20, "the Tx bracket is red on the scale strip");
         QCOMPARE(count(green, kStrip, kStrip + 40), 0);
+        QCOMPARE(count(red, kStrip, kStrip + 40), 0);
+        // Rx rides the upper half and Tx the lower, so a coincident pair does not overdraw.
         QVERIFY(count(green, 0, kStrip / 2) > 0);
+        QVERIFY(count(red, kStrip / 2, kStrip) > 0);
+    }
+
+    // plotter.cpp:887-916: Shift-click and a right click set Tx only, Ctrl-click sets both (and wins
+    // over Shift), a plain click sets Rx only.
+    void modifiersPickTheOffset()
+    {
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(500, 200));
+        QCOMPARE(m_txSpy->count(), 1);
+        QCOMPARE(m_txSpy->at(0).at(0).toInt(), 1600);
+        QCOMPARE(m_spy->count() + m_bothSpy->count(), 0);
+
+        QTest::mouseClick(m_w.get(), Qt::RightButton, Qt::NoModifier, QPoint(250, 200));
+        QCOMPARE(m_txSpy->count(), 2);
+        QCOMPARE(m_txSpy->at(1).at(0).toInt(), 850);
+        QCOMPARE(m_spy->count() + m_bothSpy->count(), 0);
+
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ControlModifier, QPoint(750, 200));
+        QCOMPARE(m_bothSpy->count(), 1);
+        QCOMPARE(m_bothSpy->at(0).at(0).toInt(), 2350);
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ControlModifier | Qt::ShiftModifier, QPoint(750, 200));
+        QCOMPARE(m_bothSpy->count(), 2);
+        QCOMPARE(m_txSpy->count(), 2);
+        QCOMPARE(m_spy->count(), 0);
+
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, QPoint(500, 200));
+        QCOMPARE(m_spy->count(), 1);
+        QCOMPARE(m_txSpy->count() + m_bothSpy->count(), 4);
+    }
+
+    void txOffsetClicksFollowTheDisableSwitch()
+    {
+        m_w->setClicksEnabled(false);
+        QTest::mouseClick(m_w.get(), Qt::RightButton, Qt::NoModifier, QPoint(500, 200));
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::ControlModifier, QPoint(500, 200));
+        QCOMPARE(m_txSpy->count() + m_bothSpy->count(), 0);
+        QTest::mouseClick(m_w.get(), Qt::RightButton, Qt::AltModifier, QPoint(500, 200));
+        QCOMPARE(m_txSpy->count(), 1);
+    }
+
+    void txOffsetIsKept()
+    {
+        QCOMPARE(m_w->txOffset(), 1500);
+        m_w->setTxOffset(2000);
+        QCOMPARE(m_w->txOffset(), 2000);
     }
 
     void disabledIgnoresPlainClick()
@@ -143,6 +210,74 @@ private slots:
         QVERIFY2(found, "a slot boundary row is drawn in the green token");
     }
 
+    // A double-click on a callsign works that decode; the very label under the pointer, so three
+    // stacked on one signal are told apart. A Settings option, default off; a mouse double-click only.
+    void labelDoubleClickPicksTheLabelUnderThePointer()
+    {
+        QSignalSpy labels(m_w.get(), &Ft8WaterfallWidget::labelDoubleClicked);
+        m_w->resize(1000, 900);   // a slot tall enough for three rows of labels
+        m_w->setMode(AetherSDR::Ft8Mode::Ft8);
+        AetherSDR::Ft8ToolConfig::Waterfall cfg;
+        cfg.showLabels = true;
+        m_w->setConfig(cfg);
+        const QVector<float> line(400, -120.0f);
+        const qint64 slot = 1765400000000LL - 1765400000000LL % 15000;
+        for (qint64 t = slot + 100; t < slot + 14000; t += 160) m_w->addLine(t, line, 6.25);
+        // Three calls on one signal: they stack in rows down the slot.
+        const QStringList calls{QStringLiteral("K1ABC"), QStringLiteral("N0XYZ"), QStringLiteral("W9WWW")};
+        for (int i = 0; i < 3; ++i)
+            m_w->addLabel(slot, 1500 + i * 4, -5 - i, calls[i], Ft8WaterfallWidget::LabelKind::Cq, QColor());
+        m_w->grab();   // a paint: the label boxes
+        QList<QRect> boxes;
+        for (const QString& c : calls) boxes << m_w->labelRect(slot, c);
+        qDebug() << "label boxes" << boxes;
+        for (const QRect& b : boxes) QVERIFY2(!b.isEmpty(), "every call has a label box");
+        QVERIFY2(!boxes[0].intersects(boxes[1]) && !boxes[1].intersects(boxes[2]) && !boxes[0].intersects(boxes[2]),
+                 "the three labels do not overlap");
+
+        // Default off: a double-click on a label is two Rx clicks, as before.
+        QTest::mouseDClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, boxes[1].center());
+        QCOMPARE(labels.count(), 0);
+
+        m_w->setLabelDoubleClickEnabled(true);
+        m_spy->clear();
+        // A real double-click: a click (its release moves Rx), then the double-click and its release.
+        QTest::mouseClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, boxes[1].center());
+        QTest::mouseDClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, boxes[1].center());
+        {   // QTest's double-click sends no release after it; the window system does
+            const QPointF at = boxes[1].center();
+            QMouseEvent release(QEvent::MouseButtonRelease, at, m_w->mapToGlobal(at), Qt::LeftButton, Qt::NoButton,
+                                Qt::NoModifier);
+            QApplication::sendEvent(m_w.get(), &release);
+        }
+        QCOMPARE(labels.count(), 1);
+        QCOMPARE(labels.at(0).at(0).toLongLong(), slot);
+        QCOMPARE(labels.at(0).at(1).toString(), QStringLiteral("N0XYZ"));
+        QCOMPARE(labels.at(0).at(2).toInt(), 1504);
+        QCOMPARE(m_spy->count(), 1);   // the first click's Rx move only: the release ending the double-click is not one
+        QTest::mouseDClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, boxes[2].center());
+        QCOMPARE(labels.count(), 2);
+        QCOMPARE(labels.at(1).at(1).toString(), QStringLiteral("W9WWW"));
+        QTest::mouseDClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, boxes[0].center());
+        QCOMPARE(labels.at(2).at(1).toString(), QStringLiteral("K1ABC"));
+
+        // Off any label: still two clicks, no label.
+        QTest::mouseDClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, QPoint(50, 880));
+        QCOMPARE(labels.count(), 3);
+
+        // The automation bridge's double-click is synthetic (not spontaneous): never a label double-click.
+        const QPointF at = boxes[1].center();
+        QMouseEvent dbl(QEvent::MouseButtonDblClick, at, m_w->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton,
+                        Qt::NoModifier);
+        QApplication::sendEvent(m_w.get(), &dbl);
+        QCOMPARE(labels.count(), 3);
+
+        // With waterfall clicks disabled, nothing.
+        m_w->setClicksEnabled(false);
+        QTest::mouseDClick(m_w.get(), Qt::LeftButton, Qt::NoModifier, boxes[1].center());
+        QCOMPARE(labels.count(), 3);
+    }
+
     // The waterfall pauses while we transmit (what comes back is our own signal), as WSJT-X's does
     // when no audio reaches it. The transmitted time is left out of the time scale: a transmit slot's lines come
     // close together (only its received seconds), receive slots keep their 15 s, and the rows are not blank-filled.
@@ -173,6 +308,8 @@ private slots:
 private:
     std::unique_ptr<Ft8WaterfallWidget> m_w;
     std::unique_ptr<QSignalSpy> m_spy;
+    std::unique_ptr<QSignalSpy> m_txSpy;
+    std::unique_ptr<QSignalSpy> m_bothSpy;
 };
 
 QTEST_MAIN(Ft8WaterfallClickTest)

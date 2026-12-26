@@ -5,6 +5,7 @@
 
 #include <QDataStream>
 #include <QIODevice>
+#include <QTime>
 #include <QRegularExpression>
 
 namespace AetherSDR::Ft8Udp {
@@ -110,13 +111,35 @@ bool parse(const QByteArray& datagram, Request* out)
         r.call = QString::fromUtf8(call);
         break;
     }
+    case Reply: {
+        QTime time;
+        QByteArray mode, message;
+        ds >> time >> r.replySnr >> r.replyDeltaTime >> r.replyDeltaFreq >> mode >> message
+           >> r.replyLowConfidence >> r.replyModifiers;
+        r.replyTimeMs = time.isValid() ? quint32(time.msecsSinceStartOfDay()) : 0;
+        r.replyMode = QString::fromUtf8(mode);
+        r.replyMessage = QString::fromUtf8(message);
+        break;
+    }
+    case HaltTx:
+        ds >> r.haltAutoOnly;
+        break;
+    case FreeText: {
+        QByteArray text;
+        ds >> text >> r.freeTextSend;
+        r.freeText = QString::fromUtf8(text);
+        break;
+    }
     case Configure: {
         // The frequency tolerance, sub-mode, fast mode and T/R period have no meaning in FT8 and FT4.
-        QByteArray mode, submode;
+        QByteArray mode, submode, dxCall, dxGrid;
         quint32 tolerance = 0, trPeriod = 0;
         bool fastMode = false;
-        ds >> mode >> tolerance >> submode >> fastMode >> trPeriod >> r.cfgRxDf;
+        ds >> mode >> tolerance >> submode >> fastMode >> trPeriod >> r.cfgRxDf >> dxCall >> dxGrid
+           >> r.cfgGenerateMessages;
         r.cfgMode = QString::fromUtf8(mode);
+        r.cfgDxCall = QString::fromUtf8(dxCall);
+        r.cfgDxGrid = QString::fromUtf8(dxGrid);
         break;
     }
     default:
@@ -130,9 +153,9 @@ Disposition dispositionOf(Type type)
 {
     switch (type) {
     case Replay: case Clear: case HighlightCallsign: case Location:
-    case Configure:
+    case Reply: case HaltTx: case FreeText: case Configure:
         return Disposition::Accept;
-    case Close: case SwitchConfiguration: case AnnotationInfo: case Reply: case HaltTx: case FreeText:
+    case Close: case SwitchConfiguration: case AnnotationInfo:
         return Disposition::Refuse;
     default:
         return Disposition::Ignore;

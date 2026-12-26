@@ -144,6 +144,8 @@ struct Ft8ReceiveModel::Impl {
     QString band;
     double passStart = 0.0;    // seconds into its slot when the running pass began
 
+    // The transmit engine has asked the radio to key (setTxActive): the slot is ours.
+    bool txActive = false;
     // A replay of saved slot files (File > Open). While it is on, the live audio is not
     // decoded; each file is fed through ingest() as if its slot had just been heard.
     struct Replay {
@@ -338,6 +340,21 @@ void Ft8ReceiveModel::blockLevel(const qint16* x, int n, float* pxDb, float* pxM
 }
 
 bool Ft8ReceiveModel::isTransmitting() const { return m->radio.transmitModel().isTransmitting(); }
+bool Ft8ReceiveModel::isRadioConnected() const { return m->radio.isConnected(); }
+
+// The radio reports its transmit state a few hundred ms after the key, and a late start (up to 75% into
+// the slot) can key close to the first decode stage; the engine's own request is the earlier word.
+// Once set, the slot in progress is skipped (skipSlot stays set to the slot's end), and so is the next one
+// if it is still on when that slot starts, exactly as for a radio-reported transmission.
+void Ft8ReceiveModel::setTxActive(bool on)
+{
+    m->txActive = on;
+    // Keyed at a slot start, the audio is still 50-80 ms into the slot before, which was heard whole: only the slot
+    // the clock is in is marked here; a new one is marked when its first audio arrives while txActive (onAudio).
+    if (on && m->clockMs() < m->slotStartMs + Ft8ModeInfo::slotMs(m->mode)) m->markSkip(QStringLiteral("transmitting"));
+}
+
+bool Ft8ReceiveModel::isTxActive() const { return m->txActive; }
 
 QString Ft8ReceiveModel::myCall() const { return m->config.station.myCall; }
 
@@ -494,7 +511,7 @@ void Ft8ReceiveModel::ingest(const float* out, int n, qint64 captureMs, qint64 p
         d.decoder->setSettings(decoderSettings());   // the radio's GPS grid may have moved
         d.decoder->beginSlot({d.slotStartMs, d.mode, d.dialMhz, d.band, replayed});
         const bool late = !replayed && heard.late;
-        const bool tx = d.radio.transmitModel().isTransmitting();
+        const bool tx = d.txActive || d.radio.transmitModel().isTransmitting();
         d.skipSlot = late || tx;
         if (d.skipSlot) d.decoder->dropSlot();
         // A replayed slot's audio is not the receive stream's: it is never saved as a .wav.
@@ -524,7 +541,7 @@ void Ft8ReceiveModel::ingest(const float* out, int n, qint64 captureMs, qint64 p
         }
         emit slotStarted(d.nutc, d.band, d.dialMhz, !d.skipSlot);
     }
-    if (d.radio.transmitModel().isTransmitting()) d.markSkip(QStringLiteral("transmitting"));
+    if (d.txActive || d.radio.transmitModel().isTransmitting()) d.markSkip(QStringLiteral("transmitting"));
 
     const int take = std::min(n, Ft8ModeInfo::slotSamples(d.mode) - d.kin);
     for (int i = 0; i < take; ++i) {
@@ -628,6 +645,18 @@ void Ft8ReceiveModel::saveDecode(const Ft8Decode& decode)
     });
 }
 
+void Ft8ReceiveModel::saveTransmitted(const QString& message, int txHz, double dialMhz)
+{
+    Impl& d = *m;
+    const qint64 now = nowMs();   // the wall clock: a replay never transmits
+    const QString name = Ft8Saver::allTxtFileName(d.config.saving.allTxt, now);
+    if (name.isEmpty() || message.trimmed().isEmpty()) return;
+    queueWrite([dir = Ft8Saver::allTxtDir(d.config.saving), name,
+                line = Ft8Saver::allTxtTxLine(now, dialMhz, txHz, message.trimmed(), Ft8ModeInfo::name(d.mode))] {
+        return Ft8Saver::appendLine(dir, name, line);
+    });
+}
+
 void Ft8ReceiveModel::onDecoded(const Ft8DecoderSlot& slot, int pass, const Ft8DecodedMessage& message)
 {
     Ft8Decode dec;
@@ -672,7 +701,7 @@ bool Ft8ReceiveModel::startReplay(const QStringList& files, QString* error)
     if (!d.running) return refuse(tr("FT8 is not running: close and reopen the window to start decoding"));
     if (d.replay.active()) return refuse(tr("a replay is already running"));
     if (files.isEmpty()) return refuse(tr("no files to replay"));
-    if (d.radio.transmitModel().isTransmitting()) return refuse(tr("transmitting"));
+    if (d.txActive || d.radio.transmitModel().isTransmitting()) return refuse(tr("transmitting"));
     for (const QString& f : files) {
         qint64 ms = 0;
         if (!Ft8Replay::parseName(QFileInfo(f).fileName(), &ms))

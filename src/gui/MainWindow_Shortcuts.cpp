@@ -52,6 +52,7 @@
 #include "core/LogManager.h"
 #include "core/ThemeManager.h"
 #include "models/BandDefs.h"
+#include "KeyboardKeyingGuard.h"
 #include "models/VoiceKeyerController.h"
 #include "models/SliceModel.h"
 #include "workspace/WorkspaceController.h"
@@ -118,6 +119,8 @@ bool textInputCaptured()
 // the focus widget, so it still captures.
 bool textEntryCaptured()
 {
+    // The FT8/FT4 window has its own ways to transmit (KeyboardKeyingGuard.h).
+    if (blocksKeyboardKeying(QApplication::activeWindow())) return true;
     auto* w = QApplication::focusWidget();
     if (!w) return false;
     if (auto* combo = qobject_cast<QComboBox*>(w))

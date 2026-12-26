@@ -1,0 +1,572 @@
+// The FT8/FT4 window with its real transmit engine: what the operator does in the window reaches the radio, and
+// everything that must stop transmit does. The radio is the production RadioModel and FlexBackend without a socket:
+// each claim about keying is read off the "xmit" commands that got through the production writer.
+#include "FlexCommandTestSupport.h"
+#include "FlexSliceStatusTestSupport.h"
+#include "Ft8WindowTestSupport.h"
+#include "OfflineMapNetwork.h"
+#include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
+#include "core/AudioEngine.h"
+#include "core/backends/flex/FlexBackend.h"
+#include "core/backends/flex/RadioConnection.h"
+#include "gui/Ft8QsoPanel.h"
+#include "gui/Ft8WaterfallWidget.h"
+#include "gui/Ft8Window.h"
+#include "gui/KeyboardKeyingGuard.h"
+#include "models/Ft8LotwUsers.h"
+#include "models/Ft8TxController.h"
+#include "models/RadioModel.h"
+#include "models/SliceModel.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QFileInfo>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSlider>
+#include <QSpinBox>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QThreadPool>
+#include <QTimeZone>
+
+#include <functional>
+#include <memory>
+
+namespace AetherSDR {
+class TxOperationIntegrationTestAccess {
+public:
+    static void identity(RadioConnection& connection, std::function<void(quint32, const QString&)> sink)
+    {
+        connection.m_handle.store(0x12345678);
+        connection.m_commandSinkForTest = std::move(sink);
+        connection.m_state.store(ConnectionState::Connected);
+    }
+    static void drop(RadioConnection& connection) { connection.m_state.store(ConnectionState::Disconnected); }
+};
+} // namespace AetherSDR
+
+namespace {
+
+constexpr quint32 kStream = 0x4a000001;
+
+struct Rig {
+    RadioModel radio;
+    AudioEngine audio;
+    FlexBackend* backend{nullptr};
+    // The engine's clock, 4 s into an odd slot: the next slot is an even one ("Tx even/1st").
+    qint64 clock{0};
+    QStringList xmits;
+    std::vector<FlexBackend::CommandReply> replies;
+    FakeDecoder* decoder{new FakeDecoder};
+    std::unique_ptr<Ft8ReceiveModel> model;
+    std::unique_ptr<Ft8TxController> engine;
+    std::unique_ptr<Ft8Window> window;
+
+    explicit Rig(const std::function<void(Ft8ToolConfig&)>& change = {})
+    {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        clock = now - now % 30000 + 15000 + 4000;
+        radio.rebuildBackendForTest(QStringLiteral("flex"));
+        backend = static_cast<FlexBackend*>(radio.backend());
+        RadioConnection* connection = backend->connection();
+        QMetaObject::invokeMethod(connection, [connection, this] {
+            TxOperationIntegrationTestAccess::identity(*connection, [this](quint32, const QString& command) {
+                if (command.startsWith(QLatin1String("xmit ")) && (xmits.isEmpty() || xmits.last() != command))
+                    xmits << command;
+            });
+        }, Qt::BlockingQueuedConnection);
+        FlexCommandTestAccess::bindSynchronous(radio, *backend);
+        backend->setTxCommandSinkForTest([this](const QString& command, const TxCoordinator::Command& fence) {
+            return FlexCommandTestAccess::tx(radio, command, fence);
+        });
+        backend->setDaxTxCommandSinkForTest([this](const QString&, FlexBackend::CommandReply reply, const DaxTxRequestGuard&) {
+            replies.push_back(std::move(reply));
+            return true;
+        });
+        QObject::connect(&radio, &RadioModel::daxTxAudioRouteChanged, &audio, &AudioEngine::setDaxTxAudioRoute);
+        tune(14.074);
+        stream(false);
+
+        model = std::make_unique<Ft8ReceiveModel>(radio, std::unique_ptr<Ft8Decoder>(decoder));
+        if (change) {
+            Ft8ToolConfig c = model->config();
+            change(c);
+            model->setConfig(c);
+        }
+        model->setSlice(radio.slice(0));
+        window = std::make_unique<Ft8Window>(model.get(), nullptr);
+        engine = std::make_unique<Ft8TxController>(&radio, &audio);
+        engine->setClock([this] { return clock; });
+        window->setTxController(engine.get());
+        // What MainWindow does with a tune request.
+        QObject::connect(window.get(), &Ft8Window::tuneRequested, [this](double mhz, const QString&) { tune(mhz); });
+        window->show();
+        window->startMonitoringAtOpen();
+        settle(50);
+        const qint64 slot = now - now % 15000;
+        Ft8ReceiveModelTestAccess::feed(*model, std::vector<float>(1200, 0.0f), slot);
+    }
+    // MainWindow's order: the engine goes before the model, the window last.
+    ~Rig()
+    {
+        engine.reset();
+        model.reset();
+        window.reset();
+        QObject::disconnect(&radio, nullptr, &audio, nullptr);
+    }
+    void tune(double mhz)
+    {
+        applyFlexSliceStatus(radio, 0, {{QStringLiteral("in_use"), QStringLiteral("1")},
+            {QStringLiteral("client_handle"), QStringLiteral("0x12345678")}, {QStringLiteral("tx"), QStringLiteral("1")},
+            {QStringLiteral("mode"), QStringLiteral("DIGU")}, {QStringLiteral("RF_frequency"), QString::number(mhz, 'f', 6)}});
+    }
+    void stream(bool tx)
+    {
+        radio.handleStatusForTest(QStringLiteral("stream 0x%1").arg(kStream, 0, 16),
+            {{QStringLiteral("client_handle"), QStringLiteral("0x12345678")},
+             {QStringLiteral("tx"), tx ? QStringLiteral("1") : QStringLiteral("0")},
+             {QStringLiteral("type"), QStringLiteral("dax_tx")}});
+    }
+    void released()   // the radio's answer to a halt: the stream is free again
+    {
+        grant();
+        stream(false);
+    }
+    void grant()
+    {
+        for (auto& reply : replies) {
+            if (reply) { auto r = std::move(reply); reply = nullptr; r(0, QString()); }
+        }
+        stream(true);
+    }
+    template <class W> W* w(const char* name) { return window->findChild<W*>(QLatin1String(name)); }
+    QTableWidget* band() { return tableNamed(*window, "FT8 Band activity"); }
+    QTableWidget* rx() { return tableNamed(*window, "FT8 RX/QSO"); }
+    // The operator's double-click on a Band activity row, through the list's own signal.
+    void doubleClick(const char* message)
+    {
+        const int row = rowOf(band(), message);
+        check(row >= 0, "(the row is there)");
+        if (row >= 0) { emit band()->cellDoubleClicked(row, 4); }
+    }
+    // Granted, and the engine's clock moved into the next Tx slot: the over keys.
+    void keyNextSlot()
+    {
+        grant();
+        const bool first = w<QPushButton>("ft8TxFirst")->isChecked();
+        qint64 slot = clock - clock % 15000 + 15000;
+        while (((slot / 15000) % 2 == 0) != first) { slot += 15000; }
+        for (qint64 t : {slot - 500, slot, slot + 250, slot + 500}) {
+            clock = t;
+            engine->tick();
+        }
+    }
+    bool keyed() const { return !xmits.isEmpty() && xmits.last() == QLatin1String("xmit 1"); }
+};
+
+QByteArray allTxt(const QString& dir)
+{
+    QThreadPool::globalInstance()->waitForDone();
+    settle(200);
+    QByteArray all;
+    for (const QFileInfo& f : QDir(dir).entryInfoList({QStringLiteral("*ALL.TXT")}, QDir::Files)) {
+        QFile file(f.filePath());
+        if (file.open(QIODevice::ReadOnly)) { all += file.readAll(); }
+    }
+    return all;
+}
+
+void fromDoubleClickToTheRadio(const QString& dir)
+{
+    Rig r;
+    check(r.w<QPushButton>("ft8EnableTx")->isEnabled() && !r.engine->isEnabled() && r.xmits.isEmpty(),
+          "opening the window arms nothing and keys nothing");
+    r.decoder->decode("CQ W1AW FN31", -8, 1000);
+    r.decoder->decode("W9XYZ N5OTH EM12", -8, 1200);
+    check(!r.engine->isEnabled(), "decodes alone arm nothing");
+    r.doubleClick("CQ W1AW FN31");
+    check(r.engine->isEnabled() && r.w<QPushButton>("ft8EnableTx")->isChecked(), "a double-click on a CQ turns Enable Tx on");
+    check(r.engine->settings().txFreqHz == 1000.0 && r.engine->settings().myCall == QLatin1String("K1ABC"),
+          "...the engine has the Tx offset and My Call");
+    check(r.xmits.isEmpty(), "...and nothing is keyed before the slot");
+    const int rows = r.rx()->rowCount();
+    r.keyNextSlot();
+    check(r.keyed() && r.engine->currentMessage() == QLatin1String("W1AW K1ABC FN42"), "the over keys in its slot, with Tx1");
+    check(r.model->isTxActive(), "the decoder is told at once, so it skips the slot");
+    check(r.rx()->rowCount() == rows + 1 && r.rx()->item(rows, 1)->text() == QLatin1String("Tx")
+              && r.rx()->item(rows, 4)->text() == QLatin1String("W1AW K1ABC FN42"),
+          "the message is in the Rx Frequency pane, marked Tx");
+    const QByteArray log = allTxt(dir);
+    check(log.contains(" Tx FT8") && log.contains("W1AW K1ABC FN42"), "...and in ALL.TXT");
+    check(!r.w<QComboBox>("ft8Mode") || [&] {
+        auto* mode = r.w<QComboBox>("ft8Mode");
+        mode->setCurrentText(QStringLiteral("FT4"));
+        emit mode->activated(mode->currentIndex());
+        return r.model->mode() == Ft8Mode::Ft8 && mode->currentText() == QLatin1String("FT8") && r.keyed();
+    }(), "the mode cannot be changed during an over");
+    emit r.rx()->cellDoubleClicked(rows, 4);
+    check(r.engine->currentMessage() == QLatin1String("W1AW K1ABC FN42"), "a double-click on a message of ours does nothing");
+    r.w<QPushButton>("ft8HaltTx")->click();
+    check(!r.keyed() && !r.engine->isEnabled() && !r.w<QPushButton>("ft8EnableTx")->isChecked(), "Halt Tx unkeys at once");
+}
+
+void closingStopsEverything()
+{
+    {
+        Rig r;
+        r.decoder->decode("CQ W1AW FN31", -8, 1000);
+        r.doubleClick("CQ W1AW FN31");
+        r.keyNextSlot();
+        check(r.keyed(), "(an over is on the air)");
+        r.w<QCheckBox>("ft8MapGlobe")->click();   // Qt hides the window and shows it again
+        check(r.keyed() && r.engine->isEnabled() && r.model->isRunning(), "the map's first globe doesn't stop it");
+        r.window->close();
+        check(!r.keyed() && !r.engine->isEnabled() && !r.model->isRunning(), "closing the window unkeys, disables Tx and stops decoding");
+    }
+    {
+        Rig r;
+        r.decoder->decode("CQ W1AW FN31", -8, 1000);
+        r.w<QComboBox>("ft8Respond")->setCurrentIndex(1);
+        r.w<QPushButton>("ft8Pounce")->click();
+        check(r.window->qsoPanel()->sequencer().anyArmed(), "(Pounce is armed)");
+        r.window->close();
+        check(!r.window->qsoPanel()->sequencer().anyArmed(), "closing the window clears an arm that had not keyed yet");
+        r.window->show();
+        settle(20);
+        check(!r.window->qsoPanel()->sequencer().anyArmed() && !r.w<QPushButton>("ft8Pounce")->isChecked(), "...and it does not come back");
+    }
+    {
+        Rig r;
+        r.decoder->decode("CQ W1AW FN31", -8, 1000);
+        r.doubleClick("CQ W1AW FN31");
+        r.keyNextSlot();
+        r.window.reset();
+        check(!r.keyed() && !r.engine->isEnabled(), "destroying the window unkeys too");
+    }
+}
+
+void losingTheRadioClearsTheArms()
+{
+    const auto arm = [](Rig& r) {
+        r.w<QComboBox>("ft8Respond")->setCurrentIndex(1);
+        r.w<QPushButton>("ft8Pounce")->click();
+        return r.window->qsoPanel()->sequencer().anyArmed();
+    };
+    {
+        Rig r;
+        check(arm(r), "(Pounce is armed)");
+        TxOperationIntegrationTestAccess::drop(*r.backend->connection());
+        r.window->refreshSlice();   // MainWindow's connection to RadioModel::connectionStateChanged
+        check(!r.window->qsoPanel()->sequencer().anyArmed() && !r.w<QPushButton>("ft8EnableTx")->isEnabled()
+                  && r.w<QPushButton>("ft8EnableTx")->toolTip().contains(QLatin1String("Not connected")),
+              "a disconnect clears the arm, and Enable Tx says why it is off");
+    }
+    {
+        Rig r;
+        check(arm(r), "(Pounce is armed)");
+        r.model->setSlice(nullptr);
+        r.window->refreshSlice();
+        check(!r.window->qsoPanel()->sequencer().anyArmed() && !r.w<QPushButton>("ft8EnableTx")->isEnabled(), "so does having no slice");
+    }
+}
+
+void retuning()
+{
+    Rig r;
+    r.decoder->decode("CQ W1AW FN31", -8, 1000);
+    r.doubleClick("CQ W1AW FN31");
+    check(r.engine->isEnabled(), "(Enable Tx is on)");
+    r.grant();
+    r.tune(14.076);   // the operator turned the knob: the engine was not told
+    r.keyNextSlot();
+    check(!r.keyed() && !r.engine->isEnabled(), "a dial moved outside the window stops transmit before it keys");
+
+    Rig b;
+    b.decoder->decode("CQ W1AW FN31", -8, 1000);
+    b.doubleClick("CQ W1AW FN31");
+    auto* box = b.w<QComboBox>("ft8BandCombo");
+    int other = -1;
+    for (int i = 1; i < box->count(); ++i) {
+        if (box->itemText(i).contains(QLatin1String("7.074"))) { other = i; }
+    }
+    check(other > 0, "(40 m is in the band selector)");
+    emit box->activated(other);
+    check(!b.engine->isEnabled() && b.window->warningText().contains(QLatin1String("Tx disabled")),
+          "another band from the selector turns Enable Tx off, and the header says so");
+}
+
+void replaying()
+{
+    Rig r;
+    r.decoder->decode("CQ W1AW FN31", -8, 1000);
+    r.doubleClick("CQ W1AW FN31");
+    QTemporaryDir files;
+    QFile wav(files.filePath(QStringLiteral("261210_120000.wav")));
+    check(wav.open(QIODevice::WriteOnly), "(a saved slot is there)");
+    wav.close();
+    QString why;
+    check(!r.window->replayFiles(files.path(), true, &why) && why == QLatin1String("Halt Tx first"), "files are not decoded while Tx is on");
+    r.grant();
+    r.w<QPushButton>("ft8HaltTx")->click();
+    r.released();
+    emit r.model->replayChanged(true, QStringLiteral("Replay 1/2"));
+    check(!r.w<QPushButton>("ft8EnableTx")->isEnabled() && !r.engine->enableTx(), "while files are decoded, neither the button nor the engine arms");
+    emit r.model->replayChanged(false, QString());
+    check(r.w<QPushButton>("ft8EnableTx")->isEnabled() && r.engine->enableTx(), "...and afterwards both do");
+}
+
+void replayedDecodes()
+{
+    Rig r([](Ft8ToolConfig& c) { c.transmit.respondCq = 1; });
+    r.w<QPushButton>("ft8Pounce")->click();
+    Ft8Decode d;
+    d.slotStartMs = r.decoder->slot.startMs;
+    d.slotUtc = Ft8ModeInfo::nutc(d.slotStartMs);
+    d.snr = -8;
+    d.hz = 1000;
+    d.mode = QStringLiteral("FT8");
+    d.message = QStringLiteral("CQ W1AW FN31");
+    d.replayed = true;
+    emit r.model->decoded(d);
+    check(!r.engine->isEnabled() && r.w<QLineEdit>("ft8DxCall")->text().isEmpty(), "a decode from a saved file is not answered by an arm");
+    r.doubleClick("CQ W1AW FN31");
+    check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW") && !r.engine->isEnabled(),
+          "a double-click on one chooses the station and does not turn Enable Tx on");
+}
+
+void keysAndSettings()
+{
+    Rig r;
+    check(blocksKeyboardKeying(r.w<QPushButton>("ft8HaltTx")) && !blocksKeyboardKeying(nullptr),
+          "the app's Space PTT and CW keys are blocked while this window is active");
+    r.decoder->decode("CQ W1AW FN31", -8, 1000);
+    r.doubleClick("CQ W1AW FN31");
+    r.keyNextSlot();
+    QTest::keyClick(r.window.get(), Qt::Key_Escape);
+    check(!r.keyed() && r.window->isVisible(), "Escape halts transmit and leaves the window open");
+
+    r.w<QSpinBox>("ft8TxOffset")->setValue(1777);
+    check(r.engine->settings().txFreqHz == 1777.0 && r.w<Ft8WaterfallWidget>("ft8Waterfall")->txOffset() == 1777,
+          "the Tx offset box reaches the engine and the waterfall's marker");
+    emit r.w<Ft8WaterfallWidget>("ft8Waterfall")->txOffsetClicked(1500);
+    check(r.engine->settings().txFreqHz == 1500.0 && r.model->config().transmit.txOffsetHz == 1500, "a Tx click on the waterfall sets it, and it is kept");
+    r.w<QSlider>("ft8Pwr")->setValue(100);
+    check(r.engine->levelDb() == -10.0f, "the Pwr slider sets the engine's level");
+    check(r.w<QWidget>("ft8BottomStrip")->isAncestorOf(r.w<QSlider>("ft8Pwr")), "...from the bottom strip");
+
+    // The watchdog: any key or click in the window is an operator action.
+    r.released();
+    check(r.engine->enableTx() && r.engine->watchdogMinutesLeft() == 6, "(the Tx watchdog starts at 6 minutes)");
+    for (int i = 0; i < 2; ++i) {
+        r.clock += 60000;
+        r.engine->tick();
+    }
+    const int left = r.engine->watchdogMinutesLeft();
+    QTest::mouseClick(r.w<QWidget>("ft8Header"), Qt::LeftButton);
+    std::printf("      minutes left %d, after a click %d\n", left, r.engine->watchdogMinutesLeft());
+    check(left < 6 && r.engine->watchdogMinutesLeft() == 6, "a click in the window gives the Tx watchdog its full time");
+}
+
+void networkRequests(UdpPeer& peer)
+{
+    Rig r;
+    settle();
+    r.decoder->decode("CQ W1AW FN31", -8, 1000);
+    settle();
+    const auto reply = [&](const char* message, int hz) {
+        const quint32 ms = quint32(QDateTime::fromMSecsSinceEpoch(r.decoder->slot.startMs, QTimeZone::UTC).time().msecsSinceStartOfDay());
+        peer.ask(Ft8Udp::Reply, QTime::fromMSecsSinceStartOfDay(int(ms)), qint32(-8), 0.0, quint32(hz), QByteArray("~"),
+                 QByteArray(message), false, quint8(0));
+    };
+    reply("CQ K9ZZZ EN50", 1000);
+    check(!r.engine->isEnabled() && r.w<QLineEdit>("ft8DxCall")->text().isEmpty(), "a UDP Reply to a decode that is not in Band activity does nothing");
+    reply("CQ W1AW FN31", 1000);
+    check(r.engine->isEnabled() && r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW"), "a UDP Reply to one that is does what a double-click does");
+    r.keyNextSlot();
+    check(r.keyed(), "(the over keys)");
+    settle(300);
+    check(std::any_of(peer.received.cbegin(), peer.received.cend(), [](const QByteArray& d) { return d.contains("W1AW K1ABC FN42"); }),
+          "the Status names the message on the air");
+    peer.ask(Ft8Udp::HaltTx, false);
+    check(!r.keyed() && !r.engine->isEnabled(), "a UDP Halt Tx unkeys at once");
+    peer.ask(Ft8Udp::FreeText, QByteArray("TNX 73"), false);
+    check(r.w<QLineEdit>("ft8Tx5Text")->text() == QLatin1String("TNX 73") && !r.engine->isEnabled(), "a UDP Free Text fills Tx5 and arms nothing");
+}
+
+void refusedNetworkRequests(UdpPeer& peer)
+{
+    Rig r([](Ft8ToolConfig& c) { c.network.acceptRequests = false; });
+    settle();
+    r.decoder->decode("CQ W1AW FN31", -8, 1000);
+    r.doubleClick("CQ W1AW FN31");
+    r.keyNextSlot();
+    peer.ask(Ft8Udp::HaltTx, false);
+    check(r.keyed(), "with \"Accept UDP requests\" off, not even Halt Tx is taken");
+}
+
+void picks()
+{
+    Rig r([](Ft8ToolConfig& c) {
+        c.transmit.respondCq = 1;
+        c.filters.hideListOn = true;
+        c.filters.hideList = {QStringLiteral("N5OTH")};
+        c.filters.forWaitAndPounceOnly = true;
+        c.filters.cqOnly = true;
+    });
+    r.w<QPushButton>("ft8Pounce")->click();
+    r.decoder->decode("CQ N5OTH EM12", -8, 1800);
+    check(rowOf(r.band(), "CQ N5OTH EM12") > 0 && !r.engine->isEnabled(),
+          "\"Use filters for Wait and Pounce only\": a filtered CQ is shown, and Pounce leaves it alone");
+    r.decoder->decode("CQ W1AW FN31", -8, 1500);
+    check(r.engine->isEnabled() && r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("W1AW"), "...and it answers the next one that is not filtered");
+}
+
+void labels()
+{
+    Rig r;
+    r.decoder->decode("CQ W1AW FN31", -8, 1000);
+    r.decoder->decode("CQ N5OTH EM12", -8, 1300);
+    auto* waterfall = r.w<Ft8WaterfallWidget>("ft8Waterfall");
+    emit waterfall->labelDoubleClicked(r.decoder->slot.startMs, QStringLiteral("N5OTH"), 1000);
+    check(r.w<QLineEdit>("ft8DxCall")->text().isEmpty(), "a waterfall callsign with no such decode does nothing");
+    emit waterfall->labelDoubleClicked(r.decoder->slot.startMs, QStringLiteral("N5OTH"), 1300);
+    check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("N5OTH") && r.engine->isEnabled(), "a waterfall callsign works its own decode");
+}
+
+// The control panel as the window's sheet draws it, at its smallest and larger.
+void controlsLayout()
+{
+    Rig r;
+    auto* w = r.window.get();
+    const auto box = [&](const char* name) {
+        QWidget* c = r.w<QWidget>(name);
+        return QRect(c->mapTo(w, QPoint(0, 0)), c->size());
+    };
+    for (const QSize& size : {w->minimumSizeHint(), QSize(1280, 900)}) {
+        w->resize(size);
+        settle(100);
+        const QRect enable = box("ft8EnableTx"), halt = box("ft8HaltTx");
+        for (const char* name : {"ft8EnableTx", "ft8HaltTx", "ft8Tune", "ft8CallCq", "ft8Reply", "ft8Pounce", "ft8AutoSeq", "ft8HoldTx", "ft8TxFirst"}) {
+            const auto* b = r.w<QPushButton>(name);
+            check(b->height() >= b->fontMetrics().height() + 4 && b->width() >= b->fontMetrics().horizontalAdvance(b->text()) + 4
+                      && b->height() >= b->minimumSizeHint().height(), "a button has room for its text");
+        }
+        const auto row = [&](std::initializer_list<const char*> names) {
+            int right = enable.left() - 5;
+            for (const char* name : names) {
+                const QRect b = box(name);
+                check(b.left() > right && b.left() - right <= 5 && std::abs(b.center().y() - box(*names.begin()).center().y()) <= 1, "a row's controls are side by side");
+                right = b.right();
+            }
+            check(right == halt.right(), "...and end where the buttons do");
+        };
+        row({"ft8BandCombo", "ft8Mode"});
+        row({"ft8AutoSeq", "ft8HoldTx", "ft8TxFirst"});
+        row({"ft8CallCq", "ft8CqField"});
+        row({"ft8WaitCall", "ft8DxCall", "ft8Reply"});
+        row({"ft8Pounce", "ft8Respond"});
+        int above = -1;
+        for (const char* name : {"ft8BandCombo", "ft8EnableTx", "ft8Tune", "ft8AutoSeq", "ft8CallCq", "ft8WaitCall", "ft8Pounce"}) {
+            check(box(name).left() == enable.left() && box(name).top() > above && (above < 0 || box(name).top() - above <= 12),
+                  "the rows start at one left edge, the band and mode first, with no empty rows between");
+            above = box(name).bottom();
+        }
+        const QRect odd = [&] {   // the other label takes the same room
+            r.w<QPushButton>("ft8TxFirst")->toggle();
+            settle(50);
+            const QRect b = box("ft8TxFirst");
+            r.w<QPushButton>("ft8TxFirst")->toggle();
+            settle(50);
+            return b;
+        }();
+        check(odd == box("ft8TxFirst"), "TX even and TX odd take the same room");
+        const QRect card = box("ft8QrzCard");
+        check(card.top() == box("ft8BandCombo").top() && card.bottom() == box("ft8Respond").bottom(), "the QRZ card is as tall as the controls");
+        for (const char* name : {"ft8TxOffset", "ft8RxOffset", "ft8Report"})
+            check(!r.w<QWidget>(name)->isVisible(), "the offsets and the report have no box");
+    }
+}
+
+// "Next:" under the RX/QSO pane.
+void nextTransmission()
+{
+    Rig r([](Ft8ToolConfig& c) {   // the settings are the ones the tests before left
+        c.decoder.mode = QStringLiteral("FT8");
+        c.transmit.txFirst = true;
+    });
+    auto* next = r.w<QLabel>("ft8NextTx");
+    r.window->qsoPanel()->refreshState();
+    check(next && next->isVisible() && next->text() == QLatin1String("Next: CQ K1ABC FN42 (TX is off)"), "Tx off: the message that would go out");
+    r.w<QPushButton>("ft8CallCq")->click();
+    check(r.engine->isEnabled() && next->text() == QLatin1String("Next: CQ K1ABC FN42"), "Call CQ: armed, and it goes out next");
+    r.keyNextSlot();
+    r.window->qsoPanel()->refreshState();
+    check(r.engine->isTransmitting() && next->text().isEmpty(), "on the air it is empty: the pane lists what is being sent");
+    r.w<QPushButton>("ft8HaltTx")->click();
+    check(!next->text().isEmpty(), "and back after it");
+    r.released();
+    r.w<QComboBox>("ft8CqField")->setEditText(QStringLiteral("POTA"));
+    r.w<QPushButton>("ft8CallCq")->click();
+    check(next->text() == QLatin1String("Next: CQ POTA K1ABC FN42"), "(calling CQ POTA)");
+    r.window->close();
+    check(r.w<QComboBox>("ft8CqField")->currentText().isEmpty() && r.window->qsoPanel()->nextMessage() == QLatin1String("CQ K1ABC FN42"),
+          "closing the window forgets the word");
+}
+
+void size()
+{
+    Rig r;
+    const QSize min = r.window->minimumSizeHint();
+    std::printf("      smallest size %d x %d\n", min.width(), min.height());
+    check(min.width() <= 1024 && min.height() <= 690, "the window fits a 1024x768 screen less a menu bar and a taskbar");
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    TestSettingsProfile profile(QStringLiteral("ft8-window-tx"));
+    QApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+    OfflineMapNetwork offline;
+    QTemporaryDir logs;
+    UdpPeer peer;
+    AppSettings::instance().load();
+    Ft8ToolConfig c;
+    c.station.myCall = QStringLiteral("K1ABC");
+    c.station.myGrid = QStringLiteral("FN42");
+    c.saving.allTxtDir = logs.path();
+    c.network.udpPort = peer.socket.localPort();
+    c.network.acceptRequests = true;
+    c.transmit.autoSeq = true;
+    c.save();
+    // A LoTW list of today: the window doesn't download one.
+    QFile lotw(Ft8LotwUsers::cachePath());
+    check(QDir().mkpath(QFileInfo(lotw).absolutePath()) && lotw.open(QIODevice::WriteOnly)
+              && lotw.write("W1AW," + QDate::currentDate().toString(Qt::ISODate).toLatin1() + ",12:00:00\n") > 0,
+          "(a LoTW list is in place)");
+    lotw.close();
+
+    fromDoubleClickToTheRadio(logs.path());
+    closingStopsEverything();
+    losingTheRadioClearsTheArms();
+    retuning();
+    replaying();
+    replayedDecodes();
+    keysAndSettings();
+    networkRequests(peer);
+    refusedNetworkRequests(peer);
+    picks();
+    labels();
+    size();
+    controlsLayout();
+    nextTransmission();
+    std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
+    return failures ? 1 : 0;
+}

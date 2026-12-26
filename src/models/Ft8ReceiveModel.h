@@ -4,7 +4,7 @@
 #pragma once
 // The FT8/FT4 tool's receive model: takes the active slice's receive audio, cuts it into UTC slots,
 // hands them to a decoder (Ft8Decoder) and reports its decodes, the waterfall's spectrum and the
-// input level. Receive only: there is no transmit path here. Started and stopped by the FT8/FT4 window.
+// input level. There is no transmit path here. Started and stopped by the FT8/FT4 window.
 //
 // Settings (call, grid, decoder, decode range) come from Ft8ToolConfig, loaded at construction and
 // replaced with setConfig(). The operator's files (the slots' .wav and ALL.TXT, config().saving) are
@@ -121,9 +121,17 @@ public:
     QString radioGpsGrid() const;
     // The radio is transmitting (the band selector is ignored then).
     bool isTransmitting() const;
+    bool isRadioConnected() const;
+    // The transmit engine (Ft8TxController::transmittingChanged) has keyed or is about to: from now the
+    // slot in progress is not decoded, without waiting for the radio's own transmit report.
+    void setTxActive(bool on);
+    bool isTxActive() const;
+
     // Appends the decode's ALL.TXT line, as WSJT-X writes it, and counts it for the slot's .wav under
     // "Save decoded". The file work is queued on the writer thread.
     void saveDecode(const Ft8Decode& decode);
+    // A message sent, to ALL.TXT as WSJT-X writes it when the over is keyed (Ft8Saver::allTxtTxLine): the time is now.
+    void saveTransmitted(const QString& message, int txHz, double dialMhz);
 
     // The mode the model decodes in: the config's decoder.mode, as of the last setConfig().
     Ft8Mode mode() const;

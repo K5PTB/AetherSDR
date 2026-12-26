@@ -562,7 +562,7 @@ bool Ft8QsoSequencer::processMessage(const Ft8SeqDecode& d, Ft8SeqModifiers mod,
 
     u.messagesChanged = regenerate().messagesChanged;              // 9443
     if (m_transmitting) u.restartTx = true;                        // 9446
-    if (m_s.quickCall && doubleClicked) setTxEnabledInternal(true, u);   // 9450
+    if (m_s.quickCall && doubleClicked && !d.simulated) setTxEnabledInternal(true, u);   // 9450
 
     u.processed = true;
     return true;
@@ -893,6 +893,12 @@ Ft8SeqUpdate Ft8QsoSequencer::onReplyButton(bool armed)
         disarmReply();
     }
     return snapshot(u);
+}
+
+Ft8SeqUpdate Ft8QsoSequencer::onTransmitUnavailable()
+{
+    disarmAll();
+    return snapshot({});
 }
 
 Ft8SeqUpdate Ft8QsoSequencer::onTick()
