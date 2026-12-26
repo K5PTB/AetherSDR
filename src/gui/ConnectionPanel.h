@@ -506,6 +506,15 @@ private:
     QPointer<QWidget> m_x6200Pairing;
     QBoxLayout*  m_workspaceDetailLayout{nullptr};
     bool         m_x6200PairingAvailable{false};
+    // The X6200 address last dialed: its serial and the saved path it belongs to. Kept
+    // until that radio connects, then committed by setConnected() and cleared.
+    QString      m_x6200DialSerial;
+    QString      m_x6200DialStation;
+    QJsonObject  m_x6200DialConnection;
+    void         connectX6200(const QString& host, const QHostAddress& address,
+                              const RadioBindSettings& bindSettings, quint64 generation);
+    QString      commitX6200Dial(const QString& radioSerial);
+    bool         isConnectedPath(const QJsonObject& path) const;
     // Staged by probeRadio(), committed by setConnected(true), discarded on
     // failure. A password is only worth persisting once the radio has said it
     // is the right one.
@@ -533,7 +542,7 @@ private:
     QJsonObject  m_pendingIcomConnection;
     using HostReply = std::function<void(const QHostInfo&)>;
     std::function<void(const QString&, HostReply)> m_lookupIcomHost;
-    bool         m_resolvingIcomHost{false};
+    bool         m_resolvingIcomHost{false};   // the X6200's name lookup too
     QString      m_pendingIcomSerial;
     quint16      m_pendingIcomBasePort{0};
     RadioBindSettings m_pendingIcomBindSettings;

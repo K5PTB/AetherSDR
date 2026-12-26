@@ -1940,6 +1940,7 @@ QString ConnectionPanel::setConnected(bool connected, const QString& radioSerial
             }
         }
     }
+    if (connected && savedPathId.isEmpty()) { savedPathId = commitX6200Dial(radioSerial); }
     if (!connected || !m_pendingIcomPassword.isEmpty()) {
         // Cleared on BOTH edges: a failed attempt must not commit on the next
         // unrelated connect, and a committed one must not commit twice.
@@ -3757,35 +3758,42 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
         // for: no credentials, no ports. Resolve a name here for the same reason
         // Icom does: RadioInfo carries an address, and a tailnet name is the
         // usual way to reach this radio.
-        QHostAddress resolved(trimmedIp);
-        if (resolved.isNull()) {
-            const QHostInfo hostInfo = QHostInfo::fromName(trimmedIp);
-            if (hostInfo.addresses().isEmpty()) {
-                resetManualConnectButton();
-                setManualMessage(
+        const QHostAddress literal(trimmedIp);
+        const quint64 generation = m_connectionGeneration;
+        if (!literal.isNull()) {
+            connectX6200(trimmedIp, literal, bindSettings, generation);
+            return;
+        }
+        // Off the GUI thread: the radio's .local name has no AAAA record, and macOS
+        // waits 5 s for one.
+        setManualMessage(QStringLiteral("Resolving “%1”…").arg(trimmedIp));
+        m_resolvingIcomHost = true;
+        const QPointer<ConnectionPanel> panel(this);
+        m_lookupIcomHost(trimmedIp, [panel, generation, trimmedIp, bindSettings](const QHostInfo& hostInfo) {
+            if (!panel || panel->m_connectionGeneration != generation || !panel->m_resolvingIcomHost) { return; }
+            panel->m_resolvingIcomHost = false;
+            panel->setManualMessage(QString());
+            if (panel->currentManualFamily() != QLatin1String(kFamilyX6200)) {
+                panel->resetManualConnectButton();
+                panel->reportStartupProbeFailure(tr("The saved radio type changed during lookup."));
+                return;
+            }
+            const QList<QHostAddress> found = hostInfo.addresses();
+            if (hostInfo.error() != QHostInfo::NoError || found.isEmpty()) {
+                panel->resetManualConnectButton();
+                panel->setManualMessage(
                     QStringLiteral("Could not resolve \"%1\". Check the name, or enter the "
                                    "radio's IP address instead.").arg(trimmedIp),
                     true);
-                reportStartupProbeFailure(
-                    QStringLiteral("Could not resolve \"%1\".").arg(trimmedIp));
+                panel->reportStartupProbeFailure(QStringLiteral("Could not resolve \"%1\".").arg(trimmedIp));
                 return;
             }
-            resolved = hostInfo.addresses().first();
-        }
-        RadioInfo info;
-        info.family   = QString::fromLatin1(kFamilyX6200);
-        info.address  = resolved;
-        info.port     = 50002;   // the Panel; the backend opens TCI (50001) itself
-        info.model    = QStringLiteral("X6200");
-        info.name     = info.model;
-        // No discovery, so no serial: the host is the only stable identity.
-        info.serial   = QStringLiteral("x6200:%1").arg(resolved.toString());
-        info.nickname = info.model;
-        info.isRouted           = true;
-        info.bindSettings       = bindSettings;
-        rememberManualIp(trimmedIp);
-        resetManualConnectButton();
-        finishManualProbe(info);
+            // The radio listens on IPv4; a lookup may list IPv6 first.
+            const auto v4 = std::find_if(found.cbegin(), found.cend(), [](const QHostAddress& a) {
+                return a.protocol() == QAbstractSocket::IPv4Protocol;
+            });
+            panel->connectX6200(trimmedIp, v4 != found.cend() ? *v4 : found.first(), bindSettings, generation);
+        });
         return;
     }
 
@@ -3875,6 +3883,80 @@ void ConnectionPanel::handleHl2ProbeResult(Hl2ProbeResult probe, const QString& 
         // included; only the button needs restoring here.
         resetManualConnectButton();
     }
+}
+
+void ConnectionPanel::connectX6200(const QString& host, const QHostAddress& address,
+                                   const RadioBindSettings& bindSettings, quint64 generation)
+{
+    RadioInfo info;
+    info.family   = QString::fromLatin1(kFamilyX6200);
+    info.address  = address;
+    info.port     = 50002;   // the Panel; the backend opens TCI (50001) itself
+    info.model    = QStringLiteral("X6200");
+    info.name     = info.model;
+    // No discovery, so no serial: the address is the only identity there is. It changes
+    // with the network, so a saved path is matched by its id (commitX6200Dial), not by this.
+    info.serial   = QStringLiteral("x6200:%1").arg(address.toString());
+    info.nickname = info.model;
+    info.isRouted           = true;
+    info.bindSettings       = bindSettings;
+
+    m_x6200DialSerial = info.serial;
+    m_x6200DialStation = m_pendingWorkspaceStation;
+    m_x6200DialConnection = {};
+    if (!m_workspace.isEmpty()) {
+        if (m_pendingWorkspaceConnection.isEmpty()) {
+            // A typed address that is saved already is that entry, not a second one.
+            m_x6200DialConnection = savedManualPath(host, info.family);
+            // Startup dials the last address, which the entry may have saved as a name.
+            const QJsonObject bySerial = connectionTarget(info.serial);
+            if (m_x6200DialConnection.isEmpty() && bySerial.value("saved").toBool()) {
+                for (const QJsonValue& value : bySerial.value("paths").toArray()) {
+                    if (value.toObject().value("serial").toString() == info.serial) {
+                        m_x6200DialConnection = value.toObject();
+                        break;
+                    }
+                }
+            }
+        }
+        if (m_x6200DialConnection.isEmpty()) {
+            m_x6200DialConnection = manualWorkspaceConnection(host);
+        } else {
+            m_x6200DialStation.clear();
+            for (const QJsonValue& station : m_workspace.value("stations").toArray()) {
+                if (!ConnectionWorkspace::find(station.toObject().value("connections").toArray(),
+                                               m_x6200DialConnection.value("id").toString()).isEmpty()) {
+                    m_x6200DialStation = station.toObject().value("id").toString();
+                }
+            }
+        }
+        m_x6200DialConnection["serial"] = info.serial;
+    }
+    rememberManualIp(host);
+    resetManualConnectButton();
+    finishManualProbe(info, false, generation);
+}
+
+QString ConnectionPanel::commitX6200Dial(const QString& radioSerial)
+{
+    if (m_x6200DialSerial.isEmpty() || radioSerial != m_x6200DialSerial) { return {}; }
+    const QJsonObject connection = std::exchange(m_x6200DialConnection, {});
+    const QString station = std::exchange(m_x6200DialStation, {});
+    m_x6200DialSerial.clear();
+    return connection.isEmpty() ? QString()
+        : storeWorkspaceConnection(connection, station, WorkspaceSave::PreserveName);
+}
+
+bool ConnectionPanel::isConnectedPath(const QJsonObject& path) const
+{
+    if (!m_connected || path.isEmpty()) { return false; }
+    const QJsonObject active = m_connectedTarget.value("path").toObject();
+    if (path.value("id") == active.value("id")) { return true; }
+    // The same X6200 saved twice under one address: either entry is the connected radio.
+    return path.value("family").toString() == QLatin1String(kFamilyX6200)
+        && active.value("family") == path.value("family")
+        && !path.value("host").toString().isEmpty()
+        && path.value("host").toString().compare(active.value("host").toString(), Qt::CaseInsensitive) == 0;
 }
 
 void ConnectionPanel::finishManualProbe(const RadioInfo& info, bool routedOnly, std::optional<quint64> generation)
@@ -5371,7 +5453,7 @@ void ConnectionPanel::refreshWorkspaceDetails()
         : path.value("nearby").toBool() ? tr("Nearby radio. Save it to this location for next time.")
         : tr("Saved connection at %1.").arg(location));
     m_workspaceNote->setVisible(path.isEmpty());
-    const bool sameConnection = m_connected && !path.isEmpty() && path.value("id") == m_connectedTarget.value("path").toObject().value("id");
+    const bool sameConnection = isConnectedPath(path);
     const bool allowed = !sameConnection && !path.isEmpty() && !m_workspace.isEmpty();
     m_workspaceConnect->setEnabled(allowed);
     m_workspaceConnect->setText(sameConnection ? tr("Connected") : m_connected ? tr("Switch to this radio…") : tr("Connect"));
@@ -5379,7 +5461,9 @@ void ConnectionPanel::refreshWorkspaceDetails()
         : path.isEmpty() ? tr("Choose a radio first.") : tr("Uses the selected saved connection and operator preferences."));
     if (m_x6200Pairing) {
         // Refit on every pass while shown too: the panel's notes change its height.
-        const bool show = sameConnection && m_x6200PairingAvailable;
+        // A connected X6200 that no saved entry stands for still has to be pairable.
+        const bool unlinked = m_connected && m_connectedTarget.value("path").toObject().isEmpty();
+        const bool show = m_x6200PairingAvailable && (sameConnection || unlinked);
         const bool wasShown = !m_x6200Pairing->isHidden();
         m_x6200Pairing->setVisible(show);
         if (show || wasShown) { refitToContent(); }
@@ -6007,7 +6091,8 @@ void ConnectionPanel::showWorkspaceMenu(bool location, const QPoint& position)
         connect(connectAction, &QAction::triggered, this, &ConnectionPanel::connectWorkspaceSelection);
         auto* disconnectAction = menu->addAction(tr("Disconnect"));
         disconnectAction->setObjectName(QStringLiteral("connectionRadioDisconnect"));
-        const bool selectedIsActive = m_connected && id == m_connectedTarget.value("path").toObject().value("id").toString();
+        const bool selectedIsActive = m_connected && (id == m_connectedTarget.value("path").toObject().value("id").toString()
+            || isConnectedPath(connectionTarget(id).value("path").toObject()));
         disconnectAction->setEnabled(selectedIsActive);
         disconnectAction->setStatusTip(selectedIsActive ? tr("Disconnect this radio and retain its workspace tab.") : tr("This saved connection is not active."));
         connect(disconnectAction, &QAction::triggered, this, &ConnectionPanel::disconnectRequested);

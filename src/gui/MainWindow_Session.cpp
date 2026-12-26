@@ -903,7 +903,10 @@ void MainWindow::wireDiscovery()
             const QJsonObject pendingPath = m_pendingRadioTarget.value("path").toObject();
             const QString pendingSerial = pendingPath.value("serial").toString();
             bool pendingMatches = !m_pendingRadioTarget.isEmpty();
-            if (pendingMatches && !pendingSerial.isEmpty()) {
+            if (pendingMatches && !savedPath.isEmpty() && savedPath == pendingPath.value("id").toString()) {
+                // The panel committed this very path. An X6200's serial is its address,
+                // so after an address change the one saved here is the old one.
+            } else if (pendingMatches && !pendingSerial.isEmpty()) {
                 pendingMatches = pendingSerial == m_radioModel.serial();
             } else if (pendingMatches && pendingPath.value("kind").toString() == QLatin1String("manual")) {
                 // An IP path learns its serial only after its first connect;

@@ -224,7 +224,7 @@ void X6200PairingPanel::updateState()
     } else {
         m_noteLabel->setText(m_codeShown
             ? tr("Type the 6-digit code the radio shows, then press Pair.")
-            : tr("Pair with the radio to control it from AetherSDR. Press Pair, and the radio "
+            : tr("Pair with the connected X6200 to control it from AetherSDR. Press Pair, and the radio "
                  "shows a code to type here."));
         ThemeManager::instance().applyStyleSheet(m_noteLabel, kNoteStyle);
     }

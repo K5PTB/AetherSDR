@@ -26,6 +26,7 @@
 #include <QDialog>
 #include <QTest>
 #include <QHostAddress>
+#include <QHostInfo>
 #include <QMenu>
 #include <QAction>
 #include <QDialogButtonBox>
@@ -40,7 +41,9 @@
 #include <QNetworkReply>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <memory>
+#include <utility>
 
 namespace AetherSDR {
 struct ConnectionPanelWorkspaceTestAccess {
@@ -58,6 +61,14 @@ struct ConnectionPanelWorkspaceTestAccess {
         panel.latchIcomCredential(QString(), true, host, user);
     }
     static QString boundIcomId(const ConnectionPanel& panel) { return panel.boundIcomCredentialId(); }
+    using HostReply = std::function<void(const QHostInfo&)>;
+    static void injectResolver(ConnectionPanel& panel, QString& host, HostReply& reply)
+    {
+        panel.m_lookupIcomHost = [&](const QString& name, HostReply callback) {
+            host = name;
+            reply = std::move(callback);
+        };
+    }
     static void markPrefilled(ConnectionPanel& panel) { panel.m_icomPasswordPrefilled = true; }
 };
 struct SmartLinkClientTestAccess {
@@ -159,6 +170,163 @@ void check(const char* message, bool passed)
 {
     std::printf("[%s] %s\n", passed ? "PASS" : "FAIL", message);
     if (!passed) { ++failures; }
+}
+QJsonArray savedX6200Paths()
+{
+    QJsonArray out;
+    for (const QJsonValue& station : ConnectionWorkspace::load().value("stations").toArray()) {
+        for (const QJsonValue& path : station.toObject().value("connections").toArray()) {
+            if (path.toObject().value("family") == "x6200") { out.append(path); }
+        }
+    }
+    return out;
+}
+
+// An X6200 has no serial, only the address it answered at. What MainWindow does on a
+// connect is: setConnected(), then rememberSuccessfulTarget() with the path it returned.
+void x6200ConnectionTests()
+{
+    using Access = ConnectionPanelWorkspaceTestAccess;
+    const QJsonObject before = ConnectionWorkspace::load();
+    const auto store = [&](const QJsonArray& paths) {
+        QJsonObject state = before;
+        QJsonArray stations = state.value("stations").toArray();
+        QJsonObject station = stations[0].toObject();
+        station["connections"] = paths;
+        stations[0] = station;
+        state["stations"] = stations;
+        state["selectedStation"] = station.value("id");
+        state.remove("lastConnection");
+        state.remove("preferredPaths");
+        check("x6200: the test workspace saves", ConnectionWorkspace::save(state));
+    };
+    const QJsonObject entry{{"id", "x6200-entry"}, {"name", "Xiegu 6200 via LAN"}, {"kind", "manual"},
+        {"family", "x6200"}, {"host", "x6200.local"}, {"serial", "x6200:192.0.2.78"}};
+    const auto resolved = [](const QString& address) {
+        QHostInfo info;
+        info.setAddresses({QHostAddress("2001:db8::1"), QHostAddress(address)});
+        return info;
+    };
+    const auto connected = [](ConnectionPanel& panel, const QString& serial) {
+        const QString path = panel.setConnected(true, serial);
+        panel.rememberSuccessfulTarget(path.isEmpty() ? QJsonObject() : panel.connectionTarget(path));
+        panel.setX6200PairingAvailable(true);
+        return path;
+    };
+
+    {   // A typed address saves an entry, links it and offers pairing on it.
+        store({});
+        ConnectionPanel panel;
+        auto* pairing = new QWidget;
+        panel.setX6200PairingWidget(pairing);
+        QSignalSpy requested(&panel, &ConnectionPanel::connectRequested);
+        panel.automationConnectByIp("192.0.2.19", "x6200");
+        check("x6200: a typed address connects at once", requested.size() == 1);
+        check("x6200: nothing is saved before the radio connects", savedX6200Paths().isEmpty());
+        const QString path = connected(panel, "x6200:192.0.2.19");
+        const QJsonArray saved = savedX6200Paths();
+        check("x6200: a typed address becomes one saved entry",
+              !path.isEmpty() && saved.size() == 1 && saved.first().toObject().value("id") == path
+              && saved.first().toObject().value("serial") == "x6200:192.0.2.19");
+        panel.selectConnectionTarget(path);
+        check("x6200: the entry reads Connected",
+              panel.findChild<QPushButton*>("connectionWorkspaceConnect")->text() == "Connected");
+        check("x6200: pairing shows on the connected entry", !pairing->isHidden());
+        panel.setX6200PairingAvailable(false);
+        check("x6200: no pairing for a radio without it", pairing->isHidden());
+    }
+    {   // The saved entry keeps its identity when the address behind its name changes.
+        store({entry});
+        ConnectionPanel panel;
+        auto* pairing = new QWidget;
+        panel.setX6200PairingWidget(pairing);
+        QString host;
+        Access::HostReply reply;
+        Access::injectResolver(panel, host, reply);
+        QSignalSpy requested(&panel, &ConnectionPanel::connectRequested);
+        panel.connectTarget(panel.connectionTarget("x6200-entry"));
+        check("x6200: a name is looked up in the background",
+              host == "x6200.local" && reply && requested.isEmpty());
+        if (reply) { reply(resolved("192.0.2.19")); }
+        check("x6200: the IPv4 address is dialed", requested.size() == 1
+              && requested.first().first().value<RadioInfo>().address == QHostAddress("192.0.2.19"));
+        const QString path = connected(panel, "x6200:192.0.2.19");
+        const QJsonArray saved = savedX6200Paths();
+        check("x6200: a new address keeps the same saved entry",
+              path == "x6200-entry" && saved.size() == 1
+              && saved.first().toObject().value("name") == "Xiegu 6200 via LAN"
+              && saved.first().toObject().value("host") == "x6200.local"
+              && saved.first().toObject().value("serial") == "x6200:192.0.2.19");
+        panel.selectConnectionTarget(path);
+        check("x6200: pairing shows after an address change", !pairing->isHidden());
+    }
+    {   // Typing what is saved already, by name or by the address it had, adds nothing.
+        // The name answers at a new address, so only the name can match it.
+        const QList<std::pair<QString, QString>> cases{{"X6200.local", "192.0.2.19"}, {"192.0.2.78", "192.0.2.78"}};
+        for (const auto& [typed, address] : cases) {
+            store({entry});
+            ConnectionPanel panel;
+            QString host;
+            Access::HostReply reply;
+            Access::injectResolver(panel, host, reply);
+            panel.automationConnectByIp(typed, "x6200");
+            if (reply) { reply(resolved(address)); }
+            check("x6200: a saved address typed again is the same entry",
+                  connected(panel, "x6200:" + address) == "x6200-entry" && savedX6200Paths().size() == 1
+                  && savedX6200Paths().first().toObject().value("host") == "x6200.local");
+        }
+    }
+    {   // A cancelled lookup, and one that finds nothing, dial nobody.
+        store({entry});
+        ConnectionPanel panel;
+        QString host;
+        Access::HostReply reply;
+        Access::injectResolver(panel, host, reply);
+        QSignalSpy requested(&panel, &ConnectionPanel::connectRequested);
+        panel.connectTarget(panel.connectionTarget("x6200-entry"));
+        const Access::HostReply late = reply;
+        panel.cancelConnectionAttempt();
+        if (late) { late(resolved("192.0.2.19")); }
+        check("x6200: a cancelled lookup does not connect", requested.isEmpty());
+        QSignalSpy failed(&panel, &ConnectionPanel::connectionAttemptFailed);
+        panel.connectTarget(panel.connectionTarget("x6200-entry"));
+        QHostInfo none;
+        none.setError(QHostInfo::HostNotFound);
+        if (reply) { reply(none); }
+        check("x6200: an unknown name is reported", requested.isEmpty() && failed.size() == 1);
+    }
+    {   // Another radio's connect must not claim the X6200 that was dialed before it.
+        store({entry});
+        ConnectionPanel panel;
+        panel.automationConnectByIp("192.0.2.19", "x6200");
+        check("x6200: another radio does not take the dialed entry",
+              panel.setConnected(true, "1234-5678").isEmpty() && savedX6200Paths().size() == 1);
+    }
+    {   // No saved entry stands for the connection, or a twin of it is selected.
+        QJsonObject twin = entry;
+        twin["id"] = "x6200-twin";
+        twin["name"] = "Second";
+        twin["serial"] = "x6200:192.0.2.99";
+        QJsonObject other = entry;
+        other["id"] = "x6200-other";
+        other["name"] = "Another X6200";
+        other["host"] = "192.0.2.50";
+        other["serial"] = "x6200:192.0.2.50";
+        store({entry, twin, other});
+        ConnectionPanel panel;
+        auto* pairing = new QWidget;
+        panel.setX6200PairingWidget(pairing);
+        panel.setConnected(true, "x6200:192.0.2.19");
+        panel.setX6200PairingAvailable(true);
+        panel.selectConnectionTarget("x6200-other");
+        check("x6200: an unlinked connection can still be paired", !pairing->isHidden());
+        panel.rememberSuccessfulTarget(panel.connectionTarget("x6200-entry"));
+        panel.selectConnectionTarget("x6200-twin");
+        check("x6200: a second entry for the same address is the connected radio", !pairing->isHidden());
+        panel.selectConnectionTarget("x6200-other");
+        check("x6200: a different X6200 does not offer this one's pairing", pairing->isHidden());
+    }
+    ConnectionWorkspace::save(before);
 }
 }
 
@@ -833,6 +1001,7 @@ int main(int argc, char** argv)
               !beforeWan.isEmpty() && wanPath() == beforeWan);
         IcomCredentials::clearSession();
     }
+    x6200ConnectionTests();
     {
         // Connect by IP starts without a selected path. An older profile can
         // already contain the unconfirmed original and a copy from first login.
