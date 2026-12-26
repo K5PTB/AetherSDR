@@ -4,7 +4,8 @@
 #pragma once
 // FT8/FT4 tool: when jt9 is asked to decode within a 15 s
 // slot, and what changes per stage, for WSJT-X 3.0.2's standard and
-// multithreaded ("ft8md") FT8 decoders. Pure: no Qt objects, no state.
+// multithreaded ("ft8md") FT8 decoders. Who the QSO is
+// with goes in with every stage too. Pure: no Qt objects, no state.
 //
 // WSJT-X counts 0.288 s steps (hsym) from the slot start and calls jt9 at
 // chosen steps (widgets/mainwindow.cpp ~2200-2225, 2377-2382, 2470-2490):
@@ -22,13 +23,18 @@
 // false and two decoding cycles. The multithreaded decoder needs jt9 3.0.2 or
 // later: 3.0.0 leaves npts1 unset in its live path (lib/jt9a.f90).
 
+#include "Ft8Decoder.h"
 #include "Ft8Jt9DecData.h"
+#include "Ft8Message.h"
 #include "Ft8Mode.h"
 #include "Ft8MultithreadSettings.h"
 
+#include <QByteArray>
 #include <QRegularExpression>
 #include <QString>
 
+#include <algorithm>
+#include <cstring>
 #include <vector>
 
 namespace AetherSDR {
@@ -84,9 +90,10 @@ inline bool ft8StandardCall(const QString& call)
 }
 
 // The multithreaded parameter block, for every stage while the multithreaded
-// decoder is on (mainwindow.cpp:5505-5570). Receive only: nothing was sent, so
-// ltxing, lapmyc and nlasttx are 0 and there is no DX call. ndepth and nfqso
-// are the caller's; this sets the stage's depth override when it has one.
+// decoder is on (mainwindow.cpp:5505-5570). ltxing, lapmyc and nlasttx are 0, as
+// in WSJT-X 3.0.2, which never sets the variables behind them. ndepth and nfqso
+// are the caller's; this sets the stage's depth override when it has one. The
+// QSO's part is ft8FillQsoParams'.
 inline void ft8FillMultithreadParams(Ft8DecParams& pr, const Ft8MultithreadSettings& mt,
                                      const Ft8Stage& stage, double dialMhz,
                                      const QString& myCall, bool bandChanged)
@@ -106,7 +113,6 @@ inline void ft8FillMultithreadParams(Ft8DecParams& pr, const Ft8MultithreadSetti
     pr.lhound = false;
     pr.lcommonft8b = true;
     pr.lmycallstd = ft8StandardCall(myCall);
-    pr.lhiscallstd = false;
     pr.lapmyc = false;
     pr.lmodechanged = false;
     pr.lbandchanged = bandChanged;
@@ -128,9 +134,34 @@ inline void ft8FillMultithreadParams(Ft8DecParams& pr, const Ft8MultithreadSetti
     pr.ntol = 50;
     pr.ntrperiod = 15;
     pr.lwidedxcsearch = mt.wideDxSearch;
-    pr.lenabledxcsearch = false;       // only with a DX call
     pr.lmultift8 = stage.multithreaded;
     if (stage.depthOverride > 0) pr.ndepth = stage.depthOverride;
+}
+
+// jt9's strings: padded with blanks, no terminator.
+template <size_t N> void ft8PadParam(char (&dst)[N], const QString& s)
+{
+    const QByteArray b = s.toLatin1();
+    std::memset(dst, ' ', N);
+    std::memcpy(dst, b.constData(), std::min<size_t>(N, size_t(b.size())));
+}
+
+// Who we work and how far we are, for the a-priori (AP) passes and the a8 pass (mainwindow.cpp:5380-5388,
+// 5416-5418, 5533, 5581-5592). With lapcqonly set, only "CQ" is tried: when nothing was sent in 300 s. A replay
+// knows of no QSO, and is disk data, for which WSJT-X turns lapcqonly off.
+inline void ft8FillQsoParams(Ft8DecParams& pr, const Ft8QsoState& live, qint64 nowMs, bool replay)
+{
+    const Ft8QsoState q = replay ? Ft8QsoState{} : live;
+    const QString call = q.dxCall.trimmed().toUpper();
+    const bool known = call.size() >= 3;
+    pr.nQSOProgress = std::clamp(q.progress, 0, 5);   // jt9 indexes a table with it
+    pr.nftx = q.txOffsetHz;
+    pr.lapcqonly = !replay && (q.lastTxMs <= 0 || (nowMs - q.lastTxMs) / 1000 > 300);
+    ft8PadParam(pr.hiscall, call);
+    ft8PadParam(pr.hisbcall, known ? Ft8Message::baseCall(call) : QString());
+    ft8PadParam(pr.hisgrid, q.dxGrid.trimmed());
+    pr.lhiscallstd = ft8StandardCall(call);
+    pr.lenabledxcsearch = known && q.searchBand;
 }
 
 } // namespace AetherSDR

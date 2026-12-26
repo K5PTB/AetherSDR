@@ -257,21 +257,45 @@ void requestParsing()
 
     using D = Ft8Udp::Disposition;
     bool ok = true;
-    for (Ft8Udp::Type t : {Ft8Udp::Replay, Ft8Udp::Clear, Ft8Udp::HighlightCallsign, Ft8Udp::Location, Ft8Udp::Configure})
+    for (Ft8Udp::Type t : {Ft8Udp::Replay, Ft8Udp::Clear, Ft8Udp::HighlightCallsign, Ft8Udp::Location, Ft8Udp::Configure,
+                           Ft8Udp::Reply, Ft8Udp::HaltTx, Ft8Udp::FreeText})
         ok &= Ft8Udp::dispositionOf(t) == D::Accept;
-    check(ok, "Replay, Clear, Highlight Callsign, Location and Configure are accepted");
+    check(ok, "every request the window can act on is accepted");
     ok = true;
-    for (Ft8Udp::Type t : {Ft8Udp::Close, Ft8Udp::SwitchConfiguration, Ft8Udp::AnnotationInfo, Ft8Udp::Reply,
-                           Ft8Udp::HaltTx, Ft8Udp::FreeText})
+    for (Ft8Udp::Type t : {Ft8Udp::Close, Ft8Udp::SwitchConfiguration, Ft8Udp::AnnotationInfo})
         ok &= Ft8Udp::dispositionOf(t) == D::Refuse;
-    check(ok, "Close, Switch Configuration, Annotation Info and the requests that transmit are refused");
+    check(ok, "Close, Switch Configuration and Annotation Info are refused");
 
     // Configure, from NetworkMessage.hpp:488.
     check(Ft8Udp::parse(request(15, "AetherSDR-FT8", [](Raw& x) {
                             x.str("FT4").u32(0xffffffff).str("").b(false).u32(0xffffffff).u32(1234).str("W1AW").str("FN31").b(true);
                         }), &r)
-              && r.type == Ft8Udp::Configure && r.cfgMode == QLatin1String("FT4") && r.cfgRxDf == 1234,
-          "Configure request: the mode and the Rx offset");
+              && r.type == Ft8Udp::Configure && r.cfgMode == QLatin1String("FT4") && r.cfgRxDf == 1234
+              && r.cfgDxCall == QLatin1String("W1AW") && r.cfgDxGrid == QLatin1String("FN31") && r.cfgGenerateMessages,
+          "Configure request: the mode, the Rx offset, the DX call and grid, Generate");
+
+    // Reply names a decode by everything its row says. One difference and it is another decode.
+    Ft8Decode d;
+    d.slotStartMs = 1765400000000LL - 1765400000000LL % 15000;
+    d.slotUtc = Ft8ModeInfo::nutc(d.slotStartMs);
+    d.snr = -8;
+    d.dt = 0.1;
+    d.hz = 1000;
+    d.mode = QStringLiteral("FT8");
+    d.message = QStringLiteral("CQ W1AW FN31");
+    const auto reply = [&](qint32 snr, double dt, quint32 hz, const char* mode, const char* message) {
+        const Ft8Udp::DecodeFields f = Ft8UdpServer::fieldsFor(d);
+        Ft8Udp::Request q;
+        check(Ft8Udp::parse(request(4, "AetherSDR-FT8", [&](Raw& x) {
+                                x.u32(f.timeMs).u32(quint32(snr)).f64(dt).u32(hz).str(mode).str(message).b(false).u8(2); }), &q)
+                  && q.type == Ft8Udp::Reply && q.replyModifiers == 2, "(a Reply request is read)");
+        return Ft8UdpServer::replyMatches(q, d);
+    };
+    check(reply(-8, 0.1, 1000, "~", "CQ W1AW FN31"), "a Reply matches the decode it names");
+    check(!reply(-7, 0.1, 1000, "~", "CQ W1AW FN31") && !reply(-8, 0.3, 1000, "~", "CQ W1AW FN31")
+              && !reply(-8, 0.1, 1001, "~", "CQ W1AW FN31") && !reply(-8, 0.1, 1000, "+", "CQ W1AW FN31")
+              && !reply(-8, 0.1, 1000, "~", "CQ W1AX FN31"),
+          "...and no other SNR, DT, offset, mode or message");
     check(Ft8Udp::dispositionOf(Ft8Udp::Heartbeat) == D::Ignore && Ft8Udp::dispositionOf(Ft8Udp::Decode) == D::Ignore
               && Ft8Udp::dispositionOf(Ft8Udp::MaximumType) == D::Ignore,
           "a Heartbeat, a client's own message types and unknown types are not requests");
@@ -451,10 +475,24 @@ void acceptsRequests()
         x.str("").u32(0xffffffff).str("").b(false).u32(0xffffffff).u32(1234).str("").str("").b(false); }));
     check(waitFor([&] { return configured == 1234; }), "Configure request reaches the owner");
 
-    // The ones that would close, switch configurations or transmit.
-    const int type[] = {14, 16, 6, 4, 8, 9};
+    // The ones the window acts on as the clicks they stand for: the server only passes them on.
+    QString replied, text;
+    int halts = 0;
+    bool autoOnly = false, send = false;
+    QObject::connect(&server, &Ft8UdpServer::replyRequested, [&](const Ft8Udp::Request& r) { replied = r.replyMessage; });
+    QObject::connect(&server, &Ft8UdpServer::haltTxRequested, [&](bool a) { ++halts; autoOnly = a; });
+    QObject::connect(&server, &Ft8UdpServer::freeTextRequested, [&](const QString& t, bool s) { text = t; send = s; });
+    peer.send(request(4, "AetherSDR-FT8", [](Raw& x) { x.u32(1000).u32(0).f64(0.1).u32(1000).str("~").str("CQ W1AW FN31").b(false).u8(0); }));
+    peer.send(request(8, "AetherSDR-FT8", [](Raw& x) { x.b(true); }));
+    peer.send(request(9, "AetherSDR-FT8", [](Raw& x) { x.str("TNX 73").b(true); }));
+    check(waitFor([&] { return !text.isEmpty(); }) && replied == QLatin1String("CQ W1AW FN31") && halts == 1 && autoOnly
+              && text == QLatin1String("TNX 73") && send,
+          "Reply, Halt Tx and Free Text reach the owner");
+
+    // The ones that would close the tool or switch configurations.
+    const int type[] = {14, 16, 6};
     for (int t : type) peer.send(request(quint32(t), "AetherSDR-FT8", [](Raw& x) { x.str("X").b(true); }));
-    check(waitFor([&] { return refused == 6; }), "Close, Switch Configuration, Annotation Info, Reply, Halt Tx and Free Text are refused");
+    check(waitFor([&] { return refused == 3; }), "Close, Switch Configuration and Annotation Info are refused");
     check(server.isRunning(), "... and Close does not stop the tool");
 
     // A request for another instance is not ours.

@@ -76,11 +76,31 @@ void cleanup()
     check(Ft8Saver::removeOld(tmp.filePath(QStringLiteral("missing")), 30, now) == 0, "a missing directory is not an error");
 }
 
+qint64 utcMs(int y, int mo, int d, int h, int mi, int s)
+{
+    return QDateTime(QDate(y, mo, d), QTime(h, mi, s), QTimeZone::utc()).toMSecsSinceEpoch();
+}
+
+void allTxtTxLines()
+{
+    check(Ft8Saver::allTxtTxLine(utcMs(2026, 12, 11, 20, 22, 54), 14.074, 1554, QStringLiteral("AB3HP K5PTB EM13"))
+              == QStringLiteral("261211_202254    14.074 Tx FT8      0  0.0 1554 AB3HP K5PTB EM13"),
+          "a Tx line is WSJT-X's, to the character");
+    check(Ft8Saver::allTxtTxLine(utcMs(2026, 12, 11, 15, 6, 30), 14.074, 2279, QStringLiteral("CQ K5PTB EM13"))
+              == QStringLiteral("261211_150630    14.074 Tx FT8      0  0.0 2279 CQ K5PTB EM13"),
+          "a CQ too");
+    check(Ft8Saver::allTxtTxLine(utcMs(2026, 12, 12, 17, 56, 30) + 40, 14.074, 899, QStringLiteral("V31DL K5PTB EM13"),
+                                 QStringLiteral("FT4"))
+              == QStringLiteral("261212_175630    14.074 Tx FT4      0  0.0  899 V31DL K5PTB EM13"),
+          "FT4, a 3-digit Tx frequency in a 5-wide field, and the stamp is the key time to the second");
+}
+
 } // namespace
 
 int main()
 {
     appendsToTheLog();
     cleanup();
+    allTxtTxLines();
     return g_failures ? 1 : 0;
 }

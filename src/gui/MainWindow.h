@@ -229,6 +229,7 @@ class CallsignLookupDialog;
 class LiveCwContactsDialog;
 class Ax25HfPacketDecodeDialog;
 class Ft8ReceiveModel;
+class Ft8TxController;
 class Ft8Window;
 class PskReporterMapDialog;
 class GpsLocationDialog;
@@ -1582,6 +1583,7 @@ private:
     std::unique_ptr<DecoderAudioModel> m_cwAudio;
     std::unique_ptr<TuningIndicatorModel> m_tuningIndicator; // #1494
     std::unique_ptr<Ft8ReceiveModel> m_ft8Receive; // created on first Tools -> FT8/FT4
+    std::unique_ptr<Ft8TxController> m_ft8Tx;      // its transmit engine; declared after it, so destroyed first
     QPointer<TuningIndicatorBar> m_tuningBarShown;
     QPointer<VfoWidget> m_zeroBeatFlag; // the active slice's flag, told why Zero Beat is dimmed
     float             m_cwLastPitchHz{0.0f};

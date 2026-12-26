@@ -22,7 +22,9 @@
 #include "models/Ft8Jt9Version.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
+#include "models/Ft8Respond.h"
 #include "models/Ft8Saver.h"
+#include "models/Ft8TxEncoder.h"
 #include "models/Ft8UdpServer.h"
 
 #include <QApplication>
@@ -33,6 +35,7 @@
 #include <QFormLayout>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -44,6 +47,7 @@
 #include <QHostAddress>
 #include <QIcon>
 #include <QLabel>
+#include <QSignalBlocker>
 #include <QPainter>
 #include <QPixmap>
 #include <QLineEdit>
@@ -442,6 +446,10 @@ void Ft8ConfigDialog::buildPages()
     m_frequenciesPage = addPage(operating, tr("Frequencies"),
                                 QStringLiteral("frequency frequencies band mode working antenna station information reset defaults"),
                                 buildFrequenciesPage());
+    addPage(operating, tr("Transmit"),
+            QStringLiteral("transmit tx watchdog tune sequencing delay power monitor last used frequency"),
+            buildTransmitPage());
+    addPage(operating, tr("Tx Macros"), QStringLiteral("macro message free text tx5 73"), buildMacrosPage());
     m_savingPage = addPage(reporting, tr("Saving"),
                            QStringLiteral("save saving wav audio all.txt directory folder files remove split yearly monthly"),
                            buildSavingPage());
@@ -542,6 +550,13 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
                                    "(Alt+click still does)."));
     m_disableClicks->setChecked(m_result.decoder.disableWaterfallClicks);
     v->addWidget(m_disableClicks);
+    m_labelDoubleClick = new QCheckBox(tr("Double-click a callsign on the waterfall to call it"));
+    m_labelDoubleClick->setObjectName(QStringLiteral("ft8CfgLabelDoubleClick"));
+    m_labelDoubleClick->setToolTip(tr("As a double-click on its Band activity line: DX Call, the messages and the offsets; "
+                                      "Enable TX only if \"Double-click on call sets Tx enable\" is on. "
+                                      "Not while clicks on the waterfall are disabled."));
+    m_labelDoubleClick->setChecked(m_result.decoder.labelDoubleClick);
+    v->addWidget(m_labelDoubleClick);
     v->addWidget(hint(tr("WSJT-X: Decode menu")));
 
     QVBoxLayout* pv = nullptr;
@@ -703,6 +718,9 @@ QWidget* Ft8ConfigDialog::buildDecodeListsPage()
     for (QWidget* w : {static_cast<QWidget*>(m_showDxcc), static_cast<QWidget*>(m_insertBlank),
                        static_cast<QWidget*>(m_detailedBlank), static_cast<QWidget*>(m_fromTop)})
         v->addWidget(w);
+    m_txToRxPane = check("ft8CfgTxToRxPane", tr("Tx messages to Rx frequency window"), d.txToRxPane,
+                         tr("Each message sent is shown in the Rx Frequency pane, in the Transmitted message color."));
+    v->addWidget(m_txToRxPane);
     for (QWidget* w : {static_cast<QWidget*>(m_principalPrefix), static_cast<QWidget*>(m_dxccAll),
                        static_cast<QWidget*>(m_miles)})
         v->addWidget(w);
@@ -1122,6 +1140,11 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
     m_twoDays = check("ft8CfgTwoDays",
                       tr("Quick filters: \"worked today and yesterday\" instead of \"worked today\" (UTC)"), f.twoDays);
     lv->addWidget(m_twoDays);
+    m_forWaitAndPounce = check("ft8CfgFiltersForWait", tr("Use filters for Wait and Pounce, CQ: First, etc. only"),
+                               f.forWaitAndPounceOnly,
+                               tr("A filtered decode stays in the Band activity list, the map and the waterfall; "
+                                  "the filters only keep it out of CQ: First, Max Dist, Max dB, Min dB and pounce."));
+    lv->addWidget(m_forWaitAndPounce);
 
     QVBoxLayout* tv = nullptr;
     QGroupBox* territories = makeGroup(tr("Territories 1-4"), &tv);
@@ -1212,7 +1235,18 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
     m_ignoreList = makeListEditor("ft8CfgIgnoreList", tr("Ignore List"), f.ignoreList).list;
     iv->addWidget(m_ignoreList->parentWidget());
 
-    return scrollPage({lists, territories, show, hide, highlight, ignore});
+    QVBoxLayout* nv = nullptr;
+    QGroupBox* ignoreStations = makeGroup(tr("Ignore stations"), &nv);
+    nv->addWidget(hint(tr("A station that matches is never picked by CQ: First, Max Dist, Max dB, Min dB, New Ones "
+                          "or pounce. It stays on screen (Hide stations above is the other way to lose it).")));
+    m_ignoreWorkedBand = check("ft8CfgIgnoreWorkedBand", tr("worked before on band"), f.ignoreWorkedBand,
+                               tr("Only while Enable Tx or pounce is on, as in WSJT-X. From the ADIF log."));
+    m_ignoreWorkedToday = check("ft8CfgIgnoreWorkedToday", tr("worked today or yesterday"), f.ignoreWorkedToday,
+                                tr("Today; with the quick filter above also yesterday. UTC dates of the ADIF log."));
+    m_ignoreIgnored = check("ft8CfgIgnoreIgnored", tr("from the Ignore List"), f.ignoreIgnored);
+    for (QCheckBox* c : {m_ignoreWorkedBand, m_ignoreWorkedToday, m_ignoreIgnored}) nv->addWidget(c);
+
+    return scrollPage({lists, territories, show, hide, highlight, ignore, ignoreStations});
 }
 
 // RECEIVE > Alerts. The categories are WSJT-X's (Configuration.ui), and the checks and the Wanted
@@ -1671,6 +1705,249 @@ bool Ft8ConfigDialog::readFrequencies(QList<Ft8FrequencyItem>* out, QString* err
     return true;
 }
 
+QWidget* Ft8ConfigDialog::buildTransmitPage()
+{
+    using Tx = Ft8ToolConfig::Transmit;
+    const Tx& t = m_result.transmit;
+    auto check = [](const QString& text, const char* object, bool on, const QString& tip = QString()) {
+        auto* c = new QCheckBox(text);
+        c->setObjectName(QLatin1String(object));
+        c->setChecked(on);
+        if (!tip.isEmpty()) c->setToolTip(tip);
+        return c;
+    };
+
+    QList<QWidget*> parts;
+    QVBoxLayout* v = nullptr;
+    QGroupBox* box = makeGroup(tr("Behavior"), &v);
+
+    m_txWatchdog = new QSpinBox;
+    m_txWatchdog->setObjectName(QStringLiteral("ft8CfgTxWatchdog"));
+    m_txWatchdog->setRange(0, 99);
+    m_txWatchdog->setSpecialValueText(tr("Disabled"));
+    m_txWatchdog->setSuffix(tr(" minutes"));
+    m_txWatchdog->setValue(t.watchdogMinutes);
+    m_txWatchdog->setToolTip(tr("Minutes without a key or click in the FT8 window before Enable Tx is turned off"));
+    v->addWidget(formRow(tr("Tx watchdog:"), m_txWatchdog));
+
+    m_tuneWatchdog = check(tr("Tune watchdog"), "ft8CfgTuneWatchdog", t.tuneWatchdog,
+                           tr("Tune stops by itself after this many seconds"));
+    m_tuneWatchdogS = new QSpinBox;
+    m_tuneWatchdogS->setObjectName(QStringLiteral("ft8CfgTuneWatchdogS"));
+    m_tuneWatchdogS->setRange(1, 300);
+    m_tuneWatchdogS->setSuffix(tr(" s"));
+    m_tuneWatchdogS->setValue(t.tuneWatchdogS);
+    m_tuneWatchdogS->setEnabled(t.tuneWatchdog);
+    connect(m_tuneWatchdog, &QCheckBox::toggled, m_tuneWatchdogS, &QWidget::setEnabled);
+    auto* tuneRow = new QWidget;
+    auto* th = new QHBoxLayout(tuneRow);
+    th->setContentsMargins(0, 0, 0, 0);
+    th->addWidget(m_tuneWatchdog);
+    th->addWidget(m_tuneWatchdogS);
+    th->addStretch(1);
+    v->addWidget(tuneRow);
+
+    m_disableAfter73 = check(tr("Disable Tx after sending 73"), "ft8CfgDisableAfter73", t.disableTxAfter73);
+    m_quickCall = check(tr("Double-click on call sets Tx enable"), "ft8CfgQuickCall", t.quickCall);
+    m_forceCall1st = check(tr("Calling CQ forces Call 1st"), "ft8CfgForceCall1st", t.forceCall1st);
+    m_allowTxQsy = check(tr("Allow Tx frequency changes while transmitting"), "ft8CfgAllowTxQsy", t.allowTxQsy,
+                         tr("The Tx offset can be moved while transmitting. The change takes effect at the next over: "
+                            "an over in progress is not retuned."));
+    for (QCheckBox* c : {m_disableAfter73, m_quickCall, m_forceCall1st, m_allowTxQsy}) v->addWidget(c);
+
+    m_monitorLast = check(tr("Monitor returns to last used frequency"), "ft8CfgMonitorLast", t.monitorLastUsed,
+                          tr("Opening the window tunes the slice back to the dial frequency the FT8 window last used (and sets DIGU)"));
+    v->addWidget(m_monitorLast);
+    m_waitFeatures = check(tr("Enable Wait features"), "ft8CfgWaitFeatures", t.waitFeatures,
+                           tr("The Reply, Pounce and DX Call (Wait & Call) buttons. Each waits only once you press "
+                              "it: Reply answers the DX Call station when it calls you while Enable Tx is off, once, "
+                              "and lapses after the Tx watchdog's minutes. Nothing else turns Enable Tx on from a decode."));
+    v->addWidget(m_waitFeatures);
+    m_progressRed = check(tr("Turn progress bar red while transmitting"), "ft8CfgProgressRed", t.progressRed);
+    m_altBindings = check(tr("Alternate F1-F6 bindings"), "ft8CfgAltBindings", t.alternateBindings,
+                          tr("F1 to F5 press Enable Tx and send Tx6, Tx2 to Tx5; F6 steps the respond box"));
+    for (QCheckBox* c : {m_progressRed, m_altBindings}) v->addWidget(c);
+    parts.append(box);
+
+    // Four choices of the FT8 window: the same setting, saved live from there.
+    box = makeGroup(tr("Sequencing"), &v);
+    m_seqAuto = check(tr("Auto"), "ft8CfgSeqAuto", t.autoSeq);
+    m_seqRespond = new QComboBox;
+    m_seqRespond->setObjectName(QStringLiteral("ft8CfgSeqRespond"));
+    for (int i = 0; i < kFt8RespondCount; ++i) m_seqRespond->addItem(ft8RespondText(ft8RespondFromIndex(i)));
+    m_seqRespond->setCurrentIndex(qBound(0, t.respondCq, kFt8RespondCount - 1));
+    m_seqRespond->setToolTip(tr("What to do with CQs and with callers while you call CQ (WSJT-X's respond box). "
+                                "First and New Ones answer the first caller; Max Dist, Max dB and Min dB pick among "
+                                "all of them. With Pounce, New Ones answers a new DXCC or a new call on the band."));
+    m_seqHold = check(tr("Hold TX"), "ft8CfgSeqHold", t.holdTxFreq);
+    m_seqTxFirst = check(tr("TX even"), "ft8CfgSeqTxFirst", t.txFirst);
+    v->addWidget(m_seqAuto);
+    v->addWidget(formRow(tr("Respond:"), m_seqRespond));
+    for (QCheckBox* c : {m_seqHold, m_seqTxFirst}) v->addWidget(c);
+    v->addWidget(hint(tr("The same choices as the buttons of the FT8 window. The respond box needs Auto there. With TX even off, you "
+                         "transmit in the odd slots.")));
+    parts.append(box);
+
+    // What a QSO sends, so that it needs none of the Tx rows of the FT8 window.
+    box = makeGroup(tr("Messages"), &v);
+    m_skipTx1 = check(tr("Skip Tx1: answer a CQ with the report"), "ft8CfgSkipTx1", t.skipTx1,
+                      tr("Leaves out your grid. A callsign that needs Tx1 to be understood sends it anyway."));
+    v->addWidget(m_skipTx1);
+    m_tx4 = new QComboBox;
+    m_tx4->setObjectName(QStringLiteral("ft8CfgTx4"));
+    m_tx4->addItems({QStringLiteral("RRR"), QStringLiteral("RR73")});
+    m_tx4->setCurrentIndex(t.sendRR73 ? 1 : 0);
+    m_tx4->setToolTip(tr("RR73 ends the QSO one message sooner. FT4 always sends RR73."));
+    v->addWidget(formRow(tr("Tx4:"), m_tx4));
+    m_tx5Choice = new QComboBox;
+    m_tx5Choice->setObjectName(QStringLiteral("ft8CfgTx5"));
+    m_tx5Choice->setToolTip(tr("The sign-off. The Tx Macros page adds to this list: a macro of at most 13 characters with the "
+                               "word 73 in it, which is how Auto knows the QSO is over."));
+    fillTx5Choice(t.macros, t.tx5Text);
+    v->addWidget(formRow(tr("Tx5:"), m_tx5Choice));
+    m_cqWords = new QLineEdit(t.cqWords.join(QLatin1Char(' ')));
+    m_cqWords->setObjectName(QStringLiteral("ft8CfgCqWords"));
+    m_cqWords->setToolTip(tr("What the field beside Call CQ offers, separated by spaces: 1 to 4 letters or 3 digits each. A word "
+                             "typed in the field is added."));
+    v->addWidget(formRow(tr("CQ field offers:"), m_cqWords));
+    parts.append(box);
+
+    box = makeGroup(tr("Tx delay"), &v);
+    m_txDelay = new QDoubleSpinBox;
+    m_txDelay->setObjectName(QStringLiteral("ft8CfgTxDelay"));
+    m_txDelay->setRange(0.0, 0.5);
+    m_txDelay->setDecimals(1);
+    m_txDelay->setSingleStep(0.1);
+    m_txDelay->setSuffix(tr(" s"));
+    m_txDelay->setValue(t.txDelayS);
+    m_txDelay->setToolTip(tr("Minimum delay between assertion of PTT and start of Tx audio"));
+    v->addWidget(formRow(tr("Tx delay:"), m_txDelay));
+    parts.append(box);
+
+    // The Pwr slider's memory: Configuration.cpp:2678-2679. The slider is in the FT8 window.
+    box = makeGroup(tr("Remember power settings by band"), &v);
+    m_pwrTxMemory = check(tr("Transmit"), "ft8CfgPwrTxMemory", t.pwrBandTxMemory,
+                          tr("Each band keeps its own Pwr slider value for transmitting; a band change restores it"));
+    m_pwrTuneMemory = check(tr("Tune"), "ft8CfgPwrTuneMemory", t.pwrBandTuneMemory,
+                            tr("Each band keeps its own Pwr slider value for Tune; Tune loads it and gives the "
+                               "transmit value back when it ends"));
+    for (QCheckBox* c : {m_pwrTxMemory, m_pwrTuneMemory}) v->addWidget(c);
+    parts.append(box);
+    return scrollPage(parts);
+}
+
+// WSJT-X's Tx Macros page: the list that fills Tx5's drop-down (Configuration.cpp:2509, default
+// "TNX 73 GL"), edited with Add, Delete and the arrows. One that would not go out as written is marked, and kept
+// (WSJT-X keeps it too).
+QWidget* Ft8ConfigDialog::buildMacrosPage()
+{
+    QVBoxLayout* v = nullptr;
+    QGroupBox* box = makeGroup(tr("Tx Macros"), &v);
+    m_macros = new QListWidget;
+    m_macros->setObjectName(QStringLiteral("ft8CfgMacros"));
+    m_macros->setMinimumHeight(180);
+    for (const QString& m : m_result.transmit.macros) {
+        auto* item = new QListWidgetItem(m, m_macros);
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+    }
+    v->addWidget(m_macros);
+    auto* row = new QHBoxLayout;
+    auto* add = plainButton(tr("Add"));
+    add->setObjectName(QStringLiteral("ft8CfgMacroAdd"));
+    auto* del = plainButton(tr("Delete"));
+    del->setObjectName(QStringLiteral("ft8CfgMacroDelete"));
+    auto* up = plainButton(tr("Move up"));
+    up->setObjectName(QStringLiteral("ft8CfgMacroUp"));
+    auto* down = plainButton(tr("Move down"));
+    down->setObjectName(QStringLiteral("ft8CfgMacroDown"));
+    for (QPushButton* b : {add, del, up, down}) row->addWidget(b);
+    row->addStretch(1);
+    v->addLayout(row);
+    m_macrosNote = hint(QString());
+    m_macrosNote->setObjectName(QStringLiteral("ft8CfgMacrosNote"));
+    v->addWidget(hint(tr("A macro is free text of at most 13 characters from 0-9 A-Z + - . / ? and space. "
+                         "One that would not go out as written is marked, and kept.")));
+    v->addWidget(m_macrosNote);
+
+    connect(m_macros, &QListWidget::itemChanged, this, [this](QListWidgetItem* item) {
+        const QString up = item->text().toUpper();
+        if (up != item->text()) {
+            QSignalBlocker block(m_macros);
+            item->setText(up);
+        }
+        checkMacros();
+    });
+    connect(add, &QPushButton::clicked, this, [this] {
+        auto* item = new QListWidgetItem(QString(), m_macros);
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+        m_macros->setCurrentItem(item);
+        m_macros->editItem(item);
+    });
+    connect(del, &QPushButton::clicked, this, [this] {
+        delete m_macros->takeItem(m_macros->currentRow());
+        checkMacros();
+    });
+    auto move = [this](int delta) {
+        const int r = m_macros->currentRow();
+        const int to = r + delta;
+        if (r < 0 || to < 0 || to >= m_macros->count()) return;
+        QListWidgetItem* item = m_macros->takeItem(r);
+        m_macros->insertItem(to, item);
+        m_macros->setCurrentRow(to);
+        checkMacros();
+    };
+    connect(up, &QPushButton::clicked, this, [move] { move(-1); });
+    connect(down, &QPushButton::clicked, this, [move] { move(1); });
+    checkMacros();
+    return scrollPage({box});
+}
+
+QStringList Ft8ConfigDialog::macroTexts() const
+{
+    QStringList out;
+    for (int i = 0; i < m_macros->count(); ++i) {
+        const QString t = m_macros->item(i)->text().trimmed().toUpper();
+        if (!t.isEmpty()) out.append(t);
+    }
+    return out;
+}
+
+// Tx5: a plain 73, or a macro that can stand in for it.
+void Ft8ConfigDialog::fillTx5Choice(const QStringList& macros, const QString& current)
+{
+    m_tx5Choice->clear();
+    m_tx5Choice->addItem(QStringLiteral("73"), QString());
+    for (const QString& m : macros) {
+        const QString text = Ft8ToolConfig::Transmit::signOffText(m);
+        if (!text.isEmpty() && m_tx5Choice->findData(text) < 0) m_tx5Choice->addItem(text, text);
+    }
+    m_tx5Choice->setCurrentIndex(std::max(m_tx5Choice->findData(current), 0));   // its macro is gone: 73
+}
+
+// Marks the macros that would not be sent as written: longer than 13 characters, or with one that free text can't carry.
+void Ft8ConfigDialog::checkMacros()
+{
+    const Ft8Mode mode = Ft8ModeInfo::fromName(m_result.decoder.mode);
+    int bad = 0;
+    if (m_tx5Choice) fillTx5Choice(macroTexts(), m_tx5Choice->currentData().toString());
+    const QSignalBlocker block(m_macros);
+    for (int i = 0; i < m_macros->count(); ++i) {
+        QListWidgetItem* item = m_macros->item(i);
+        const bool empty = item->text().trimmed().isEmpty();
+        const Ft8TxEncoding e = Ft8TxEncoder::encode(mode, item->text());
+        if (e.ok || empty) {
+            item->setData(Qt::ForegroundRole, QVariant());
+            item->setToolTip(QString());
+        } else {
+            ++bad;
+            item->setForeground(ThemeManager::instance().color(QStringLiteral("color.accent.warning")));
+            item->setToolTip(tr("Would not go out as written: %1").arg(e.error));
+        }
+    }
+    m_macrosNote->setText(bad == 0 ? QString()
+                                   : tr("%n macro(s) would not go out as written (marked). They are kept.", nullptr, bad));
+}
+
 // WSJT-X's Save menu (None / Save decoded / Save all, Remove saved files after 30 days, the
 // ALL.TXT split) and its Save Directory (mainwindow.ui, Configuration.ui). The directories are
 // ours: an empty field means the default under the app's data location.
@@ -1820,6 +2097,30 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
         c.frequencies.stations.append({qobject_cast<QComboBox*>(m_stationTable->cellWidget(r, ColBand))->currentText(),
                                        m_stationTable->item(r, ColAntenna)->text()});
     }
+    Ft8ToolConfig::Transmit& tx = c.transmit;
+    tx.monitorLastUsed = m_monitorLast->isChecked();
+    tx.watchdogMinutes = m_txWatchdog->value();
+    tx.tuneWatchdog = m_tuneWatchdog->isChecked();
+    tx.tuneWatchdogS = m_tuneWatchdogS->value();
+    tx.disableTxAfter73 = m_disableAfter73->isChecked();
+    tx.quickCall = m_quickCall->isChecked();
+    tx.forceCall1st = m_forceCall1st->isChecked();
+    tx.allowTxQsy = m_allowTxQsy->isChecked();
+    tx.progressRed = m_progressRed->isChecked();
+    tx.alternateBindings = m_altBindings->isChecked();
+    tx.txDelayS = m_txDelay->value();
+    tx.pwrBandTxMemory = m_pwrTxMemory->isChecked();
+    tx.pwrBandTuneMemory = m_pwrTuneMemory->isChecked();
+    tx.autoSeq = m_seqAuto->isChecked();
+    tx.respondCq = m_seqRespond->currentIndex();
+    tx.waitFeatures = m_waitFeatures->isChecked();
+    tx.holdTxFreq = m_seqHold->isChecked();
+    tx.txFirst = m_seqTxFirst->isChecked();
+    tx.macros = macroTexts();
+    tx.skipTx1 = m_skipTx1->isChecked();
+    tx.sendRR73 = m_tx4->currentIndex() == 1;
+    tx.tx5Text = m_tx5Choice->currentData().toString();
+    tx.cqWords = m_cqWords->text().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     c.saving.wav = Ft8ToolConfig::Saving::Wav(m_saveWav->checkedId());
     c.saving.removeOld = m_removeOld->isChecked();
     c.saving.allTxt = Ft8ToolConfig::Saving::AllTxt(m_allTxt->checkedId());
@@ -1855,6 +2156,7 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
     c.waterfall.endHz = m_endHz->value();
     c.decoder.rxOffsetHz = m_rxOffset->value();
     c.decoder.disableWaterfallClicks = m_disableClicks->isChecked();
+    c.decoder.labelDoubleClick = m_labelDoubleClick->isChecked();
     c.decoder.hideAp = m_hideAp->isChecked();
     c.decoder.multithread.enabled = m_mtEnabled->isChecked();
     c.decoder.multithread.threads = m_mtThreads->currentIndex();
@@ -1880,6 +2182,10 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
         fl.hideTerritory[i] = m_hideTerritory[i]->isChecked();
     }
     fl.cqOnly = m_cqOnly->isChecked();
+    fl.forWaitAndPounceOnly = m_forWaitAndPounce->isChecked();
+    fl.ignoreWorkedBand = m_ignoreWorkedBand->isChecked();
+    fl.ignoreWorkedToday = m_ignoreWorkedToday->isChecked();
+    fl.ignoreIgnored = m_ignoreIgnored->isChecked();
     fl.hideWorkedBand = m_hideWorkedBand->isChecked();
     fl.hideWorkedToday = m_hideWorkedToday->isChecked();
     fl.hideIgnored = m_hideIgnored->isChecked();
@@ -1906,6 +2212,7 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
     d.showAzimuth = m_showAzimuth->isChecked();
     d.eraseOnBandChange = m_eraseOnBand->isChecked();
     d.alternateErase = m_alternateErase->isChecked();
+    d.txToRxPane = m_txToRxPane->isChecked();
     d.fontFamily = m_fontFamily;
     d.fontPt = m_fontPt;
     *out = c;

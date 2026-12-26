@@ -116,12 +116,22 @@ void Ft8WaterfallWidget::setClicksEnabled(bool enabled)
     setCursor(enabled ? Qt::PointingHandCursor : Qt::ArrowCursor);
 }
 
+void Ft8WaterfallWidget::setTxOffset(int hz)
+{
+    if (hz == m_txHz) {
+        return;
+    }
+    m_txHz = hz;
+    update();
+}
+
 // The press must be accepted for the release to come here: an ignored press goes
 // to the parent (the frameless window takes it to drag), and Qt then sends the
 // release to whoever took the press. Without it, clicks did nothing in the app.
+// The right button is a Tx offset click, so it is accepted like the left one.
 void Ft8WaterfallWidget::mousePressEvent(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton
+    if ((event->button() == Qt::LeftButton || event->button() == Qt::RightButton)
         && rect().contains(event->position().toPoint())   // the scale strip counts, as the plot does
         && (m_clicksEnabled || (event->modifiers() & Qt::AltModifier))) {
         event->accept();
@@ -130,18 +140,65 @@ void Ft8WaterfallWidget::mousePressEvent(QMouseEvent* event)
     QWidget::mousePressEvent(event);
 }
 
-// CPlotter::mouseReleaseEvent (widgets/plotter.cpp:887-916): a plain click sets Rx.
+// CPlotter::mouseReleaseEvent (widgets/plotter.cpp:887-916): a right click counts as a Shift left
+// click; Ctrl sets both offsets and wins over Shift; Shift sets Tx only; a plain click sets Rx.
+// On macOS Qt's ControlModifier is the Command key, as in WSJT-X's own Mac build.
 void Ft8WaterfallWidget::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (m_swallowRelease) {   // the end of a label double-click: the decode set the offsets
+        m_swallowRelease = false;
+        event->accept();
+        return;
+    }
+    const bool right = event->button() == Qt::RightButton;
+    const bool left = event->button() == Qt::LeftButton;
     const QRect plot = plotRect();
-    if (event->button() != Qt::LeftButton || !rect().contains(event->position().toPoint())
+    if ((!left && !right) || !rect().contains(event->position().toPoint())
         || (!m_clicksEnabled && !(event->modifiers() & Qt::AltModifier))) {
         QWidget::mouseReleaseEvent(event);
         return;
     }
+    const bool shift = right || (event->modifiers() & Qt::ShiftModifier);
+    const bool ctrl = event->modifiers() & Qt::ControlModifier;
     const double hz = m_lowHz + (event->position().x() - plot.left()) / plot.width() * (m_highHz - m_lowHz);
     const int clicked = std::clamp(int(hz + 0.5), m_lowHz, m_highHz);
-    emit rxOffsetClicked(clicked);
+    if (ctrl) {
+        emit rxTxOffsetClicked(clicked);
+    } else if (shift) {
+        emit txOffsetClicked(clicked);
+    } else {
+        emit rxOffsetClicked(clicked);
+    }
+}
+
+// A double-click on a callsign label works the decode it names, as a double-click on its Band activity row does. The
+// first click of it has already moved the Rx marker (to the pointer, which may be off the signal: a label is wider than
+// its signal); the double-click then puts the offsets on the station. Only a real mouse double-click counts: the
+// automation bridge's are synthetic (not spontaneous), so it never arms Tx through the waterfall. With the Settings
+// option off (the default), waterfall clicks turned off, or off any label, a double-click is the two clicks it always
+// was.
+void Ft8WaterfallWidget::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    if (m_labelDoubleClick && event->button() == Qt::LeftButton && event->spontaneous() && m_clicksEnabled
+        && !(event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier))) {
+        const QPoint at = event->position().toPoint();
+        for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it) {
+            if (it->box.contains(at)) {
+                m_swallowRelease = true;
+                event->accept();
+                emit labelDoubleClicked(it->slotStartMs, it->call, it->hz);
+                return;
+            }
+        }
+    }
+    QWidget::mouseDoubleClickEvent(event);   // a press: the second click of two
+}
+
+QRect Ft8WaterfallWidget::labelRect(qint64 slotStartMs, const QString& call) const
+{
+    for (const LabelHit& h : m_hits)
+        if (h.slotStartMs == slotStartMs && h.call == call) return h.box;
+    return {};
 }
 
 bool Ft8WaterfallWidget::labelShown(LabelKind kind) const
@@ -343,6 +400,7 @@ void Ft8WaterfallWidget::resizeEvent(QResizeEvent* event)
 
 void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
 {
+    m_hits.clear();   // what this paint draws is what a double-click can hit
     QPainter p(this);
     const QRect plot = plotRect();
     const QColor ink = token("color.canon.inkSoft");
@@ -365,13 +423,15 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.drawImage(plot, m_image);
 
-    // The Rx offset sits on the scale strip, over its labels: WSJT-X draws goal posts of one
-    // signal's width (plotter.cpp:600-705). A translucent band keeps it readable there.
-    if (m_rxHz >= m_lowHz && m_rxHz <= m_highHz) {
-        const QColor color = token("color.accent.success");
-        const int x0 = int(std::lround(xForHz(m_rxHz)));
-        const int x1 = int(std::lround(xForHz(m_rxHz + Ft8ModeInfo::bracketHz(m_mode))));
-        const int top = 1;
+    // The Rx and Tx offsets sit on the scale strip, over its labels: WSJT-X draws goal posts
+    // of one signal's width (plotter.cpp:600-705). Rx (green) rides the upper half of the strip
+    // and Tx (red) the lower, so the two stay apart when they coincide. A translucent band under
+    // each keeps the bracket readable against the tick labels.
+    const auto bracket = [&](int hz, const char* tokenName, int top) {
+        if (hz < m_lowHz || hz > m_highHz) return;
+        QColor color = token(tokenName);
+        const int x0 = int(std::lround(xForHz(hz)));
+        const int x1 = int(std::lround(xForHz(hz + Ft8ModeInfo::bracketHz(m_mode))));
         p.save();
         p.setClipRect(QRect(0, 0, width(), kAxisH));
         QColor band = color;
@@ -382,7 +442,9 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
         p.drawLine(x0, top, x0, top + kBracketH - 1);
         p.drawLine(x1, top, x1, top + kBracketH - 1);
         p.restore();
-    }
+    };
+    bracket(m_rxHz, "color.accent.success", 1);
+    bracket(m_txHz, "color.accent.danger", 1 + kBracketH + 1);
 
     if (m_newestMs == 0) {
         p.setPen(muted);
@@ -462,6 +524,7 @@ void Ft8WaterfallWidget::paintEvent(QPaintEvent*)
             p.fillRect(box, back);
             p.setPen(colorFor(*l));
             p.drawText(box, Qt::AlignCenter, l->call);
+            m_hits.push_back({box.intersected(plot), l->slotStartMs, l->hz, l->call});
         }
     }
 }

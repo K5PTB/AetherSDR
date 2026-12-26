@@ -9205,11 +9205,33 @@ target_include_directories(ft8_jt9_ipc_test PRIVATE src)
 target_link_libraries(ft8_jt9_ipc_test PRIVATE Qt6::Core)
 add_test(NAME ft8_jt9_ipc_test COMMAND ft8_jt9_ipc_test)
 
+# FT8/FT4 QSO controls: the panel against a stand-in engine, every way it can arm and every way it is disarmed.
+add_executable(ft8_qso_panel_test
+    tests/ft8_qso_panel_test.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8QrzCard.cpp
+)
+target_include_directories(ft8_qso_panel_test PRIVATE src)
+target_link_libraries(ft8_qso_panel_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ft8_qso_panel_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_qso_panel_test COMMAND ft8_qso_panel_test)
+set_tests_properties(ft8_qso_panel_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
+# The Pwr slider: its level, and the power remembered by band.
+add_executable(ft8_tx_level_test tests/ft8_tx_level_test.cpp)
+target_include_directories(ft8_tx_level_test PRIVATE src)
+target_link_libraries(ft8_tx_level_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_tx_level_test COMMAND ft8_tx_level_test)
+
 # FT8/FT4 window: it decodes while it is open, also across the switch to the globe, and only then.
 add_executable(ft8_window_test
     tests/ft8_window_test.cpp
     src/gui/Ft8Window.cpp
     src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/Ft8ConfigDialog.cpp
     src/gui/map/MapProviderNetworkAccessManager.cpp
@@ -9246,11 +9268,57 @@ set_tests_properties(ft8_window_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 120)
 
+# The same window with its real transmit engine on a recorded radio connection: what keys and what stops it.
+add_executable(ft8_window_tx_test
+    tests/ft8_window_tx_test.cpp
+    src/gui/Ft8Window.cpp
+    src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8QrzCard.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/map/MapProviderNetworkAccessManager.cpp
+    src/gui/map/CityLightsItem.cpp
+    src/gui/map/CityLightsSource.cpp
+    src/gui/map/OperaRadarNetwork.cpp
+    src/gui/map/LibreRadarNetwork.cpp
+    src/gui/map/RegionalRadarComposite.cpp
+    src/gui/map/WeatherRadarController.cpp
+    src/gui/map/WeatherRadarLegend.cpp
+    src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
+    src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
+    src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/map/WeatherRadarPlaybackItem.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+    src/gui/map/PathForecastPathItem.cpp
+    src/gui/map/PathForecastRoute.cpp
+)
+target_include_directories(ft8_window_tx_test PRIVATE src tests)
+target_link_libraries(ft8_window_tx_test PRIVATE aetherdesktop_support qgeoview
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Test Qt6::OpenGL Qt6::OpenGLWidgets)
+target_compile_definitions(ft8_window_tx_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(AETHER_GPU_SPECTRUM)   # the map as the app has it: on macOS its first globe makes the native window anew
+    target_compile_definitions(ft8_window_tx_test PRIVATE AETHER_GPU_SPECTRUM)
+endif()
+set_target_properties(ft8_window_tx_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_window_tx_test COMMAND ft8_window_tx_test)
+set_tests_properties(ft8_window_tx_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 120)
+
 # The FT8/FT4 window on given decodes, for tools/ft8-wsjtx-compare (see its README). Not in the default build.
 add_executable(ft8_window_driver EXCLUDE_FROM_ALL
     tools/ft8-wsjtx-compare/ft8_window_driver.cpp
     src/gui/Ft8Window.cpp
     src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/Ft8ConfigDialog.cpp
     src/gui/map/MapProviderNetworkAccessManager.cpp

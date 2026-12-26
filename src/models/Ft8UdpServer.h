@@ -5,7 +5,9 @@
 // FT8/FT4 tool: a WSJT-X "client" on the UDP protocol that GridTracker, JTAlert and the like speak
 // (WSJT-X's Network/MessageClient.cpp). Out: Heartbeat every 15 s, Status when it changes, Decode for each
 // shown decode, Clear when Band activity is erased, Close when the tool stops. In (only with "Accept UDP
-// requests"): Replay, Clear, HighlightCallsign, Location and Configure. All others are refused with a log line.
+// requests"): Replay, Clear, HighlightCallsign, Location, Reply, HaltTx, FreeText and Configure. The last four, which
+// can transmit or reconfigure, are only signals here: the window does them as the clicks they stand for. Close and
+// SwitchConfiguration are refused with a log line.
 //
 // A multicast server (224.0.0.1 for one) is reached on each selected interface with the
 // configured hop count. If the server is the group AetherSDR's own WsjtxClient listens on, our
@@ -79,8 +81,18 @@ public:
 
     // The Decode message for a model decode (public so the layout test can feed it).
     static Ft8Udp::DecodeFields fieldsFor(const Ft8Decode& decode);
+    // Whether a Reply request names this decode (replyToCQ, mainwindow.cpp:13283-13322, which searches
+    // the Band Activity text for the very line): the same time, SNR, DT (to a tenth, -0.0 as 0.0),
+    // offset, mode character and message. A trailing "?" and an AP tag are not part of the message.
+    static bool replyMatches(const Ft8Udp::Request& reply, const Ft8Decode& decode);
 
 signals:
+    // Reply (mainwindow.cpp:13279): the decode it names and the modifier byte; the owner finds it.
+    void replyRequested(const AetherSDR::Ft8Udp::Request& reply);
+    // HaltTx (mainwindow.cpp:682): auto_only unticks Enable Tx, else Halt Tx.
+    void haltTxRequested(bool autoOnly);
+    // FreeText (mainwindow.cpp:692).
+    void freeTextRequested(const QString& text, bool send);
     // Each accepted request, after it has been acted on if the server does it (Replay), else for
     // the owner to do: Clear (window 0 Band Activity, 1 Rx Frequency, 2 both), HighlightCallsign
     // (as sent: both colors invalid cancels, "CLEARALL!" clears the list) and Location (a valid grid).

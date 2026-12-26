@@ -4,6 +4,8 @@
 #include "Ft8ToolConfig.h"
 
 #include "core/AppSettings.h"
+#include "models/Ft8Respond.h"
+#include "models/Ft8StdMessages.h"
 
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -186,6 +188,13 @@ QString activeName(const QJsonObject& doc)
 }
 
 } // namespace
+
+QString Ft8ToolConfig::Transmit::signOffText(const QString& text)
+{
+    const QString t = text.simplified().toUpper();
+    static const QRegularExpression ok(QStringLiteral("^[0-9A-Z+./? -]{1,13}$"));
+    return ok.match(t).hasMatch() && t.split(QLatin1Char(' ')).contains(QLatin1String("73")) ? t : QString();
+}
 
 const QStringList& Ft8ToolConfig::Highlight::ruleKeys()
 {
@@ -378,6 +387,36 @@ void Ft8ToolConfig::normalize()
         if (!n.isEmpty() && !interfaces.contains(n)) interfaces.append(n);
     }
     network.udpInterfaces = interfaces;
+    transmit.lastDialHz = std::max<qint64>(transmit.lastDialHz, 0);
+    {
+        Transmit& t = transmit;
+        t.watchdogMinutes = std::clamp(t.watchdogMinutes, 0, 99);   // the spin box: 0 is "Disabled"
+        t.tuneWatchdogS = std::clamp(t.tuneWatchdogS, 1, 300);      // WSJT-X allows 0, which stops Tune at once
+        t.txDelayS = std::clamp(std::round(t.txDelayS * 10.0) / 10.0, 0.0, 0.5);   // sbTxDelay: one decimal
+        t.txOffsetHz = std::clamp(t.txOffsetHz, waterfall.startHz, waterfall.endHz);
+        if (t.respondCq < 0 || t.respondCq >= kFt8RespondCount) t.respondCq = 0;
+        QStringList macros;
+        for (const QString& m : t.macros) {
+            const QString v = m.trimmed().toUpper();
+            if (!v.isEmpty()) macros.append(v);
+        }
+        t.macros = macros;
+        t.tx5Text = Transmit::signOffText(t.tx5Text);
+        QStringList words;
+        for (const QString& w : t.cqWords) {
+            const QString v = w.trimmed().toUpper();
+            if (!v.isEmpty() && ft8IsCqWord(v) && !words.contains(v) && words.size() < Transmit::kMaxCqWords) words.append(v);
+        }
+        t.cqWords = words;
+        t.outAttenuation = std::clamp(t.outAttenuation, 0, 450);   // the slider's range
+        for (QMap<QString, int>* table : {&t.pwrBandTxTable, &t.pwrBandTuneTable}) {
+            QMap<QString, int> kept;
+            for (auto it = table->cbegin(); it != table->cend(); ++it) {
+                if (!it.key().trimmed().isEmpty()) kept.insert(it.key().trimmed(), std::clamp(it.value(), 0, 450));
+            }
+            *table = kept;
+        }
+    }
     pskReporter.host = pskReporter.host.trimmed();
     if (pskReporter.host.isEmpty()) pskReporter.host = QLatin1String(PskReporter::kDefaultHost);
     if (pskReporter.port < 1 || pskReporter.port > 65535) pskReporter.port = PskReporter::kDefaultPort;
@@ -445,6 +484,7 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     c.decoder.rxGainDb = intOr(dc, "rxGainDb", c.decoder.rxGainDb);
     c.decoder.disableWaterfallClicks =
         boolOr(dc, "disableWaterfallClicks", c.decoder.disableWaterfallClicks);
+    c.decoder.labelDoubleClick = boolOr(dc, "labelDoubleClick", c.decoder.labelDoubleClick);
     {
         const QJsonObject m = dc.value(QStringLiteral("multithread")).toObject();
         Ft8MultithreadSettings& mt = c.decoder.multithread;
@@ -471,6 +511,7 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     d.showAzimuth = boolOr(dp, "showAzimuth", d.showAzimuth);
     d.eraseOnBandChange = boolOr(dp, "eraseOnBandChange", d.eraseOnBandChange);
     d.alternateErase = boolOr(dp, "alternateErase", d.alternateErase);
+    d.txToRxPane = boolOr(dp, "txToRxPane", d.txToRxPane);
     d.fontFamily = stringOr(dp, "fontFamily", d.fontFamily);
     d.fontPt = intOr(dp, "fontPt", d.fontPt);
 
@@ -508,6 +549,10 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     f.ignoreList = stringListOr(fl, "ignoreList");
     f.cqOnly = boolOr(fl, "cqOnly", f.cqOnly);
     f.bypass = boolOr(fl, "bypass", f.bypass);
+    f.forWaitAndPounceOnly = boolOr(fl, "forWaitAndPounceOnly", f.forWaitAndPounceOnly);
+    f.ignoreWorkedBand = boolOr(fl, "ignoreWorkedBand", f.ignoreWorkedBand);
+    f.ignoreWorkedToday = boolOr(fl, "ignoreWorkedToday", f.ignoreWorkedToday);
+    f.ignoreIgnored = boolOr(fl, "ignoreIgnored", f.ignoreIgnored);
 
     const QJsonObject fq = set.value(QStringLiteral("frequencies")).toObject();
     if (fq.value(QStringLiteral("list")).isArray()) {   // absent: WSJT-X's list
@@ -553,6 +598,47 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     c.network.acceptRequests = boolOr(nw, "acceptRequests", c.network.acceptRequests);
     c.network.notify = boolOr(nw, "notify", c.network.notify);
     c.network.restoreWindow = boolOr(nw, "restoreWindow", c.network.restoreWindow);
+
+    const QJsonObject tx = set.value(QStringLiteral("transmit")).toObject();
+    c.transmit.monitorLastUsed = boolOr(tx, "monitorLastUsed", c.transmit.monitorLastUsed);
+    c.transmit.lastDialHz = int64Or(tx, "lastDialHz", c.transmit.lastDialHz);
+    {
+        Transmit& t = c.transmit;
+        t.watchdogMinutes = intOr(tx, "watchdogMinutes", t.watchdogMinutes);
+        t.tuneWatchdog = boolOr(tx, "tuneWatchdog", t.tuneWatchdog);
+        t.tuneWatchdogS = intOr(tx, "tuneWatchdogS", t.tuneWatchdogS);
+        t.disableTxAfter73 = boolOr(tx, "disableTxAfter73", t.disableTxAfter73);
+        t.quickCall = boolOr(tx, "quickCall", t.quickCall);
+        t.forceCall1st = boolOr(tx, "forceCall1st", t.forceCall1st);
+        t.allowTxQsy = boolOr(tx, "allowTxQsy", t.allowTxQsy);
+        t.progressRed = boolOr(tx, "progressRed", t.progressRed);
+        t.alternateBindings = boolOr(tx, "alternateBindings", t.alternateBindings);
+        t.txDelayS = doubleOr(tx, "txDelayS", t.txDelayS);
+        t.autoSeq = boolOr(tx, "autoSeq", t.autoSeq);
+        t.respondCq = intOr(tx, "respond", t.respondCq);
+        if (t.respondCq < 0 || t.respondCq >= kFt8RespondCount) t.respondCq = 0;     // not in the list: CQ: None
+        t.waitFeatures = boolOr(tx, "waitFeatures", t.waitFeatures);
+        t.holdTxFreq = boolOr(tx, "holdTxFreq", t.holdTxFreq);
+        t.txFirst = boolOr(tx, "txFirst", t.txFirst);
+        t.sendRR73 = boolOr(tx, "sendRR73", t.sendRR73);
+        t.txOffsetHz = intOr(tx, "txOffsetHz", t.txOffsetHz);
+        t.outAttenuation = intOr(tx, "outAttenuation", t.outAttenuation);
+        t.pwrBandTxMemory = boolOr(tx, "pwrBandTxMemory", t.pwrBandTxMemory);
+        t.pwrBandTuneMemory = boolOr(tx, "pwrBandTuneMemory", t.pwrBandTuneMemory);
+        for (const auto& [key, table] : {std::pair{"pwrBandTxTable", &t.pwrBandTxTable},
+                                         std::pair{"pwrBandTuneTable", &t.pwrBandTuneTable}}) {
+            if (!tx.contains(QLatin1String(key))) continue;
+            table->clear();
+            const QJsonObject o = tx.value(QLatin1String(key)).toObject();
+            for (auto it = o.begin(); it != o.end(); ++it)
+                if (it.value().isDouble()) table->insert(it.key(), it.value().toInt());
+        }
+        // Absent: WSJT-X's one default macro. Present and empty: the operator deleted them all.
+        if (tx.contains(QLatin1String("macros"))) t.macros = stringListOr(tx, "macros");
+        t.skipTx1 = boolOr(tx, "skipTx1", t.skipTx1);
+        t.tx5Text = tx.value(QLatin1String("tx5Text")).toString(t.tx5Text);
+        if (tx.contains(QLatin1String("cqWords"))) t.cqWords = stringListOr(tx, "cqWords");
+    }
 
     const QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();
     c.pskReporter.enabled = boolOr(pr, "enabled", c.pskReporter.enabled);
@@ -628,6 +714,7 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     dc.insert(QStringLiteral("rxOffsetHz"), c.decoder.rxOffsetHz);
     dc.insert(QStringLiteral("rxGainDb"), c.decoder.rxGainDb);
     dc.insert(QStringLiteral("disableWaterfallClicks"), c.decoder.disableWaterfallClicks);
+    dc.insert(QStringLiteral("labelDoubleClick"), c.decoder.labelDoubleClick);
     {
         const Ft8MultithreadSettings& mt = c.decoder.multithread;
         QJsonObject m = dc.value(QStringLiteral("multithread")).toObject();   // keeps unknown keys
@@ -656,6 +743,7 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     dp.insert(QStringLiteral("showAzimuth"), d.showAzimuth);
     dp.insert(QStringLiteral("eraseOnBandChange"), d.eraseOnBandChange);
     dp.insert(QStringLiteral("alternateErase"), d.alternateErase);
+    dp.insert(QStringLiteral("txToRxPane"), d.txToRxPane);
     dp.insert(QStringLiteral("fontFamily"), d.fontFamily);
     dp.insert(QStringLiteral("fontPt"), d.fontPt);
     set.insert(QStringLiteral("display"), dp);
@@ -696,6 +784,10 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     fl.insert(QStringLiteral("ignoreList"), toJson(f.ignoreList));
     fl.insert(QStringLiteral("cqOnly"), f.cqOnly);
     fl.insert(QStringLiteral("bypass"), f.bypass);
+    fl.insert(QStringLiteral("forWaitAndPounceOnly"), f.forWaitAndPounceOnly);
+    fl.insert(QStringLiteral("ignoreWorkedBand"), f.ignoreWorkedBand);
+    fl.insert(QStringLiteral("ignoreWorkedToday"), f.ignoreWorkedToday);
+    fl.insert(QStringLiteral("ignoreIgnored"), f.ignoreIgnored);
     set.insert(QStringLiteral("filters"), fl);
 
     QJsonObject fq = set.value(QStringLiteral("frequencies")).toObject();
@@ -742,6 +834,44 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     nw.insert(QStringLiteral("notify"), c.network.notify);
     nw.insert(QStringLiteral("restoreWindow"), c.network.restoreWindow);
     set.insert(QStringLiteral("network"), nw);
+
+    QJsonObject tx = set.value(QStringLiteral("transmit")).toObject();
+    tx.insert(QStringLiteral("monitorLastUsed"), c.transmit.monitorLastUsed);
+    tx.insert(QStringLiteral("lastDialHz"), double(c.transmit.lastDialHz));
+    {
+        const Transmit& t = c.transmit;
+        tx.insert(QStringLiteral("watchdogMinutes"), t.watchdogMinutes);
+        tx.insert(QStringLiteral("tuneWatchdog"), t.tuneWatchdog);
+        tx.insert(QStringLiteral("tuneWatchdogS"), t.tuneWatchdogS);
+        tx.insert(QStringLiteral("disableTxAfter73"), t.disableTxAfter73);
+        tx.insert(QStringLiteral("quickCall"), t.quickCall);
+        tx.insert(QStringLiteral("forceCall1st"), t.forceCall1st);
+        tx.insert(QStringLiteral("allowTxQsy"), t.allowTxQsy);
+        tx.insert(QStringLiteral("progressRed"), t.progressRed);
+        tx.insert(QStringLiteral("alternateBindings"), t.alternateBindings);
+        tx.insert(QStringLiteral("txDelayS"), t.txDelayS);
+        tx.insert(QStringLiteral("autoSeq"), t.autoSeq);
+        tx.insert(QStringLiteral("respond"), t.respondCq);
+        tx.insert(QStringLiteral("waitFeatures"), t.waitFeatures);
+        tx.insert(QStringLiteral("holdTxFreq"), t.holdTxFreq);
+        tx.insert(QStringLiteral("txFirst"), t.txFirst);
+        tx.insert(QStringLiteral("sendRR73"), t.sendRR73);
+        tx.insert(QStringLiteral("txOffsetHz"), t.txOffsetHz);
+        tx.insert(QStringLiteral("macros"), toJson(t.macros));
+        tx.insert(QStringLiteral("skipTx1"), t.skipTx1);
+        tx.insert(QStringLiteral("tx5Text"), t.tx5Text);
+        tx.insert(QStringLiteral("cqWords"), toJson(t.cqWords));
+        tx.insert(QStringLiteral("outAttenuation"), t.outAttenuation);
+        tx.insert(QStringLiteral("pwrBandTxMemory"), t.pwrBandTxMemory);
+        tx.insert(QStringLiteral("pwrBandTuneMemory"), t.pwrBandTuneMemory);
+        for (const auto& [key, table] : {std::pair{"pwrBandTxTable", &t.pwrBandTxTable},
+                                         std::pair{"pwrBandTuneTable", &t.pwrBandTuneTable}}) {
+            QJsonObject o;
+            for (auto it = table->cbegin(); it != table->cend(); ++it) o.insert(it.key(), it.value());
+            tx.insert(QLatin1String(key), o);
+        }
+    }
+    set.insert(QStringLiteral("transmit"), tx);
 
     QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();
     pr.insert(QStringLiteral("enabled"), c.pskReporter.enabled);

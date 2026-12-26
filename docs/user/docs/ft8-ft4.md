@@ -1,19 +1,19 @@
 ---
 title: "FT8 and FT4"
 slug: "/ft8-ft4"
-description: "Decode FT8 and FT4 inside AetherSDR with the jt9 program of an installed WSJT-X."
-status: "Experimental, receive-only"
+description: "Decode FT8 and FT4 and make contacts inside AetherSDR, with the jt9 program of an installed WSJT-X."
+status: "Experimental"
 applies_to: ["FlexRadio"]
 platforms: ["Linux", "macOS", "Windows"]
 ---
 
 :::info[Status]
 
-**Status:** Experimental, receive-only · **Applies to:** FlexRadio · **Platforms:** Linux, macOS, Windows
+**Status:** Experimental · **Applies to:** FlexRadio · **Platforms:** Linux, macOS, Windows
 
 :::
 
-The **FT8/FT4** window decodes the active slice's audio and shows the stations in two lists, on a waterfall and on a map. It takes the audio straight from the radio, so it needs no virtual audio device and no CAT link. It can't transmit yet.
+The **FT8/FT4** window decodes the active slice's audio and shows the stations in two lists, on a waterfall and on a map. It takes the audio straight from the radio, so it needs no virtual audio device and no CAT link. It also transmits: you can call CQ and make contacts from the same window. It doesn't log contacts yet.
 
 Press Space on a focused warning to dismiss it. Decoder version checks run in the background.
 
@@ -47,9 +47,9 @@ This is a different tool from the [FT8 Receiver](./ft8-receiver.md), which runs 
 
 The window decodes whenever it is open, and stops when you close it.
 
-- Choose the band and the mode (**FT8** or **FT4**) at the bottom left. Selecting another slice moves decoding and tuning to that slice. The band selector tunes the active slice to the working frequency and sets DIGU. It reads **Other**, in red, when the dial is not on a frequency in the list. The list is on the **Frequencies** page of the settings.
-- **Band activity** lists every decode. **RX/QSO** lists the messages near your receive offset and those addressed to you.
-- The waterfall shows each decoded callsign on its signal. Click a signal to move the receive offset to it.
+- Choose the band and the mode (**FT8** or **FT4**) in the panel under the lists. Selecting another slice moves decoding and tuning to that slice. The band selector tunes the active slice to the working frequency and sets DIGU. It reads **Other**, in red, when the dial is not on a frequency in the list. The list is on the **Frequencies** page of the settings.
+- **Band activity** lists every decode. **RX/QSO** lists the messages near your receive offset, those addressed to you and those you send. **Next:** under it is the message that goes out next.
+- The waterfall shows each decoded callsign on its signal. Click a signal to move the receive offset to it, Shift-click or right-click to move the transmit offset, and Ctrl-click (Command-click on macOS) to move both. The green bracket on the frequency scale is the receive offset, the red one the transmit offset.
 - The map shows the stations that sent a grid. **Display** sets which ones and how long they stay, and the globe, paths and a dark map.
 - **Rx**, at the bottom right, sets the level the decoder hears. About 30 dB on the meter with only noise is right; **LOW** indicates a weak signal and **CLIP** warns that peaks may clip.
 
@@ -81,13 +81,91 @@ The **Network Services** page of the settings holds two services.
 
 **UDP Server** sends the decodes to a program such as GridTracker or JTAlert, in WSJT-X's own format. It is on by default and sends only to this computer (`127.0.0.1`, port 2237). A multicast group such as `224.0.0.1` reaches several programs, among them AetherSDR's own WSJT-X spot listener. The programs see the window as `AetherSDR-FT8`.
 
-With **Accept UDP requests** on, such a program can clear the lists, ask for the decodes again, highlight a callsign, change your grid for this session, and set the mode and the receive offset. Requests are taken only from this computer, from the server you entered or, with a multicast group, from your own network. Off by default.
+With **Accept UDP requests** on, such a program can clear the lists, ask for the decodes again, highlight a callsign, change your grid for this session, and set the mode, the receive offset and the station to call. It can also answer a decode for you, which starts transmitting as your own double-click would, send a free text and halt transmit. Requests are taken only from this computer, from the server you entered or, with a multicast group, from your own network. Off by default.
 
 **PSK Reporter** reports the stations you decode to [pskreporter.info](https://pskreporter.info): those calling CQ or sending their grid. Off by default. It needs your callsign and grid, and sends every two minutes. The antenna comes from **Station Information** on the **Frequencies** page.
 
 ### What isn't decoded
 
 A slot is not decoded if its audio started more than a second late (half a second for FT4), if audio is missing in it, or if the radio transmitted during it.
+
+## Transmitting
+
+Transmitting needs **My Call** on the **Station** page of the settings, a slice that is the radio's TX slice, and a radio TX time-out of at least 15 seconds for FT8 or 7 seconds for FT4. The window uses your callsign from its own settings, never the one stored in the radio.
+
+Set the power at the radio as for any digital mode, then use **Pwr** at the bottom of the window to lower the audio if you need to. All the way right is full level.
+
+### Calling CQ
+
+1. Choose the band and mode, and pick a clear transmit offset on the waterfall.
+2. Turn on **Auto**, so that the window moves through the messages by itself.
+3. Set the **CQ:** box to **CQ: First** to answer the first station that calls you. With **CQ: None** you choose the caller yourself.
+4. Click **Call CQ**. It turns on **Enable TX**, which is red while transmit is enabled.
+
+To call only some stations, choose or type a word in the field beside **Call CQ** first: `POTA` sends `CQ POTA`. It can be 1 to 4 letters or 3 digits. A new word joins the list, which you can edit on the **Transmit** page of the settings. The field is empty again when you close the window. It is off for a callsign such as `PJ4/K1ABC`, which leaves no room for one.
+
+The message goes out in your own time slots: the even ones or the odd ones. The **TX even** button shows which, and a click changes it to **TX odd**. **Hold TX** keeps your transmit offset where it is when you pick a station.
+
+### Answering a station
+
+Double-click its line in **Band activity** or **RX/QSO**. The window fills in the call, grid, report and messages, picks the other time slots, and turns on **Enable TX**. To choose the station without transmitting, turn off **Double-click on call sets Tx enable** on the **Transmit** page of the settings.
+
+You can also double-click a callsign on the waterfall, after turning on the option for it on the **Decoder** page.
+
+With QRZ lookups set up in **Radio Setup**, the card at the right shows the station's name and address.
+
+While you transmit, and for 5 minutes after, the decoder also looks for messages to you and from the station in **DX Call**, so weaker replies decode. For FT8 this needs **Enable AP** in the settings under **Decoder**. FT4 always does it. Clear **DX Call** when you are done with a station.
+
+### Waiting for a station
+
+These buttons let a decode turn on **Enable TX** later. Nothing else does.
+
+| Button | What it waits for |
+|--------|-------------------|
+| **Reply** | A call to you from the station in **DX Call**, once |
+| **DX Call** | A CQ from the station in **DX Call** |
+| **Pounce** | A CQ, chosen as the **CQ:** box says |
+
+With **CQ: New Ones**, **Pounce** answers only a CQ colored as a new call on this band or a new DXCC entity. **Alt+B** chooses it and turns **Pounce** on or off, like **Best S+P** in WSJT-X. Without a log every station is new.
+
+Each is off when the window opens. **Halt TX**, a watchdog, a transmit fault, a change of mode or callsign, a disconnect and closing the window turn all of them off.
+
+### The messages
+
+The window makes **Tx1** to **Tx6** for each contact, and **Auto** picks among them. You need the rows only to step in, or without **Auto**. Under **Messages** on the **Transmit** page of the settings you can leave out **Tx1**, choose **RRR** or **RR73** for **Tx4**, and choose a sign-off for **Tx5** from your **Tx Macros**. The sign-off must contain the word `73`.
+
+### Stopping
+
+- **Halt TX** or **Esc** stops at once, in the middle of a message.
+- Clicking **Enable TX** again lets the message on the air finish.
+- **Enable TX** goes off by itself after the final 73, and after six minutes without a key press or click in the window. Both are settings on the **Transmit** page.
+- Closing the window stops transmitting.
+
+**Tune** sends a steady carrier at the transmit offset, for 90 seconds at most.
+
+While the FT8/FT4 window is the active one, the Space bar and the CW keys don't key the radio.
+
+### With other programs
+
+Between messages the transmitter is free, and whoever keys first has it until it unkeys. If another program is transmitting at your slot, the window waits, starts late if there is still time, and turns **Enable TX** off after missing two slots in a row.
+
+The speech processor, compander, VOX and transmit equalizer are off from your first message until **Enable TX** goes off, and then return to what they were. The transmit filter is narrowed only during each message.
+
+### Keys
+
+| Key | What it does |
+|-----|--------------|
+| **Alt+N** | **Enable TX** on or off |
+| **Esc** | Halt, and clear the station |
+| **Alt+H** | Halt |
+| **Alt+T** | **Tune** on or off |
+| **Alt+1** to **Alt+6** | Send that message now |
+| **Ctrl+1** to **Ctrl+6** | Send that message next |
+| **Alt+G** | Make the standard messages |
+| **Alt+B** | **Pounce** with **CQ: New Ones** on or off |
+| **F4** | Clear the station |
+| **F11**, **F12** | Receive offset down or up 1 Hz; with Ctrl, both offsets |
+| **Shift+F11**, **Shift+F12** | Transmit offset down or up 60 Hz (90 Hz in FT4) |
 
 ## Reference
 
@@ -127,6 +205,14 @@ The installed WSJT-X is a version whose decoder interface hasn't been checked, s
 
 1. In Terminal, run `sysctl kern.sysv.shmmax`. If it says `52428800`, close WSJT-X or another AetherSDR's FT8/FT4 window, then close this window and open it again.
 2. If it says anything smaller, WSJT-X's setting is not in force. Install it as WSJT-X's own instructions for macOS say, turn on **sysctl** in **System Settings → General → Login Items & Extensions** if it is off, and restart the Mac. A macOS upgrade can turn it off.
+
+### Enable TX is gray, or goes off again
+
+Hold the pointer over **Enable TX** for the reason it is gray. If it goes off after a click, the reason is at the top of the window. The common ones:
+
+- **"Enter your callsign in Settings before transmitting"**: fill in **My Call** on the **Station** page.
+- **"The FT8 tool's slice is not the TX slice"**: make the window's slice the radio's TX slice.
+- **A TX timeout that is too short**: raise the radio's TX time-out to 15 seconds or more.
 
 ### "Running, but there is no active slice"
 

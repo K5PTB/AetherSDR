@@ -41,7 +41,7 @@
 //  - "In the log" (7041, 7078, 7110) is the call in the ADIF log on any band; WSJT-X looks for it anywhere in
 //    wsjtx.log.
 //  - A free text is a "73 message" only with a word that is exactly 73 or RR73.
-//  - A simulated decode never turns Enable Tx on.
+//  - A decode that is not off the air now (`simulated`: a saved file) never turns Enable Tx on, not even double-clicked.
 
 #include "models/Ft8Respond.h"
 
@@ -221,6 +221,9 @@ public:
     // message, and lapses after replyWaitMinutes.
     Ft8SeqUpdate onReplyButton(bool armed);
     bool replyArmed() const { return m_replyArmed; }
+    // Transmit can't be used any more (a disconnect, no slice, the window closing): every arm is cleared.
+    Ft8SeqUpdate onTransmitUnavailable();
+    bool anyArmed() const { return m_replyArmed || m_waitCall || m_pounce; }
     // The clock: the Wait & Reply / Wait & Call time-outs, the 3 s pounce window after a pick.
     Ft8SeqUpdate onTick();
     // The state as the buttons show it, with no event.

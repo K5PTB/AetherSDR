@@ -5,29 +5,36 @@
 // Tools -> FT8/FT4, a workspace window on the style guide's CanonWindow. Four panes in resizable
 // splitters: the audio waterfall with decoded callsigns on their signals, a map of the stations
 // heard, band activity grouped by slot, and the Rx Frequency pane (messages to the operator and those
-// near the Rx offset). The strip along the foot has the band, the mode, File, Settings, the Rx gain,
-// the input level and the slot clock. Receive only.
+// near the Rx offset). Under them the QSO controls (Ft8QsoPanel), with the band and the mode. The strip along the
+// foot has File, Settings, the Tx power, the Rx gain, the input level, the slot clock and the Tx watchdog.
+//
+// The window keys nothing itself: MainWindow gives it the transmit engine (setTxController), and hiding it halts
+// transmit and clears every arm (RFC #8044, condition 2).
 
 #include "CanonWindow.h"
 #include "models/Ft8Alerts.h"
 #include "models/Ft8DecodeFilter.h"
 #include "models/Ft8FalseDecodeFilter.h"
 #include "models/Ft8Highlighter.h"
+#include "models/Ft8QsoSequencer.h"
 #include "models/Ft8ReceiveModel.h"
 #include "models/Ft8ToolConfig.h"
 #include "models/Ft8UdpMessages.h"
 
 #include <QColor>
 #include <QHash>
+#include <QPointer>
 #include <QVector>
 
 #include <limits>
+#include <memory>
 
 class QAction;
 class QCheckBox;
 class QComboBox;
 class QEvent;
 class QHideEvent;
+class QKeyEvent;
 class QLabel;
 class QDoubleSpinBox;
 class QFrame;
@@ -47,6 +54,10 @@ class DxccColorProvider;
 class Ft8AlertPlayer;
 class Ft8LotwUsers;
 class Ft8PskReporterSpotter;
+class Ft8QsoPanel;
+class Ft8TxController;
+class Ft8TxControllerPort;
+class TxController;
 class Ft8UdpServer;
 class Ft8SlotClock;
 class Ft8InputMeter;
@@ -67,6 +78,9 @@ public:
 
     void refreshSlice();
     void showWarning(const QString& text);
+    // The transmit engine (null: none, and every transmit control is off). Not owned; it may go first.
+    void setTxController(Ft8TxController* controller);
+    Ft8QsoPanel* qsoPanel() const { return m_qsoPanel; }
     // The header chip's whole text (empty: nothing to warn of).
     QString warningText() const;
     // Decoding starts when the window opens, unless it is running already.
@@ -87,6 +101,7 @@ protected:
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
 
 private:
     QWidget* buildHeaderBar();
@@ -116,6 +131,22 @@ private:
     void startMonitoring();
     void requestRetune(double mhz);
     void onReplayChanged(bool on, const QString& text);
+    // Transmit: on the air or tuning, by the radio's report or the engine's own state (which is earlier).
+    bool txBusy() const;
+    void noteTransmitted(const QString& message);
+    void pushTxSettings();
+    Ft8QsoState qsoState();   // for the decoder, at every pass
+    void onPanelSequencingChanged();
+    void onPanelTxOffset(int hz);
+    void showNextTx(bool keyed);
+    void onPanelRxOffset(int hz);
+    // A double-click on a decode row: the operator's, or the automation bridge's with the input it captured.
+    void onDecodeDoubleClicked(QTableWidget* table, int row);
+    void onDecodeDoubleClicked(QTableWidget* table, int row, const std::shared_ptr<TxController>& controller);
+    void onLabelDoubleClicked(qint64 slotStartMs, const QString& call, int hz);
+    void rememberDial();
+    Ft8SeqDecode sequencerDecode(const Ft8Decode& d) const;
+    void saveSoon();
     void openReplayFile(bool all);
     void openReplayFolder();
     // The waterfall's live look controls: the Display panel and the Calls chip.
@@ -175,6 +206,9 @@ private:
     void recolorCall(const QString& call, bool lastPeriodOnly);
     void onUdpLocation(const QString& grid);
     void onUdpConfigure(const Ft8Udp::Request& request);
+    void onUdpReply(const Ft8Udp::Request& request);
+    void onUdpFreeText(const QString& text, bool send);
+    void bringForward();
     void updatePskStation(const QString& band);
     // The alert a decode earns is held until its stage ends (Ft8AlertGate), then played.
     void playAlert(const QString& category);
@@ -184,6 +218,7 @@ private:
     // they arrive: a row already shown is never drawn again for a change of them.
     bool filteredOut(const Ft8Decode& d) const;
     bool listDropped(const Ft8Decode& d) const;
+    bool filteredForPicks(const Ft8Decode& d) const;
     Ft8FilterContext filterContext(const Ft8Decode& d) const;
     Ft8FalseDecodeFilter::Context fdrContext(const Ft8Decode& d) const;
     void noteDecode(const Ft8Decode& d, const Ft8Message& msg, const Ft8Highlight& hl, bool toMe);
@@ -194,6 +229,10 @@ private:
     Ft8LotwUsers* m_lotw{nullptr};
     Ft8FalseDecodeFilter m_fdr;           // "Reduce false decodes"
     Ft8UdpServer* m_udp{nullptr};
+    Ft8QsoPanel* m_qsoPanel{nullptr};
+    QPointer<Ft8TxController> m_txCtl;
+    std::unique_ptr<Ft8TxControllerPort> m_txPort;
+    qint64 m_lastTxMs{0};                     // UTC: Enable Tx, Tune or an over was last on
     Ft8PskReporterSpotter* m_psk{nullptr};
     QList<Ft8ExternalHighlight> m_external;   // HighlightCallsign requests, for this run
     qint64 m_lastDecodeSlotMs{0};             // the newest slot with a decode ("last period only")
@@ -244,6 +283,7 @@ private:
     QTableWidget* m_activity{nullptr};
     QLabel* m_activitySub{nullptr};
     QTableWidget* m_qso{nullptr};
+    QLabel* m_nextTx{nullptr};        // what goes out next, at the foot of the RX/QSO pane
     QLabel* m_qsoSub{nullptr};        // the Rx Frequency pane's subtitle
     int m_qsoHeaderSlot = -1;         // the slot of the pane's newest separator row
     QString m_qsoLastFrom;            // the last station to call me, for the subtitle

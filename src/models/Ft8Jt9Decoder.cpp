@@ -202,13 +202,6 @@ std::vector<std::unique_ptr<QSharedMemory>> claimDeadRuns()
     return claimed;
 }
 
-template <size_t N> void pad(char (&dst)[N], const QString& s)
-{
-    const QByteArray b = s.toLatin1();
-    std::memset(dst, ' ', N);
-    std::memcpy(dst, b.constData(), std::min<size_t>(N, size_t(b.size())));
-}
-
 } // namespace
 
 Ft8Jt9Decoder::Ft8Jt9Decoder(QObject* parent)
@@ -488,6 +481,7 @@ void Ft8Jt9Decoder::startStage(int stage)
     const bool ft8 = mode == Ft8Mode::Ft8;
     const bool replay = m_slot.recorded;
     const int nsamp = std::min(stage * kHsym, Ft8ModeInfo::slotSamples(mode));
+    const Ft8QsoState qso = qsoState();   // before the lock: it calls out
     auto& pr = dd()->params;
     m_shm->lock();
     std::memcpy(dd()->d2, m_audio.data(), size_t(nsamp) * sizeof(qint16));
@@ -497,9 +491,7 @@ void Ft8Jt9Decoder::startStage(int stage)
     pr.nutc = m_nutc;
     pr.ndiskdat = replay;   // a replayed file is disk data (WSJT-X File > Open): jt9 runs the FT8 passes itself
     pr.ntrperiod = Ft8ModeInfo::trPeriod(mode);
-    pr.nQSOProgress = 0;
     pr.nfqso = m_settings.rxOffsetHz;   // the Rx offset: jt9 favors decodes near it
-    pr.nftx = 1500;
     pr.newdat = true;
     pr.npts8 = stage * Ft8ModeInfo::nsps(mode) / 16;
     pr.nfa = m_settings.lowHz;   // WSJT-X decodes the Wide Graph's span
@@ -511,9 +503,6 @@ void Ft8Jt9Decoder::startStage(int stage)
     pr.nagain = false;
     pr.ndepth = m_settings.depth;
     pr.lft8apon = ft8 && m_settings.enableAp;
-    // WSJT-X sets it when nothing was sent in 300 s: always, receive only. Disk data turns it off
-    // (mainwindow.cpp:5387-5388); the replay's yymmdd is the file name's (:5565 area, read_wav_file).
-    pr.lapcqonly = !replay;
     pr.napwid = ft8 ? 50 : 0;   // FT8 only (mainwindow.cpp:5472)
     pr.ntxmode = Ft8ModeInfo::jt9Mode(mode);   // nmode 8 (FT8), 5 (FT4); ntxmode follows it (:5469)
     pr.nmode = Ft8ModeInfo::jt9Mode(mode);
@@ -524,6 +513,7 @@ void Ft8Jt9Decoder::startStage(int stage)
     pr.nexp_decode = 0;
     pr.b_even_seq = (m_nutc % 10) == 0;
     pr.b_superfox = false;
+    // The replay's yymmdd is the file name's (:5565 area, read_wav_file).
     pr.yymmdd = replay ? int(QDateTime::fromMSecsSinceEpoch(m_slot.startMs, QTimeZone::UTC).toString(QStringLiteral("yyMMdd")).toInt()) : -1;
     pr.lmultift8 = false;
     // The multithreaded decoder's block, on every stage while it is on (an early stage
@@ -538,14 +528,12 @@ void Ft8Jt9Decoder::startStage(int stage)
         ft8FillMultithreadParams(pr, mt, info, m_slot.dialMhz, m_settings.myCall, m_bandChanged);
         m_bandChanged = false;
     }
-    pad(pr.datetime, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MMM-dd hh:mm")));
+    ft8PadParam(pr.datetime, QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MMM-dd hh:mm")));
     const QString call = m_settings.myCall;
-    pad(pr.mycall, call);
-    pad(pr.mybcall, Ft8Message::baseCall(call));
-    pad(pr.hiscall, QString());
-    pad(pr.hisbcall, QString());
-    pad(pr.mygrid, m_settings.myGrid);
-    pad(pr.hisgrid, QString());
+    ft8PadParam(pr.mycall, call);
+    ft8PadParam(pr.mybcall, Ft8Message::baseCall(call));
+    ft8PadParam(pr.mygrid, m_settings.myGrid);
+    ft8FillQsoParams(pr, qso, QDateTime::currentMSecsSinceEpoch(), replay);
     m_shm->unlock();
 
     m_busy = true;

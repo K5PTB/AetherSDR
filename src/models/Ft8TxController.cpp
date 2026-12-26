@@ -5,6 +5,7 @@
 
 #include "EqualizerModel.h"
 #include "Ft8QsoSequencer.h"
+#include "Ft8TxLevel.h"
 #include "Ft8TxWaveform.h"
 #include "RadioModel.h"
 #include "SliceModel.h"
@@ -128,7 +129,7 @@ bool Ft8TxController::windowRetuned(double oldMhz, double newMhz, int waterfallS
 
 float Ft8TxController::levelDb() const
 {
-    return -float(std::clamp(m_settings.outAttenuation, 0, 450)) / 10.0f;
+    return Ft8TxLevel::levelDbFs(m_settings.outAttenuation);
 }
 
 void Ft8TxController::setStatus(const QString& text, Level level)
