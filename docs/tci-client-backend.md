@@ -20,7 +20,8 @@ Connect with **Connect by IP > TCI server** and `host` or `host:port`. Without a
   that server.
 - **The server owns every setting.** A setter asks; the model moves when the server reports
   the value. TCI does not say when it refuses, so a request that is not reported within
-  1.5 s is undone on screen. A later report wins over that.
+  2.5 s is undone on screen. A later report wins over that. A filter or a power the radio
+  took differently (its nearest filter, less power on battery) is shown at once.
 - **A control is offered once its value has been reported.** TCI has no list of what a radio
   can do, and a value may first come after `ready`.
 - **Nothing is set while transmitting.**
@@ -47,6 +48,7 @@ Connect with **Connect by IP > TCI server** and `host` or `host:port`. Without a
 | AM, FM filter edges | both sides, -4000..4000 | one side for both, 0..4000 | the same |
 | AGC | normal, fast, off | off, slow, fast, auto; ignores `normal` | sends TCI's three, shows the others |
 | RIT | an on/off and an offset | one value, 0 = off | On brings the last offset back |
+| Filter request | a width only: the edges come back where tcid puts them | both edges | what the server reports |
 | Audio | only with a sound device | always | the greeting's `audio_*` lines decide |
 
 ## Not there yet

@@ -460,10 +460,15 @@ void TciClientBackend::onReceiverCommand(const Command& c)
         const auto low = argInt(c, 1);
         const auto high = argInt(c, 2);
         if (!low || !high || *low >= *high || std::llabs(*low) > 999999 || std::llabs(*high) > 999999) { return; }
-        m_server.filter = FilterEdges{static_cast<int>(*low), static_cast<int>(*high)};
+        const FilterEdges edges{static_cast<int>(*low), static_cast<int>(*high)};
+        const bool moved = std::exchange(m_server.filter, edges) != edges;
         if (m_filterFormWait.isActive()) { flushFilterForNewMode(); }
         if (m_filterReq.asked() == *m_server.filter) { m_filterReq.confirm(); }
-        if (!m_filterReq.pending()) { publishFilter(); }
+        if (!m_filterReq.pending()) {
+            publishFilter();
+        } else if (moved) {
+            m_filterReq.settleWithin(kAdjustedMs);
+        }
     } else if (c.name == QLatin1String("agc_mode")) {
         const QString word = c.args.value(1).toLower();
         if (!neutralAgc(word)) { return; }
@@ -474,10 +479,14 @@ void TciClientBackend::onReceiverCommand(const Command& c)
     } else if (c.name == QLatin1String("drive")) {
         const auto percent = argInt(c, 1);
         if (!percent || *percent < 0 || *percent > 100) { return; }
-        m_server.drive = static_cast<int>(*percent);
+        const bool moved = std::exchange(m_server.drive, static_cast<int>(*percent)) != static_cast<int>(*percent);
         announceControls();
         if (m_powerReq.asked() == *m_server.drive) { m_powerReq.confirm(); }
-        if (!m_powerReq.pending()) { publishPower(); }
+        if (!m_powerReq.pending()) {
+            publishPower();
+        } else if (moved) {
+            m_powerReq.settleWithin(kAdjustedMs);
+        }
     } else if (c.name == QLatin1String("rit_enable") || c.name == QLatin1String("xit_enable")) {
         const Offset which = c.name.startsWith(QLatin1Char('r')) ? Offset::Rit : Offset::Xit;
         if (const auto on = argBool(c, 1)) {

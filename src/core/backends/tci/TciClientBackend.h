@@ -38,7 +38,11 @@ public:
     static constexpr quint16 kDefaultPort = 50001;      // ExpertSDR3's; tcid listens on 50002
     static constexpr int kConnectTimeoutMs = 10000;
     static constexpr int kCoalesceMs = 50;
-    static constexpr int kSettleMs = 1500;
+    // tcid needs up to 1.6 s with a slow radio: it checks what the radio really took.
+    static constexpr int kSettleMs = 2500;
+    // The server moved a value, but not to what was asked: a radio takes the nearest filter
+    // or power it has. Shown this soon, unless another report follows.
+    static constexpr int kAdjustedMs = 300;
     // After a mode change, how long a filter for the new mode waits for the server's own
     // edges in it, which show how it measures them (serverFilter).
     static constexpr int kFilterFormWaitMs = 400;
