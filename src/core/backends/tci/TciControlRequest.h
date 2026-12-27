@@ -54,6 +54,12 @@ public:
         m_settle.stop();
         return true;
     }
+    // The server answered with another value. The request ends after `ms` instead of the
+    // whole settle time, unless a newer value is asked for meanwhile.
+    void settleWithin(int ms)
+    {
+        if (m_asked && !m_queued && m_settle.remainingTime() > ms) { m_settle.start(ms); }
+    }
     void clear()
     {
         m_asked.reset();

@@ -346,9 +346,37 @@ private slots:
         QVERIFY(r.sent().value(r.sent().size() - 1).startsWith(QLatin1String("rx_filter_band:0,")));
     }
 
+    // tcid can set only a width: it answers with edges of its own, sometimes after
+    // repeating the old ones. Shown soon, not after the whole settle time.
+    void anAdjustedFilterIsShownSoon()
+    {
+        Session r(kTcid, 5000);
+        QVERIFY(r.connectNow());
+        r.backend.setSliceFilter(0, 300, 2100);
+        QTRY_COMPARE(r.sent().size(), 1);
+        r.slices.clear();
+        r.say("rx_filter_band:0,300,2700;");                             // the old value once more
+        QTest::qWait(TciClientBackend::kAdjustedMs + 200);
+        QCOMPARE(r.slices.count(), 0);
+        r.say("rx_filter_band:0,600,2400;");
+        QTRY_COMPARE_WITH_TIMEOUT(r.slices.count(), 1, 1500);
+        QCOMPARE(r.slice(&SliceDelta::filterLow).value(), 600);
+        QCOMPARE(r.slice(&SliceDelta::filterHigh).value(), 2400);
+        // A newer request keeps the answer to the one before off the screen.
+        r.backend.setSliceFilter(0, 300, 1800);
+        r.say("rx_filter_band:0,500,2300;");
+        QTest::qWait(100);
+        r.backend.setSliceFilter(0, 300, 1500);
+        QTest::qWait(TciClientBackend::kAdjustedMs + 200);
+        QCOMPARE(r.slices.count(), 1);
+        r.say("rx_filter_band:0,300,1500;");
+        QTRY_COMPARE(r.slice(&SliceDelta::filterHigh).value(), 1500);
+        QCOMPARE(r.warnings.count(), 0);
+    }
+
     void agcAndPower()
     {
-        Session r(kTcid, 400);
+        Session r(kTcid, 5000);
         QVERIFY(r.connectNow());
         r.backend.setSliceAgc(0, QStringLiteral("fast"), 0);
         QTRY_COMPARE(r.sent(), QStringList{"agc_mode:0,fast;"});
@@ -363,7 +391,7 @@ private slots:
         QCOMPARE(r.backend.requestTransmitControl(power), ReceiveDispatch::Dispatched);
         QTRY_COMPARE(r.sent().value(r.sent().size() - 1), QStringLiteral("drive:0,45;"));
         r.say("drive:0,40;");                                            // the most this radio gives
-        QTRY_COMPARE(r.transmit(&TransmitDelta::rfPower).value(), 40);   // shown once the time is up
+        QTRY_COMPARE_WITH_TIMEOUT(r.transmit(&TransmitDelta::rfPower).value(), 40, 1500);
         power.field = TransmitControlRequest::Field::TunePower;
         QCOMPARE(r.backend.requestTransmitControl(power), ReceiveDispatch::Unsupported);
     }
