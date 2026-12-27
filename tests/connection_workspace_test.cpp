@@ -38,6 +38,7 @@
 #include <QGroupBox>
 #include <QSpinBox>
 #include <QNetworkReply>
+#include <QTcpServer>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -160,6 +161,91 @@ void check(const char* message, bool passed)
     std::printf("[%s] %s\n", passed ? "PASS" : "FAIL", message);
     if (!passed) { ++failures; }
 }
+
+#ifdef HAVE_WEBSOCKETS
+QJsonArray savedTciPaths()
+{
+    QJsonArray out;
+    for (const QJsonValue& station : ConnectionWorkspace::load().value("stations").toArray()) {
+        for (const QJsonValue& path : station.toObject().value("connections").toArray()) {
+            if (path.toObject().value("family") == "tci") { out.append(path); }
+        }
+    }
+    return out;
+}
+
+// A TCI server is typed as host:port and checked by opening the port, nothing more. TCI has
+// no serial number, so the address as typed is the identity a saved entry goes by.
+void tciConnectionTests()
+{
+    const QJsonObject before = ConnectionWorkspace::load();
+    QTcpServer listener;
+    check("tci: the fake server listens", listener.listen(QHostAddress::LocalHost, 0));
+    const QString typed = QStringLiteral("127.0.0.1:%1").arg(listener.serverPort());
+    {
+        ConnectionPanel panel;
+        QSignalSpy requested(&panel, &ConnectionPanel::connectRequested);
+        check("tci: the bridge's type is accepted", panel.automationConnectByIp(typed, "tci"));
+        check("tci: a listening server is connected to", requested.wait(3000) && requested.size() == 1);
+        const auto info = requested.isEmpty() ? RadioInfo{} : requested.first().first().value<RadioInfo>();
+        check("tci: the family, address and port reach the backend", info.family == "tci"
+            && info.address == QHostAddress(QHostAddress::LocalHost) && info.port == listener.serverPort());
+        check("tci: the address as typed is the identity", info.serial == "tci:" + typed);
+        const QJsonArray saved = savedTciPaths();
+        check("tci: the address is saved with its port", saved.size() == 1
+            && saved.first().toObject().value("host") == typed);
+    }
+    {
+        ConnectionPanel panel;
+        QSignalSpy requested(&panel, &ConnectionPanel::connectRequested);
+        panel.connectTarget(panel.connectionTarget(savedTciPaths().first().toObject().value("id").toString()));
+        check("tci: the saved entry connects again", requested.wait(3000)
+            && requested.first().first().value<RadioInfo>().port == listener.serverPort());
+        check("tci: and stays one entry", savedTciPaths().size() == 1);
+    }
+    {   // Under the name the operator gave it, in a Location that is not the selected one.
+        QJsonObject state = ConnectionWorkspace::load();
+        QJsonArray stations = state.value("stations").toArray();
+        for (qsizetype i = 0; i < stations.size(); ++i) {
+            QJsonObject station = stations[i].toObject();
+            QJsonArray connections = station.value("connections").toArray();
+            for (qsizetype j = 0; j < connections.size(); ++j) {
+                QJsonObject path = connections[j].toObject();
+                if (path.value("family") == "tci") { path["name"] = "Shack Pi"; connections[j] = path; }
+            }
+            station["connections"] = connections;
+            stations[i] = station;
+        }
+        stations.append(QJsonObject{{"id", "tci-elsewhere"}, {"name", "Elsewhere"}, {"connections", QJsonArray{}}});
+        state["stations"] = stations;
+        state["selectedStation"] = "tci-elsewhere";
+        check("tci: the renamed fixture saves", ConnectionWorkspace::save(state));
+        ConnectionPanel panel;
+        QSignalSpy requested(&panel, &ConnectionPanel::connectRequested);
+        panel.automationConnectByIp(typed, "tci");
+        check("tci: typing a saved address connects", requested.wait(3000));
+        check("tci: and is that entry, under its own name", savedTciPaths().size() == 1
+            && savedTciPaths().first().toObject().value("name") == "Shack Pi");
+    }
+    listener.close();
+    {
+        ConnectionPanel panel;
+        QSignalSpy requested(&panel, &ConnectionPanel::connectRequested);
+        const auto says = [&panel](const QString& text) {
+            for (const QLabel* label : panel.findChildren<QLabel*>()) {
+                if (label->text().contains(text)) { return true; }
+            }
+            return false;
+        };
+        panel.automationConnectByIp(typed, "tci");
+        check("tci: no server there is said, and nothing connects",
+              QTest::qWaitFor([&] { return says("No TCI server answered"); }, 6000) && requested.isEmpty());
+        panel.automationConnectByIp("host:notaport", "tci");
+        check("tci: a bad address is said at once", says("is not an address") && requested.isEmpty());
+    }
+    ConnectionWorkspace::save(before);
+}
+#endif
 }
 
 int main(int argc, char** argv)
@@ -212,6 +298,9 @@ int main(int argc, char** argv)
     const QString secondAccount = ConnectionWorkspace::accountId("club@example.test");
     QJsonArray accounts = document.value("accounts").toArray();
     accounts.append(QJsonObject{{"id", secondAccount}, {"name", "Club"}, {"email", "club@example.test"}});
+#ifdef HAVE_WEBSOCKETS
+    tciConnectionTests();
+#endif
     document["accounts"] = accounts;
     check("separate account metadata persists", ConnectionWorkspace::save(document));
     check("credential keys cannot collide across accounts",

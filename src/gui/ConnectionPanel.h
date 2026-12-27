@@ -107,6 +107,8 @@ public:
     // RTL-SDR USB dongles (RTL2832U / R820T). USB-addressed (device index +
     // serial), not network. Receive-only (Principle VI).
     static constexpr const char* kFamilyRtl  = "rtl";
+    // Any radio behind a TCI server (docs/tci-client-backend.md): host and port.
+    static constexpr const char* kFamilyTci  = "tci";
     // A remote aetherd engine (docs/aetherd-remote-backend.md); never a manual-IP choice.
     static constexpr const char* kFamilyAetherd = "aetherd";
 
@@ -282,6 +284,7 @@ private:
     };
     AnanProbeResult probeAnan(const QString& ip, const RadioBindSettings& bindSettings);
     void probeFlexRadio(const QString& ip, const RadioBindSettings& bindSettings);
+    void probeTciServer(const QString& typed, const RadioBindSettings& bindSettings);
     // For an explicit path and a host name with only IPv6 addresses, moves
     // `bind` to its interface's IPv6 address. False (with the message shown)
     // when that interface has none.
