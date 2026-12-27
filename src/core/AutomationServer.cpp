@@ -3744,7 +3744,7 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
                 return s.doRecord(a.action, a.value);
             });
 
-        add("testtone", {}, "testtone <on|off> [freqHz levelDb]",
+        add("testtone", {}, "testtone <on|off> [freqHz levelDb [freq2Hz]] (a second frequency: two tones, each at levelDb)",
             parseActionRest,
             [](AutomationServer& s, A& a, QLocalSocket*) {
                 return s.doTestTone(a.action, a.value);
@@ -7150,7 +7150,7 @@ QJsonObject AutomationServer::doConnect(const QString& action,
     }
 
     if (a == QLatin1String("ip")) {
-        // connect ip <host-or-ip> [flex|hl2|icom|tci]
+        // connect ip <host-or-ip> [flex|hl2|anan|icom|tci|x6200]
         // Without a family, discovery decides: an advertised address is probed with that
         // entry's family (#4912); an unadvertised one (e.g. off-subnet) falls back to the
         // connect dialog's radio-type selector. The reply's `familySource` says which
@@ -7165,15 +7165,19 @@ QJsonObject AutomationServer::doConnect(const QString& action,
         QString family;
         if (ipTokens.size() > 1) {
             family = ipTokens.at(1).toLower();
-            if (family != QLatin1String("flex") && family != QLatin1String("hl2")
-                && family != QLatin1String("icom") && family != QLatin1String("tci")) {
+            // Every type the connect dialog's Radio type selector offers
+            // (ConnectionPanel::automationConnectByIp), so the bridge can reach each.
+            static const QStringList kTypes{QStringLiteral("flex"), QStringLiteral("hl2"),
+                                            QStringLiteral("anan"), QStringLiteral("icom"),
+                                            QStringLiteral("tci"), QStringLiteral("x6200")};
+            if (!kTypes.contains(family)) {
                 return err(QStringLiteral(
-                               "connect ip radio type must be flex, hl2, icom or tci, got '%1'")
+                               "connect ip radio type must be flex, hl2, anan, icom, tci or x6200, got '%1'")
                                .arg(ipTokens.at(1)));
             }
         }
         if (ipTokens.size() > 2) {
-            return err(QStringLiteral("connect ip takes at most <host-or-ip> [flex|hl2|icom|tci]"));
+            return err(QStringLiteral("connect ip takes at most <host-or-ip> [flex|hl2|anan|icom|tci|x6200]"));
         }
 
         // Match on the textual address the list itself publishes, so a caller
@@ -7424,18 +7428,31 @@ QJsonObject AutomationServer::doTestTone(const QString& action, const QString& v
     }
     if (a == QLatin1String("on")) {
         const QStringList parts = value.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-        bool okF = false, okL = false;
+        bool okF = false, okL = false, okF2 = false;
         const float hz = parts.value(0).toFloat(&okF);
         const float db = parts.value(1).toFloat(&okL);
-        if (okF) tone->setFrequencyHz(hz);
+        const float hz2 = parts.value(2).toFloat(&okF2);
+        // toFloat() takes "nan" and "inf": refused, as anything that is not a number is.
+        if ((okF && !std::isfinite(hz)) || (okL && !std::isfinite(db)) || (okF2 && !std::isfinite(hz2))
+            || (parts.size() > 0 && !okF) || (parts.size() > 1 && !okL) || (parts.size() > 2 && !okF2)
+            || parts.size() > 3)
+            return err(QStringLiteral("testtone: expected on [freqHz [levelDb [freq2Hz]]], got '%1'")
+                           .arg(value));
+        // Without a second frequency the tone is single, whatever an earlier call set:
+        // setFrequencyHz() clears a second tone.
+        if (okF2)
+            tone->setTwoTone(hz, hz2);
+        else
+            tone->setFrequencyHz(okF ? hz : tone->frequencyHz());
         if (okL) tone->setLevelDb(db);
         tone->setEnabled(true);
         return QJsonObject{{QStringLiteral("ok"), true},
                            {QStringLiteral("testtone"), QStringLiteral("on")},
-                           {QStringLiteral("freqHz"), okF ? hz : 0.0},
-                           {QStringLiteral("levelDb"), okL ? db : 0.0}};
+                           {QStringLiteral("freqHz"), double(tone->frequencyHz())},
+                           {QStringLiteral("freq2Hz"), double(tone->secondFrequencyHz())},
+                           {QStringLiteral("levelDb"), double(tone->levelDb())}};
     }
-    return err(QStringLiteral("testtone: unknown action '%1' (on [freqHz] [levelDb] | off)")
+    return err(QStringLiteral("testtone: unknown action '%1' (on [freqHz [levelDb [freq2Hz]]] | off)")
                    .arg(action));
 }
 

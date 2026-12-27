@@ -30,6 +30,10 @@ class TciClientLink;
 // never gated.
 //
 // One receiver, TCI's number 0, which is slice 0.
+//
+// A radio that has more than TCI can carry gets a backend of its own on top of this one
+// (xiegu::X6200Backend): it overrides what it adds and leaves everything else to TCI. The
+// protected virtuals are where such a layer joins in.
 class TciClientBackend : public IRadioBackend {
     Q_OBJECT
 
@@ -62,6 +66,10 @@ public:
     // Transmit audio waiting to be asked for: 250 ms at 24 kHz, the oldest dropped.
     static constexpr std::size_t kTxBufferMaxSamples = 6000;
     static constexpr int kSensorMs = 100;
+    // A radio's own SWR protection ends a transmission and says so only on its screen. An
+    // over it ends after this many readings in a row this high is told as most likely that.
+    static constexpr double kSwrStopMin = 1.5;
+    static constexpr int kSwrStopReadings = 3;
 
     explicit TciClientBackend(QObject* parent = nullptr);
     ~TciClientBackend() override;
@@ -98,6 +106,56 @@ public:
     void invokeExtension(const QString& ns, const QString& verb, quint64 requestId,
                          const QVariant& arg = {}) override;
 
+protected:
+    // ---- What a layer may change ----
+    // The session starts only once this is true too; call completeConnectWhenReady() when
+    // it becomes so.
+    [[nodiscard]] virtual bool layerReady() const { return true; }
+    // After connected() and the first pan, slice and transmit reports.
+    virtual void onSessionStarted() {}
+    // The session is over and isConnected() is false; disconnected() has not been sent.
+    virtual void onSessionEnded() {}
+    [[nodiscard]] virtual QString connectTimeoutReason() const;
+    // Why this client may not transmit now; empty when it may. Asked before every key and
+    // every CW text, never before an unkey.
+    [[nodiscard]] virtual QString transmitRefusal() const;
+    // `neutral` is AetherSDR's name (off, slow, med, fast). False: not sent.
+    virtual bool sendAgcMode(const QString& neutral);
+    // A setting went out over TCI.
+    virtual void onSettingSent() {}
+    // What to check when the server keeps ignoring settings.
+    [[nodiscard]] virtual QString ignoredSettingHint() const;
+    [[nodiscard]] virtual double maxPowerWatts() const;
+    virtual void publishPan();
+
+    // ---- For a layer to use ----
+    static constexpr int kSlice = 0;
+    [[nodiscard]] static QString panId() { return QStringLiteral("0"); }
+    void completeConnectWhenReady();
+    void endSession(const QString& reason);
+    [[nodiscard]] bool sessionOpen() const { return m_phase != Phase::Idle; }
+    [[nodiscard]] int settleMs() const { return m_settleMs; }
+    // The server's frequency, Hz; 0 before it has said one.
+    [[nodiscard]] qint64 dialHz() const { return m_server.freq.value_or(0); }
+    [[nodiscard]] QString modeName() const;
+    [[nodiscard]] bool radioTransmitting() const { return m_radioTx; }
+    [[nodiscard]] bool keyRequested() const { return m_txIntent; }
+    [[nodiscard]] bool cwTextRunning() const { return m_cwText; }
+    // RIT or XIT as asked for, else as the server has it; lastHz is the last one in use.
+    struct OffsetValue {
+        bool on = false;
+        int hz = 0;
+        int lastHz = 0;
+    };
+    [[nodiscard]] OffsetValue offsetValue(Offset which) const;
+    // The server's value again, undoing what the UI showed. Nothing while a request for
+    // that control is still open.
+    void publishFrequency();
+    void publishMode();
+    void publishAgc();
+    void publishOffset(Offset which);
+    void publishPower();
+
 private:
     enum class Phase { Idle, Connecting, Connected };
 
@@ -128,8 +186,6 @@ private:
     };
 
     static constexpr int kReceiver = 0;
-    static constexpr int kSlice = 0;
-    [[nodiscard]] static QString panId() { return QStringLiteral("0"); }
 
     void onCommand(const Command& command);
     void onReceiverCommand(const Command& command);
@@ -142,20 +198,13 @@ private:
     [[nodiscard]] quint32 offeredControls() const;
     void announceControls();
 
-    // The mode as AetherSDR names it, or the server's own name in capitals.
-    [[nodiscard]] QString modeName() const;
     [[nodiscard]] QStringList offeredModes() const;
-    void publishPan();
-    void publishFrequency();
-    void publishMode();
     void publishFilter();
-    void publishAgc();
-    void publishOffset(Offset which);
-    void publishPower();
     void fillFilter(SliceDelta& delta) const;
 
     // A setting may go out now: never on the air, where a tune would move the transmitter.
     [[nodiscard]] bool settable() const;
+    bool sent(bool ok);
     void onUnanswered(bool timedOut, const char* what);
     void flushFilterForNewMode();
     [[nodiscard]] OffsetState& offset(Offset which) { return which == Offset::Rit ? m_rit : m_xit; }
@@ -190,7 +239,7 @@ private:
     ControlRequest<qint64> m_freqReq;
     ControlRequest<QString> m_modeReq;         // the server's own spelling
     ControlRequest<FilterEdges> m_filterReq;   // the server's own form
-    ControlRequest<QString> m_agcReq;
+    ControlRequest<QString> m_agcReq;          // AetherSDR's name
     ControlRequest<int> m_powerReq;
     OffsetState m_rit, m_xit;
     // The slice's filter for a mode the server has not confirmed yet.
@@ -209,6 +258,8 @@ private:
     std::deque<float> m_txBuf;
     std::optional<TxCoordinator::Context> m_txAudioContext;
     bool m_txRateWarned = false;
+    int m_swrRun = 0;                          // our over: high SWR readings in a row
+    double m_swrLast = 0.0;
     float m_micPeak = 0.0f;
     int m_micPeakAsks = 0;
 

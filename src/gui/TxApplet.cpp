@@ -1,4 +1,5 @@
 #include "TxApplet.h"
+#include "CapabilityGrey.h"
 #include "AtuPreTuneDialog.h"
 #include "ScopedChildWidget.h"
 #include "GuardedSlider.h"
@@ -584,6 +585,58 @@ void TxApplet::configureTxActions()
     });
 }
 
+// The Tune button has two independent reasons to be unavailable: the transmit
+// model's own (mode/backend) and the radio not offering AetherSDR a tune carrier.
+// A running tune can always be stopped, so only the model's reason is lifted for it.
+void TxApplet::updateTuneButton()
+{
+    if (!m_tuneBtn) return;
+    if (!m_model) {
+        // No model yet: the button has no state of its own to combine with.
+        setCapabilityGrey(m_tuneBtn, !m_clientTuneOffered, m_clientTuneReason);
+        return;
+    }
+    setCapabilityGrey(m_tuneBtn, false, {});
+    const bool modelAvailable = m_model->tuneAvailable() || m_model->isTuning();
+    const bool offered = m_clientTuneOffered;
+    m_tuneBtn->setEnabled(offered && modelAvailable);
+    m_tuneBtn->setToolTip(!offered ? m_clientTuneReason
+        : modelAvailable ? tr("Start or stop tune carrier")
+        : tr("Tune carrier is unavailable in this mode through the current radio backend"));
+    m_tuneBtn->setAccessibleDescription(m_tuneBtn->toolTip());
+}
+
+void TxApplet::setClientTuneOffered(bool offered, const QString& reason)
+{
+    m_clientTuneOffered = offered;
+    m_clientTuneReason = reason;
+    updateTuneButton();
+}
+
+void TxApplet::setTunePowerOffered(bool offered, const QString& reason)
+{
+    setCapabilityGrey(m_tunePowerSlider, !offered, reason);
+}
+
+void TxApplet::setTunerLockedReason(const QString& reason)
+{
+    if (reason == m_tunerLockedReason) { return; }
+    m_tunerLockedReason = reason;
+    updateAtuAvailability();
+}
+
+void TxApplet::setTransmitLockedReason(const QString& sentence)
+{
+    const bool locked = !sentence.isEmpty();
+    setCapabilityGrey(m_moxBtn, locked, locked ? sentence.arg(tr("MOX")) : QString());
+    setCapabilityGrey(m_rfPowerSlider, locked, locked ? sentence.arg(tr("RF power")) : QString());
+}
+
+void TxApplet::setProfilesOffered(bool offered, const QString& reason)
+{
+    setCapabilityGrey(m_profileCombo, !offered, reason);
+}
+
 void TxApplet::setTransmitModel(TransmitModel* model)
 {
     if (m_model == model) return;
@@ -595,13 +648,7 @@ void TxApplet::setTransmitModel(TransmitModel* model)
     // Transmit state changes → update sliders, tune button
     connect(m_model, &TransmitModel::stateChanged, this, &TxApplet::syncFromModel);
 
-    const auto updateTuneAvailability = [this]() {
-        const bool available = m_model->tuneAvailable() || m_model->isTuning();
-        m_tuneBtn->setEnabled(available);
-        m_tuneBtn->setToolTip(available ? tr("Start or stop tune carrier")
-            : tr("Tune carrier is unavailable in this mode through the current radio backend"));
-        m_tuneBtn->setAccessibleDescription(m_tuneBtn->toolTip());
-    };
+    const auto updateTuneAvailability = [this]() { updateTuneButton(); };
     connect(m_model, &TransmitModel::tuneAvailabilityChanged, this, updateTuneAvailability);
     connect(m_model, &TransmitModel::tuneChanged, this, updateTuneAvailability);
     updateTuneAvailability();
@@ -702,7 +749,8 @@ void TxApplet::updateAtuAvailability()
         return;
     }
     const bool pathAvailable = !m_model || m_model->atuAvailable();
-    const bool atuEnabled = m_radioHasTuner && !m_tgxlOperate && pathAvailable;
+    const bool atuEnabled = m_radioHasTuner && !m_tgxlOperate && pathAvailable
+        && m_tunerLockedReason.isEmpty();
     const bool memoriesEnabled = m_radioHasTunerMemories && !m_tgxlOperate && pathAvailable;
     m_atuBtn->setEnabled(atuEnabled);
     m_memBtn->setEnabled(memoriesEnabled);
@@ -719,6 +767,8 @@ void TxApplet::updateAtuAvailability()
     QString reason;
     if (!m_radioHasTuner) {
         reason = tr("Antenna tuner controls are unavailable for this radio");
+    } else if (!m_tunerLockedReason.isEmpty()) {
+        reason = m_tunerLockedReason;
     } else if (m_tgxlOperate) {
         reason = tr("Disabled — TGXL is in OPERATE mode");
     } else if (!pathAvailable) {
