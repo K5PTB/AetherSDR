@@ -1,0 +1,64 @@
+# TCI client backend (family `tci`)
+
+AetherSDR as a TCI **client**: any radio behind a TCI 2.1 server is one more radio family.
+This is the other direction from `TciServer`, which offers AetherSDR's own radio to TCI
+programs. The specification is in [`docs/specs/tci`](specs/tci/).
+
+| Part | File |
+|---|---|
+| Codec: text, audio frames, modes, filter forms. No I/O | `src/core/backends/tci/TciClientProtocol` |
+| The WebSocket, with one whitelisted send path | `src/core/backends/tci/TciClientLink` |
+| One control's outstanding request | `src/core/backends/tci/TciControlRequest.h` |
+| The backend | `src/core/backends/tci/TciClientBackend` |
+
+Connect with **Connect by IP > TCI server** and `host` or `host:port`. Without a port it is
+50001, ExpertSDR3's. TCI has no login, so use it on a trusted network.
+
+## Rules
+
+- **Only TCI 2.1 is sent.** No extensions. What a server lacks or gets wrong is fixed in
+  that server.
+- **The server owns every setting.** A setter asks; the model moves when the server reports
+  the value. TCI does not say when it refuses, so a request that is not reported within
+  1.5 s is undone on screen. A later report wins over that.
+- **A control is offered once its value has been reported.** TCI has no list of what a radio
+  can do, and a value may first come after `ready`.
+- **Nothing is set while transmitting.**
+- One receiver: TCI's receiver 0 is slice 0. The commands carry the receiver number, so
+  more can follow.
+
+## Transmit
+
+- A key is sent once, `trx:0,true,tci;` when the server described an audio stream in its
+  greeting, else `trx:0,true;`. It is never repeated.
+- With audio, the key counts as taken at the server's first request for audio
+  (`TX_CHRONO`). `trx:0,true` alone may be the operator at the radio. Without one in 2 s the
+  key is withdrawn.
+- An unkey is never gated, and goes out before the socket closes.
+- Requests for audio that fall 500 ms behind real time end the transmission: an unkey would
+  reach the radio as late. Keying then waits until the radio is on receive and a ping comes
+  back within 250 ms.
+
+## Where servers differ
+
+| | tcid | OpenX6X00 (Xiegu X6200) | Here |
+|---|---|---|---|
+| CW filter edges | about the carrier, -400..400 | about the key tone, 300..1100 | the slice gets them about its frequency, the server its own form |
+| AM, FM filter edges | both sides, -4000..4000 | one side for both, 0..4000 | the same |
+| AGC | normal, fast, off | off, slow, fast, auto; ignores `normal` | sends TCI's three, shows the others |
+| RIT | an on/off and an offset | one value, 0 = off | On brings the last offset back |
+| Audio | only with a sound device | always | the greeting's `audio_*` lines decide |
+
+## Not there yet
+
+- **Spectrum.** TCI has it only as raw IQ, which neither server sends. The pan is empty.
+- TUNE (`tune`, `tune_drive`), NB, NR, ANF, APF, squelch, lock, split, CW speed, volume.
+- Greying a control the server reports but never lets anyone change.
+- Watts: TCI gives power in percent and does not say of how many watts. 100 W is assumed.
+- A resampler: audio is asked for at 24 kHz, and any other rate is dropped with a warning.
+
+## Tests
+
+`tci_client_protocol_test` and `tci_client_backend_test`, the latter against a fake server
+on this machine that greets as each of the two servers does. To try it without a radio:
+`tcid -m 1 --audio dummy`, then connect to `127.0.0.1:50002`.

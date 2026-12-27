@@ -84,6 +84,11 @@ inline std::optional<ExperimentalRadioDescriptor> experimentalRadioDescriptor(
             QStringLiteral("ANAN-G2"),
             QStringLiteral("ShowExperimentalRadioNoticeAnanV1")};
     }
+    if (normalized == QLatin1String("tci")) {
+        return ExperimentalRadioDescriptor{
+            QStringLiteral("TCI-connected"),
+            QStringLiteral("ShowExperimentalRadioNoticeTciV1")};
+    }
     return std::nullopt;
 }
 
