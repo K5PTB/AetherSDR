@@ -309,16 +309,8 @@ struct PanelPaired {
 [[nodiscard]] std::optional<QString> panelPairCommand(const QString& code, const QString& name);
 [[nodiscard]] QString panelUnpairCommand();                             // "unpair"
 [[nodiscard]] QString panelControlTakeCommand();                        // "control take"
-// set freq HZ, 0 < hz <= 9 999 999 999 (the radio checks its own ranges too).
-[[nodiscard]] std::optional<QString> panelSetFreqCommand(qint64 hz);
-[[nodiscard]] std::optional<QString> panelSetModeCommand(int radioMode);       // 0..9
-// set filter LO HI with 0 <= lo < hi <= 999 999: the radio itself checks no range.
-[[nodiscard]] std::optional<QString> panelSetFilterCommand(int loHz, int hiHz);
-[[nodiscard]] std::optional<QString> panelSetAgcCommand(int radioAgc);         // 0..3
 // set lock 0/1: the operator's own frequency lock (LOCK, `ulock`); an app's hold stays.
 [[nodiscard]] std::optional<QString> panelSetLockCommand(bool locked);
-// set pwr in TENTHS of a watt, 1..80 (0.1..8.0 W on the X6200).
-[[nodiscard]] std::optional<QString> panelSetPowerCommand(int tenths);
 
 // The two Panel commands that key the transmitter (docs/x6200-panel-controls.md
 // sections 2 and 9), sent only behind the TX coordinator's fence.

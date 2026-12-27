@@ -720,36 +720,6 @@ private slots:
         for (const char* bad : {"12345", "1234567", "12a456", " 123456", "123456 ", "", "12345\n"}) {
             QVERIFY2(!panelPairCommand(QString::fromLatin1(bad), QStringLiteral("x")).has_value(), bad);
         }
-
-        QCOMPARE(panelSetFreqCommand(1).value(), QStringLiteral("set freq 1"));
-        QCOMPARE(panelSetFreqCommand(9999999999LL).value(), QStringLiteral("set freq 9999999999"));
-        QVERIFY(!panelSetFreqCommand(0).has_value());
-        QVERIFY(!panelSetFreqCommand(-1).has_value());
-        QVERIFY(!panelSetFreqCommand(10000000000LL).has_value());
-
-        for (int i = 0; i < 10; ++i) {
-            QCOMPARE(panelSetModeCommand(i).value(), QStringLiteral("set mode %1").arg(i));
-        }
-        QVERIFY(!panelSetModeCommand(-1).has_value());
-        QVERIFY(!panelSetModeCommand(10).has_value());
-
-        QCOMPARE(panelSetFilterCommand(300, 2700).value(), QStringLiteral("set filter 300 2700"));
-        QCOMPARE(panelSetFilterCommand(0, 999999).value(), QStringLiteral("set filter 0 999999"));
-        QVERIFY(!panelSetFilterCommand(-1, 2700).has_value());
-        QVERIFY(!panelSetFilterCommand(300, 1000000).has_value());
-        QVERIFY(!panelSetFilterCommand(2700, 300).has_value());
-        QVERIFY(!panelSetFilterCommand(300, 300).has_value());
-
-        for (int i = 0; i < 4; ++i) {
-            QCOMPARE(panelSetAgcCommand(i).value(), QStringLiteral("set agc %1").arg(i));
-        }
-        QVERIFY(!panelSetAgcCommand(-1).has_value());
-        QVERIFY(!panelSetAgcCommand(4).has_value());
-
-        QVERIFY(!panelSetPowerCommand(0).has_value());
-        QCOMPARE(panelSetPowerCommand(1).value(), QStringLiteral("set pwr 1"));
-        QCOMPARE(panelSetPowerCommand(80).value(), QStringLiteral("set pwr 80"));
-        QVERIFY(!panelSetPowerCommand(81).has_value());
     }
 
     void credentialId()

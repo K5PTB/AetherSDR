@@ -650,30 +650,6 @@ std::optional<QString> panelPairCommand(const QString& code, const QString& name
 QString panelUnpairCommand() { return QStringLiteral("unpair"); }
 QString panelControlTakeCommand() { return QStringLiteral("control take"); }
 
-std::optional<QString> panelSetFreqCommand(qint64 hz)
-{
-    if (hz <= 0 || hz > 9999999999LL) { return std::nullopt; }
-    return QStringLiteral("set freq %1").arg(hz);
-}
-
-std::optional<QString> panelSetModeCommand(int radioMode)
-{
-    if (radioMode < 0 || radioMode > 9) { return std::nullopt; }
-    return QStringLiteral("set mode %1").arg(radioMode);
-}
-
-std::optional<QString> panelSetFilterCommand(int loHz, int hiHz)
-{
-    if (loHz < 0 || hiHz <= loHz || hiHz > 999999) { return std::nullopt; }
-    return QStringLiteral("set filter %1 %2").arg(loHz).arg(hiHz);
-}
-
-std::optional<QString> panelSetAgcCommand(int radioAgc)
-{
-    if (radioAgc < 0 || radioAgc > 3) { return std::nullopt; }
-    return QStringLiteral("set agc %1").arg(radioAgc);
-}
-
 std::optional<QString> panelSetLockCommand(bool locked)
 {
     return QStringLiteral("set lock %1").arg(locked ? 1 : 0);
@@ -711,12 +687,6 @@ std::optional<QString> panelSetRxCommand(PanelRxControl control, int value)
     }
     if (!name) { return std::nullopt; }
     return QStringLiteral("set %1 %2").arg(QLatin1String(name)).arg(value);
-}
-
-std::optional<QString> panelSetPowerCommand(int tenths)
-{
-    if (tenths < 1 || tenths > 80) { return std::nullopt; }
-    return QStringLiteral("set pwr %1").arg(tenths);
 }
 
 std::optional<QString> panelTuneCommand(bool on, quint32 press)

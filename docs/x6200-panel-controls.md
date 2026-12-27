@@ -86,6 +86,27 @@ panel, knob, touch), one Panel client, or one TCI client.
 
 ## 4. Consequences for AetherSDR
 
+**Superseded 2026-12-27 (Paul): TCI first.** Where TCI 2.1 has a command and the radio takes
+it, AetherSDR uses TCI, paired or not; the Panel carries only what TCI has no command for,
+and nothing extends TCI. So frequency, mode, filter, AGC and power (`drive`) moved from the
+Panel to TCI, beside RIT, CW text, audio and keying. The Panel keeps the spectrum and state,
+RF gain, preamp, attenuator, ATU, zoom, pairing, and for now NB, NR, squelch, LOCK and TUNE:
+the radio's TCI lacks NB, NR, LOCK and TUNE (NB and NR are proposed in OpenX6X00), its
+squelch scale is not in dB, and the Panel's TUNE is a lease that ends by itself. Point 1
+below and the P2 control path of section 7 describe the rule before.
+- **Control moves between our own two links.** A TCI setting takes it from our Panel session,
+  so the next Panel `set` sends `control take` first, also when the radio's `ctl tci` has not
+  arrived yet or an earlier take was less than a second ago. Test:
+  `aPanelSettingAfterATciOneTakesControlFirst`.
+- **No setting on the air.** The radio takes TCI settings from the client that keyed, so a tune
+  would move the transmitter mid-over. AetherSDR refuses them from its key request until the
+  radio is back on receive. That includes a tune during TUNE, which over the Panel ended it.
+- **Power** is a percent now, which the radio rounds to tenths of a watt itself; a tenth either
+  side of the asked watts confirms it.
+- **"Clients: Listen only" on the radio** (Settings > General > TCI SERVER) now stops these
+  settings when paired too. The radio does not tell that setting and answers with its own
+  value, so a frequency, mode, AGC or lower power that does not take effect is explained once.
+
 1. **One control path once paired.** If AetherSDR sent settings over both sockets, each TCI
    `vfo`/`modulation`/`drive` would take control away from AetherSDR's own Panel session and its
    next Panel `set` would be refused. So once paired, **every setting goes over the Panel**

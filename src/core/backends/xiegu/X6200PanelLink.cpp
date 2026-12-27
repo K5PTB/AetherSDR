@@ -42,7 +42,8 @@ bool X6200PanelLink::isAllowedText(const QString& text)
 {
     // \A..\z throughout: `$` would also accept a trailing newline. Only what
     // OpenX6Protocol builds can match; never `knob`, `set band|vfo|...`,
-    // `away`, `revoke` or `sessions`, and of the keys only ATU: never POWER (a hold
+    // `away`, `revoke` or `sessions`, nor a setting TCI has a command for (frequency,
+    // mode, filter, AGC, power: X6200TciLink), and of the keys only ATU: never POWER (a hold
     // powers the radio off) or LOCK (a hold resets the baseband). `set lock` is not the
     // LOCK key: it sets the operator's frequency lock alone (remote_server.c P_LOCK,
     // main_screen_user_lock_freq, as the browser panel's LOCK button), AetherSDR's VFO lock. `tune` and
@@ -52,11 +53,6 @@ bool X6200PanelLink::isAllowedText(const QString& text)
         "\\A(?:ping [0-9]{1,20}"
         "|auth [0-9a-f]{32}"
         "|pair [0-9]{6} [A-Za-z0-9 \\-_./']{1,24}"
-        "|set freq [0-9]{1,10}"
-        "|set mode [0-9]"
-        "|set filter [0-9]{1,6} [0-9]{1,6}"
-        "|set agc [0-3]"
-        "|set pwr [0-9]{1,2}"
         "|set (?:rfg|sql) (?:100|[1-9]?[0-9])"
         "|set (?:pre|att|nb|nr|atu|lock) [01]"
         "|set zoom [1248]"

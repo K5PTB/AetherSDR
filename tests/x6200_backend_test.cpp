@@ -1048,7 +1048,7 @@ private slots:
 
     // Power: published from the Panel's `pwr` (as drive percent). Unpaired, a request
     // sends nothing and the radio's power is shown again (AetherSDR only listens).
-    // Paired, it is the Panel's `set pwr` in tenths of a watt, confirmed by the state or
+    // Paired, it is TCI's `drive` in percent, confirmed by the watts the state then holds or
     // snapped back after the settle time.
     void powerIsPairedAndConfirmedByState()
     {
@@ -1068,7 +1068,7 @@ private slots:
         const double watts = tenths / 10.0;
         txSpy.clear();
         r.backend.setTxPower(50);
-        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set pwr %1").arg(tenths)));
+        QTRY_COMPARE(r.tciRequests(), QStringList{QStringLiteral("drive:0,50;")});
         QTest::qWait(100);
         QVERIFY(!lastPower(txSpy));                            // asked is not set
         r.sendState(QByteArray(unlocked()).replace("\"pwr\":5.0", "\"pwr\":" + QByteArray::number(watts, 'f', 1)));
@@ -1076,18 +1076,46 @@ private slots:
         // Not confirmed (on battery the radio stops at 5 W): back to the radio's value.
         txSpy.clear();
         r.backend.setTxPower(100);
-        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set pwr 80")));
+        QTRY_COMPARE(r.tciRequests().count(QStringLiteral("drive:0,100;")), 1);
         QTest::qWait(200);
         QVERIFY(!lastPower(txSpy));
         QTRY_COMPARE_WITH_TIMEOUT(lastPower(txSpy).value_or(-1), driveForWatts(watts), 1500);
         // Unchanged: nothing sent. Out of range: clamped.
-        const int before = panelCommands(r).size();
+        const int before = r.tciRequests().size();
         r.backend.setTxPower(driveForWatts(watts));
         QTest::qWait(100);
-        QCOMPARE(panelCommands(r).size(), before);
+        QCOMPARE(r.tciRequests().size(), before);
         r.backend.setTxPower(250);
-        QTRY_COMPARE(panelCommands(r).count(QStringLiteral("set pwr 80")), 2);
-        QVERIFY(r.tciRequests().isEmpty());                    // never TCI's drive
+        QTRY_COMPARE(r.tciRequests().count(QStringLiteral("drive:0,100;")), 2);
+        QVERIFY(panelCommands(r).isEmpty());                   // never the Panel's `set pwr`
+    }
+
+    // The radio rounds the percent to tenths of a watt itself: a tenth either side of what
+    // was asked confirms it, but the watts it had already do not.
+    void powerConfirmedWithinTheRadiosRounding()
+    {
+        Session r(unlocked(), 5000);
+        QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r));
+        const auto state = [](double w) {
+            return QByteArray(unlocked()).replace("\"pwr\":5.0", "\"pwr\":" + QByteArray::number(w, 'f', 1));
+        };
+        const int tenths = int(std::lround(wattsForDrive(50) * 10.0));
+        txSpy.clear();
+        r.backend.setTxPower(50);
+        QTRY_COMPARE(r.tciRequests().size(), 1);
+        r.sendState(state((tenths - 1) / 10.0));
+        QTRY_COMPARE(lastPower(txSpy).value_or(-1), driveForWatts((tenths - 1) / 10.0));
+        // One tenth up from there: the old watts are within a tenth too, and confirm nothing.
+        txSpy.clear();
+        r.backend.setTxPower(50);
+        QTRY_COMPARE(r.tciRequests().size(), 2);
+        r.sendState(state((tenths - 1) / 10.0).replace("\"nb\":0", "\"nb\":1"));
+        QTest::qWait(150);
+        QVERIFY(!lastPower(txSpy));
+        r.sendState(state(tenths / 10.0));
+        QTRY_COMPARE(lastPower(txSpy).value_or(-1), driveForWatts(tenths / 10.0));
     }
 
     // The model's typed routes: the power slider reaches the backend through
@@ -1102,8 +1130,7 @@ private slots:
         QVERIFY(becomePaired(r));                              // power is set only when paired
         QCOMPARE(r.backend.requestTransmitControl(TransmitControlRequest{TField::RfPower, 50}),
                  ReceiveDispatch::Dispatched);
-        QTRY_VERIFY(panelCommands(r).contains(
-            QStringLiteral("set pwr %1").arg(int(std::lround(wattsForDrive(50) * 10.0)))));
+        QTRY_COMPARE(r.tciRequests(), QStringList{QStringLiteral("drive:0,50;")});
         QCOMPARE(r.backend.requestTransmitControl(TransmitControlRequest{TField::TunePower, 10}),
                  ReceiveDispatch::Unsupported);
         QCOMPARE(r.backend.requestSliceControl(0, SliceControlRequest{SField::TxSlice, true}),
@@ -1114,7 +1141,8 @@ private slots:
                  ReceiveDispatch::Unsupported);
         QCOMPARE(r.backend.requestSliceControl(1, SliceControlRequest{SField::TxSlice, true}),
                  ReceiveDispatch::Unsupported);
-        QVERIFY(r.tciRequests().isEmpty());                    // the slice answers sent nothing
+        QCOMPARE(r.tciRequests().size(), 1);                   // the slice answers sent nothing
+        QVERIFY(panelCommands(r).isEmpty());
     }
 
     // Disconnect while keyed: the unkey goes out before audio_stop, and nothing is
@@ -1801,9 +1829,7 @@ private slots:
         for (const QString& ok : {QStringLiteral("screen 0"), QStringLiteral("panel 1"), QStringLiteral("ping 5"),
                                   QStringLiteral("auth ") + tok, QStringLiteral("pair?"),
                                   QStringLiteral("pair 123456 AetherSDR mac"), QStringLiteral("unpair"),
-                                  QStringLiteral("control take"), QStringLiteral("set freq 7074000"),
-                                  QStringLiteral("set mode 3"), QStringLiteral("set filter 300 2700"),
-                                  QStringLiteral("set agc 2"), QStringLiteral("set pwr 10"),
+                                  QStringLiteral("control take"),
                                   QStringLiteral("set rfg 0"), QStringLiteral("set rfg 100"),
                                   QStringLiteral("set sql 55"), QStringLiteral("set pre 1"),
                                   QStringLiteral("set att 0"), QStringLiteral("set nb 1"),
@@ -1831,11 +1857,14 @@ private slots:
                                    QStringLiteral("set zoom 3"), QStringLiteral("set zoom 0"),
                                    QStringLiteral("set zoom 16"), QStringLiteral("set zoom 44"),
                                    QStringLiteral("set atu 2"),
-                                   QStringLiteral("set pwr 100"), QStringLiteral("control release"),
+                                   // TCI carries these (Paul, 2026-12-27)
+                                   QStringLiteral("set freq 7074000"), QStringLiteral("set mode 3"),
+                                   QStringLiteral("set filter 300 2700"), QStringLiteral("set agc 2"),
+                                   QStringLiteral("set pwr 10"), QStringLiteral("control release"),
                                    QStringLiteral("away"), QStringLiteral("revoke 0"), QStringLiteral("sessions"),
                                    QStringLiteral("auth ") + tok.left(31), QStringLiteral("auth ") + tok.toUpper(),
                                    QStringLiteral("pair 12345 x"), QStringLiteral("pair 123456"),
-                                   QStringLiteral("set freq 7074000; key POWER 1")}) {
+                                   QStringLiteral("set nb 1; key POWER 1")}) {
             QVERIFY2(!X6200PanelLink::isAllowedText(bad), qPrintable(bad));
         }
     }
@@ -2067,41 +2096,121 @@ private slots:
         QVERIFY(panelCommands(r).isEmpty());
     }
 
-    void pairedControlGoesOverThePanel()
+    // Paired as unpaired: what TCI has a command for goes over TCI, and the Panel hears
+    // nothing of it (no `control take` either: TCI takes control by itself).
+    void pairedSettingsGoOverTci()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        QSignalSpy warn(&r.backend, &IRadioBackend::configurationWarning);
+        r.backend.setSliceFrequency(0, 7.080e6);
+        QTRY_VERIFY(r.tciRequests().contains(QStringLiteral("vfo:0,0,7080000;")));
+        r.backend.setSliceMode(0, QStringLiteral("USB"));
+        QTRY_VERIFY(r.tciRequests().contains(QStringLiteral("modulation:0,usb;")));
+        r.backend.setSliceFilter(0, 300, 2700);
+        QTRY_VERIFY(r.tciRequests().contains(QStringLiteral("rx_filter_band:0,300,2700;")));
+        r.backend.setSliceAgc(0, QStringLiteral("fast"), 50);
+        QTRY_VERIFY(r.tciRequests().contains(QStringLiteral("agc_mode:0,fast;")));
+        r.backend.setTxPower(50);
+        QTRY_VERIFY(r.tciRequests().contains(QStringLiteral("drive:0,50;")));
+        QVERIFY(panelCommands(r).isEmpty());
+        // Control going to our own TCI link is no news to the operator.
+        QVERIFY(sendInfoLine(r, QStringLiteral("ctl tci 0")));
+        QCOMPARE(warn.count(), 0);
+    }
+
+    // Our TCI setting moves control from our Panel session: the next Panel setting takes it
+    // back first, before the radio has told of the move, right after an earlier take, and
+    // however late the answers to either come.
+    void aPanelSettingAfterATciOneTakesControlFirst()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        const auto takes = [&r] { return panelCommands(r).count(QStringLiteral("control take")); };
+        r.backend.setPanRfGain(QStringLiteral("0"), 40);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set rfg 40")));
+        QCOMPARE(takes(), 0);                                  // control is ours
+        r.backend.setSliceFrequency(0, 7.080e6);               // no `ctl` line follows yet
+        r.backend.setPanPreamp(QStringLiteral("0"), 1);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set pre 1")));
+        QCOMPARE(takes(), 1);
+        QVERIFY(panelCommands(r).indexOf(QStringLiteral("control take"))
+                < panelCommands(r).indexOf(QStringLiteral("set pre 1")));
+        // Again within the second, and the answer to the first take comes in between.
+        r.backend.setSliceAgc(0, QStringLiteral("fast"), 0);
+        QVERIFY(sendInfoLine(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        r.backend.setPanAttenuator(QStringLiteral("0"), 1);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set att 1")));
+        QCOMPARE(takes(), 2);
+        // The radio tells of the TCI move only now: control is not ours, whatever was taken.
+        QVERIFY(sendInfoLine(r, QStringLiteral("ctl tci 0")));
+        SliceDspRequest nb;
+        nb.feature = SliceDspRequest::Feature::Nb;
+        nb.enabled = true;
+        QCOMPARE(r.backend.requestSliceDsp(0, nb), ReceiveDispatch::Dispatched);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set nb 1")));
+        QCOMPARE(takes(), 3);
+    }
+
+    // On the air nothing is set over TCI, though the radio would take it from the client
+    // that keyed: a tune would move the transmitter mid-over.
+    void noTciSettingDuringOurOwnTransmission()
     {
         Session r(unlocked(), 5000);
         QSignalSpy txSpy(&r.backend, &IRadioBackend::transmitChanged);
         QVERIFY(r.ready());
-        QVERIFY(becomePaired(r, QStringLiteral("ctl local 0")));
+        QVERIFY(becomePaired(r));
+        TxTestAuthority auth;
+        r.backend.setKeying(true, auth.operation);
+        QTRY_VERIFY(r.tciRequests().contains(QStringLiteral("trx:0,true,tci;")));
+        const auto tryAll = [&r] {
+            r.backend.setSliceFrequency(0, 7.080e6);
+            r.backend.setSliceMode(0, QStringLiteral("USB"));
+            r.backend.setSliceFilter(0, 300, 2700);
+            r.backend.setSliceAgc(0, QStringLiteral("fast"), 0);
+            r.backend.setTxPower(50);
+        };
+        tryAll();                                              // keyed, the radio's tx not told yet
+        r.panel.socket->sendTextMessage(QStringLiteral("tx 1"));
+        QTRY_VERIFY(lastMox(txSpy));
+        tryAll();
+        QTest::qWait(150);
+        QCOMPARE(r.tciRequests(), QStringList{QStringLiteral("trx:0,true,tci;")});
+    }
 
+    // TCI clients set to Listen only at the radio: it answers with its own value and no
+    // reason. The value comes back, and why is said once until a setting is taken again.
+    void ignoredTciSettingsAreExplainedOnce()
+    {
+        Session r(unlocked(), 200);
+        QVERIFY(r.ready());
+        QSignalSpy warn(&r.backend, &IRadioBackend::configurationWarning);
         r.backend.setSliceFrequency(0, 7.080e6);
-        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set freq 7080000")));
-        QCOMPARE(panelCommands(r), (QStringList{QStringLiteral("control take"), QStringLiteral("set freq 7080000")}));
-        // A second request inside a second does not take control again.
-        QTest::qWait(80);
-        r.backend.setSliceFrequency(0, 7.081e6);
-        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set freq 7081000")));
-        QCOMPARE(panelCommands(r).count(QStringLiteral("control take")), 1);
-
+        QTRY_COMPARE(warn.count(), 1);
+        QVERIFY(warn.first().at(0).toString().contains(QLatin1String("Operate")));
+        const auto d = r.sliceSpy.last().at(1).value<SliceDelta>();
+        QVERIFY(d.frequency && std::abs(*d.frequency - 7.074) < 1e-9);
         r.backend.setSliceMode(0, QStringLiteral("USB"));
-        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set mode 2")));
+        r.backend.setSliceAgc(0, QStringLiteral("fast"), 0);
+        QTest::qWait(400);
+        QCOMPARE(warn.count(), 1);
+        r.backend.setSliceFrequency(0, 7.081e6);               // taken: a later refusal is news
+        r.sendState(QByteArray(unlocked()).replace("7074000", "7081000"));
+        QTest::qWait(300);
+        QCOMPARE(warn.count(), 1);
+        r.backend.setSliceFrequency(0, 7.082e6);
+        QTRY_COMPARE(warn.count(), 2);
+        // More power than the radio gives (battery) and a bounded filter are no refusal.
+        r.sendState(QByteArray(unlocked()).replace("7074000", "7083000"));
+        r.backend.setSliceFrequency(0, 7.083e6);
+        QTest::qWait(300);
+        QVERIFY(becomePaired(r));
+        r.backend.setTxPower(100);
         r.backend.setSliceFilter(0, 300, 2700);
-        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set filter 300 2700")));
-        r.backend.setSliceAgc(0, QStringLiteral("fast"), 50);
-        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set agc 2")));
-        QVERIFY(r.tciRequests().isEmpty());                    // TCI carries no setting once paired
-
-        // Power: tenths of a watt, confirmed only by a state holding those tenths.
-        const int tenths = int(std::lround(wattsForDrive(50) * 10.0));
-        txSpy.clear();
-        r.backend.setTxPower(50);
-        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set pwr %1").arg(tenths)));
-        QTest::qWait(100);
-        QVERIFY(!lastPower(txSpy));
-        const double watts = tenths / 10.0;
-        r.sendState(QByteArray(unlocked()).replace("\"pwr\":5.0", "\"pwr\":" + QByteArray::number(watts, 'f', 1)));
-        QTRY_COMPARE(lastPower(txSpy).value_or(-1), driveForWatts(watts));
-        QVERIFY(r.tciRequests().isEmpty());
+        QTest::qWait(400);
+        QCOMPARE(warn.count(), 2);
     }
 
     // ---- P3: the receive front end ----
@@ -2899,24 +3008,29 @@ private slots:
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
         QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
-        r.backend.setSliceFrequency(0, 7.080e6);
-        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set freq 7080000")));
+        r.backend.setPanRfGain(QStringLiteral("0"), 40);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set rfg 40")));
         QTest::qWait(100);
-        QCOMPARE(panelCommands(r), QStringList{QStringLiteral("set freq 7080000")});
+        QCOMPARE(panelCommands(r), QStringList{QStringLiteral("set rfg 40")});
     }
 
+    // The Panel's refusal gives back what was asked over the Panel, and leaves a TCI
+    // setting on its way alone.
     void panelRefusalSnapsBackAtOnce()
     {
         Session r(unlocked(), 5000);
         QVERIFY(r.ready());
         QVERIFY(becomePaired(r, QStringLiteral("ctl local 0")));
+        QSignalSpy gain(&r.backend, &IRadioBackend::panRfGainChanged);
         r.backend.setSliceFrequency(0, 7.080e6);
-        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set freq 7080000")));
-        QCOMPARE(r.sliceSpy.count(), 0);
+        r.backend.setPanRfGain(QStringLiteral("0"), 40);
+        QTRY_VERIFY(panelCommands(r).contains(QStringLiteral("set rfg 40")));
+        QCOMPARE(panelCommands(r).first(), QStringLiteral("control take"));
+        QCOMPARE(gain.count(), 0);
         r.panel.socket->sendTextMessage(QStringLiteral("err controlled by the radio's operator: take control first"));
-        QTRY_COMPARE_WITH_TIMEOUT(r.sliceSpy.count(), 1, 500);
-        const auto d = r.sliceSpy.first().at(1).value<SliceDelta>();
-        QVERIFY(d.frequency && std::abs(*d.frequency - 7.074) < 1e-9);
+        QTRY_COMPARE_WITH_TIMEOUT(gain.count(), 1, 500);
+        QCOMPARE(gain.first().at(1).toInt(), 63);
+        QCOMPARE(r.sliceSpy.count(), 0);                       // the frequency is still settling
     }
 
     void nothingIsSentWhileTheRadioTransmits()

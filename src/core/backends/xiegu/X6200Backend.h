@@ -201,10 +201,15 @@ private:
     void publishPairing();
     void failPairingRequests(const QString& reason);
     [[nodiscard]] QVariantMap pairingStatus() const;
-    // P2: once paired every setting goes over the Panel (TCI would take control away
-    // from our own Panel session); unpaired, over TCI as in M3. False: not sent, and
-    // the caller snaps the control back at once.
+    // TCI wherever TCI 2.1 has a command and the radio takes it (frequency, mode, filter,
+    // AGC, power, RIT; Paul, 2026-12-27), paired or not; the Panel for the rest, paired
+    // only. panelControlPath: paired, so the Panel takes a `set`. False from a sender: not
+    // sent, and the caller snaps the control back at once.
     [[nodiscard]] bool panelControlPath() const;
+    // A TCI setting may go out now (never on the air); noteTciSet records that one did.
+    [[nodiscard]] bool tciSettable() const;
+    bool noteTciSet(bool sent);
+    void warnTciIgnored();
     bool panelSet(const std::optional<QString>& command);
     bool sendFrequency(qint64 hz);
     bool sendMode(int radioMode);
@@ -284,6 +289,10 @@ private:
     void expireMode();
     void expireFilter();
     void expireAgc();
+    void onFrequencyUnconfirmed();
+    void onModeUnconfirmed();
+    void onAgcUnconfirmed();
+    void onPowerUnconfirmed();
     void clearRequests();
     // A coalesce / settle timer: single-shot, a child of the backend.
     void initTimer(QTimer& timer, int intervalMs, void (X6200Backend::*slot)());
@@ -397,7 +406,11 @@ private:
     std::optional<int> m_ritQueued;           // waiting for its window
     QTimer m_ritWindow, m_ritSettle;
     // Our last TCI setting: TCI takes control from the Panel session, which is ours.
+    // m_tciTook: one went out and neither the radio's `ctl tci` nor a `control take`
+    // of ours has followed.
     qint64 m_ownTciSetMs = 0;
+    bool m_tciTook = false;
+    bool m_tciIgnoredSaid = false;            // "did not take the change", said once
     QTimer m_atuRelease;
     QTimer m_atuStart;
     std::deque<float> m_txBuf;
@@ -449,7 +462,8 @@ private:
     float m_micPeakWindow = 0.0f;         // largest |sample| sent since the last TX:MICPEAK
     int m_micPeakChronos = 0;
     std::optional<int> m_powerReq;         // drive percent asked, not yet in a state
-    std::optional<int> m_powerReqTenths;   // the same request over the Panel, in 0.1 W
+    std::optional<int> m_powerReqTenths;   // the same request in 0.1 W, as `pwr` will show it
+    int m_powerFromTenths = 0;             // what the radio held when it was asked
     QTimer m_powerSettle;
 };
 

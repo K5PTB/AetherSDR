@@ -99,10 +99,11 @@ X6200Backend::X6200Backend(QObject* parent)
     m_connectTimer.setSingleShot(true);
     m_connectTimer.setInterval(kConnectTimeoutMs);
     connect(&m_connectTimer, &QTimer::timeout, this, &X6200Backend::onConnectTimeout);
-    initTimer(m_freqSettle, kSettleMs, &X6200Backend::expireFrequency);
-    initTimer(m_modeSettle, kSettleMs, &X6200Backend::expireMode);
     initTimer(m_filterSettle, kSettleMs, &X6200Backend::expireFilter);
-    initTimer(m_agcSettle, kSettleMs, &X6200Backend::expireAgc);
+    initTimer(m_freqSettle, kSettleMs, &X6200Backend::onFrequencyUnconfirmed);
+    initTimer(m_modeSettle, kSettleMs, &X6200Backend::onModeUnconfirmed);
+    initTimer(m_agcSettle, kSettleMs, &X6200Backend::onAgcUnconfirmed);
+    initTimer(m_powerSettle, kSettleMs, &X6200Backend::onPowerUnconfirmed);
     initTimer(m_lockSettle, kSettleMs, &X6200Backend::expireLock);
     initTimer(m_freqWindow, kCoalesceMs, &X6200Backend::flushFrequency);
     initTimer(m_filterWindow, kCoalesceMs, &X6200Backend::flushFilter);
@@ -111,7 +112,6 @@ X6200Backend::X6200Backend(QObject* parent)
     m_txLagCheck.setSingleShot(false);
     initTimer(m_linkProbe, kLinkProbeMs, &X6200Backend::onLinkProbe);
     m_linkProbe.setSingleShot(false);
-    initTimer(m_powerSettle, kSettleMs, &X6200Backend::expirePower);
     initTimer(m_ritWindow, kCoalesceMs, &X6200Backend::flushRit);
     initTimer(m_ritSettle, kSettleMs, &X6200Backend::expireRit);
     initTimer(m_tuneRenew, kTuneRenewMs, &X6200Backend::renewTune);
@@ -180,7 +180,7 @@ RadioCapabilities X6200Backend::capabilities() const
     c.tuningMaxHz = static_cast<double>(kVhfMaxHz);
     c.sliceFrequencyControl = {SliceFrequencyControl::Authority::Radio, kHfMinHz, kVhfMaxHz};
     // Transmit (M3): keyed over TCI, confirmed by the Panel's own `tx` readback, TX
-    // audio over the seam at 24 kHz, power as the Panel's `set pwr` (the radio stores it).
+    // audio over the seam at 24 kHz, power as TCI's `drive` (the radio stores it).
     // Paired only: unpaired, AetherSDR listens and tunes (frequency, mode, filter, AGC
     // over TCI) but keys nothing, sends no CW text and sets no power or RIT; those are
     // greyed with receiveControlsLockedReason (Paul, 2026-12-18).
@@ -409,6 +409,8 @@ void X6200Backend::teardown(const QString& reason)
     m_txLagCheck.stop();
     m_swrRun = 0;
     m_ownTciSetMs = 0;
+    m_tciTook = false;
+    m_tciIgnoredSaid = false;
     // A closed TCI socket stops this client's CW text on the radio.
     endCwText();
     m_cwPendingSpace = false;
@@ -934,6 +936,7 @@ void X6200Backend::clearRequests()
 void X6200Backend::settleRequests(const PanelState& s)
 {
     if (m_freqReq && s.freq == *m_freqReq) {
+        m_tciIgnoredSaid = false;
         m_freqReq.reset();
         m_freqSettle.stop();
     }
@@ -965,8 +968,12 @@ void X6200Backend::settleRequests(const PanelState& s)
             publishRx(control, panelRxValue(control, s));   // held while it was asked
         }
     }
-    if (m_powerReq && (m_powerReqTenths ? std::lround(s.pwr * 10.0) == *m_powerReqTenths
-                                        : driveForWatts(s.pwr) == *m_powerReq)) {
+    // Power: TCI carries a percent, which the radio turns into tenths of a watt by its own
+    // rounding, so a tenth either side is what was asked, once it has moved at all.
+    const auto tenths = std::lround(s.pwr * 10.0);
+    if (m_powerReq && m_powerReqTenths
+        && (tenths == *m_powerReqTenths
+            || (std::abs(tenths - *m_powerReqTenths) == 1 && tenths != m_powerFromTenths))) {
         m_powerReqTenths.reset();
         // Confirmed: publish it now (publishChanges held it while the request was out).
         m_powerReq.reset();
@@ -1057,6 +1064,36 @@ void X6200Backend::expireAgc()
                     << m_settleMs << "ms; showing the radio's" << (m_last ? m_last->agc : -1);
     m_agcReq.reset();
     republishAgc();
+}
+
+// The settle time passed: the radio's value again, and why it may not have moved. Not said
+// of the filter (the radio bounds its edges) nor of more power (on battery it stops at 5 W).
+void X6200Backend::onFrequencyUnconfirmed()
+{
+    const bool asked = m_freqReq.has_value();
+    expireFrequency();
+    if (asked) { warnTciIgnored(); }
+}
+
+void X6200Backend::onModeUnconfirmed()
+{
+    const bool asked = m_modeReq.has_value();
+    expireMode();
+    if (asked) { warnTciIgnored(); }
+}
+
+void X6200Backend::onAgcUnconfirmed()
+{
+    const bool asked = m_agcReq.has_value();
+    expireAgc();
+    if (asked) { warnTciIgnored(); }
+}
+
+void X6200Backend::onPowerUnconfirmed()
+{
+    const bool less = m_powerReqTenths && m_last && *m_powerReqTenths + 1 < std::lround(m_last->pwr * 10.0);
+    expirePower();
+    if (less) { warnTciIgnored(); }
 }
 
 void X6200Backend::flushFrequency()
@@ -1490,7 +1527,7 @@ ReceiveDispatch X6200Backend::requestRit(bool on, int hz)
         expireRit();
         return ReceiveDispatch::Dispatched;
     }
-    m_ownTciSetMs = QDateTime::currentMSecsSinceEpoch();
+    noteTciSet(true);
     m_ritWindow.start();
     return ReceiveDispatch::Dispatched;
 }
@@ -1503,7 +1540,7 @@ void X6200Backend::flushRit()
         expireRit();
         return;
     }
-    m_ownTciSetMs = QDateTime::currentMSecsSinceEpoch();
+    noteTciSet(true);
     m_ritWindow.start();
 }
 
@@ -1680,11 +1717,12 @@ void X6200Backend::setTxPower(int percent)
         return;
     }
     if (panelControlPath()) {
-        // The Panel takes tenths of a watt: the percent's watts, to 0.1 W. Confirmed
-        // when the radio's `pwr` holds those tenths; the slider then shows the radio's.
-        const int tenths = std::clamp(static_cast<int>(std::lround(wattsForDrive(want) * 10.0)), 1, 80);
-        if (!m_powerReq && std::lround(m_last->pwr * 10.0) == tenths) { return; }
-        if (!panelSet(panelSetPowerCommand(tenths))) {
+        // Paired: TCI's drive, a percent of the radio's scale. Confirmed by the watts the
+        // radio's `pwr` then holds, which the slider shows.
+        const int tenths = static_cast<int>(std::lround(wattsForDrive(want) * 10.0));
+        const int held = static_cast<int>(std::lround(m_last->pwr * 10.0));
+        if (!m_powerReq && held == tenths) { return; }
+        if (!tciSettable() || !noteTciSet(m_tci->requestDrive(want))) {
             m_powerReq.reset();
             m_powerReqTenths.reset();
             republishPower();
@@ -1692,6 +1730,7 @@ void X6200Backend::setTxPower(int percent)
         }
         m_powerReq = want;
         m_powerReqTenths = tenths;
+        m_powerFromTenths = held;
         m_powerSettle.start(m_settleMs);
         return;
     }
@@ -2282,7 +2321,9 @@ bool X6200Backend::panelControlPath() const
 bool X6200Backend::panelSet(const std::optional<QString>& command)
 {
     if (!command || !m_panel) { return false; }
-    if (!(m_control && m_control->mine)) {
+    // m_tciTook: a TCI setting of ours went out since the last `ctl` line, so control is
+    // with our own TCI link whatever that line said.
+    if (m_tciTook || !(m_control && m_control->mine)) {
         // P2: an operator action here takes control as the radio's knob would, but
         // never from a transmission (the radio refuses that too).
         if (m_radioTx) {
@@ -2290,43 +2331,69 @@ bool X6200Backend::panelSet(const std::optional<QString>& command)
             return false;
         }
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (now - m_lastTakeMs > 1000 && m_panel->request(panelControlTakeCommand())) {
+        if ((m_tciTook || now - m_lastTakeMs > 1000) && m_panel->request(panelControlTakeCommand())) {
             m_lastTakeMs = now;
+            m_tciTook = false;
         }
     }
     return m_panel->request(command);
 }
 
+bool X6200Backend::tciSettable() const
+{
+    // On the air the radio would take a setting from the TCI client that keyed, and a
+    // tune would move the transmitter mid-over. Refused here, as the Panel refuses it.
+    if (m_tci && (m_radioTx || m_txIntent)) {
+        qCInfo(lcX6200) << "TCI: no setting while transmitting; request refused";
+        return false;
+    }
+    return m_tci;
+}
+
+bool X6200Backend::noteTciSet(bool sent)
+{
+    if (sent) {
+        m_ownTciSetMs = QDateTime::currentMSecsSinceEpoch();
+        m_tciTook = true;
+    }
+    return sent;
+}
+
 bool X6200Backend::sendFrequency(qint64 hz)
 {
-    return panelControlPath() ? panelSet(panelSetFreqCommand(hz)) : (m_tci && m_tci->requestFrequency(hz));
+    return tciSettable() && noteTciSet(m_tci->requestFrequency(hz));
 }
 
 bool X6200Backend::sendMode(int radioMode)
 {
-    return panelControlPath() ? panelSet(panelSetModeCommand(radioMode)) : (m_tci && m_tci->requestMode(radioMode));
+    return tciSettable() && noteTciSet(m_tci->requestMode(radioMode));
 }
 
 bool X6200Backend::sendFilter(const RadioFilter& f)
 {
-    return panelControlPath() ? panelSet(panelSetFilterCommand(f.flo, f.fhi))
-                              : (m_tci && m_tci->requestFilter(f.flo, f.fhi));
+    return tciSettable() && noteTciSet(m_tci->requestFilter(f.flo, f.fhi));
 }
 
 bool X6200Backend::sendAgc(int radioAgc)
 {
-    return panelControlPath() ? panelSet(panelSetAgcCommand(radioAgc)) : (m_tci && m_tci->requestAgc(radioAgc));
+    return tciSettable() && noteTciSet(m_tci->requestAgc(radioAgc));
+}
+
+void X6200Backend::warnTciIgnored()
+{
+    // The radio answers a refused TCI setting with its own value and no reason, and does
+    // not tell its "Clients" setting. Said once, until a setting is taken again.
+    if (m_tciIgnoredSaid || !m_connected || !m_last || m_last->lock || m_radioTx || m_txIntent) { return; }
+    m_tciIgnoredSaid = true;
+    emit configurationWarning(tr("The X6200 did not take the change. If this keeps happening, check that it lets "
+                                 "TCI programs operate it: on the radio, Settings > General > TCI SERVER, "
+                                 "Clients: Operate."));
 }
 
 void X6200Backend::snapBackPending()
 {
-    // A Panel refusal: nothing it asked for will come; show the radio's values now
-    // rather than after the settle time.
-    expireFrequency();
-    expireMode();
-    expireFilter();
-    expireAgc();
-    expirePower();
+    // A Panel refusal: nothing asked over the Panel will come; show the radio's values
+    // now rather than after the settle time. What went over TCI is not the Panel's to refuse.
     for (int i = 0; i < kPanelRxControlCount; ++i) { expireRx(static_cast<PanelRxControl>(i)); }
 }
 
@@ -2402,9 +2469,13 @@ void X6200Backend::onPanelInfo(const PanelLine& line)
         if (const auto ctl = parsePanelCtl(line.text)) {
             const bool wasMine = m_control && m_control->mine;
             m_control = ctl;
+            if (ctl->holder == PanelControlHolder::Tci) { m_tciTook = false; }   // this line says it
+            // Not ours: the next Panel setting takes control at once, whenever the last
+            // `control take` was (our own TCI setting may have moved it since).
+            if (!ctl->mine) { m_lastTakeMs = 0; }
             // Told once when control leaves us, except to our own keying: a TCI start
             // borrows control and the radio gives it back when the over ends.
-            // Our own TCI setting (RIT) moves control to TCI the same way, and our CW
+            // Our own TCI settings (frequency, mode, RIT ...) move control to TCI the same way, and our CW
             // text borrows it as a key does.
             const bool ownKeying = ctl->holder == PanelControlHolder::Tci
                 && (m_txIntent || m_radioTx || m_cwText
