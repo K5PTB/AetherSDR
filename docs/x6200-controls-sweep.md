@@ -60,7 +60,8 @@ defaults to today's behaviour so no other radio changes.
 
 Paul approved the table and greying Transverter setup. Implemented with one new capability
 record, `RadioCapabilities::unofferedControls` (a set of `OptionalControl`: Xit, ClientTune,
-SpeechProcessor, CwTransmit, TransverterSetup, ReceiveSlices, TxSliceSelection, Profiles;
+SpeechProcessor, CwTransmit, TransverterSetup, ReceiveSlices, TxSliceSelection (since
+2026-12-27 offered: the TX button is AetherSDR's transmit switch), Profiles;
 empty by default, no new bool, so the capability-records ratchet holds). The X6200 lists all
 eight. The slice and profile entries replaced the first draft's reuse of `canCreateSlices`,
 `maxSlices` and `hasProfiles`, which are false on HL2, ANAN, Icom and others for other

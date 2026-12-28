@@ -401,6 +401,13 @@ struct PanWithoutSpectrum {
     QString reason;                // shown to the operator, translated
 };
 
+// Engaged by a one-slice radio whose TX button is AetherSDR's own transmit switch
+// (IRadioBackend::requestOperatorTxSwitch): off, the backend reports the slice as not the
+// TX slice and refuses every key from this client. The radio itself is not changed.
+struct OperatorTxSwitch {
+    QString offReason;             // told when something tries to transmit; translated
+};
+
 // The self-declared feature set of a connected radio (aetherd RFC §4.1
 // `welcome`, §5.5 Q1): a typed core profile plus a namespaced `extensions` bag.
 // Clients render against what the radio reports instead of assuming a Flex.
@@ -1038,6 +1045,8 @@ struct RadioCapabilities {
         ChangeWhileKeyed changeWhileKeyed{ChangeWhileKeyed::Allowed};
     };
     std::optional<TxSliceControl> txSliceControl;
+    // See OperatorTxSwitch. Absent = the TX button chooses the TX slice.
+    std::optional<OperatorTxSwitch> operatorTxSwitch;
 
     // Reachable RX filter widths in Hz; empty = continuous or unknown (the UI keeps
     // its configurable list). Set by radios with a short fixed IF set (IC-705

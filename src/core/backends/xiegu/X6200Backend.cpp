@@ -165,9 +165,9 @@ RadioCapabilities X6200Backend::capabilities() const
                            RadioCapabilities::OptionalControl::TunePower, RadioCapabilities::OptionalControl::SwrSweep,
                            RadioCapabilities::OptionalControl::SpeechProcessor, RadioCapabilities::OptionalControl::CwTransmit,
                            RadioCapabilities::OptionalControl::TransverterSetup,
-                           // One receiver: +RX, split and TX-slice selection; no radio profiles.
+                           // One receiver: +RX and split; no radio profiles. The TX button is
+                           // AetherSDR's transmit switch (operatorTxSwitch, from the TCI layer).
                            RadioCapabilities::OptionalControl::ReceiveSlices,
-                           RadioCapabilities::OptionalControl::TxSliceSelection,
                            RadioCapabilities::OptionalControl::Profiles,
                            // One antenna connector, so no RX or TX antenna choice.
                            RadioCapabilities::OptionalControl::AntennaSelection};
@@ -345,6 +345,16 @@ void X6200Backend::publishChanges(const std::optional<PanelState>& prev, const P
 }
 
 // ---- TCI's controls, where this radio needs a word first ----
+
+void X6200Backend::onTransmitSwitchedOff()
+{
+    // Only a TUNE started here. An ATU cycle has no stop and ends by itself in about 3 s.
+    if (m_tuneIntent) {
+        stopTune(true);
+        emit transmitFailed(tr("TUNE stopped: transmit was turned off in AetherSDR."));
+        publishTune(false);
+    }
+}
 
 QString X6200Backend::transmitRefusal() const
 {
@@ -718,6 +728,10 @@ void X6200Backend::setTune(bool on, int tunePowerPercent,
         refuse(tr("Pair with the X6200 to start TUNE from AetherSDR."));
         return;
     }
+    if (transmitSwitchedOff()) {
+        refuse(transmitOffReason());
+        return;
+    }
     if (dialHz() > kHfMaxHz) {
         refuse(tr("The X6200 cannot transmit above 55 MHz."));
         return;
@@ -819,6 +833,10 @@ void X6200Backend::setAtu(bool start, const TxCoordinator::Operation& operation,
     };
     if (!panelControlPath()) {
         refuse(tr("Pair with the X6200 to start its ATU from AetherSDR."));
+        return;
+    }
+    if (transmitSwitchedOff()) {
+        refuse(transmitOffReason());
         return;
     }
     if (radioTransmitting()) {

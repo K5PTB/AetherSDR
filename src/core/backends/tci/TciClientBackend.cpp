@@ -3,6 +3,7 @@
 #include "core/backends/tci/TciClientLink.h"
 
 #include <QDateTime>
+#include <QJsonObject>
 #include <QLoggingCategory>
 #include <QUrl>
 
@@ -21,6 +22,9 @@ namespace {
 constexpr double kPanSpanMhz = 0.048;
 constexpr double kPanFloorDbm = -130.0;
 constexpr double kPanCeilingDbm = -30.0;
+
+const QString kTxSwitchFeature = QStringLiteral("TransmitSwitch");
+constexpr int kTxSwitchSchema = 1;
 
 constexpr int kSMeterIndex = 0;
 constexpr int kTxPowerIndex = 1;
@@ -189,6 +193,7 @@ RadioCapabilities TciClientBackend::capabilities() const
     c.canTransmit = !m_server.receiveOnly;
     c.takesTxAudioOverSeam = c.canTransmit;
     c.hasRadioPttReadback = c.canTransmit;
+    if (c.canTransmit) { c.operatorTxSwitch = OperatorTxSwitch{transmitOffReason()}; }
     if (c.canTransmit) {
         c.txPowerMaxWatts = maxPowerWatts();
         c.hasRadioSideCwKeyer = (m_offered & kHasCwKeyer) != 0;
@@ -400,7 +405,7 @@ void TciClientBackend::completeConnect()
     s.panId = panId();
     s.inUse = true;
     s.active = true;
-    s.txSlice = !m_server.receiveOnly;
+    s.txSlice = !m_server.receiveOnly && !m_txSwitchedOff;
     s.modeList = offeredModes();
     s.frequency = static_cast<double>(*m_server.freq) / 1.0e6;
     s.mode = modeName();
@@ -756,7 +761,10 @@ ReceiveDispatch TciClientBackend::requestSliceControl(int sliceId, const SliceCo
     using Field = SliceControlRequest::Field;
     if (sliceId == kSlice && request.valid()) {
         // One receiver: it is the active and the transmitting slice already.
-        if (request.field == Field::TxSlice && std::get<bool>(request.value)) { return ReceiveDispatch::LocalOnly; }
+        // A program's request never overrules the operator's switch.
+        if (request.field == Field::TxSlice && std::get<bool>(request.value) && !m_txSwitchedOff) {
+            return ReceiveDispatch::LocalOnly;
+        }
         if (request.field == Field::Rit) { return requestOffset(Offset::Rit, std::get<IncrementalTuning>(request.value)); }
         if (request.field == Field::Xit) { return requestOffset(Offset::Xit, std::get<IncrementalTuning>(request.value)); }
     }
@@ -867,8 +875,64 @@ void TciClientBackend::setKeying(bool key, const TxCoordinator::Operation& opera
     completion.finish();
 }
 
+QString TciClientBackend::transmitOffReason()
+{
+    return tr("Transmit is off in AetherSDR. Turn it on with the slice's TX button.");
+}
+
+void TciClientBackend::configureSettingsScope(const RadioSettingsScope& scope, const RadioSerialIdentity&)
+{
+    // Before the connect. Without an identity it stays as the operator last had it.
+    m_settingsScope = scope;
+    if (m_connected || !scope.isValid() || !scope.hasRadioIdentity()) { return; }
+    int version = 0;
+    const QJsonObject doc = scope.featureExact(kTxSwitchFeature, &version);
+    m_txSwitchedOff = version == kTxSwitchSchema && doc.value(QStringLiteral("off")).toBool();
+}
+
+void TciClientBackend::rememberTxSwitch()
+{
+    const bool kept = m_settingsScope.isValid() && m_settingsScope.hasRadioIdentity()
+        && m_settingsScope.setFeature(kTxSwitchFeature, kTxSwitchSchema,
+                                      QJsonObject{{QStringLiteral("off"), m_txSwitchedOff}});
+    if (kept) { return; }
+    qCWarning(lcTci) << "the transmit switch could not be saved";
+    if (m_txSwitchedOff) {
+        emit configurationWarning(tr("Transmit is off, but this could not be saved: it will be on again after "
+                                     "AetherSDR restarts."));
+    }
+}
+
+ReceiveDispatch TciClientBackend::requestOperatorTxSwitch(bool on)
+{
+    if (!m_connected || m_server.receiveOnly) { return ReceiveDispatch::Unsupported; }
+    if (on == !m_txSwitchedOff) { return ReceiveDispatch::LocalOnly; }
+    m_txSwitchedOff = !on;                     // first: nothing below can start a new key
+    qCInfo(lcTci) << "transmit switched" << (on ? "on" : "off") << "in AetherSDR";
+    if (!on) {
+        if (m_txIntent) {
+            reportTxFailure(tr("Transmission stopped: transmit was turned off in AetherSDR."));
+            endTxIntent();
+            if (m_link) { m_link->requestUnkey(kReceiver); }
+        }
+        if (m_cwText) {
+            if (m_link) { m_link->send(cwMacrosStopCommand()); }
+            endCwText();
+            emit transmitFailed(tr("CW stopped: transmit was turned off in AetherSDR."));
+        }
+        m_cwPendingSpace = false;
+        onTransmitSwitchedOff();
+    }
+    SliceDelta s;
+    s.txSlice = on;
+    emit sliceChanged(kSlice, s);
+    rememberTxSwitch();
+    return ReceiveDispatch::LocalOnly;
+}
+
 QString TciClientBackend::transmitRefusal() const
 {
+    if (m_txSwitchedOff) { return transmitOffReason(); }
     if (m_server.receiveOnly) { return tr("the TCI server is receive only."); }
     if (m_server.txEnabled == false) {
         return tr("the TCI server says the radio cannot transmit now. It may have lost the connection to the radio.");

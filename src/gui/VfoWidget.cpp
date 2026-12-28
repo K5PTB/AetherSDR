@@ -677,9 +677,7 @@ void VfoWidget::mousePressEvent(QMouseEvent* ev)
 
         // Click on painted TX badge → toggle TX assignment
         if (ev->button() == Qt::LeftButton && txRect.contains(ev->pos())) {
-            if (m_slice) {
-                m_slice->setTxSlice(!m_slice->isTxSlice());
-            }
+            toggleTransmit();
             update();  // repaint TX badge color
             return;
         }
@@ -968,10 +966,7 @@ void VfoWidget::buildUI()
     m_txBadge = new QPushButton("TX");
     m_txBadge->setFixedSize(28, 20);
     updateTxBadgeStyle(false);
-    connect(m_txBadge, &QPushButton::clicked, this, [this] {
-        if (m_slice)
-            m_slice->setTxSlice(!m_slice->isTxSlice());
-    });
+    connect(m_txBadge, &QPushButton::clicked, this, &VfoWidget::toggleTransmit);
     hdr->addWidget(m_txBadge);
 
     m_sliceBadge = new QLabel("A");
@@ -5700,6 +5695,16 @@ void VfoWidget::setSlice(SliceModel* slice)
     }
 
     syncFromSlice();
+}
+
+void VfoWidget::toggleTransmit()
+{
+    if (!m_slice) { return; }
+    if (m_radioModel) {
+        m_radioModel->toggleSliceTransmit(m_slice);
+    } else {
+        m_slice->setTxSlice(!m_slice->isTxSlice());
+    }
 }
 
 void VfoWidget::updateTxBadgeStyle(bool isTx)

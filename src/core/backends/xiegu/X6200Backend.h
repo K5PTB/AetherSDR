@@ -105,6 +105,7 @@ protected:
     void onSessionEnded() override;
     [[nodiscard]] QString connectTimeoutReason() const override;
     [[nodiscard]] QString transmitRefusal() const override;
+    void onTransmitSwitchedOff() override;
     bool sendAgcMode(const QString& neutral) override;
     void onSettingSent() override;
     [[nodiscard]] QString ignoredSettingHint() const override;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/RadioSettingsScope.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/tci/TciClientProtocol.h"
 #include "core/backends/tci/TciControlRequest.h"
@@ -87,6 +88,11 @@ public:
     void setPanCenter(const QString& panId, double hz, PanCenterIntent intent) override;
     ReceiveDispatch requestSliceControl(int sliceId, const SliceControlRequest& request) override;
 
+    // Reads the transmit switch as it was left for this radio.
+    void configureSettingsScope(const RadioSettingsScope& scope, const RadioSerialIdentity& identity) override;
+    // AetherSDR's own transmit switch, remembered for each radio: neither a link that drops
+    // and comes back nor a restart may turn transmit on again.
+    ReceiveDispatch requestOperatorTxSwitch(bool on) override;
     void setKeying(bool key, const TxCoordinator::Operation& operation,
                    const TxCoordinator::Completion& completion = {}) override;
     void setTune(bool on, int tunePowerPercent, const TxCoordinator::Operation& operation,
@@ -119,6 +125,8 @@ protected:
     // Why this client may not transmit now; empty when it may. Asked before every key and
     // every CW text, never before an unkey.
     [[nodiscard]] virtual QString transmitRefusal() const;
+    // The operator turned transmit off: end what the layer itself has on the air.
+    virtual void onTransmitSwitchedOff() {}
     // `neutral` is AetherSDR's name (off, slow, med, fast). False: not sent.
     virtual bool sendAgcMode(const QString& neutral);
     // A setting went out over TCI.
@@ -141,6 +149,8 @@ protected:
     [[nodiscard]] bool radioTransmitting() const { return m_radioTx; }
     [[nodiscard]] bool keyRequested() const { return m_txIntent; }
     [[nodiscard]] bool cwTextRunning() const { return m_cwText; }
+    [[nodiscard]] bool transmitSwitchedOff() const { return m_txSwitchedOff; }
+    [[nodiscard]] static QString transmitOffReason();
     // RIT or XIT as asked for, else as the server has it; lastHz is the last one in use.
     struct OffsetValue {
         bool on = false;
@@ -157,6 +167,7 @@ protected:
     void publishPower();
 
 private:
+    void rememberTxSwitch();
     enum class Phase { Idle, Connecting, Connected };
 
     // What the server said, in its own terms. An empty optional: it has not.
@@ -268,6 +279,8 @@ private:
     qint64 m_txFirstAskMs = 0;                 // 0: none yet this key
     qint64 m_txFramesSinceFirst = 0;
     qint64 m_unkeyAtMs = 0;                    // our unkey while the radio was on the air
+    bool m_txSwitchedOff = false;              // the operator's switch; not reset by teardown
+    RadioSettingsScope m_settingsScope;
     bool m_linkSlow = false;
     int m_lastRttMs = -1;
     QTimer m_linkProbe;

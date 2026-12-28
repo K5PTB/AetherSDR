@@ -1957,11 +1957,12 @@ private slots:
                                    RadioCapabilities::OptionalControl::CwTransmit,
                                    RadioCapabilities::OptionalControl::TransverterSetup,
                                    RadioCapabilities::OptionalControl::ReceiveSlices,
-                                   RadioCapabilities::OptionalControl::TxSliceSelection,
                                    RadioCapabilities::OptionalControl::Profiles,
                                    RadioCapabilities::OptionalControl::AntennaSelection}) {
             QVERIFY(!caps.offers(control));
         }
+        // The TX button works: it is AetherSDR's transmit switch.
+        QVERIFY(caps.operatorTxSwitch && caps.offers(RadioCapabilities::OptionalControl::TxSliceSelection));
         QVERIFY(!caps.canCreateSlices);
         QCOMPARE(caps.maxSlices, 1);
         QCOMPARE(caps.receiveControlsLockedReason, QStringLiteral("Pair with the radio to enable %1"));
@@ -2097,6 +2098,30 @@ private slots:
         QVERIFY(auth.coordinator.cancel(auth.actor, auth.operation));
         QTRY_COMPARE_WITH_TIMEOUT(panelCommands(r).last(), QStringLiteral("tune 0"), 1600);
         QCOMPARE(panelCommands(r).size(), 2);                   // no renewal went out first
+    }
+
+    // AetherSDR's transmit switch (the TX button) covers what goes over the Panel as well.
+    void transmitSwitchCoversTuneAndAtu()
+    {
+        Session r(unlocked(), 5000);
+        QVERIFY(r.ready());
+        QVERIFY(becomePaired(r, QStringLiteral("ctl browser AetherSDR test 1")));
+        TxTestAuthority auth;
+        QSignalSpy failSpy(&r.backend, &IRadioBackend::transmitFailed);
+        QVERIFY(r.backend.capabilities().operatorTxSwitch);
+        r.backend.setTune(true, 40, auth.operation);
+        QTRY_COMPARE(panelCommands(r).size(), 1);
+        (void)r.backend.requestOperatorTxSwitch(false);
+        QTRY_COMPARE(panelCommands(r).last(), QStringLiteral("tune 0"));
+        QCOMPARE(failSpy.count(), 1);
+        const qsizetype stopped = panelCommands(r).size();
+        r.backend.setTune(true, 40, auth.operation);
+        r.backend.setAtu(true, auth.operation);
+        r.backend.setKeying(true, auth.operation);
+        QCOMPARE(failSpy.count(), 4);
+        QTest::qWait(1300);                                    // past a TUNE renewal
+        QCOMPARE(panelCommands(r).size(), stopped);
+        QVERIFY(r.tciRequests().filter(QStringLiteral("trx:0,true")).isEmpty());
     }
 
     // The ATU cycle is a long press: `key ATU 1`, then `key ATU 0` no sooner than

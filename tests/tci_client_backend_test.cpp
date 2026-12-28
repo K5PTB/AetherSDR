@@ -8,7 +8,9 @@
 //  - each server gets its own filter form back;
 //  - transmit: one start per key, never retried; taken only when the server asks for audio
 //    (or reports trx without audio); an unkey is never gated.
+#include "TestSettingsProfile.h"
 #include "TxTestAuthority.h"
+#include "core/AppSettings.h"
 #include "core/backends/tci/TciClientBackend.h"
 #include "core/backends/tci/TciClientProtocol.h"
 
@@ -655,6 +657,111 @@ private slots:
         QVERIFY(!r.backend.sendCwText(QStringLiteral("CQ"), auth.operation).isEmpty());
     }
 
+    void transmitSwitchBlocksEveryKeyUntilTheButtonTurnsItOn()
+    {
+        Session r(kOpenX, 400);
+        QVERIFY(r.connectNow());
+        TxTestAuthority auth;
+        QVERIFY(r.backend.capabilities().operatorTxSwitch);
+        QCOMPARE(r.slice(&SliceDelta::txSlice).value(), true);
+        QVERIFY(r.backend.requestOperatorTxSwitch(false) != ReceiveDispatch::Unsupported);
+        QCOMPARE(r.slice(&SliceDelta::txSlice).value(), false);
+        r.backend.setKeying(true, auth.operation);
+        QCOMPARE(r.failures.count(), 1);
+        QVERIFY(!r.backend.sendCwText(QStringLiteral("CQ"), auth.operation).isEmpty());
+        // A program asking for the TX slice does not turn it on.
+        const SliceControlRequest claim{SliceControlRequest::Field::TxSlice, true};
+        QCOMPARE(r.backend.requestSliceControl(0, claim), ReceiveDispatch::Unsupported);
+        r.backend.setKeying(true, auth.operation);
+        QCOMPARE(r.failures.count(), 2);
+        QTest::qWait(100);
+        QVERIFY(r.sent().isEmpty());                                     // the radio heard none of it
+
+        // It stays off over a lost link.
+        r.socket->close();
+        QTRY_COMPARE(r.disconnectedSpy.count(), 1);
+        r.slices.clear();
+        r.backend.connectRadio(r.request);
+        QTRY_COMPARE(r.connectedSpy.count(), 2);
+        QCOMPARE(r.slice(&SliceDelta::txSlice).value(), false);
+        r.backend.setKeying(true, auth.operation);
+        QCOMPARE(r.failures.count(), 3);
+
+        QVERIFY(r.backend.requestOperatorTxSwitch(true) != ReceiveDispatch::Unsupported);
+        QCOMPARE(r.slice(&SliceDelta::txSlice).value(), true);
+        r.received.clear();
+        r.backend.setKeying(true, auth.operation);
+        QTRY_VERIFY(r.received.contains(kKey));
+        r.backend.setKeying(false, auth.operation);
+        QTRY_VERIFY(r.received.contains(kUnkey));
+    }
+
+    void transmitSwitchIsRememberedForEachRadio()
+    {
+        const RadioSettingsScope here(QStringLiteral("tci"), QStringLiteral("tci:127.0.0.1:50002"));
+        const RadioSettingsScope there(QStringLiteral("tci"), QStringLiteral("tci:192.0.2.7:50002"));
+        TxTestAuthority auth;
+        {
+            Session r(kTcid);
+            r.backend.configureSettingsScope(here, {});
+            QVERIFY(r.connectNow());
+            QCOMPARE(r.slice(&SliceDelta::txSlice).value(), true);       // never used: on
+            (void)r.backend.requestOperatorTxSwitch(false);
+        }
+        {
+            Session r(kTcid);                                            // AetherSDR restarted
+            r.backend.configureSettingsScope(here, {});
+            QVERIFY(r.connectNow());
+            QCOMPARE(r.slices.first().at(1).value<SliceDelta>().txSlice.value(), false);  // never shown on
+            r.backend.setKeying(true, auth.operation);
+            QCOMPARE(r.failures.count(), 1);
+            QTest::qWait(100);
+            QVERIFY(r.sent().isEmpty());
+        }
+        {
+            Session r(kTcid);
+            r.backend.configureSettingsScope(there, {});                 // another radio has its own
+            QVERIFY(r.connectNow());
+            QCOMPARE(r.slice(&SliceDelta::txSlice).value(), true);
+        }
+        {
+            Session r(kTcid);
+            r.backend.configureSettingsScope(here, {});
+            QVERIFY(r.connectNow());
+            (void)r.backend.requestOperatorTxSwitch(true);
+        }
+        Session r(kTcid);
+        r.backend.configureSettingsScope(here, {});
+        QVERIFY(r.connectNow());
+        QCOMPARE(r.slice(&SliceDelta::txSlice).value(), true);           // turned on: stays on
+    }
+
+    void transmitSwitchEndsWhatIsOnTheAir()
+    {
+        Session r(kOpenX, 400);
+        QVERIFY(r.connectNow());
+        TxTestAuthority auth;
+        r.backend.setKeying(true, auth.operation);
+        QTRY_COMPARE(r.sent(), QStringList{kKey});
+        r.say("trx:0,true;");
+        r.socket->sendBinaryMessage(askFrame(512));
+        QTRY_COMPARE(r.binary.size(), 1);
+        (void)r.backend.requestOperatorTxSwitch(false);
+        QTRY_COMPARE(r.sent(), (QStringList{kKey, kUnkey}));
+        QCOMPARE(r.failures.count(), 1);
+        r.socket->sendBinaryMessage(askFrame(512));
+        QTest::qWait(100);
+        QCOMPARE(r.binary.size(), 1);                                    // no more audio either
+        r.say("trx:0,false;");
+        QTRY_COMPARE(r.transmit(&TransmitDelta::mox).value(), false);
+
+        (void)r.backend.requestOperatorTxSwitch(true);
+        QVERIFY(r.backend.sendCwText(QStringLiteral("CQ CQ"), auth.operation).isEmpty());
+        QTRY_COMPARE(r.sent().last(), QStringLiteral("cw_macros:0,CQ CQ;"));
+        (void)r.backend.requestOperatorTxSwitch(false);
+        QTRY_COMPARE(r.sent().last(), QStringLiteral("cw_macros_stop;"));
+    }
+
     void tuneIsRefusedForNow()
     {
         Session r(kTcid);
@@ -684,5 +791,13 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(TciClientBackendTest)
+int main(int argc, char** argv)
+{
+    // The transmit switch is saved: never into the real settings.
+    TestSettingsProfile profile(QStringLiteral("tci-client-backend"));
+    QCoreApplication app(argc, argv);
+    AppSettings::instance().load();
+    TciClientBackendTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "tci_client_backend_test.moc"

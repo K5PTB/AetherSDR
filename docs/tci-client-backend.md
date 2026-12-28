@@ -64,6 +64,15 @@ spectrum and zoom, pairing, RF gain, preamp, attenuator, NB, NR, squelch, LOCK, 
 ATU, and AGC slow and med. When the firmware and this backend both have one of those over
 TCI, its Panel code goes.
 
+## The TX button
+
+There is one slice, so its TX button is AetherSDR's own transmit switch
+(`RadioCapabilities::operatorTxSwitch`). Off, every key from AetherSDR is refused with the
+reason, and an over in progress is unkeyed. Nothing is sent to change the radio: its own PTT
+and other clients of the server still transmit. Only the button turns it on again. A program
+that asks AetherSDR for the TX slice is refused, and the switch is remembered for each radio over a
+reconnect and a restart.
+
 ## Not there yet
 
 - **Spectrum.** TCI has it only as raw IQ, which neither server sends. The pan is empty
