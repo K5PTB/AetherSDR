@@ -82,6 +82,13 @@ private slots:
         QCOMPARE(offsetCommand(Offset::Rit, 0, -120).value(), QStringLiteral("rit_offset:0,-120;"));
         QCOMPARE(offsetEnableCommand(Offset::Xit, 0, true), QStringLiteral("xit_enable:0,true;"));
         QVERIFY(!offsetCommand(Offset::Xit, 0, 100000));
+        QCOMPARE(noiseCommand(NoiseControl::Nb, 0, true), QStringLiteral("rx_nb_enable:0,true;"));
+        QCOMPARE(noiseCommand(NoiseControl::Notch, 0, false), QStringLiteral("rx_nf_enable:0,false;"));
+        for (const auto which : {NoiseControl::Nb, NoiseControl::Nr, NoiseControl::Anf, NoiseControl::Notch}) {
+            QVERIFY(isAllowedText(noiseCommand(which, 0, true)));
+        }
+        QVERIFY(!isAllowedText(QStringLiteral("rx_nb_param:0,1,2;")));
+        QVERIFY(!isAllowedText(QStringLiteral("rx_nb_enable:0,true;trx:0,true;")));
         QCOMPARE(driveCommand(0, 100).value(), QStringLiteral("drive:0,100;"));
         QVERIFY(!driveCommand(0, 101));
         QVERIFY(!driveCommand(0, -1));

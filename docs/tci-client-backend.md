@@ -77,7 +77,9 @@ reconnect and a restart.
 
 - **Spectrum.** TCI has it only as raw IQ, which neither server sends. The pan is empty
   and says so (`RadioCapabilities::panWithoutSpectrum`).
-- TUNE (`tune`, `tune_drive`), NB, NR, ANF, APF, squelch, lock, split, CW speed, volume.
+- TUNE (`tune`, `tune_drive`), APF, squelch, lock, split, CW speed, volume.
+- A level for NB, NR and ANF, and the manual notch's frequency: TCI 2.1 has only the
+  switches (`rx_nb_enable`, `rx_nr_enable`, `rx_anf_enable`, `rx_nf_enable`).
 - Greying a control the server reports but never lets anyone change.
 - Watts: TCI gives power in percent and does not say of how many watts. 100 W is assumed.
 - A resampler: audio is asked for at 24 kHz, and any other rate is dropped with a warning.

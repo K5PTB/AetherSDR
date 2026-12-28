@@ -50,6 +50,12 @@ inline constexpr qsizetype kMaxTextBytes = 64 * 1024;
 [[nodiscard]] std::optional<QString> filterCommand(int receiver, int lowHz, int highHz);
 [[nodiscard]] std::optional<QString> agcCommand(int receiver, const QString& word);
 enum class Offset { Rit, Xit };
+// The radio's own noise controls: TCI has them as switches, without a level.
+enum class NoiseControl { Nb, Nr, Anf, Notch };
+constexpr int kNoiseControls = 4;
+// rx_nb_enable and so on.
+[[nodiscard]] QString noiseCommandName(NoiseControl which);
+[[nodiscard]] QString noiseCommand(NoiseControl which, int receiver, bool on);
 [[nodiscard]] QString offsetEnableCommand(Offset which, int receiver, bool on);
 [[nodiscard]] std::optional<QString> offsetCommand(Offset which, int receiver, int hz);
 [[nodiscard]] std::optional<QString> driveCommand(int receiver, int percent);

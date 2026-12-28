@@ -139,6 +139,22 @@ std::optional<QString> agcCommand(int receiver, const QString& word)
     return isAllowedText(text) ? std::optional<QString>(text) : std::nullopt;
 }
 
+QString noiseCommandName(NoiseControl which)
+{
+    switch (which) {
+    case NoiseControl::Nb: return QStringLiteral("rx_nb_enable");
+    case NoiseControl::Nr: return QStringLiteral("rx_nr_enable");
+    case NoiseControl::Anf: return QStringLiteral("rx_anf_enable");
+    case NoiseControl::Notch: return QStringLiteral("rx_nf_enable");
+    }
+    return {};
+}
+
+QString noiseCommand(NoiseControl which, int receiver, bool on)
+{
+    return QStringLiteral("%1:%2,%3;").arg(noiseCommandName(which)).arg(receiver).arg(onOff(on));
+}
+
 QString offsetEnableCommand(Offset which, int receiver, bool on)
 {
     return QStringLiteral("%1_enable:%2,%3;").arg(offsetName(which)).arg(receiver).arg(onOff(on));
@@ -205,6 +221,7 @@ bool isAllowedText(const QString& text)
         "|modulation:[0-9],[A-Za-z0-9_-]{1,16}"
         "|rx_filter_band:[0-9],-?[0-9]{1,6},-?[0-9]{1,6}"
         "|agc_mode:[0-9],(?:normal|fast|off)"
+        "|rx_(?:nb|nr|anf|nf)_enable:[0-9],(?:true|false)"
         "|[rx]it_enable:[0-9],(?:true|false)"
         "|[rx]it_offset:[0-9],-?[0-9]{1,5}"
         "|drive:[0-9],(?:[0-9]|[1-9][0-9]|100)"

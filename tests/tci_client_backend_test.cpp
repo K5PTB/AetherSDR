@@ -657,6 +657,52 @@ private slots:
         QVERIFY(!r.backend.sendCwText(QStringLiteral("CQ"), auth.operation).isEmpty());
     }
 
+    void noiseControlsFollowTheServer()
+    {
+        QString greeting = kTcid;
+        greeting.replace(QStringLiteral("start;ready;"),
+                         QStringLiteral("rx_nb_enable:0,false;rx_nr_enable:0,true;rx_nf_enable:0,false;start;ready;"));
+        Session r(greeting, 1500);
+        QVERIFY(r.connectNow());
+        using F = ReceiveDspControl::Feature;
+        const auto dsp = [&r] { return *r.backend.capabilities().receiveDspControl; };
+        QVERIFY(dsp().features.contains(F::Nb) && dsp().features.contains(F::Nr) && dsp().features.contains(F::ManualNotch));
+        QVERIFY(!dsp().features.contains(F::Anf));                       // the server left it out
+        QVERIFY(!dsp().takesLevel(F::Nr));
+        QCOMPARE(r.slice(&SliceDelta::nr), std::optional<bool>(true));
+        QCOMPARE(r.slice(&SliceDelta::nb), std::optional<bool>(false));
+
+        SliceDspRequest want;
+        want.feature = SliceDspRequest::Feature::Nb;
+        want.enabled = true;
+        QCOMPARE(r.backend.requestSliceDsp(0, want), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(r.sent(), QStringList{"rx_nb_enable:0,true;"});
+        QCOMPARE(r.slice(&SliceDelta::nb), std::optional<bool>(false));               // not before the server says so
+        r.say("rx_nb_enable:0,true;");
+        QTRY_COMPARE(r.slice(&SliceDelta::nb), std::optional<bool>(true));
+
+        // The radio refuses: its real state is the answer, shown soon.
+        want.feature = SliceDspRequest::Feature::Mn;
+        r.backend.requestSliceDsp(0, want);
+        QTRY_COMPARE(r.sent().last(), QStringLiteral("rx_nf_enable:0,true;"));
+        r.slices.clear();
+        r.say("rx_nf_enable:0,false;");
+        QTRY_COMPARE_WITH_TIMEOUT(r.slices.count(), 1, 1000);
+        QCOMPARE(r.slice(&SliceDelta::mn), std::optional<bool>(false));
+
+        // Switched at the radio; one reported later is offered then; no level goes out.
+        r.say("rx_nr_enable:0,false;");
+        QTRY_COMPARE(r.slice(&SliceDelta::nr), std::optional<bool>(false));
+        want.feature = SliceDspRequest::Feature::Anf;
+        QCOMPARE(r.backend.requestSliceDsp(0, want), ReceiveDispatch::Unsupported);
+        r.say("rx_anf_enable:0,true;");
+        QTRY_VERIFY(dsp().features.contains(F::Anf));
+        QTRY_COMPARE(r.slice(&SliceDelta::anf), std::optional<bool>(true));
+        want.field = SliceDspRequest::Field::Level;
+        QCOMPARE(r.backend.requestSliceDsp(0, want), ReceiveDispatch::Unsupported);
+        QCOMPARE(r.sent().size(), 2);
+    }
+
     void transmitSwitchBlocksEveryKeyUntilTheButtonTurnsItOn()
     {
         Session r(kOpenX, 400);

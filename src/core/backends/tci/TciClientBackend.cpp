@@ -40,6 +40,20 @@ constexpr quint32 kHasAgc = 1U << 0;
 constexpr quint32 kHasRit = 1U << 1;
 constexpr quint32 kHasDrive = 1U << 2;
 constexpr quint32 kHasCwKeyer = 1U << 3;
+constexpr quint32 kHasNoiseBase = 1U << 4;     // and the three bits above it, by NoiseControl
+
+struct NoiseMap {
+    NoiseControl control;
+    ReceiveDspControl::Feature feature;
+    SliceDspRequest::Feature request;
+    std::optional<bool> SliceDelta::*field;
+};
+constexpr NoiseMap kNoise[kNoiseControls] = {
+    {NoiseControl::Nb, ReceiveDspControl::Feature::Nb, SliceDspRequest::Feature::Nb, &SliceDelta::nb},
+    {NoiseControl::Nr, ReceiveDspControl::Feature::Nr, SliceDspRequest::Feature::Nr, &SliceDelta::nr},
+    {NoiseControl::Anf, ReceiveDspControl::Feature::Anf, SliceDspRequest::Feature::Anf, &SliceDelta::anf},
+    {NoiseControl::Notch, ReceiveDspControl::Feature::ManualNotch, SliceDspRequest::Feature::Mn, &SliceDelta::mn},
+};
 
 qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
 
@@ -114,6 +128,11 @@ TciClientBackend::TciClientBackend(QObject* parent)
             publishAgc();
             onUnanswered(timedOut, "AGC");
         });
+    for (int i = 0; i < kNoiseControls; ++i) {
+        m_noiseReq[static_cast<std::size_t>(i)].init(this, kCoalesceMs,
+            [this, i](bool on) { return settable() && sent(m_link->send(noiseCommand(kNoise[i].control, kReceiver, on))); },
+            [this, i](bool) { publishNoise(i); });
+    }
     for (const Offset which : {Offset::Rit, Offset::Xit}) {
         offset(which).request.init(this, kCoalesceMs,
             [this, which](const IncrementalTuning& wanted) {
@@ -163,7 +182,11 @@ QString TciClientBackend::ignoredSettingHint() const
 
 quint32 TciClientBackend::offeredControls() const
 {
-    return (m_server.agc ? kHasAgc : 0U) | (m_rit.known() ? kHasRit : 0U) | (m_server.drive ? kHasDrive : 0U)
+    quint32 noise = 0;
+    for (int i = 0; i < kNoiseControls; ++i) {
+        if (m_server.noise[static_cast<std::size_t>(i)]) { noise |= kHasNoiseBase << i; }
+    }
+    return noise | (m_server.agc ? kHasAgc : 0U) | (m_rit.known() ? kHasRit : 0U) | (m_server.drive ? kHasDrive : 0U)
         | (m_server.cwSpeed ? kHasCwKeyer : 0U);
 }
 
@@ -218,6 +241,8 @@ RadioCapabilities TciClientBackend::capabilities() const
 
     c.panWithoutSpectrum = PanWithoutSpectrum{
         tr("The TCI server sends audio and settings only. Tuning, mode and audio work as usual.")};
+    // One receiver, so no second slice for +RX or split.
+    c.unofferedControls = {RadioCapabilities::OptionalControl::ReceiveSlices};
     // An empty record: nothing about the pan can be set.
     c.panDisplayControl = PanDisplayControl{};
     c.radioOwnsDbmScale = false;
@@ -227,6 +252,12 @@ RadioCapabilities TciClientBackend::capabilities() const
     dsp.modes = offeredModes();
     if (m_offered & kHasAgc) { dsp.features << ReceiveDspControl::Feature::Agc; }
     if (m_offered & kHasRit) { dsp.features << ReceiveDspControl::Feature::Rit; }
+    for (int i = 0; i < kNoiseControls; ++i) {
+        if (m_offered & (kHasNoiseBase << i)) {
+            dsp.features << kNoise[i].feature;
+            dsp.switchOnly << kNoise[i].feature;
+        }
+    }
     c.receiveDspControl = dsp;
     c.hasRadioSideDsp = true;                  // it can be; the record above says what is offered
 
@@ -307,6 +338,7 @@ void TciClientBackend::clearRequests()
     m_modeReq.clear();
     m_filterReq.clear();
     m_agcReq.clear();
+    for (auto& request : m_noiseReq) { request.clear(); }
     m_powerReq.clear();
     m_filterForNewMode.reset();
     m_filterFormWait.stop();
@@ -413,6 +445,7 @@ void TciClientBackend::completeConnect()
     if (m_server.agc) {
         if (const auto agc = neutralAgc(*m_server.agc)) { s.agcMode = *agc; }
     }
+    for (int i = 0; i < kNoiseControls; ++i) { s.*(kNoise[i].field) = m_server.noise[static_cast<std::size_t>(i)]; }
     if (m_rit.known()) {
         s.ritOn = *m_rit.on;
         s.ritFreq = *m_rit.hz;
@@ -474,8 +507,30 @@ void TciClientBackend::onCommand(const Command& c)
     completeConnectWhenReady();
 }
 
+bool TciClientBackend::onNoiseCommand(const Command& c)
+{
+    for (int i = 0; i < kNoiseControls; ++i) {
+        if (c.name != noiseCommandName(kNoise[i].control)) { continue; }
+        const auto on = argBool(c, 1);
+        if (!on || !noiseControlsOverTci()) { return true; }
+        auto& request = m_noiseReq[static_cast<std::size_t>(i)];
+        m_server.noise[static_cast<std::size_t>(i)] = on;
+        announceControls();
+        if (request.asked() == *on) {
+            request.confirm();
+        } else {
+            // A radio that refuses is answered for with its real state.
+            request.settleWithin(kAdjustedMs);
+        }
+        if (!request.pending()) { publishNoise(i); }
+        return true;
+    }
+    return false;
+}
+
 void TciClientBackend::onReceiverCommand(const Command& c)
 {
+    if (onNoiseCommand(c)) { return; }
     if (c.name == QLatin1String("vfo")) {
         const auto hz = argInt(c, 2);
         if (argInt(c, 1) != 0 || !hz || *hz < 0) { return; }      // channel B is not the slice
@@ -627,6 +682,15 @@ void TciClientBackend::publishAgc()
     emit sliceChanged(kSlice, s);
 }
 
+void TciClientBackend::publishNoise(int index)
+{
+    const auto at = static_cast<std::size_t>(index);
+    if (!m_connected || !m_server.noise[at] || m_noiseReq[at].pending()) { return; }
+    SliceDelta s;
+    s.*(kNoise[index].field) = m_server.noise[at];
+    emit sliceChanged(kSlice, s);
+}
+
 void TciClientBackend::publishPower()
 {
     if (!m_connected || !m_server.drive || m_powerReq.pending()) { return; }
@@ -754,6 +818,23 @@ void TciClientBackend::setPanCenter(const QString&, double, PanCenterIntent)
 {
     // The pan is centred on the dial, and dragging it must not retune the radio.
     publishPan();
+}
+
+ReceiveDispatch TciClientBackend::requestSliceDsp(int sliceId, const SliceDspRequest& request)
+{
+    if (sliceId != kSlice || request.field != SliceDspRequest::Field::Enabled) { return ReceiveDispatch::Unsupported; }
+    for (int i = 0; i < kNoiseControls; ++i) {
+        if (kNoise[i].request != request.feature) { continue; }
+        const auto at = static_cast<std::size_t>(i);
+        if (!m_connected || !m_server.noise[at]) { return ReceiveDispatch::Unsupported; }
+        if (!m_noiseReq[at].pending() && m_server.noise[at] == request.enabled) {
+            publishNoise(i);                   // already so: a server may not answer
+        } else {
+            m_noiseReq[at].ask(request.enabled, m_settleMs);
+        }
+        return ReceiveDispatch::Dispatched;
+    }
+    return ReceiveDispatch::Unsupported;
 }
 
 ReceiveDispatch TciClientBackend::requestSliceControl(int sliceId, const SliceControlRequest& request)

@@ -8,6 +8,7 @@
 #include <QPointer>
 #include <QTimer>
 
+#include <array>
 #include <deque>
 #include <optional>
 #include <vector>
@@ -87,6 +88,9 @@ public:
     void setSliceAgc(int sliceId, const QString& mode, int thresholdDb) override;
     void setPanCenter(const QString& panId, double hz, PanCenterIntent intent) override;
     ReceiveDispatch requestSliceControl(int sliceId, const SliceControlRequest& request) override;
+    // NB, NR, ANF and the manual notch, on and off. TCI has no level for them, and the notch's
+    // frequency stays at the radio.
+    ReceiveDispatch requestSliceDsp(int sliceId, const SliceDspRequest& request) override;
 
     // Reads the transmit switch as it was left for this radio.
     void configureSettingsScope(const RadioSettingsScope& scope, const RadioSerialIdentity& identity) override;
@@ -129,6 +133,8 @@ protected:
     virtual void onTransmitSwitchedOff() {}
     // `neutral` is AetherSDR's name (off, slow, med, fast). False: not sent.
     virtual bool sendAgcMode(const QString& neutral);
+    // False: the layer has the radio's noise controls elsewhere and TCI's are ignored.
+    [[nodiscard]] virtual bool noiseControlsOverTci() const { return true; }
     // A setting went out over TCI.
     virtual void onSettingSent() {}
     // What to check when the server keeps ignoring settings.
@@ -168,6 +174,8 @@ protected:
 
 private:
     void rememberTxSwitch();
+    bool onNoiseCommand(const Command& c);
+    void publishNoise(int index);
     enum class Phase { Idle, Connecting, Connected };
 
     // What the server said, in its own terms. An empty optional: it has not.
@@ -182,6 +190,7 @@ private:
         std::optional<QString> mode;           // lower case
         std::optional<FilterEdges> filter;
         std::optional<QString> agc;
+        std::array<std::optional<bool>, kNoiseControls> noise;
         std::optional<int> drive;
         std::optional<int> cwSpeed;
         std::optional<bool> txEnabled;         // tcid: false while it cannot reach its radio
@@ -251,6 +260,7 @@ private:
     ControlRequest<QString> m_modeReq;         // the server's own spelling
     ControlRequest<FilterEdges> m_filterReq;   // the server's own form
     ControlRequest<QString> m_agcReq;          // AetherSDR's name
+    std::array<ControlRequest<bool>, kNoiseControls> m_noiseReq;
     ControlRequest<int> m_powerReq;
     OffsetState m_rit, m_xit;
     // The slice's filter for a mode the server has not confirmed yet.
