@@ -393,6 +393,7 @@ private slots:
         QCOMPARE(meterDefSpy.count(), 4);                      // SLC:LEVEL, TX:FWDPWR, TX:SWR, TX:MICPEAK
         QCOMPARE(meterDefSpy.at(1).at(0).value<MeterDef>().high, 8.0);
         QCOMPARE(r.backend.capabilities().family, QStringLiteral("x6200"));
+        QVERIFY(!r.backend.capabilities().panWithoutSpectrum);  // the Panel's, unlike plain TCI
         QVERIFY(r.backend.capabilities().receiveControlsLockedReason.contains(QStringLiteral("%1")));
 
         // Spectrum from the Panel; S-meter and audio from TCI, each once.

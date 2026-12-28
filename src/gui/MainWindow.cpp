@@ -7051,6 +7051,7 @@ void MainWindow::onConnectionStateChanged(bool connected)
     }
 
     updateExperimentalRadioSupport(connected);
+    syncNoSpectrumNotice(connected);
     // The link flag is per radio: reread it for the session's radio on each edge.
     reloadLinkPanDisplayRates();
 
@@ -7951,6 +7952,23 @@ void MainWindow::finishPanadapterConnectionAnimation()
     }
 
     setPanadapterConnectionAnimation(false);
+}
+
+void MainWindow::syncNoSpectrumNotice(bool connected)
+{
+    const auto without = m_radioModel.backendCapabilities().panWithoutSpectrum;
+    const bool noSpectrum = connected && without.has_value();
+    if (noSpectrum) {
+        setPanadapterConnectionAnimation(false);
+    }
+    if (!m_panStack) {
+        return;
+    }
+    for (auto* applet : m_panStack->allApplets()) {
+        if (applet && applet->spectrumWidget()) {
+            applet->spectrumWidget()->setNoSpectrumNotice(noSpectrum ? without->reason : QString());
+        }
+    }
 }
 
 void MainWindow::syncMemorySpot(int memoryIndex)

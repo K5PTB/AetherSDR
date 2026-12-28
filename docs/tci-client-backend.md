@@ -66,7 +66,8 @@ TCI, its Panel code goes.
 
 ## Not there yet
 
-- **Spectrum.** TCI has it only as raw IQ, which neither server sends. The pan is empty.
+- **Spectrum.** TCI has it only as raw IQ, which neither server sends. The pan is empty
+  and says so (`RadioCapabilities::panWithoutSpectrum`).
 - TUNE (`tune`, `tune_drive`), NB, NR, ANF, APF, squelch, lock, split, CW speed, volume.
 - Greying a control the server reports but never lets anyone change.
 - Watts: TCI gives power in percent and does not say of how many watts. 100 W is assumed.

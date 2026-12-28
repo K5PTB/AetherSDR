@@ -143,6 +143,7 @@ RadioCapabilities X6200Backend::capabilities() const
     // dialog drives them; the token never leaves the backend.
     c.extensionNamespaces << QStringLiteral("x6200");
 
+    c.panWithoutSpectrum.reset();            // it comes over the Panel, paired or not
     PanDisplayControl display;
     display.fields = {PanDisplayField::RfGain, PanDisplayField::Geometry};
     // Zoom B: the view's width (requestPanDisplay). Center stays undeclared: the
