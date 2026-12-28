@@ -388,6 +388,13 @@ enum class FmTonePresentation {
     return modes;
 }
 
+// Engaged by a backend whose pan is only the slice's place on screen: no spectrum frame
+// will ever arrive. The connecting overlay then must not wait for a first frame, and the
+// empty pan says why it is empty.
+struct PanWithoutSpectrum {
+    QString reason;                // shown to the operator, translated
+};
+
 // The self-declared feature set of a connected radio (aetherd RFC §4.1
 // `welcome`, §5.5 Q1): a typed core profile plus a namespaced `extensions` bag.
 // Clients render against what the radio reports instead of assuming a Flex.
@@ -430,6 +437,9 @@ struct RadioCapabilities {
     std::optional<PanDisplayControl> panDisplayControl;
     std::optional<PanLifecycleControl> panLifecycleControl;
     QVector<int> sampleRatesHz;    // supported per-receiver sample rates (Hz)
+
+    // See PanWithoutSpectrum. Absent = spectrum frames will arrive.
+    std::optional<PanWithoutSpectrum> panWithoutSpectrum;
 
     // What this radio's panadapter span and vertical axis are made of, as two
     // per-feature records (#5262 M2). ABSENT MEANS "no backend has been read",

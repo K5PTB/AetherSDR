@@ -191,6 +191,8 @@ RadioCapabilities TciClientBackend::capabilities() const
     c.agcModes = {QStringLiteral("off"), QStringLiteral("med"), QStringLiteral("fast")};
     c.hasAgcThreshold = false;
 
+    c.panWithoutSpectrum = PanWithoutSpectrum{
+        tr("The TCI server sends audio and settings only. Tuning, mode and audio work as usual.")};
     // An empty record: nothing about the pan can be set.
     c.panDisplayControl = PanDisplayControl{};
     c.radioOwnsDbmScale = false;

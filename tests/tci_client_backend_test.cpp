@@ -192,6 +192,7 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(r.received, QStringList{"rx_sensors_enable:true,100;"});    // no audio described, none asked for
         QVERIFY(!r.backend.capabilities().canTransmit);
+        QVERIFY(r.backend.capabilities().panWithoutSpectrum); // or the connecting overlay never ends
         TxTestAuthority auth;
         r.backend.setKeying(true, auth.operation);
         QCOMPARE(r.failures.count(), 1);
