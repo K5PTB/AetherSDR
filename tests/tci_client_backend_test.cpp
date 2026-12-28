@@ -536,6 +536,7 @@ private slots:
         r.say("trx:0,false;");
         QTRY_COMPARE(r.failures.count(), 1);
         QVERIFY(r.failures.first().at(0).toString().contains(QLatin1String("refused")));
+        QVERIFY(r.failures.first().at(0).toString().contains(QLatin1String("no working transmit audio")));
         QTest::qWait(TciClientBackend::kKeyConfirmMs + 300);
         QCOMPARE(r.sent().count(kKey), 1);
         QCOMPARE(r.failures.count(), 1);

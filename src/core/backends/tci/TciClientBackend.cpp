@@ -1083,8 +1083,11 @@ void TciClientBackend::onTrx(bool on)
         endTxIntent();
         return;
     }
-    reportTxFailure(tr("The TCI server refused to transmit: the radio or another program is on the air, its settings "
-                       "do not allow it, or it has no working transmit audio."));
+    const QString hint = refusedStartHint();
+    reportTxFailure(tr("The TCI server refused to transmit: %1")
+                        .arg(!hint.isEmpty() ? hint
+                                 : tr("the radio or another program is on the air, its settings do not allow it, or "
+                                      "it has no working transmit audio.")));
     endTxIntent();
     if (m_link) { m_link->requestUnkey(kReceiver); }
 }
@@ -1306,8 +1309,11 @@ void TciClientBackend::abortCwText(const TxCoordinator::Operation& operation,
 void TciClientBackend::onCwRefusalWait()
 {
     if (!m_cwText || m_cwKeyed) { return; }
-    emit transmitFailed(tr("The TCI server refused the CW text: the radio or another program is on the air, or its "
-                           "settings do not allow it."));
+    const QString hint = refusedStartHint();
+    emit transmitFailed(tr("The TCI server refused the CW text: %1")
+                            .arg(!hint.isEmpty() ? hint
+                                     : tr("the radio or another program is on the air, or its settings do not allow "
+                                          "it.")));
     endCwText();
 }
 

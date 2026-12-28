@@ -105,6 +105,7 @@ protected:
     void onSessionEnded() override;
     [[nodiscard]] QString connectTimeoutReason() const override;
     [[nodiscard]] QString transmitRefusal() const override;
+    [[nodiscard]] QString refusedStartHint() const override;
     // NB and NR go over the Panel until the firmware's TCI has them.
     [[nodiscard]] bool noiseControlsOverTci() const override { return false; }
     void onTransmitSwitchedOff() override;

@@ -468,6 +468,15 @@ void X6200Backend::onSettingSent()
     m_tciTook = true;
 }
 
+// "Ask before TX", on by default: the first start of a connection is refused while the radio asks
+// on its own screen, and an unanswered question (20 s) is a No until the next connection.
+QString X6200Backend::refusedStartHint() const
+{
+    return tr("look at the radio's screen. If it asks whether AetherSDR may transmit, choose Allow once or Always, "
+              "then key again. If the question has gone, disconnect and connect again first. If it never asked, the "
+              "radio is on the air already or its settings do not allow it.");
+}
+
 QString X6200Backend::ignoredSettingHint() const
 {
     return tr("check that it lets TCI programs operate it: on the radio, Settings > General > TCI SERVER, "

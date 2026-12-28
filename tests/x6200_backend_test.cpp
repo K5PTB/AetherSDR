@@ -769,6 +769,8 @@ private slots:
         r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));
         QTRY_COMPARE(failSpy.count(), 1);
         QVERIFY(failSpy.first().at(0).toString().contains(QLatin1String("refused")));
+        // The radio's own question is the likely cause, and only its screen shows it.
+        QVERIFY(failSpy.first().at(0).toString().contains(QLatin1String("look at the radio's screen")));
         r.backend.submitTxAudio(int16Stereo(512, 16384), 24000, TxAudioSource::Microphone, auth.context);
         QCOMPARE(r.backend.finishTxAudio(auth.context), 0);
         QTest::qWait(X6200Backend::kKeyConfirmMs + 500);      // past the confirm window too
@@ -2296,6 +2298,7 @@ private slots:
         r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));
         QTRY_COMPARE(failSpy.count(), 1);
         QVERIFY(failSpy.last().at(0).toString().startsWith(QLatin1String("The TCI server refused the CW text")));
+        QVERIFY(failSpy.last().at(0).toString().contains(QLatin1String("look at the radio's screen")));
         r.tci.socket->sendTextMessage(QStringLiteral("trx:0,false;"));   // nothing of ours now
         QTest::qWait(X6200Backend::kCwRefusalWaitMs + 200);
         QCOMPARE(failSpy.count(), 1);

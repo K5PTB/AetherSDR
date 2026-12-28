@@ -129,6 +129,8 @@ protected:
     // Why this client may not transmit now; empty when it may. Asked before every key and
     // every CW text, never before an unkey.
     [[nodiscard]] virtual QString transmitRefusal() const;
+    // What to check when the server refused a start or a CW text; empty: the usual causes.
+    [[nodiscard]] virtual QString refusedStartHint() const { return {}; }
     // The operator turned transmit off: end what the layer itself has on the air.
     virtual void onTransmitSwitchedOff() {}
     // `neutral` is AetherSDR's name (off, slow, med, fast). False: not sent.
