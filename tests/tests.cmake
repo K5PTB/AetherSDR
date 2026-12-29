@@ -10175,13 +10175,12 @@ if(Qt6WebSockets_FOUND)
     add_test(NAME remote_control_loopback_test COMMAND remote_control_loopback_test)
     set_tests_properties(remote_control_loopback_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 
-    # Socket-owning test: the TCI client backend (family "tci", tci-client-backend.md)
-    # against a fake TCI server on 127.0.0.1 and an EPHEMERAL port; nothing leaves the
-    # machine and nothing real is keyed.
+    # The TCI client backend (family "tci", tci-client-backend.md) with an injected
+    # transport: no socket, no peer, nothing real is keyed.
     add_executable(tci_client_backend_test tests/tci_client_backend_test.cpp)
     target_include_directories(tci_client_backend_test PRIVATE src tests)
     target_link_libraries(tci_client_backend_test PRIVATE
-        aethercore Qt6::Core Qt6::Network Qt6::WebSockets Qt6::Test)
+        aethercore Qt6::Core Qt6::Network Qt6::Test)
     set_target_properties(tci_client_backend_test PROPERTIES AUTOMOC ON)
     add_test(NAME tci_client_backend_test COMMAND tci_client_backend_test)
     set_tests_properties(tci_client_backend_test PROPERTIES TIMEOUT 120)

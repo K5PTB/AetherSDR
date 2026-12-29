@@ -2,6 +2,7 @@
 #include "ExperimentalRadioSupport.h"
 #include "TciServerAddress.h"
 #include "core/AppSettings.h"
+#include "core/TciOwnListeners.h"
 #include "models/ConnectionWorkspace.h"
 #include "core/backends/ConnectionSharingPolicy.h"  // in-use share gate (#4448), shared with MainWindow_Session
 #include "core/backends/anan/AnanDiscovery.h" // shared nickname + MAC->serial helpers
@@ -4270,7 +4271,16 @@ void ConnectionPanel::probeTciServer(const QString& typed, const RadioBindSettin
     QTimer::singleShot(5000, sock, [sock, unanswered] {
         if (sock->state() != QAbstractSocket::ConnectedState) { unanswered(tr("no answer within 5 seconds")); }
     });
-    connect(sock, &QTcpSocket::connected, this, [this, sock, typed, bindSettings, generation, server = *server] {
+    connect(sock, &QTcpSocket::connected, this, [this, sock, typed, bindSettings, generation, fail, server = *server] {
+        // Before it is saved as a radio. The backend refuses it too, for every other way in.
+        if (TciOwnListeners::contains(sock->peerAddress(), server.port)) {
+            sock->disconnect();
+            sock->abort();
+            sock->deleteLater();
+            fail(tr("That is AetherSDR's own TCI server, not a radio. If the TCI server you want runs on this "
+                    "computer, give its port after a colon."));
+            return;
+        }
         RadioInfo info;
         info.family = QString::fromLatin1(kFamilyTci);
         info.address = sock->peerAddress();

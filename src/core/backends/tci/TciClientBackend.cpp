@@ -1,5 +1,6 @@
 #include "core/backends/tci/TciClientBackend.h"
 
+#include "core/TciOwnListeners.h"
 #include "core/backends/tci/TciClientLink.h"
 
 #include <QDateTime>
@@ -33,8 +34,8 @@ constexpr int kTxMicPeakIndex = 3;
 // One TX:MICPEAK reading per this many audio requests; silence reads as the HL2's floor.
 constexpr int kMicPeakAsks = 4;
 constexpr float kMicPeakFloorDbfs = -140.0f;
-// TCI gives power in percent and never says of how many watts.
-constexpr double kAssumedMaxWatts = 100.0;
+// The power meter's range, not a rating: TCI never says how many watts a radio has.
+constexpr double kPowerMeterRangeWatts = 100.0;
 
 constexpr quint32 kHasAgc = 1U << 0;
 constexpr quint32 kHasRit = 1U << 1;
@@ -46,6 +47,7 @@ constexpr quint32 kHasSquelch = 1U << 9;
 constexpr quint32 kHasSquelchLevel = 1U << 10;
 constexpr quint32 kHasVolume = 1U << 11;
 constexpr quint32 kHasTunePower = 1U << 12;
+constexpr quint32 kHasMute = 1U << 13;
 
 struct NoiseMap {
     NoiseControl control;
@@ -92,8 +94,9 @@ int positiveParam(const QVariantMap& params, const char* key, int fallback)
 
 }  // namespace
 
-TciClientBackend::TciClientBackend(QObject* parent)
-    : IRadioBackend(parent)
+TciClientBackend::TciClientBackend(QObject* parent, TciTransportFactory transports)
+    : IRadioBackend(parent),
+      m_transports(std::move(transports))
 {
     const auto once = [this](QTimer& timer, int ms, void (TciClientBackend::*slot)()) {
         timer.setSingleShot(true);
@@ -151,6 +154,9 @@ TciClientBackend::TciClientBackend(QObject* parent)
     m_volumeReq.init(this, kCoalesceMs,
         [this](int db) { return settable() && m_link->send(volumeCommand(db)); },
         [this](bool) { publishVolume(); });
+    m_muteReq.init(this, kCoalesceMs,
+        [this](bool on) { return settable() && m_link->send(muteCommand(on)); },
+        [this](bool) { publishMute(); });
     m_tunePowerReq.init(this, kCoalesceMs,
         [this](int percent) { return settable() && m_link->send(tuneDriveCommand(kReceiver, percent)); },
         [this](bool) { publishTunePower(); });
@@ -205,7 +211,8 @@ quint32 TciClientBackend::offeredControls() const
     return noise | (m_server.agc ? kHasAgc : 0U) | (m_rit.known() ? kHasRit : 0U) | (m_server.drive ? kHasDrive : 0U)
         | (m_server.cwSpeed ? kHasCwKeyer : 0U) | (m_server.lock ? kHasLock : 0U)
         | (m_server.squelch ? kHasSquelch : 0U) | (m_server.squelchDb ? kHasSquelchLevel : 0U)
-        | (m_server.volumeDb ? kHasVolume : 0U) | (m_server.tuneDrive ? kHasTunePower : 0U);
+        | (m_server.volumeDb ? kHasVolume : 0U) | (m_server.tuneDrive ? kHasTunePower : 0U)
+        | (m_server.mute ? kHasMute : 0U);
 }
 
 void TciClientBackend::announceControls()
@@ -236,7 +243,6 @@ RadioCapabilities TciClientBackend::capabilities() const
     c.hasRadioPttReadback = c.canTransmit;
     if (c.canTransmit) { c.operatorTxSwitch = OperatorTxSwitch{transmitOffReason()}; }
     if (c.canTransmit) {
-        c.txPowerMaxWatts = kAssumedMaxWatts;
         c.hasRadioSideCwKeyer = (m_offered & kHasCwKeyer) != 0;
         if (m_offered & kHasDrive) {
             c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{SliceFrequencyControl::Authority::Radio,
@@ -263,8 +269,11 @@ RadioCapabilities TciClientBackend::capabilities() const
     c.squelchControl = RadioCapabilities::SquelchControl{(m_offered & kHasSquelch) != 0, (m_offered & kHasSquelchLevel) != 0};
     c.hasRadioDialLock = (m_offered & kHasLock) != 0;
     if (m_offered & kHasVolume) {
-        c.lineoutControl = RadioCapabilities::LineoutControl{/*mute*/ false};
-        c.radioSetupControl = RadioSetupControl{{RadioSetupField::LineoutGain}};      // RadioModel asks this one
+        const bool mute = (m_offered & kHasMute) != 0;
+        c.lineoutControl = RadioCapabilities::LineoutControl{mute};
+        // RadioModel asks this one.
+        c.radioSetupControl = mute ? RadioSetupControl{{RadioSetupField::LineoutGain, RadioSetupField::LineoutMute}}
+                                   : RadioSetupControl{{RadioSetupField::LineoutGain}};
     }
     // An empty record: nothing about the pan can be set.
     c.panDisplayControl = PanDisplayControl{};
@@ -310,8 +319,15 @@ void TciClientBackend::connectRadio(const RadioConnectRequest& request)
     url.setPort(request.port != 0 ? request.port : kDefaultPort);
     url.setPath(QStringLiteral("/"));
 
-    m_link = new TciClientLink(this);
-    connect(m_link, &TciClientLink::opened, this, [this] { m_linkOpen = true; });
+    m_link = new TciClientLink(this, m_transports ? m_transports() : nullptr);
+    connect(m_link, &TciClientLink::opened, this, [this, port = static_cast<quint16>(url.port())] {
+        // The address a name stands for is known only now. Nothing has been sent yet.
+        if (TciOwnListeners::contains(m_link->peerAddress(), port)) {
+            teardown(ownServerReason());
+            return;
+        }
+        m_linkOpen = true;
+    });
     connect(m_link, &TciClientLink::commandReceived, this, &TciClientBackend::onCommand);
     connect(m_link, &TciClientLink::rxAudio, this, &TciClientBackend::onRxAudio);
     connect(m_link, &TciClientLink::txRequested, this, &TciClientBackend::onTxRequested);
@@ -319,6 +335,12 @@ void TciClientBackend::connectRadio(const RadioConnectRequest& request)
     connect(m_link, &TciClientLink::linkLost, this, &TciClientBackend::onLinkLost);
     m_connectTimer.start(positiveParam(request.params, "tci.connectTimeoutMs", kConnectTimeoutMs));
     m_link->open(url);
+}
+
+QString TciClientBackend::ownServerReason()
+{
+    return tr("That is AetherSDR's own TCI server, not a radio. If the TCI server you want runs on this computer, "
+              "give its port after a colon.");
 }
 
 void TciClientBackend::disconnectRadio()
@@ -348,7 +370,14 @@ void TciClientBackend::completeConnectWhenReady()
 
 void TciClientBackend::onLinkLost(const QString& reason)
 {
-    if (m_phase != Phase::Idle) { teardown(reason); }
+    if (m_phase == Phase::Idle) { return; }
+    // No unkey can reach the radio any more: from here only the server can stop it.
+    // Also when it has not confirmed an unkey that was sent.
+    const bool onAir = m_txIntent || m_tuneIntent || m_cwText || (m_radioTx && m_unkeyAtMs != 0);
+    if (onAir) { qCWarning(lcTci) << "link lost while transmitting:" << reason; }
+    teardown(onAir ? tr("%1 The radio was transmitting for AetherSDR, which can no longer stop it. Check that it is "
+                        "back on receive.").arg(reason)
+                   : reason);
 }
 
 void TciClientBackend::clearRequests()
@@ -363,6 +392,7 @@ void TciClientBackend::clearRequests()
     m_squelchReq.clear();
     m_squelchDbReq.clear();
     m_volumeReq.clear();
+    m_muteReq.clear();
     m_tunePowerReq.clear();
     m_filterForNewMode.reset();
     m_filterFormWait.stop();
@@ -456,7 +486,7 @@ void TciClientBackend::completeConnect()
     };
     define(kSMeterIndex, "SLC", "LEVEL", "dBm", -140.0, -10.0);
     if (!m_server.receiveOnly) {
-        define(kTxPowerIndex, "TX", "FWDPWR", "Watts", 0.0, kAssumedMaxWatts);
+        define(kTxPowerIndex, "TX", "FWDPWR", "Watts", 0.0, kPowerMeterRangeWatts);
         define(kTxSwrIndex, "TX", "SWR", "SWR", 1.0, 10.0);
         define(kTxMicPeakIndex, "TX", "MICPEAK", "dBFS", -100.0, 0.0);
     }
@@ -486,6 +516,7 @@ void TciClientBackend::completeConnect()
     publishLock();
     publishSquelch();
     publishVolume();
+    publishMute();
 
     if (!m_server.receiveOnly) {
         TransmitDelta t;
@@ -544,6 +575,19 @@ void TciClientBackend::onCommand(const Command& c)
                 m_volumeReq.settleWithin(kAdjustedMs);
             }
             publishVolume();
+        }
+    } else if (c.name == QLatin1String("mute")) {
+        // The main volume's: one argument, no receiver.
+        const auto on = c.args.size() == 1 ? argBool(c, 0) : std::nullopt;
+        if (on) {
+            m_server.mute = on;
+            announceControls();
+            if (m_muteReq.asked() == *on) {
+                m_muteReq.confirm();
+            } else {
+                m_muteReq.settleWithin(kAdjustedMs);
+            }
+            publishMute();
         }
     } else if (argInt(c, 0) == kReceiver) {
         onReceiverCommand(c);
@@ -821,6 +865,14 @@ void TciClientBackend::publishVolume()
     emit radioChanged(d);
 }
 
+void TciClientBackend::publishMute()
+{
+    if (!m_connected || !m_server.mute || m_muteReq.pending()) { return; }
+    RadioDelta d;
+    d.lineoutMute = m_server.mute;
+    emit radioChanged(d);
+}
+
 void TciClientBackend::publishTunePower()
 {
     if (!m_connected || !m_server.tuneDrive || m_tunePowerReq.pending()) { return; }
@@ -1040,6 +1092,16 @@ void TciClientBackend::setLineoutGain(int percent)
     m_volumeReq.ask(db, m_settleMs);
 }
 
+void TciClientBackend::setLineoutMute(bool mute)
+{
+    if (!m_connected || !m_server.mute) { return; }
+    if (!m_muteReq.pending() && m_server.mute == mute) {
+        publishMute();                         // already so: a server may not answer
+        return;
+    }
+    m_muteReq.ask(mute, m_settleMs);
+}
+
 void TciClientBackend::setTxPower(int percent)
 {
     if (!m_connected || !m_server.drive) { return; }
@@ -1084,7 +1146,10 @@ void TciClientBackend::setKeying(bool key, const TxCoordinator::Operation& opera
 {
     // A key-on needs a live operation, an unkey only its cleanup permit: a stale unkey
     // must not end a newer transmission.
-    if (!TxCoordinator::Command{operation, key}.permitsDispatch(TxCoordinator::monotonicMs())) { return; }
+    if (!TxCoordinator::Command{operation, key}.permitsDispatch(TxCoordinator::monotonicMs())) {
+        qCWarning(lcTci) << (key ? "key" : "unkey") << "request dropped: its transmit operation is no longer admitted";
+        return;
+    }
     if (!key) {
         // NEVER gated by mode, state or what this client believes: a guard that could
         // swallow an unkey is a stuck transmitter.
@@ -1422,7 +1487,10 @@ void TciClientBackend::onTxSensors(const Command& c)
 void TciClientBackend::setTune(bool on, int tunePowerPercent, const TxCoordinator::Operation& operation,
                                const TxCoordinator::Completion& completion)
 {
-    if (!TxCoordinator::Command{operation, on}.permitsDispatch(TxCoordinator::monotonicMs())) { return; }
+    if (!TxCoordinator::Command{operation, on}.permitsDispatch(TxCoordinator::monotonicMs())) {
+        qCWarning(lcTci) << "TUNE" << (on ? "start" : "stop") << "request dropped: its transmit operation is no longer admitted";
+        return;
+    }
     if (!on) {
         // NEVER gated, as an unkey. It also ends a TUNE that was not started here.
         qCInfo(lcTci) << "TUNE stop requested";

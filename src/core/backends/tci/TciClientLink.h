@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/backends/tci/TciClientProtocol.h"
+#include "core/backends/tci/TciTransport.h"
 
 #include <QElapsedTimer>
 #include <QObject>
@@ -8,14 +9,13 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <memory>
 #include <optional>
 #include <vector>
 
-class QWebSocket;
-
 namespace AetherSDR::tci {
 
-// One QWebSocket to a TCI server, on the owner's thread. It carries text one way through
+// The session with a TCI server, on the owner's thread, over one TciTransport. It carries text one way through
 // a single whitelisted send path (isAllowedText) and hands every received command on; it
 // keeps no radio state. The one binary send path is sendTxAudio, refused unless a key
 // with this client's audio was requested.
@@ -28,7 +28,8 @@ public:
     static constexpr int kPingMs = 5000;
     static constexpr int kSilentMs = 20000;
 
-    explicit TciClientLink(QObject* parent = nullptr);
+    // Without a transport: a WebSocket.
+    explicit TciClientLink(QObject* parent = nullptr, std::unique_ptr<TciTransport> transport = {});
     ~TciClientLink() override;
 
     void open(const QUrl& url);
@@ -50,6 +51,7 @@ public:
     bool sendTxAudio(int receiver, const std::vector<float>& mono, int channels);
 
     void pingNow();
+    [[nodiscard]] QHostAddress peerAddress() const { return m_transport->peerAddress(); }
 
 signals:
     void opened();
@@ -66,7 +68,10 @@ private:
     void onPingTimer();
     void lose(const QString& reason);
 
-    QWebSocket* m_socket = nullptr;
+    [[nodiscard]] bool usable() const { return !m_closing && m_transport->isOpen(); }
+
+    const std::unique_ptr<TciTransport> m_transport;
+    bool m_opening = false;
     QTimer m_ping;
     QElapsedTimer m_heard;                 // since the server last sent anything
     bool m_closing = false;

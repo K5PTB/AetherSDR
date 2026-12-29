@@ -1166,6 +1166,7 @@ set(CORE_SOURCES
     src/core/TciIoWorker.cpp
     src/core/TciClient.h
     src/core/TciServer.cpp
+    src/core/TciOwnListeners.cpp
     src/models/DaxReceiveModel.cpp
     src/core/TciRxConverter.cpp
     src/core/TciIqDecimator.cpp
@@ -3002,7 +3003,8 @@ if(Qt6WebSockets_FOUND)
         src/core/FreeDvClient.cpp
         src/core/control/RemoteControlServer.cpp  # aetherd network listener (aetherd-remote-clients.md)
         src/core/backends/aetherd/RemoteEngineBackend.cpp  # family "aetherd" (aetherd-remote-backend.md)
-        src/core/backends/tci/TciClientLink.cpp     # family "tci": the WebSocket
+        src/core/backends/tci/TciTransport.cpp      # family "tci": the WebSocket
+        src/core/backends/tci/TciClientLink.cpp     # family "tci": the session over it
         src/core/backends/tci/TciClientBackend.cpp  # family "tci" (tci-client-backend.md)
         src/core/backends/aetherd/RemoteEnginePairing.cpp  # pairing.complete over wss://, code-pinned
     )

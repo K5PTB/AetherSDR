@@ -4,6 +4,7 @@
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/tci/TciClientProtocol.h"
 #include "core/backends/tci/TciControlRequest.h"
+#include "core/backends/tci/TciTransport.h"
 
 #include <QElapsedTimer>
 #include <QPointer>
@@ -53,7 +54,7 @@ public:
     // The server asks for transmit audio on its own clock; asks this far behind real time
     // mean an unkey would reach the radio late too, so the transmission is ended.
     static constexpr int kTxLinkLagMs = 500;
-    // A server's TUNE may have no time limit of its own (tcid's has none).
+    // A server's TUNE need not have a time limit of its own.
     static constexpr int kTuneLimitMs = 15000;
     static constexpr int kTuneConfirmMs = 3000;
     static constexpr int kTuneWatchMs = 100;
@@ -74,7 +75,8 @@ public:
     static constexpr double kSwrStopMin = 1.5;
     static constexpr int kSwrStopReadings = 3;
 
-    explicit TciClientBackend(QObject* parent = nullptr);
+    // Without a factory each connection is a WebSocket.
+    explicit TciClientBackend(QObject* parent = nullptr, TciTransportFactory transports = {});
     ~TciClientBackend() override;
 
     [[nodiscard]] RadioCapabilities capabilities() const override;
@@ -96,6 +98,7 @@ public:
     ReceiveDispatch requestSliceSquelch(int sliceId, const SliceSquelchRequest& request) override;
     // The radio's own volume, 0..100 %. AetherSDR's is not touched.
     void setLineoutGain(int percent) override;
+    void setLineoutMute(bool mute) override;
 
     // Reads the transmit switch as it was left for this radio.
     void configureSettingsScope(const RadioSettingsScope& scope, const RadioSerialIdentity& identity) override;
@@ -126,6 +129,7 @@ private:
     [[nodiscard]] static QString panId() { return QStringLiteral("0"); }
     void completeConnectWhenReady();
     [[nodiscard]] QString connectTimeoutReason() const;
+    [[nodiscard]] static QString ownServerReason();
     // Why this client may not transmit now; empty when it may. Asked before every key,
     // TUNE and CW text, never before an unkey.
     [[nodiscard]] QString transmitRefusal() const;
@@ -142,6 +146,7 @@ private:
     void publishLock();
     void publishSquelch();
     void publishVolume();
+    void publishMute();
     void publishTunePower();
 
     void rememberTxSwitch();
@@ -173,6 +178,7 @@ private:
         std::optional<bool> squelch;
         std::optional<int> squelchDb;
         std::optional<int> volumeDb;
+        std::optional<bool> mute;
         std::optional<bool> tune;
         bool split = false;                    // on: it would transmit on VFO B, which is not shown
         std::optional<int> tuneDrive;
@@ -230,6 +236,7 @@ private:
     void endCwText();
     void clearRequests();
 
+    const TciTransportFactory m_transports;
     Phase m_phase = Phase::Idle;
     bool m_connected = false;
     QPointer<TciClientLink> m_link;
@@ -245,7 +252,7 @@ private:
     ControlRequest<QString> m_agcReq;          // AetherSDR's name
     std::array<ControlRequest<bool>, kNoiseControls> m_noiseReq;
     ControlRequest<int> m_powerReq;
-    ControlRequest<bool> m_lockReq, m_squelchReq;
+    ControlRequest<bool> m_lockReq, m_squelchReq, m_muteReq;
     ControlRequest<int> m_squelchDbReq, m_volumeReq, m_tunePowerReq;
     OffsetState m_rit, m_xit;
     // The slice's filter for a mode the server has not confirmed yet.

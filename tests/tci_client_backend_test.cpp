@@ -1,6 +1,6 @@
-// TciClientBackend (family "tci") against a fake TCI server on 127.0.0.1 and an ephemeral
-// port; nothing leaves the machine. The greetings are the ones tcid (2026-12-27) and the
-// Xiegu X6200's OpenX6X00 firmware send. Pins:
+// TciClientBackend (family "tci") with an injected transport: no socket and no peer. The
+// greetings are input data, as tcid (2026-12-27) and the Xiegu X6200's OpenX6X00 firmware
+// send them. Pins:
 //  - connected() once, after `ready` with a frequency and a mode, then capabilities, pan,
 //    slice; a server without them is an error that says which part is missing;
 //  - a setter sends one TCI 2.1 command, the model moves only on the server's report, and
@@ -11,14 +11,15 @@
 #include "TestSettingsProfile.h"
 #include "TxTestAuthority.h"
 #include "core/AppSettings.h"
+#include "core/TciOwnListeners.h"
 #include "core/backends/tci/TciClientBackend.h"
 #include "core/backends/tci/TciClientProtocol.h"
+#include "core/backends/tci/TciTransport.h"
 
 #include <QElapsedTimer>
 #include <QHostAddress>
 #include <QSignalSpy>
-#include <QWebSocket>
-#include <QWebSocketServer>
+#include <QTimer>
 #include <QtTest>
 
 #include <cmath>
@@ -71,23 +72,69 @@ QByteArray int16Stereo(int frames, qint16 value)
     return b;
 }
 
+// Below the link: what it sends is written down, what a server would send is fed in.
+class InjectedTransport : public TciTransport {
+public:
+    InjectedTransport(QString greeting, QStringList* texts, QList<QByteArray>* frames)
+        : m_greeting(std::move(greeting)), m_texts(texts), m_frames(frames) {}
+
+    void open(const QUrl&) override
+    {
+        QTimer::singleShot(0, this, [this] {
+            m_open = true;
+            emit opened();
+            if (m_open && !m_greeting.isEmpty()) { emit textReceived(m_greeting); }
+        });
+    }
+    bool isOpen() const override { return m_open; }
+    QHostAddress peerAddress() const override { return QHostAddress(QHostAddress::LocalHost); }
+    void sendText(const QString& text) override { m_texts->append(text); }
+    void sendBinary(const QByteArray& frame) override { m_frames->append(frame); }
+    void ping() override
+    {
+        QTimer::singleShot(0, this, [this] { if (m_open) { emit pong(1); } });
+    }
+    void close() override { m_open = false; }
+    void abort() override { m_open = false; }
+
+    // The server's side. Queued, as a socket's messages are.
+    void sendTextMessage(const QString& text)
+    {
+        QTimer::singleShot(0, this, [this, text] { if (m_open) { emit textReceived(text); } });
+    }
+    void sendBinaryMessage(const QByteArray& frame)
+    {
+        QTimer::singleShot(0, this, [this, frame] { if (m_open) { emit binaryReceived(frame); } });
+    }
+    void dropLink()
+    {
+        QTimer::singleShot(0, this, [this] {
+            m_open = false;
+            emit lost(QString());
+        });
+    }
+
+private:
+    QString m_greeting;
+    QStringList* m_texts;
+    QList<QByteArray>* m_frames;
+    bool m_open = false;
+};
+
 struct Session {
     explicit Session(const QString& greeting, int settleMs = 1500, int txLagLimitMs = 60000)
-        : server(QStringLiteral("fake-tci"), QWebSocketServer::NonSecureMode),
+        : backend(nullptr, [this, greeting] {
+              auto transport = std::make_unique<InjectedTransport>(greeting, &received, &binary);
+              socket = transport.get();
+              return transport;
+          }),
           connectedSpy(&backend, &IRadioBackend::connected), disconnectedSpy(&backend, &IRadioBackend::disconnected),
           errorSpy(&backend, &IRadioBackend::connectionError), slices(&backend, &IRadioBackend::sliceChanged),
           transmits(&backend, &IRadioBackend::transmitChanged), failures(&backend, &IRadioBackend::transmitFailed),
           warnings(&backend, &IRadioBackend::configurationWarning), meters(&backend, &IRadioBackend::meterUpdate)
     {
-        server.listen(QHostAddress::LocalHost, 0);
-        QObject::connect(&server, &QWebSocketServer::newConnection, [this, greeting] {
-            socket = server.nextPendingConnection();
-            QObject::connect(socket, &QWebSocket::textMessageReceived, [this](const QString& t) { received << t; });
-            QObject::connect(socket, &QWebSocket::binaryMessageReceived, [this](const QByteArray& f) { binary << f; });
-            if (!greeting.isEmpty()) { socket->sendTextMessage(greeting); }
-        });
         request.host = QStringLiteral("127.0.0.1");
-        request.port = server.serverPort();
+        request.port = 50002;
         request.params.insert(QStringLiteral("tci.settleMs"), settleMs);
         request.params.insert(QStringLiteral("tci.txLagLimitMs"), txLagLimitMs);
     }
@@ -121,8 +168,7 @@ struct Session {
         return std::nullopt;
     }
 
-    QWebSocketServer server;
-    QWebSocket* socket = nullptr;
+    QPointer<InjectedTransport> socket;
     QStringList received;
     QList<QByteArray> binary;
     qsizetype settled = 0;
@@ -168,6 +214,7 @@ private slots:
         QVERIFY(c.canTransmit && c.takesTxAudioOverSeam && c.transmitDriveControl);
         QVERIFY(!c.hasRadioSideCwKeyer);                                 // no keyer speed was reported
         QCOMPARE(c.sliceFrequencyControl.maximumHz, qint64{1500000000});
+        QCOMPARE(c.txPowerMaxWatts, 0.0);                                // TCI does not say: not known
 
         r.say("rx_channel_sensors:0,0,-73.0;");
         QTRY_COMPARE(r.meter("SLC:LEVEL").value_or(0.0), -73.0);
@@ -725,7 +772,7 @@ private slots:
         QVERIFY(r.sent().isEmpty());                                     // the radio heard none of it
 
         // It stays off over a lost link.
-        r.socket->close();
+        r.socket->dropLink();
         QTRY_COMPARE(r.disconnectedSpy.count(), 1);
         r.slices.clear();
         r.backend.connectRadio(r.request);
@@ -853,6 +900,62 @@ private slots:
         QTRY_COMPARE(radio.last().at(0).value<RadioDelta>().lineoutGain, std::optional<int>(50));
         r.backend.setLineoutGain(0);
         QTRY_COMPARE(r.sent().last(), QStringLiteral("volume:-60;"));
+
+        // Mute is offered once the server has reported it.
+        r.backend.setLineoutMute(true);
+        QTest::qWait(100);
+        QCOMPARE(r.sent().last(), QStringLiteral("volume:-60;"));
+        r.say("mute:false;");
+        QTRY_VERIFY(caps().lineoutControl->mute);
+        QVERIFY(caps().radioSetupControl->supports(RadioSetupField::LineoutMute));
+        r.backend.setLineoutMute(true);
+        QTRY_COMPARE(r.sent().last(), QStringLiteral("mute:true;"));
+        QCOMPARE(radio.last().at(0).value<RadioDelta>().lineoutMute, std::optional<bool>(false));
+        r.say("mute:true;");
+        QTRY_COMPARE(radio.last().at(0).value<RadioDelta>().lineoutMute, std::optional<bool>(true));
+    }
+
+    // Our own server and other servers share a default port. By name or by address, it is
+    // refused before a word is sent.
+    void ourOwnServerIsNotARadio()
+    {
+        TciOwnListeners::add(50001);
+        Session r(kTcid);
+        r.request.port = 0;                                              // the default
+        r.backend.connectRadio(r.request);
+        QTRY_COMPARE(r.errorSpy.count(), 1);
+        QVERIFY(r.errorSpy.first().at(0).toString().contains(QStringLiteral("own TCI server")));
+        QTest::qWait(50);
+        QCOMPARE(r.connectedSpy.count(), 0);
+        QVERIFY(r.received.isEmpty());
+        TciOwnListeners::remove(50001);
+        r.backend.connectRadio(r.request);                               // the server was stopped
+        QTRY_COMPARE(r.connectedSpy.count(), 1);
+    }
+
+    // No unkey can reach the radio then: the operator has to be told.
+    void aLinkLostWhileTransmittingIsSaid()
+    {
+        enum When { Receiving, Keyed, UnkeyNotConfirmed, OverIsOver };
+        for (const When when : {Receiving, Keyed, UnkeyNotConfirmed, OverIsOver}) {
+            Session r(kTcid);
+            QVERIFY(r.connectNow());
+            TxTestAuthority auth;
+            if (when != Receiving) {
+                r.backend.setKeying(true, auth.operation);
+                r.say("trx:0,true;");
+                QTRY_COMPARE(r.transmit(&TransmitDelta::mox).value_or(false), true);
+            }
+            if (when == UnkeyNotConfirmed || when == OverIsOver) { r.backend.setKeying(false, auth.operation); }
+            if (when == OverIsOver) {
+                r.say("trx:0,false;");
+                QTRY_COMPARE(r.transmit(&TransmitDelta::mox).value_or(true), false);
+            }
+            const bool warned = when == Keyed || when == UnkeyNotConfirmed;
+            r.socket->dropLink();
+            QTRY_COMPARE(r.errorSpy.count(), 1);
+            QCOMPARE(r.errorSpy.first().at(0).toString().contains(QStringLiteral("back on receive")), warned);
+        }
     }
 
     void controlsTheServerNeverReportedAreNotSent()
@@ -862,6 +965,7 @@ private slots:
         QCOMPARE(r.backend.requestSliceLock(0, true), ReceiveDispatch::Unsupported);
         QCOMPARE(r.backend.requestSliceSquelch(0, SliceSquelchRequest{}), ReceiveDispatch::Unsupported);
         r.backend.setLineoutGain(50);
+        r.backend.setLineoutMute(true);
         QCOMPARE(r.backend.requestTransmitControl({TransmitControlRequest::Field::TunePower, 10}),
                  ReceiveDispatch::Unsupported);
         QVERIFY(!r.backend.capabilities().transmitDriveControl->tunePowerSettable);
@@ -978,7 +1082,7 @@ private slots:
         QVERIFY(r.connectNow());
         r.backend.setSliceFrequency(0, 14080000.0);
         QTRY_COMPARE(r.sent().size(), 1);
-        r.socket->close();
+        r.socket->dropLink();
         QTRY_COMPARE(r.disconnectedSpy.count(), 1);
         QCOMPARE(r.errorSpy.count(), 1);
         r.slices.clear();

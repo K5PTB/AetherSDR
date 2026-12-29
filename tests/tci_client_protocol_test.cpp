@@ -106,13 +106,24 @@ private slots:
               << keyCommand(0, false) << unkeyCommand(0) << *cwMacrosCommand(0, QStringLiteral("CQ, DE")).command
               << cwMacrosStopCommand() << lockCommand(0, true) << squelchCommand(0, false) << *squelchLevelCommand(0, -140)
               << *squelchLevelCommand(0, 0) << *squelchLevelCommand(0, -7) << *volumeCommand(-60) << *volumeCommand(0)
-              << *tuneDriveCommand(0, 100) << tuneCommand(0, true) << tuneCommand(0, false);
+              << muteCommand(true) << muteCommand(false) << *tuneDriveCommand(0, 100) << tuneCommand(0, true) << tuneCommand(0, false);
         QVERIFY(!squelchLevelCommand(0, -141) && !squelchLevelCommand(0, 1) && !volumeCommand(-61) && !volumeCommand(1));
         QVERIFY(!tuneDriveCommand(0, 101) && !tuneDriveCommand(0, -1));
         for (const QString& t : built) { QVERIFY2(isAllowedText(t), qPrintable(t)); }
         for (const char* t : {"tune:0,true,1;", "tune:0;", "trx:0,true,mic;", "trx:0,true;\n", "vfo:0,0,1;trx:0,true;", "cw_msg:0,a,b,c;",
                               "tune_drive:0,101;", "sql_level:0,-141;", "sql_level:0,5;", "volume:-61;", "volume:0,0;",
-                              "split_enable:0,true;", "vfo:0,1,14205000;", "keyer:0,true;", "drive:0,101;", "", "trx:0,true"}) {
+                              "vfo:0,1,14205000;", "mute:0,true;", "mute;", "drive:0,101;", "", "trx:0,true"}) {
+            QVERIFY2(!isAllowedText(QString::fromLatin1(t)), t);
+        }
+    }
+
+    // Commands of TCI 2.1 that would key, move the transmitter or stop the radio in a way
+    // the backend does not handle. Adding one to the whitelist has to be a decision.
+    void forbiddenCommandsStayForbidden()
+    {
+        for (const char* t : {"split_enable:0,true;", "split_enable:0,false;", "keyer:0,true;", "keyer:0,true,20;",
+                              "cw_msg:0,CQ,K5PTB,TEST;", "cw_terminal:true;", "tx_enable:0,true;", "start;", "stop;",
+                              "dds:0,14205000;", "iq_start:0;", "line_out_start:0;"}) {
             QVERIFY2(!isAllowedText(QString::fromLatin1(t)), t);
         }
     }

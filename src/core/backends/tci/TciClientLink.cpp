@@ -2,76 +2,67 @@
 
 #include <QLoggingCategory>
 #include <QPointer>
-#include <QWebSocket>
+
+#include <utility>
 
 namespace AetherSDR::tci {
 
 Q_LOGGING_CATEGORY(lcTciLink, "aether.backend.tci.link")
 
-namespace {
-// A TCI frame is a 64-byte header and at most 16384 float samples; text is short.
-constexpr qint64 kMaxIncomingMessageBytes = 256 * 1024;
-}
-
-TciClientLink::TciClientLink(QObject* parent)
-    : QObject(parent)
+TciClientLink::TciClientLink(QObject* parent, std::unique_ptr<TciTransport> transport)
+    : QObject(parent),
+      m_transport(transport ? std::move(transport) : std::make_unique<TciWebSocketTransport>())
 {
     m_ping.setInterval(kPingMs);
     connect(&m_ping, &QTimer::timeout, this, &TciClientLink::onPingTimer);
+    TciTransport* const t = m_transport.get();
+    connect(t, &TciTransport::opened, this, [this] {
+        m_heard.start();
+        m_ping.start();
+        emit opened();
+    });
+    connect(t, &TciTransport::textReceived, this, &TciClientLink::onText);
+    connect(t, &TciTransport::binaryReceived, this, &TciClientLink::onBinary);
+    connect(t, &TciTransport::pong, this, [this](int elapsedMs) {
+        if (m_closing) { return; }
+        m_heard.start();
+        emit roundTrip(elapsedMs);
+    });
+    connect(t, &TciTransport::lost, this, [this](const QString& error) {
+        lose(error.isEmpty() ? tr("The TCI server closed the connection.")
+                             : tr("TCI connection error: %1").arg(error));
+    });
 }
 
 TciClientLink::~TciClientLink()
 {
     m_closing = true;
-    if (m_socket) {
-        m_socket->disconnect(this);
-        m_socket->abort();
-    }
+    m_transport->disconnect(this);
+    m_transport->abort();
 }
 
 void TciClientLink::open(const QUrl& url)
 {
-    if (m_socket) { return; }
-    m_socket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
-    m_socket->setMaxAllowedIncomingMessageSize(kMaxIncomingMessageBytes);
-    connect(m_socket, &QWebSocket::connected, this, [this] {
-        m_heard.start();
-        m_ping.start();
-        emit opened();
-    });
-    connect(m_socket, &QWebSocket::textMessageReceived, this, &TciClientLink::onText);
-    connect(m_socket, &QWebSocket::binaryMessageReceived, this, &TciClientLink::onBinary);
-    connect(m_socket, &QWebSocket::pong, this, [this](quint64 elapsedMs, const QByteArray&) {
-        if (m_closing) { return; }
-        m_heard.start();
-        emit roundTrip(static_cast<int>(elapsedMs));
-    });
-    connect(m_socket, &QWebSocket::disconnected, this, [this] {
-        lose(tr("The TCI server closed the connection."));
-    });
-    connect(m_socket, &QWebSocket::errorOccurred, this, [this] {
-        lose(tr("TCI connection error: %1").arg(m_socket->errorString()));
-    });
+    if (std::exchange(m_opening, true)) { return; }
     qCDebug(lcTciLink) << "opening" << url.toString();
-    m_socket->open(url);
+    m_transport->open(url);
 }
 
 void TciClientLink::close()
 {
-    if (m_socket && !m_closing && m_socket->isValid()) {
+    if (usable()) {
         if (m_tuning) {
             send(tuneCommand(*m_tuning, false));
             send(unkeyCommand(*m_tuning));
         }
         if (m_keyed) { send(unkeyCommand(*m_keyed)); }
         if (m_audioReceiver) { send(audioStopCommand(*m_audioReceiver)); }
-        m_socket->flush();
     }
     m_closing = true;
     m_tuning.reset();
     m_keyed.reset();
     m_ping.stop();
-    if (m_socket) { m_socket->close(); }
+    m_transport->close();
 }
 
 bool TciClientLink::send(const QString& text)
@@ -80,9 +71,9 @@ bool TciClientLink::send(const QString& text)
         qCWarning(lcTciLink) << "refusing to send a text that is not on the whitelist:" << text.left(80);
         return false;
     }
-    if (m_closing || !m_socket || !m_socket->isValid()) { return false; }
+    if (!usable()) { return false; }
     qCDebug(lcTciLink) << "send" << text;
-    m_socket->sendTextMessage(text);
+    m_transport->sendText(text);
     return true;
 }
 
@@ -123,16 +114,16 @@ bool TciClientLink::requestTune(int receiver, bool on)
 
 bool TciClientLink::sendTxAudio(int receiver, const std::vector<float>& mono, int channels)
 {
-    if (m_keyed != receiver || !m_keyedWithAudio || m_closing || !m_socket || !m_socket->isValid()) { return false; }
+    if (m_keyed != receiver || !m_keyedWithAudio || !usable()) { return false; }
     const auto frame = encodeTxAudio(receiver, mono, channels);
     if (!frame) { return false; }
-    m_socket->sendBinaryMessage(*frame);
+    m_transport->sendBinary(*frame);
     return true;
 }
 
 void TciClientLink::pingNow()
 {
-    if (!m_closing && m_socket && m_socket->isValid()) { m_socket->ping(); }
+    if (usable()) { m_transport->ping(); }
 }
 
 void TciClientLink::onPingTimer()

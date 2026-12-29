@@ -191,6 +191,8 @@ std::optional<QString> volumeCommand(int db)
     return QStringLiteral("volume:%1;").arg(db);
 }
 
+QString muteCommand(bool on) { return QStringLiteral("mute:%1;").arg(onOff(on)); }
+
 std::optional<QString> tuneDriveCommand(int receiver, int percent)
 {
     if (percent < 0 || percent > 100) { return std::nullopt; }
@@ -255,6 +257,7 @@ bool isAllowedText(const QString& text)
         "|(?:lock|sql_enable|tune):[0-9],(?:true|false)"
         "|sql_level:[0-9],(?:0|-(?:[1-9][0-9]?|1[0-3][0-9]|140))"
         "|volume:(?:0|-(?:[1-9]|[1-5][0-9]|60))"
+        "|mute:(?:true|false)"
         "|trx:[0-9],(?:true|true,tci|false)"
         "|cw_macros:[0-9],[A-Za-z0-9 !\"$'()+\\-./=?@_&^~*]{1,250}"
         "|cw_macros_stop);\\z"));

@@ -7,12 +7,14 @@ programs. The specification is in [`docs/specs/tci`](specs/tci/).
 | Part | File |
 |---|---|
 | Codec: text, audio frames, modes, filter forms. No I/O | `src/core/backends/tci/TciClientProtocol` |
-| The WebSocket, with one whitelisted send path | `src/core/backends/tci/TciClientLink` |
+| The session, with one whitelisted send path | `src/core/backends/tci/TciClientLink` |
+| The WebSocket under it, replaceable in tests | `src/core/backends/tci/TciTransport` |
 | One control's outstanding request | `src/core/backends/tci/TciControlRequest.h` |
 | The backend | `src/core/backends/tci/TciClientBackend` |
 
 Connect with **Connect by IP > TCI server** and `host` or `host:port`. Without a port it is
-50001, ExpertSDR3's. TCI has no login, so use it on a trusted network.
+50001, ExpertSDR3's. TCI has no login, so use it on a trusted network. AetherSDR's own TCI
+server starts from the same port: a connection to it is refused (`TciOwnListeners`).
 
 ## Rules
 
@@ -36,6 +38,11 @@ Connect with **Connect by IP > TCI server** and `host` or `host:port`. Without a
   (`TX_CHRONO`). `trx:0,true` alone may be the operator at the radio. Without one in 2 s the
   key is withdrawn.
 - An unkey is never gated, and goes out before the socket closes.
+- When the link is lost, no unkey can reach the radio: only the server can stop it, and the
+  operator is told to check. tcid unkeys at once when the connection closes, and when the
+  client falls silent after 2.0 to 3.0 s (measured with a simulated radio, 60 runs,
+  2026-12-29). OpenX6X00 unkeys 500 ms after the last transmit audio (its source; not
+  measured). TCI 2.1 asks nothing of a server here, so another one may not stop at all.
 - Requests for audio that fall 500 ms behind real time end the transmission: an unkey would
   reach the radio as late. Keying then waits until the radio is on receive and a ping comes
   back within 250 ms.
@@ -54,14 +61,15 @@ Connect with **Connect by IP > TCI server** and `host` or `host:port`. Without a
 ## TUNE
 
 `tune` is the server's own carrier, at its `tune_drive` power, and a server need not limit how
-long it lasts (tcid does not). AetherSDR stops it after 15 s, when the TX button goes off and
+long it lasts (tcid stops after 30 s). AetherSDR stops it after 15 s, when the TX button goes off and
 when the session ends. A stop sends `tune:0,false;` and an unkey, and is never gated.
 
 ## Squelch and volume
 
 The squelch level (`sql_level`, -140..0 dB) is shown as 0..100 %, and greyed for a server that
 reports only `sql_enable`. `volume` is the radio's own, shown as the radio's line out; AetherSDR's
-volume on this computer is separate.
+volume on this computer is separate. Its mute (`mute`) is offered once the server has reported
+it; a server that has only the volume leaves the mute button greyed.
 
 ## No split for now
 
@@ -84,15 +92,16 @@ reconnect and a restart.
 
 - **Spectrum.** TCI has it only as raw IQ, which neither server sends. The pan is empty
   and says so (`RadioCapabilities::panWithoutSpectrum`).
-- APF, CW speed, mute.
+- APF, CW speed.
 - A level for NB, NR and ANF, and the manual notch's frequency: TCI 2.1 has only the
   switches (`rx_nb_enable`, `rx_nr_enable`, `rx_anf_enable`, `rx_nf_enable`).
 - Greying a control the server reports but never lets anyone change.
-- Watts: TCI gives power in percent and does not say of how many watts. 100 W is assumed.
+- The radio's rated power: TCI gives the setting in percent and never says of how many watts.
+  It is published as not known; the power meter shows the watts the server reports.
 - A resampler: audio is asked for at 24 kHz, and any other rate is dropped with a warning.
 
 ## Tests
 
-`tci_client_protocol_test` and `tci_client_backend_test`, the latter against a fake server
-on this machine that greets as each of the two servers does. To try it without a radio:
+`tci_client_protocol_test` and `tci_client_backend_test`. Neither opens a socket: the greetings
+of the two servers are fed in through an injected `TciTransport`. To try it without a radio:
 `tcid -m 1 --audio dummy`, then connect to `127.0.0.1:50002`.

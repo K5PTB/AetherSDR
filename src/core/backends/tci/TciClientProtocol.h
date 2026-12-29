@@ -66,6 +66,7 @@ inline constexpr int kSquelchMinDb = -140;       // TCI's range: -140..0
 inline constexpr int kVolumeMinDb = -60;         // TCI's range: -60 (silent)..0
 // The radio's own volume, not AetherSDR's.
 [[nodiscard]] std::optional<QString> volumeCommand(int db);
+[[nodiscard]] QString muteCommand(bool on);
 [[nodiscard]] std::optional<QString> tuneDriveCommand(int receiver, int percent);
 // Keys the transmitter with a steady carrier, until it is sent with false.
 [[nodiscard]] QString tuneCommand(int receiver, bool on);

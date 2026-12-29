@@ -587,7 +587,7 @@ struct RadioCapabilities {
     // that cannot key sets canTransmit=false; the engine guard then denies any
     // keying intent regardless of client requests.
     bool canTransmit = false;
-    double txPowerMaxWatts = 0.0;  // 0 when RX-only
+    double txPowerMaxWatts = 0.0;  // 0 when RX-only, or when the radio does not say
 
     // Optional per-frequency ceilings for radios whose PA rating changes by
     // band. Empty means txPowerMaxWatts applies everywhere. The ranges are
