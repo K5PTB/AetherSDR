@@ -163,7 +163,9 @@ QJsonObject capabilityValue(const RadioCapabilities& capabilities)
             ? QJsonValue(QJsonObject{{QStringLiteral("authority"), receiveAuthority(capabilities.radioSpeakerControl)}})
             : QJsonValue(QJsonValue::Null)},
         {QStringLiteral("canTransmit"), capabilities.canTransmit},
-        {QStringLiteral("maximumTransmitWatts"), capabilities.txPowerMaxWatts},
+        // Null: it transmits, but nothing says with how much.
+        {QStringLiteral("maximumTransmitWatts"), capabilities.canTransmit && capabilities.txPowerMaxWatts <= 0.0
+            ? QJsonValue(QJsonValue::Null) : QJsonValue(capabilities.txPowerMaxWatts)},
         {QStringLiteral("hasTuner"), capabilities.hasTuner},
         {QStringLiteral("hasAmplifier"), capabilities.hasAmplifier},
         {QStringLiteral("extensions"), strings(capabilities.extensionNamespaces)}

@@ -1299,6 +1299,9 @@ public:
                                    QObject* replyContext = nullptr,
                                    const RadioControlCompletion& completion = {},
                                    std::optional<RadioControlSession> expectedSession = {});
+    // The TX button: AetherSDR's transmit switch where the radio has one
+    // (RadioCapabilities::operatorTxSwitch), else the choice of the TX slice.
+    void toggleSliceTransmit(SliceModel* slice);
     ReceiveDispatch requestFullDuplex(bool enabled, QObject* replyContext = nullptr,
                                       const RadioControlCompletion& completion = {});
     ReceiveDispatch requestSliceInventoryRefresh(std::optional<RadioControlSession> expectedSession = {});
@@ -2392,6 +2395,10 @@ public:
     // and every pan COMMAND was refused by a backend that could not resolve the
     // model's id. A round-trip assertion is the cheapest thing that fails when
     // half of a two-way mapping goes missing.
+    QString localPttInterlockMessageForTest(TransmitModel::PttSource source) const
+    {
+        return localPttInterlockMessage(source);
+    }
     int panIndexForBackendIdForTest(const QString& backendPanId)
     {
         return neutralPanIndexFor(backendPanId);

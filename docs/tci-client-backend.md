@@ -22,20 +22,30 @@ server starts from the same port: a connection to it is refused (`TciOwnListener
   that server.
 - **The server owns every setting.** A setter asks; the model moves when the server reports
   the value. TCI does not say when it refuses, so a request that is not reported within
-  2.5 s is undone on screen. A later report wins over that. A filter the radio took
-  differently (its nearest one) is shown at once.
+  2.5 s is undone on screen. A later report wins over that. A filter or a power the radio
+  took differently (its nearest filter, less power on battery) is shown at once.
 - **A control is offered once its value has been reported.** TCI has no list of what a radio
   can do, and a value may first come after `ready`.
-- **Nothing is set while the radio transmits.** A new frequency would move the transmitter.
+- **Nothing is set while transmitting.**
 - One receiver: TCI's receiver 0 is slice 0. The commands carry the receiver number, so
   more can follow.
 
-## Receive only
+## Transmit
 
-The backend declares no transmitter (`canTransmit` is false), and it has no code that could key
-one, set its power or send transmit audio. The whitelist (`isAllowedText`) refuses such a command,
-and `tci_client_protocol_test` pins them by name. The operator can still transmit at the radio;
-receive audio is muted meanwhile.
+- A key is sent once, `trx:0,true,tci;` when the server described an audio stream in its
+  greeting, else `trx:0,true;`. It is never repeated.
+- With audio, the key counts as taken at the server's first request for audio
+  (`TX_CHRONO`). `trx:0,true` alone may be the operator at the radio. Without one in 2 s the
+  key is withdrawn.
+- An unkey is never gated, and goes out before the socket closes.
+- When the link is lost, no unkey can reach the radio: only the server can stop it, and the
+  operator is told to check. tcid unkeys at once when the connection closes, and when the
+  client falls silent after 2.0 to 3.0 s (measured with a simulated radio, 60 runs,
+  2026-12-29). OpenX6X00 unkeys 500 ms after the last transmit audio (its source; not
+  measured). TCI 2.1 asks nothing of a server here, so another one may not stop at all.
+- Requests for audio that fall 500 ms behind real time end the transmission: an unkey would
+  reach the radio as late. Keying then waits until the radio is on receive and a ping comes
+  back within 250 ms.
 
 ## Where servers differ
 
@@ -48,6 +58,12 @@ receive audio is muted meanwhile.
 | Filter request | a width only: the edges come back where tcid puts them | both edges | what the server reports |
 | Audio | only with a sound device | always | the greeting's `audio_*` lines decide |
 
+## TUNE
+
+`tune` is the server's own carrier, at its `tune_drive` power, and a server need not limit how
+long it lasts (tcid stops after 30 s). AetherSDR stops it after 15 s, when the TX button goes off and
+when the session ends. A stop sends `tune:0,false;` and an unkey, and is never gated.
+
 ## Squelch and volume
 
 The squelch level (`sql_level`, -140..0 dB) is shown as 0..100 %, and greyed for a server that
@@ -55,15 +71,33 @@ reports only `sql_enable`. `volume` is the radio's own, shown as the radio's lin
 volume on this computer is separate. Its mute (`mute`) is offered once the server has reported
 it; a server that has only the volume leaves the mute button greyed.
 
+## No split for now
+
+AetherSDR's split creates a second slice and moves transmit to it. There is one receiver here, so
+one slice, and VFO B is not emulated as another: it could not be listened to. The Split button is
+greyed, and `split_enable` is never sent. While the server reports it on, nothing is keyed from
+here: the radio would transmit on VFO B, which is not shown. Not excluded for good: it needs a
+way to fit AetherSDR's split.
+
+## The TX button
+
+There is one slice, so its TX button is AetherSDR's own transmit switch
+(`RadioCapabilities::operatorTxSwitch`). Off, every key from AetherSDR is refused with the
+reason, and an over in progress is unkeyed. Nothing is sent to change the radio: its own PTT
+and other clients of the server still transmit. Only the button turns it on again. A program
+that asks AetherSDR for the TX slice is refused, and the switch is remembered for each radio over a
+reconnect and a restart.
+
 ## Not there yet
 
 - **Spectrum.** TCI has it only as raw IQ, which neither server sends. The pan is empty
   and says so (`RadioCapabilities::panWithoutSpectrum`).
-- Transmit, and with it power, TUNE, CW text and split.
-- APF.
+- APF, CW speed.
 - A level for NB, NR and ANF, and the manual notch's frequency: TCI 2.1 has only the
   switches (`rx_nb_enable`, `rx_nr_enable`, `rx_anf_enable`, `rx_nf_enable`).
 - Greying a control the server reports but never lets anyone change.
+- The radio's rated power: TCI gives the setting in percent and never says of how many watts.
+  It is published as not known; the power meter shows the watts the server reports.
 - A resampler: audio is asked for at 24 kHz, and any other rate is dropped with a warning.
 
 ## Tests

@@ -8499,6 +8499,9 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
     // session history rather than on the connected radio.
     if (m_appletPanel && m_appletPanel->txApplet()) {
         m_appletPanel->txApplet()->setRadioSideDspAvailable(radioSideDsp);
+        m_appletPanel->txApplet()->setTunePowerOffered(
+            !connected || !caps.transmitDriveControl || caps.transmitDriveControl->tunePowerSettable,
+            tr("This radio's TUNE power is set on the radio itself"));
     }
 
     // ── APF on the P/CW pane's CW face (#4879) ──────────────────────────────
