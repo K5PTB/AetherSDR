@@ -971,6 +971,11 @@
   "split": "",
   "confidence": "high"
  },
+ "core/TciOwnListeners.h": {
+  "tag": "universal",
+  "note": "Ports on which this process's own TCI servers listen, so that a connection to a TCI server is not made to AetherSDR itself",
+  "confidence": "high"
+ },
  "core/TciServer.h": {
   "tag": "mixed(flex)",
   "note": "TCI WebSocket server for WSJT-X et al: protocol surface is canonical radio state, but audio/IQ rides Flex DAX",

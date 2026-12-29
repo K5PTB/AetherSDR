@@ -1373,6 +1373,9 @@ private:
     void setPaTempDisplayUnit(bool useFahrenheit);
     void setPanadapterConnectionAnimation(bool visible, const QString& label = {});
     void finishPanadapterConnectionAnimation();
+    // A radio that sends no spectrum never delivers the first frame the connecting
+    // overlay waits for: end it on connect and say on the pan why it stays empty.
+    void syncNoSpectrumNotice(bool connected);
 
     // HL2 first-connect WDSP setup dialog (#5052). arm() is called from every
     // dspSetupProgress and only starts a delay; show() builds the window if the

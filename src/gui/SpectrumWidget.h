@@ -230,6 +230,9 @@ public:
     void setKiwiSdrConnectionOverlay(bool visible,
                                      const QString& detail = {},
                                      const QString& title = {});
+    // The card on a pan whose radio sends no spectrum (RadioCapabilities::panWithoutSpectrum);
+    // an empty reason takes it away.
+    void setNoSpectrumNotice(const QString& reason);
     void upsertOverlayMessage(PanadapterOverlayMessage message);
     bool removeOverlayMessage(const QString& id);
     void clearOverlayMessages();

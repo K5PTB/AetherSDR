@@ -56,4 +56,11 @@ inline void applyFloor(const QList<SliceModel*>& slices, const QString& panId,
         slice->applyDisplayAutoSquelchLevel(level);
     }
 }
+// What of the radio's own squelch can be set from here (RadioCapabilities::squelchControl).
+inline bool squelchLevelOffered(const RadioModel* radio)
+{
+    return !radio || !radio->isConnected()
+        || radio->backendCapabilities().squelchControl.value_or(RadioCapabilities::SquelchControl{}).level;
+}
+
 } // namespace AetherSDR::DisplaySquelchRouting

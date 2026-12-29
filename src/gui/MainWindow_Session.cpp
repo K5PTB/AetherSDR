@@ -2767,6 +2767,8 @@ void MainWindow::wirePanLifecycle()
             applet->spectrumWidget()->setConnectionAnimationVisible(
                 true, m_panadapterConnectionAnimationLabel);
         }
+        // A pan can arrive after the connect edge that raised the notice.
+        syncNoSpectrumNotice(m_radioModel.isConnected());
         connect(pan, &PanadapterModel::infoChanged,
                 applet->spectrumWidget(), &SpectrumWidget::observeFrequencyRange);
         connect(applet->spectrumWidget(), &SpectrumWidget::panGeometryResyncNeeded,

@@ -27,6 +27,7 @@
 #include "core/backends/icom/IcomCivBackend.h"  // Icom networked radios (family "icom")
 #ifdef HAVE_WEBSOCKETS
 #include "core/backends/aetherd/RemoteEngineBackend.h"  // remote aetherd engines (family "aetherd")
+#include "core/backends/tci/TciClientBackend.h"  // TCI servers (family "tci")
 #endif
 #include "core/backends/icom/IcomCredentials.h"  // password: keychain, never settings
 #include "core/backends/icom/IcomSettings.h"     // host/user/ports (Principle V)
@@ -784,6 +785,17 @@ std::unique_ptr<IRadioBackend> RadioModel::makeBackend(const QString& family,
 #else
         qWarning() << "RadioModel: remote-engine backend requested but this build has no Qt WebSockets";
         *unavailableReason = tr("This build has no Qt WebSockets, so it cannot reach a remote engine.");
+        return nullptr;
+#endif
+    }
+    // Any radio behind a TCI 2.1 server (docs/tci-client-backend.md). A pure seam backend
+    // like Icom; the server owns every setting, so no ClientSettingsDomains.
+    if (family.compare(QLatin1String("tci"), Qt::CaseInsensitive) == 0) {
+#ifdef HAVE_WEBSOCKETS
+        return std::make_unique<tci::TciClientBackend>();
+#else
+        qWarning() << "RadioModel: TCI backend requested but this build has no Qt WebSockets";
+        *unavailableReason = tr("This build has no Qt WebSockets, so it cannot reach a TCI server.");
         return nullptr;
 #endif
     }

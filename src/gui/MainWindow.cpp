@@ -2065,9 +2065,10 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_titleBar, &TitleBar::lineoutMuteChanged, this, [this](bool muted) {
         // Both paths where the radio has a line out (#4665); a radio without
         // one has only this computer's output to mute (MixerControlAvailability.h).
+        const auto lineoutControl = m_radioModel.backendCapabilities().lineoutControl;
         const bool lineout = lineoutControlsAvailable(
-            m_radioModel.isConnected(), m_radioModel.hasCommandPlane(),
-            m_radioModel.backendCapabilities().lineoutControl.has_value());
+            m_radioModel.isConnected(), m_radioModel.hasCommandPlane(), lineoutControl.has_value())
+            && (!lineoutControl || lineoutControl->mute);
         const bool pcAudio = AppSettings::instance()
             .value("PcAudioEnabled", "True").toString() == "True";
         if (!lineout && !pcAudio) {
@@ -7055,6 +7056,7 @@ void MainWindow::onConnectionStateChanged(bool connected)
     }
 
     updateExperimentalRadioSupport(connected);
+    syncNoSpectrumNotice(connected);
     // The link flag is per radio: reread it for the session's radio on each edge.
     reloadLinkPanDisplayRates();
 
@@ -7930,6 +7932,23 @@ void MainWindow::finishPanadapterConnectionAnimation()
     }
 
     setPanadapterConnectionAnimation(false);
+}
+
+void MainWindow::syncNoSpectrumNotice(bool connected)
+{
+    const auto without = m_radioModel.backendCapabilities().panWithoutSpectrum;
+    const bool noSpectrum = connected && without.has_value();
+    if (noSpectrum) {
+        setPanadapterConnectionAnimation(false);
+    }
+    if (!m_panStack) {
+        return;
+    }
+    for (auto* applet : m_panStack->allApplets()) {
+        if (applet && applet->spectrumWidget()) {
+            applet->spectrumWidget()->setNoSpectrumNotice(noSpectrum ? without->reason : QString());
+        }
+    }
 }
 
 void MainWindow::syncMemorySpot(int memoryIndex)

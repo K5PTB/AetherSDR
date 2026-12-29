@@ -6111,6 +6111,13 @@ QWidget* RadioSetupDialog::buildAudioTab()
             w->setToolTip(reason);
             w->setAccessibleDescription(reason);
         }
+        const auto control = m_model->backendCapabilities().lineoutControl;
+        if (m_model->isConnected() && control && !control->mute) {
+            const QString noMute = QStringLiteral("Unavailable: this radio takes a volume from AetherSDR, but no mute.");
+            lineoutMute->setEnabled(false);
+            lineoutMute->setToolTip(noMute);
+            lineoutMute->setAccessibleDescription(noMute);
+        }
     };
     applyLineoutAvailability();
     connect(m_model, &RadioModel::connectionStateChanged, lineoutMute,

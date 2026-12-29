@@ -112,6 +112,9 @@ struct ReceiveDspControl {
     SliceFrequencyControl::Authority authority{SliceFrequencyControl::Authority::Unknown};
     // Largest |RIT offset| slice.setRit admits; 0 = RIT is not offered headless.
     int maximumRitOffsetHz = 0;
+    // Features that are switched here while their level stays at the radio.
+    QList<Feature> switchOnly;
+    bool takesLevel(Feature feature) const { return !switchOnly.contains(feature); }
     bool supports(Feature feature, const QString& mode) const
     {
         const auto restriction = featureModes.constFind(feature);
@@ -400,6 +403,13 @@ enum class FmTonePresentation {
     return modes;
 }
 
+// Engaged by a backend whose pan is only the slice's place on screen: no spectrum frame
+// will ever arrive. The connecting overlay then must not wait for a first frame, and the
+// empty pan says why it is empty.
+struct PanWithoutSpectrum {
+    QString reason;                // shown to the operator, translated
+};
+
 // The self-declared feature set of a connected radio (aetherd RFC §4.1
 // `welcome`, §5.5 Q1): a typed core profile plus a namespaced `extensions` bag.
 // Clients render against what the radio reports instead of assuming a Flex.
@@ -442,6 +452,9 @@ struct RadioCapabilities {
     std::optional<PanDisplayControl> panDisplayControl;
     std::optional<PanLifecycleControl> panLifecycleControl;
     QVector<int> sampleRatesHz;    // supported per-receiver sample rates (Hz)
+
+    // See PanWithoutSpectrum. Absent = spectrum frames will arrive.
+    std::optional<PanWithoutSpectrum> panWithoutSpectrum;
 
     // What this radio's panadapter span and vertical axis are made of, as two
     // per-feature records (#5262 M2). ABSENT MEANS "no backend has been read",
@@ -1028,6 +1041,9 @@ struct RadioCapabilities {
     // The radio accepts manual SQL in CW/data modes and owns its persistence.
     // False preserves the existing mode-specific client squelch policy.
     bool hasModeIndependentSquelch = false;
+    // What of the radio's own squelch can be set from here; the rest is greyed. Absent: both.
+    struct SquelchControl { bool enable = true; bool level = true; };
+    std::optional<SquelchControl> squelchControl;
     // The squelch level's place on the pan axis. Absent: no SQL line, no Auto SQL.
     std::optional<SquelchLevelScale> squelchLevelScale;
     // Modes in which the backend reports whether its squelch gate is open, by
@@ -1049,7 +1065,8 @@ struct RadioCapabilities {
     // The radio's own line-out mixer (Flex by its command plane; otherwise
     // IRadioBackend::setLineoutGain / setLineoutMute must apply it). Absent: the
     // radio has no line out, so `mixer lineout` text reaches nothing (#4665).
-    struct LineoutControl {};
+    // mute: it can be muted apart from its level.
+    struct LineoutControl { bool mute = true; };
     std::optional<LineoutControl> lineoutControl;
     // Automatic session selection and disconnect restore of the radio's
     // network modulation inputs (LAN/WLAN), with a per-radio opt-out (#7658).
