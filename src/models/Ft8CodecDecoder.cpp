@@ -219,9 +219,12 @@ QJsonObject Ft8CodecDecoder::wanted(const Ft8DecoderSlot& slot) const
         {QStringLiteral("ap_width_hz"), ft8ApWidthHz(multi, slot.dialMhz)},
         {QStringLiteral("live_audio"), !sendWhole()},
         {QStringLiteral("busy_events"), true},
-        {QStringLiteral("multithreaded_ft8"), multi},
-        {QStringLiteral("ft8_threads"), std::clamp(mt.threads, 0, 12)},
     };
+    // Only to a decoder that says it has it: another one may read "off" as one thread, and be late.
+    if (info().multithread) {
+        o.insert(QStringLiteral("multithreaded_ft8"), multi);
+        o.insert(QStringLiteral("ft8_threads"), std::clamp(mt.threads, 0, 12));
+    }
     if (multi) {
         o.insert(QStringLiteral("my_b_call"), Ft8Message::baseCall(m_settings.myCall));
         o.insert(QStringLiteral("his_b_call"), dx.isEmpty() ? QString() : Ft8Message::baseCall(dx));

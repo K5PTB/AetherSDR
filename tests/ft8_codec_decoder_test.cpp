@@ -238,6 +238,8 @@ void testWholeSlots(const QString& log)
     r.decoder.beginSlot(slotAt(3, Ft8Mode::Ft4));
     check(r.events.filter(QStringLiteral("doesn't decode FT4")).size() == 1, "whole slots: a mode it lacks is reported once");
     check(r.log().filter(QRegularExpression(QStringLiteral("^audio "))) == QStringList({"audio 180000"}), "whole slots: one full slot, none of the dropped one");
+    check(!r.log().join(QLatin1Char('\n')).contains(QLatin1String("threads")) && r.log().filter(QStringLiteral("multithreaded_ft8")).isEmpty(),
+          "whole slots: a decoder without the multithreaded one picks its own threads");
     qunsetenv("FT8_FAKE_WHOLE");
     QFile::remove(r.settings.program);
 }
