@@ -410,6 +410,13 @@ struct PanWithoutSpectrum {
     QString reason;                // shown to the operator, translated
 };
 
+// Engaged by a one-slice radio whose TX button is AetherSDR's own transmit switch
+// (IRadioBackend::requestOperatorTxSwitch): off, the backend reports the slice as not the
+// TX slice and refuses every key from this client. The radio itself is not changed.
+struct OperatorTxSwitch {
+    QString offReason;             // told when something tries to transmit; translated
+};
+
 // The self-declared feature set of a connected radio (aetherd RFC §4.1
 // `welcome`, §5.5 Q1): a typed core profile plus a namespaced `extensions` bag.
 // Clients render against what the radio reports instead of assuming a Flex.
@@ -599,7 +606,7 @@ struct RadioCapabilities {
     // that cannot key sets canTransmit=false; the engine guard then denies any
     // keying intent regardless of client requests.
     bool canTransmit = false;
-    double txPowerMaxWatts = 0.0;  // 0 when RX-only
+    double txPowerMaxWatts = 0.0;  // 0 when RX-only, or when the radio does not say
 
     // Optional per-frequency ceilings for radios whose PA rating changes by
     // band. Empty means txPowerMaxWatts applies everywhere. The ranges are
@@ -622,6 +629,8 @@ struct RadioCapabilities {
         // IRadioBackend::setTunePower() re-applies drive to a TUNE carrier in
         // progress. False: tune power reaches the backend only at key-down.
         bool tunePowerAppliesLive = false;
+        // False: the TUNE power is set on the radio, and AetherSDR's slider is greyed.
+        bool tunePowerSettable = true;
     };
     std::optional<TransmitDriveControl> transmitDriveControl;
     // IRadioBackend::setTransmitDriveCeiling() is honored: the backend turns
@@ -1112,6 +1121,8 @@ struct RadioCapabilities {
         ChangeWhileKeyed changeWhileKeyed{ChangeWhileKeyed::Allowed};
     };
     std::optional<TxSliceControl> txSliceControl;
+    // See OperatorTxSwitch. Absent = the TX button chooses the TX slice.
+    std::optional<OperatorTxSwitch> operatorTxSwitch;
 
     // Reachable RX filter widths in Hz; empty = continuous or unknown (the UI keeps
     // its configurable list). Set by radios with a short fixed IF set (IC-705

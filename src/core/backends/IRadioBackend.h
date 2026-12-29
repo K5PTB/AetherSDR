@@ -815,6 +815,12 @@ public:
         if (current && !current()) { return ReceiveDispatch::Unsupported; }
         return requestSliceControl(sliceId, {SliceControlRequest::Field::TxSlice, enabled});
     }
+    // The operator's own TX switch, for a backend that declares
+    // RadioCapabilities::operatorTxSwitch. Only the TX button calls it. A program that
+    // wants to transmit asks for the TX slice instead (requestTxSlice), which such a
+    // backend refuses while the switch is off.
+    virtual ReceiveDispatch requestOperatorTxSwitch(bool on)
+    { Q_UNUSED(on); return ReceiveDispatch::Unsupported; }
     virtual ReceiveDispatch requestFullDuplex(bool, const RadioControlCompletion& = {},
                                               const RadioControlFence& = {})
     { return ReceiveDispatch::Unsupported; }

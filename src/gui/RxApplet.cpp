@@ -535,7 +535,8 @@ void RxApplet::buildUI()
             " padding: 0px; margin: 0px; }"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.3}}; }");
         connect(m_txBadge, &QPushButton::clicked, this, [this] {
-            if (m_slice) m_slice->setTxSlice(!m_slice->isTxSlice());
+            if (m_slice && m_radioModel) { m_radioModel->toggleSliceTransmit(m_slice); }
+            else if (m_slice) { m_slice->setTxSlice(!m_slice->isTxSlice()); }
         });
         m_freqRow->addWidget(m_txBadge);
         m_freqRow->addSpacing(4);

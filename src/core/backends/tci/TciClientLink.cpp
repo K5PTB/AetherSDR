@@ -23,8 +23,10 @@ TciClientLink::TciClientLink(QObject* parent, std::unique_ptr<TciTransport> tran
     });
     connect(t, &TciTransport::textReceived, this, &TciClientLink::onText);
     connect(t, &TciTransport::binaryReceived, this, &TciClientLink::onBinary);
-    connect(t, &TciTransport::pong, this, [this] {
-        if (!m_closing) { m_heard.start(); }
+    connect(t, &TciTransport::pong, this, [this](int elapsedMs) {
+        if (m_closing) { return; }
+        m_heard.start();
+        emit roundTrip(elapsedMs);
     });
     connect(t, &TciTransport::lost, this, [this](const QString& error) {
         lose(error.isEmpty() ? tr("The TCI server closed the connection.")
@@ -48,8 +50,17 @@ void TciClientLink::open(const QUrl& url)
 
 void TciClientLink::close()
 {
-    if (usable() && m_audioReceiver) { send(audioStopCommand(*m_audioReceiver)); }
+    if (usable()) {
+        if (m_tuning) {
+            send(tuneCommand(*m_tuning, false));
+            send(unkeyCommand(*m_tuning));
+        }
+        if (m_keyed) { send(unkeyCommand(*m_keyed)); }
+        if (m_audioReceiver) { send(audioStopCommand(*m_audioReceiver)); }
+    }
     m_closing = true;
+    m_tuning.reset();
+    m_keyed.reset();
     m_ping.stop();
     m_transport->close();
 }
@@ -77,13 +88,51 @@ bool TciClientLink::startAudio(int receiver)
     return true;
 }
 
+bool TciClientLink::requestKey(int receiver, bool withAudio)
+{
+    if (!send(keyCommand(receiver, withAudio))) { return false; }
+    m_keyed = receiver;
+    m_keyedWithAudio = withAudio;
+    return true;
+}
+
+bool TciClientLink::requestUnkey(int receiver)
+{
+    const bool sent = send(unkeyCommand(receiver));
+    m_keyed.reset();
+    return sent;
+}
+
+bool TciClientLink::requestTune(int receiver, bool on)
+{
+    // Outstanding before it is sent, and until a stop has gone out: close() then stops it.
+    if (on) { m_tuning = receiver; }
+    const bool sent = send(tuneCommand(receiver, on));
+    if (sent != on) { m_tuning.reset(); }
+    return sent;
+}
+
+bool TciClientLink::sendTxAudio(int receiver, const std::vector<float>& mono, int channels)
+{
+    if (m_keyed != receiver || !m_keyedWithAudio || !usable()) { return false; }
+    const auto frame = encodeTxAudio(receiver, mono, channels);
+    if (!frame) { return false; }
+    m_transport->sendBinary(*frame);
+    return true;
+}
+
+void TciClientLink::pingNow()
+{
+    if (usable()) { m_transport->ping(); }
+}
+
 void TciClientLink::onPingTimer()
 {
     if (m_heard.isValid() && m_heard.elapsed() > kSilentMs) {
         lose(tr("The TCI server stopped answering."));
         return;
     }
-    if (usable()) { m_transport->ping(); }
+    pingNow();
 }
 
 void TciClientLink::onText(const QString& text)
@@ -102,6 +151,10 @@ void TciClientLink::onBinary(const QByteArray& frame)
 {
     if (m_closing) { return; }
     m_heard.start();
+    if (const auto request = parseTxChrono(frame)) {
+        emit txRequested(*request);
+        return;
+    }
     const auto audio = parseAudio(frame);
     if (audio && audio->type != kTypeRxAudio) { return; }
     // Played at the wrong rate it is an octave off, and there is no resampler here.

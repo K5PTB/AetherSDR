@@ -33,6 +33,7 @@ void TciWebSocketTransport::open(const QUrl& url) { m_socket->open(url); }
 bool TciWebSocketTransport::isOpen() const { return m_socket->isValid(); }
 QHostAddress TciWebSocketTransport::peerAddress() const { return m_socket->peerAddress(); }
 void TciWebSocketTransport::sendText(const QString& text) { m_socket->sendTextMessage(text); }
+void TciWebSocketTransport::sendBinary(const QByteArray& frame) { m_socket->sendBinaryMessage(frame); }
 void TciWebSocketTransport::ping() { m_socket->ping(); }
 void TciWebSocketTransport::abort() { m_socket->abort(); }
 

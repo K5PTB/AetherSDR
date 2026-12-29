@@ -4032,6 +4032,12 @@ QString RadioModel::localPttInterlockMessage(TransmitModel::PttSource source) co
     }
 
     auto* s = txSlice();
+    // The operator's switch holds for every source, CAT and DAX included.
+    if (!s && m_backend) {
+        if (const auto txSwitch = backendCapabilities().operatorTxSwitch) {
+            return txSwitch->offReason;
+        }
+    }
     if (const QString message = transmitInhibitMessageForSlice(s);
         !message.isEmpty()) {
         return message;
@@ -6308,6 +6314,10 @@ bool RadioModel::refuseKeyInReceiveOnlyMode()
     }
 
     SliceModel* s = txSlice();
+    // The operator's own transmit switch is off (OperatorTxSwitch).
+    if (const auto txSwitch = backendCapabilities().operatorTxSwitch; txSwitch && !s) {
+        return refuseKeyWithInterlock(txSwitch->offReason, QStringLiteral("operator-tx-off"));
+    }
     const QString mode = s ? s->mode() : QString();
     if (!AetherSDR::modeIsReceiveOnly(backendCapabilities(), mode))
         return true;

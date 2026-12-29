@@ -26,6 +26,7 @@ public:
     [[nodiscard]] virtual bool isOpen() const = 0;
     [[nodiscard]] virtual QHostAddress peerAddress() const = 0;
     virtual void sendText(const QString& text) = 0;
+    virtual void sendBinary(const QByteArray& frame) = 0;
     virtual void ping() = 0;
     // What was sent goes out first.
     virtual void close() = 0;
@@ -54,6 +55,7 @@ public:
     [[nodiscard]] bool isOpen() const override;
     [[nodiscard]] QHostAddress peerAddress() const override;
     void sendText(const QString& text) override;
+    void sendBinary(const QByteArray& frame) override;
     void ping() override;
     void close() override;
     void abort() override;

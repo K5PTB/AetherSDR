@@ -44,6 +44,7 @@ inline constexpr qsizetype kMaxTextBytes = 64 * 1024;
 [[nodiscard]] QString audioStartCommand(int receiver);
 [[nodiscard]] QString audioStopCommand(int receiver);
 [[nodiscard]] QString rxSensorsCommand(int intervalMs);
+[[nodiscard]] QString txSensorsCommand(int intervalMs);
 [[nodiscard]] std::optional<QString> vfoCommand(int receiver, qint64 hz);
 [[nodiscard]] std::optional<QString> modulationCommand(int receiver, const QString& name);
 [[nodiscard]] std::optional<QString> filterCommand(int receiver, int lowHz, int highHz);
@@ -57,6 +58,7 @@ constexpr int kNoiseControls = 4;
 [[nodiscard]] QString noiseCommand(NoiseControl which, int receiver, bool on);
 [[nodiscard]] QString offsetEnableCommand(Offset which, int receiver, bool on);
 [[nodiscard]] std::optional<QString> offsetCommand(Offset which, int receiver, int hz);
+[[nodiscard]] std::optional<QString> driveCommand(int receiver, int percent);
 [[nodiscard]] QString lockCommand(int receiver, bool on);
 [[nodiscard]] QString squelchCommand(int receiver, bool on);
 inline constexpr int kSquelchMinDb = -140;       // TCI's range: -140..0
@@ -65,9 +67,25 @@ inline constexpr int kVolumeMinDb = -60;         // TCI's range: -60 (silent)..0
 // The radio's own volume, not AetherSDR's.
 [[nodiscard]] std::optional<QString> volumeCommand(int db);
 [[nodiscard]] QString muteCommand(bool on);
+[[nodiscard]] std::optional<QString> tuneDriveCommand(int receiver, int percent);
+// Keys the transmitter with a steady carrier, until it is sent with false.
+[[nodiscard]] QString tuneCommand(int receiver, bool on);
+// Keys the transmitter. withAudio: the transmit audio comes from this client
+// (`trx:N,true,tci;`), else from wherever the radio takes it (`trx:N,true;`).
+[[nodiscard]] QString keyCommand(int receiver, bool withAudio);
+[[nodiscard]] QString unkeyCommand(int receiver);
 
-// Exactly the texts the builders above can make. The link refuses anything else, so no
-// text that keys a transmitter or sets its power can go out.
+// CW text for the radio's own keyer. ':' ',' and ';' go out as TCI's stand-ins ^ ~ *.
+inline constexpr int kCwTextMax = 250;      // characters in one cw_macros
+struct CwText {
+    std::optional<QString> command;         // the line, or std::nullopt with...
+    QString rejection;                      // ...the operator-facing reason
+};
+[[nodiscard]] CwText cwMacrosCommand(int receiver, const QString& text);
+[[nodiscard]] QString cwMacrosStopCommand();
+
+// Exactly the texts the builders above can make. The link refuses anything else, so a
+// keying text can only ever be one of those above.
 [[nodiscard]] bool isAllowedText(const QString& text);
 
 // ---- Binary audio ----
@@ -75,7 +93,10 @@ inline constexpr int kVolumeMinDb = -60;         // TCI's range: -60 (silent)..0
 inline constexpr quint32 kSampleRateHz = 24000;      // what audioFormatCommands() asks for
 inline constexpr quint32 kFormatFloat32 = 3;
 inline constexpr quint32 kTypeRxAudio = 1;
+inline constexpr quint32 kTypeTxAudio = 2;
+inline constexpr quint32 kTypeTxChrono = 3;
 inline constexpr quint32 kMaxAudioSamples = 16384;   // in one received frame
+inline constexpr quint32 kMaxTxSamples = 4096;       // in one transmit request
 
 struct AudioFrame {
     int receiver = 0;
@@ -86,6 +107,20 @@ struct AudioFrame {
 // float32 with one or two channels, the payload exactly the length the header gives, and
 // every sample finite.
 [[nodiscard]] std::optional<AudioFrame> parseAudio(QByteArrayView frame);
+
+struct TxRequest {
+    int receiver = 0;
+    int frames = 0;                         // samples per channel
+    int channels = 1;
+};
+// The server's TX_CHRONO: the header alone, in the format we asked for.
+[[nodiscard]] std::optional<TxRequest> parseTxChrono(QByteArrayView frame);
+
+// The answer to a TX_CHRONO, `mono` copied to each channel. A non-finite sample goes out
+// as silence, the rest clamped to [-1, 1]. std::nullopt for a size no request can have.
+[[nodiscard]] std::optional<QByteArray> encodeTxAudio(int receiver, const std::vector<float>& mono,
+                                                      int channels);
+[[nodiscard]] QByteArray encodeHeader(const TciAudioHeader& header);
 
 // ---- Vocabulary ----
 
