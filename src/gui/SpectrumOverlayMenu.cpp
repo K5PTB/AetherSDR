@@ -1,4 +1,5 @@
 #include "SpectrumOverlayMenu.h"
+#include "CapabilityGrey.h"
 #include "FrontEndOverloadIndicator.h"
 #include "core/TxKeyingMarker.h"
 #include "ActivePlanBand.h"
@@ -300,7 +301,8 @@ static const QString kMenuBtnNormal =
     "border: 1px solid rgba(255, 255, 255, 40); border-radius: 2px; "
     "color: #c8d8e8; font-size: 11px; font-weight: bold; }"
     "QPushButton:hover { background: rgba(0, 112, 192, 180); "
-    "border: 1px solid #0090e0; }";
+    "border: 1px solid #0090e0; }"
+    "QPushButton:disabled { color: #6a7480; }";
 
 static const QString kMenuBtnActive =
     "QPushButton { background: rgba(0, 112, 192, 180); "
@@ -1408,6 +1410,7 @@ void SpectrumOverlayMenu::refreshAntennaCombo()
     }
     setRxAntennaComboToken(cur);
     updateLoopButtonVisibility();
+    applyRxAntennaGrey();
 }
 
 void SpectrumOverlayMenu::setRxAntennaComboToken(const QString& token)
@@ -2022,6 +2025,26 @@ void SpectrumOverlayMenu::buildDisplayPanel()
             "preset 4; presets 1-3 are left as you set them."));
         rebuildScopeModeButtons();
         grid->addWidget(m_scopeModeRow, row, 0, 1, 4);
+        ++row;
+    }
+
+    // TEMPORARY (X6200 firmware PR demo): switch between the modified firmware's
+    // raw spectrum and the Panel's processed one, to show the difference. X6200
+    // only, like the Scope row above; no stylesheet, as m_autoRfGainCheck.
+    {
+        m_x6200RawCheck = new QCheckBox(tr("Enable X6200 raw spectrum"));
+        m_x6200RawCheck->setObjectName(QStringLiteral("displayX6200RawCheck"));
+        m_x6200RawCheck->setChecked(true);
+        m_x6200RawCheck->setToolTip(tr(
+            "Ticked: the radio's raw spectrum (modified OpenX6X00 firmware).\n"
+            "Cleared: the processed spectrum the radio draws on its own screen.\n"
+            "Has no effect on stock firmware, which has only the processed one."));
+        m_x6200RawCheck->setAccessibleName(tr("Enable X6200 raw spectrum"));
+        m_x6200RawCheck->setVisible(false);
+        connect(m_x6200RawCheck, &QCheckBox::toggled, this, [this](bool on) {
+            emit x6200RawSpectrumChanged(on);
+        });
+        grid->addWidget(m_x6200RawCheck, row, 0, 1, 4);
         ++row;
     }
 
@@ -3240,9 +3263,14 @@ void SpectrumOverlayMenu::applyAutoRfGainToSlider(bool autoOn)
         return;
     }
     const bool armed = autoOn && m_autoRfGainCheck && m_autoRfGainCheck->isVisible();
-    m_rfGainSlider->setEnabled(!armed);
+    const QString locked = receiveLockText(tr("RF gain"));
+    m_rfGainSlider->setEnabled(!armed && locked.isEmpty());
     if (!armed) {
         applyRfGainRangeText();
+        if (!locked.isEmpty()) {
+            m_rfGainSlider->setAccessibleDescription(locked);
+            m_rfGainSlider->setToolTip(locked);
+        }
         return;
     }
     // THE REASON ON THE ACCESSIBLE CHANNEL FIRST, then the tooltip: a tooltip
@@ -3257,6 +3285,54 @@ void SpectrumOverlayMenu::applyAutoRfGainToSlider(bool autoOn)
         "This shows what the radio is running: your setting minus "
         "whatever Auto is holding down.\n"
         "Untick Auto to change it."));
+    if (!locked.isEmpty()) {
+        m_rfGainSlider->setAccessibleDescription(locked);
+        m_rfGainSlider->setToolTip(locked);
+    }
+}
+
+QString SpectrumOverlayMenu::receiveLockText(const QString& controlName) const
+{
+    return m_receiveLockReason.isEmpty() ? QString() : m_receiveLockReason.arg(controlName);
+}
+
+void SpectrumOverlayMenu::setOfferedControls(bool addReceiveSlice, bool swrSweep,
+                                             bool antennaSelection)
+{
+    m_antennaSelectionOffered = antennaSelection;
+    applyRxAntennaGrey();
+    if (!m_menuBtns.isEmpty()) {
+        setCapabilityGrey(m_menuBtns[kBtnAddRx], !addReceiveSlice,
+                          tr("This radio has one receiver"));
+    }
+    // The sweep retunes under a tune carrier; Clear and Save CSV are local and stay
+    // as they are.
+    const QString sweepReason = tr("AetherSDR's SWR sweep is not available on this radio");
+    setCapabilityGrey(m_swrStartBtn, !swrSweep, sweepReason);
+    setCapabilityGrey(m_swrRangeCheck, !swrSweep, sweepReason);
+}
+
+// A radio with one antenna port and no port list (the X6200): the RX ANT combo
+// has nothing to pick unless a Kiwi receiver or a station switch is on offer.
+// Greyed instead of refused on a pick (AntennaChoiceGate.h).
+void SpectrumOverlayMenu::applyRxAntennaGrey()
+{
+    const bool virtualAntennas = m_kiwiSdrManager
+        && !m_kiwiSdrManager->virtualAntennaTokens().isEmpty();
+    const bool station = m_radioModel && m_radioModel->hasStationAntennas();
+    setCapabilityGrey(m_rxAntCmb, !m_antennaSelectionOffered && !virtualAntennas && !station,
+                      tr("This radio has one antenna port"));
+}
+
+void SpectrumOverlayMenu::setReceiveControlsLockedReason(const QString& sentenceWithPercentOne)
+{
+    if (sentenceWithPercentOne == m_receiveLockReason) {
+        return;
+    }
+    m_receiveLockReason = sentenceWithPercentOne;
+    // Re-derive from Auto's state, so what the lock covered comes back right.
+    applyAutoRfGainToSlider(m_autoRfGainCheck && m_autoRfGainCheck->isChecked());
+    refreshFrontEndButtons();
 }
 
 // Both channels describe the range the backend published (setRfGainRange), so a
@@ -3484,10 +3560,11 @@ void SpectrumOverlayMenu::refreshFrontEndButtons()
         return;
 
     const auto apply = [](QWidget* row, QPushButton* btn, const QStringList& labels,
-                          int step, const QString& what, const QString& unavailable = {}) {
+                          int step, const QString& what, const QString& locked,
+                          const QString& unavailable = {}) {
         const bool available = labels.size() > 1;
         const bool present = available || (labels.size() == 1 && !unavailable.isEmpty());
-        btn->setEnabled(available);
+        btn->setEnabled(available && locked.isEmpty());
         row->setVisible(present);
         if (!present)
             return;
@@ -3497,14 +3574,18 @@ void SpectrumOverlayMenu::refreshFrontEndButtons()
         // convention the backend publishes its label list in.
         QSignalBlocker b(btn);
         btn->setChecked(step > 0);
-        btn->setToolTip(!available ? unavailable : QStringLiteral("Receive %1 — %2.\nClick to step through: %3")
+        // The lock wins over the stage's own text; both channels, and the
+        // description is cleared again when the lock lifts.
+        btn->setAccessibleDescription(locked);
+        btn->setToolTip(!locked.isEmpty() ? locked : !available ? unavailable : QStringLiteral("Receive %1 — %2.\nClick to step through: %3")
                             .arg(what, position, labels.join(" / ")));
     };
 
     apply(m_preampRow, m_preampBtn, m_preampLabels, m_preampStep,
-          QStringLiteral("preamp"));
+          QStringLiteral("preamp"), receiveLockText(tr("the preamp")));
     apply(m_attenuatorRow, m_attenuatorBtn, m_attenuatorLabels, m_attenuatorStep,
-          QStringLiteral("attenuator"), tr("Attenuation is unavailable at the current receive frequency."));
+          QStringLiteral("attenuator"), receiveLockText(tr("the attenuator")),
+          tr("Attenuation is unavailable at the current receive frequency."));
 }
 
 // The buttons do not own their state: a click emits the request and they
@@ -3531,6 +3612,15 @@ void SpectrumOverlayMenu::setRadioFamily(const QString& family)
     }
     m_radioFamily = family;
     refreshScopeModeButtons();
+    if (m_x6200RawCheck) {
+        m_x6200RawCheck->setVisible(m_radioFamily.compare(QLatin1String("x6200"),
+                                                          Qt::CaseInsensitive) == 0);
+    }
+}
+
+bool SpectrumOverlayMenu::x6200RawSpectrumEnabled() const
+{
+    return !m_x6200RawCheck || m_x6200RawCheck->isChecked();
 }
 
 void SpectrumOverlayMenu::rebuildScopeModeButtons()

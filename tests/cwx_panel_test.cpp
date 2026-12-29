@@ -681,6 +681,72 @@ void testPracticeButtonTogglesModelAndTint()
            && !input->styleSheet().contains(QStringLiteral("2px solid")));
 }
 
+// A radio whose CW speed is set on the radio only: the Speed box is greyed with the
+// reason, keeps showing the speed the radio reports, and comes back as it was.
+void testSpeedGreyedWhenTheRadioOwnsIt()
+{
+    Fixture fixture;
+    auto* spin = fixture.panel.findChild<QSpinBox*>(QStringLiteral("cwxSpeedSpin"));
+    report("Speed box is present", spin != nullptr);
+    if (!spin) { return; }
+    const QString reason = QStringLiteral("Set the CW speed on the radio");
+    fixture.panel.setSpeedOffered(false, reason);
+    report("Speed box greyed when not offered", !spin->isEnabled());
+    report("Speed box tooltip gives the reason", spin->toolTip().contains(reason));
+    fixture.model.adoptSpeed(27);
+    QCoreApplication::processEvents();
+    report("greyed Speed box shows the radio's speed", spin->value() == 27,
+           std::to_string(spin->value()));
+    fixture.panel.setSpeedOffered(true, reason);
+    report("Speed box live again when offered", spin->isEnabled() && !spin->toolTip().contains(reason));
+}
+
+// A radio that transmits only once paired: the text input, Send and Live greyed with
+// the lock's sentence, and live again once paired.
+void testTransmitLockGreysTheSendControls()
+{
+    Fixture fixture;
+    QPushButton* send = nullptr;
+    QPushButton* live = nullptr;
+    for (QPushButton* b : fixture.panel.findChildren<QPushButton*>()) {
+        if (b->text() == QLatin1String("Send")) send = b;
+        if (b->text() == QLatin1String("Live")) live = b;
+    }
+    report("Send and Live are present", send && live);
+    if (!send || !live) { return; }
+    const bool sendWas = send->isEnabled();
+    fixture.panel.setTransmitLockedReason(QStringLiteral("Pair with the radio to enable %1"));
+    const QString reason = QStringLiteral("Pair with the radio to enable CW text");
+    report("Send greyed with the reason", !send->isEnabled() && send->toolTip() == reason);
+    report("Live greyed with the reason", !live->isEnabled() && live->toolTip() == reason);
+
+    // Practice sends the radio nothing, so the lock leaves it alone: live while it is on,
+    // greyed again when it ends, and live too when the lock comes during practice.
+    QTextEdit* input = inputEdit(fixture.panel);
+    report("text input is present and greyed", input && !input->isEnabled());
+    if (!input) { return; }
+    const auto allLive = [&] { return send->isEnabled() && live->isEnabled() && input->isEnabled(); };
+    const auto allGreyed = [&] {
+        return !send->isEnabled() && !live->isEnabled() && !input->isEnabled()
+            && send->toolTip() == reason && live->toolTip() == reason && input->toolTip() == reason;
+    };
+    fixture.model.setPracticeMode(true);
+    report("practice makes text, Send and Live usable under the lock",
+           allLive() && send->toolTip() != reason && input->toolTip() != reason);
+    fixture.model.setPracticeMode(false);
+    report("leaving practice greys them again with the reason", allGreyed());
+    fixture.panel.setTransmitLockedReason(QString());
+    fixture.model.setPracticeMode(true);
+    fixture.panel.setTransmitLockedReason(QStringLiteral("Pair with the radio to enable %1"));
+    report("a lock that comes during practice waits for its end", allLive());
+    fixture.model.setPracticeMode(false);
+    report("and applies then", allGreyed());
+
+    fixture.panel.setTransmitLockedReason(QString());
+    report("Send restored when paired", send->isEnabled() == sendWas && send->toolTip() != reason);
+    report("Live restored when paired", live->toolTip() != reason);
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settingsProfile(QStringLiteral("aether-cwx-panel-test"));
@@ -707,6 +773,8 @@ int main(int argc, char** argv)
     reproduceIssue4945MinimizedHeight();
     testFireMacroFollowsFKeyRules();
     testSpeedStepPersistence();
+    testSpeedGreyedWhenTheRadioOwnsIt();
+    testTransmitLockGreysTheSendControls();
 
     std::printf("\n%s\n",
                 g_failed == 0

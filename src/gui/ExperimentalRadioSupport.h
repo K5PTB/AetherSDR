@@ -79,6 +79,11 @@ inline std::optional<ExperimentalRadioDescriptor> experimentalRadioDescriptor(
             QStringLiteral("Hermes-Lite 2"),
             QStringLiteral("ShowExperimentalRadioNoticeHl2V1")};
     }
+    if (normalized == QLatin1String("x6200")) {
+        return ExperimentalRadioDescriptor{
+            QStringLiteral("Xiegu X6200"),
+            QStringLiteral("ShowExperimentalRadioNoticeX6200V1")};
+    }
     if (normalized == QLatin1String("anan")) {
         return ExperimentalRadioDescriptor{
             QStringLiteral("ANAN-G2"),

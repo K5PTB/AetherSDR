@@ -27,6 +27,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QHash>
+#include <QPointer>
 #include <QSet>
 #include <QAbstractSocket>
 #include <functional>
@@ -39,6 +40,7 @@ class QSpinBox;
 class QTcpSocket;
 class QHostInfo;
 
+class QBoxLayout;
 class QVBoxLayout;
 
 namespace AetherSDR {
@@ -86,6 +88,11 @@ public:
     // A successful manual Icom login can promote or consolidate a saved path.
     // Return its stable ID so the title bar adopts the same record.
     QString setConnected(bool connected, const QString& radioSerial = {});
+    // The X6200 pairing panel (MainWindow builds it: it talks to the radio model) sits
+    // on the selected radio's card, shown only while an X6200 is the connected radio
+    // and that card is the connected one.
+    void setX6200PairingWidget(QWidget* widget);
+    void setX6200PairingAvailable(bool available);
     void setStatusText(const QString& text);
     void probeRadio(const QString& ip, bool restoreSavedFamily = false);
 
@@ -109,6 +116,9 @@ public:
     static constexpr const char* kFamilyRtl  = "rtl";
     // Any radio behind a TCI server (docs/tci-client-backend.md): host and port.
     static constexpr const char* kFamilyTci  = "tci";
+    // Xiegu X6200 running OpenX6X00 firmware (docs/x6200-backend-design.md). Reached
+    // over two WebSockets on the radio's own ports, so the host is all it needs.
+    static constexpr const char* kFamilyX6200 = "x6200";
     // A remote aetherd engine (docs/aetherd-remote-backend.md); never a manual-IP choice.
     static constexpr const char* kFamilyAetherd = "aetherd";
 
@@ -496,6 +506,18 @@ private:
     // rows above, and held as a row container for the same reason -- it hides
     // as a unit.
     QWidget*     m_manualAnanHintRow{nullptr};
+    QPointer<QWidget> m_x6200Pairing;
+    QBoxLayout*  m_workspaceDetailLayout{nullptr};
+    bool         m_x6200PairingAvailable{false};
+    // The X6200 address last dialed: its serial and the saved path it belongs to. Kept
+    // until that radio connects, then committed by setConnected() and cleared.
+    QString      m_x6200DialSerial;
+    QString      m_x6200DialStation;
+    QJsonObject  m_x6200DialConnection;
+    void         connectX6200(const QString& host, const QHostAddress& address,
+                              const RadioBindSettings& bindSettings, quint64 generation);
+    QString      commitX6200Dial(const QString& radioSerial);
+    bool         isConnectedPath(const QJsonObject& path) const;
     // Staged by probeRadio(), committed by setConnected(true), discarded on
     // failure. A password is only worth persisting once the radio has said it
     // is the right one.
@@ -523,7 +545,7 @@ private:
     QJsonObject  m_pendingIcomConnection;
     using HostReply = std::function<void(const QHostInfo&)>;
     std::function<void(const QString&, HostReply)> m_lookupIcomHost;
-    bool         m_resolvingIcomHost{false};
+    bool         m_resolvingIcomHost{false};   // the X6200's name lookup too
     QString      m_pendingIcomSerial;
     quint16      m_pendingIcomBasePort{0};
     RadioBindSettings m_pendingIcomBindSettings;
