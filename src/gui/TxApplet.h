@@ -153,6 +153,7 @@ public:
         m_apdConfigurable = v;
         updateApdVisibility();
     }
+    void setTunePowerOffered(bool offered, const QString& reason);
     void setRadioSideDspAvailable(bool v)
     {
         m_radioHasSideDsp = v;

@@ -109,6 +109,9 @@ struct ReceiveDspControl {
     SliceFrequencyControl::Authority authority{SliceFrequencyControl::Authority::Unknown};
     // Largest |RIT offset| slice.setRit admits; 0 = RIT is not offered headless.
     int maximumRitOffsetHz = 0;
+    // Features that are switched here while their level stays at the radio.
+    QList<Feature> switchOnly;
+    bool takesLevel(Feature feature) const { return !switchOnly.contains(feature); }
     bool supports(Feature feature, const QString& mode) const
     {
         const auto restriction = featureModes.constFind(feature);
@@ -395,6 +398,13 @@ struct PanWithoutSpectrum {
     QString reason;                // shown to the operator, translated
 };
 
+// Engaged by a one-slice radio whose TX button is AetherSDR's own transmit switch
+// (IRadioBackend::requestOperatorTxSwitch): off, the backend reports the slice as not the
+// TX slice and refuses every key from this client. The radio itself is not changed.
+struct OperatorTxSwitch {
+    QString offReason;             // told when something tries to transmit; translated
+};
+
 // The self-declared feature set of a connected radio (aetherd RFC §4.1
 // `welcome`, §5.5 Q1): a typed core profile plus a namespaced `extensions` bag.
 // Clients render against what the radio reports instead of assuming a Flex.
@@ -600,6 +610,8 @@ struct RadioCapabilities {
         // IRadioBackend::setTunePower() re-applies drive to a TUNE carrier in
         // progress. False: tune power reaches the backend only at key-down.
         bool tunePowerAppliesLive = false;
+        // False: the TUNE power is set on the radio, and AetherSDR's slider is greyed.
+        bool tunePowerSettable = true;
     };
     std::optional<TransmitDriveControl> transmitDriveControl;
     std::optional<TuneOutputSuppressionControl> tuneOutputSuppression;
@@ -981,6 +993,9 @@ struct RadioCapabilities {
     // The radio accepts manual SQL in CW/data modes and owns its persistence.
     // False preserves the existing mode-specific client squelch policy.
     bool hasModeIndependentSquelch = false;
+    // What of the radio's own squelch can be set from here; the rest is greyed. Absent: both.
+    struct SquelchControl { bool enable = true; bool level = true; };
+    std::optional<SquelchControl> squelchControl;
     // The squelch level's place on the pan axis. Absent: no SQL line, no Auto SQL.
     std::optional<SquelchLevelScale> squelchLevelScale;
     // Modes in which the backend reports whether its squelch gate is open, by
@@ -1002,7 +1017,8 @@ struct RadioCapabilities {
     // The radio's own line-out mixer (Flex by its command plane; otherwise
     // IRadioBackend::setLineoutGain / setLineoutMute must apply it). Absent: the
     // radio has no line out, so `mixer lineout` text reaches nothing (#4665).
-    struct LineoutControl {};
+    // mute: it can be muted apart from its level.
+    struct LineoutControl { bool mute = true; };
     std::optional<LineoutControl> lineoutControl;
 
 
@@ -1041,6 +1057,8 @@ struct RadioCapabilities {
         ChangeWhileKeyed changeWhileKeyed{ChangeWhileKeyed::Allowed};
     };
     std::optional<TxSliceControl> txSliceControl;
+    // See OperatorTxSwitch. Absent = the TX button chooses the TX slice.
+    std::optional<OperatorTxSwitch> operatorTxSwitch;
 
     // Reachable RX filter widths in Hz; empty = continuous or unknown (the UI keeps
     // its configurable list). Set by radios with a short fixed IF set (IC-705

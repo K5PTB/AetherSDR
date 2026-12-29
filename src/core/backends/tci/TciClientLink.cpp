@@ -59,11 +59,16 @@ void TciClientLink::open(const QUrl& url)
 void TciClientLink::close()
 {
     if (m_socket && !m_closing && m_socket->isValid()) {
+        if (m_tuning) {
+            send(tuneCommand(*m_tuning, false));
+            send(unkeyCommand(*m_tuning));
+        }
         if (m_keyed) { send(unkeyCommand(*m_keyed)); }
         if (m_audioReceiver) { send(audioStopCommand(*m_audioReceiver)); }
         m_socket->flush();
     }
     m_closing = true;
+    m_tuning.reset();
     m_keyed.reset();
     m_ping.stop();
     if (m_socket) { m_socket->close(); }
@@ -104,6 +109,15 @@ bool TciClientLink::requestUnkey(int receiver)
 {
     const bool sent = send(unkeyCommand(receiver));
     m_keyed.reset();
+    return sent;
+}
+
+bool TciClientLink::requestTune(int receiver, bool on)
+{
+    // Outstanding before it is sent, and until a stop has gone out: close() then stops it.
+    if (on) { m_tuning = receiver; }
+    const bool sent = send(tuneCommand(receiver, on));
+    if (sent != on) { m_tuning.reset(); }
     return sent;
 }
 

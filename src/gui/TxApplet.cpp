@@ -1,4 +1,5 @@
 #include "TxApplet.h"
+#include "CapabilityGrey.h"
 #include "AtuPreTuneDialog.h"
 #include "ScopedChildWidget.h"
 #include "GuardedSlider.h"
@@ -749,6 +750,11 @@ void TxApplet::setTunerModel(TunerModel* tuner)
     connect(tuner, &TunerModel::stateChanged, this, updateButtons);
     connect(tuner, &TunerModel::presenceChanged, this, updateButtons);
     updateButtons();
+}
+
+void TxApplet::setTunePowerOffered(bool offered, const QString& reason)
+{
+    setCapabilityGrey(m_tunePowerSlider, !offered, reason);
 }
 
 void TxApplet::syncFromModel()

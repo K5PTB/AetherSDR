@@ -139,6 +139,22 @@ std::optional<QString> agcCommand(int receiver, const QString& word)
     return isAllowedText(text) ? std::optional<QString>(text) : std::nullopt;
 }
 
+QString noiseCommandName(NoiseControl which)
+{
+    switch (which) {
+    case NoiseControl::Nb: return QStringLiteral("rx_nb_enable");
+    case NoiseControl::Nr: return QStringLiteral("rx_nr_enable");
+    case NoiseControl::Anf: return QStringLiteral("rx_anf_enable");
+    case NoiseControl::Notch: return QStringLiteral("rx_nf_enable");
+    }
+    return {};
+}
+
+QString noiseCommand(NoiseControl which, int receiver, bool on)
+{
+    return QStringLiteral("%1:%2,%3;").arg(noiseCommandName(which)).arg(receiver).arg(onOff(on));
+}
+
 QString offsetEnableCommand(Offset which, int receiver, bool on)
 {
     return QStringLiteral("%1_enable:%2,%3;").arg(offsetName(which)).arg(receiver).arg(onOff(on));
@@ -155,6 +171,33 @@ std::optional<QString> driveCommand(int receiver, int percent)
     if (percent < 0 || percent > 100) { return std::nullopt; }
     return QStringLiteral("drive:%1,%2;").arg(receiver).arg(percent);
 }
+
+QString lockCommand(int receiver, bool on) { return QStringLiteral("lock:%1,%2;").arg(receiver).arg(onOff(on)); }
+
+QString squelchCommand(int receiver, bool on)
+{
+    return QStringLiteral("sql_enable:%1,%2;").arg(receiver).arg(onOff(on));
+}
+
+std::optional<QString> squelchLevelCommand(int receiver, int db)
+{
+    if (db < kSquelchMinDb || db > 0) { return std::nullopt; }
+    return QStringLiteral("sql_level:%1,%2;").arg(receiver).arg(db);
+}
+
+std::optional<QString> volumeCommand(int db)
+{
+    if (db < kVolumeMinDb || db > 0) { return std::nullopt; }
+    return QStringLiteral("volume:%1;").arg(db);
+}
+
+std::optional<QString> tuneDriveCommand(int receiver, int percent)
+{
+    if (percent < 0 || percent > 100) { return std::nullopt; }
+    return QStringLiteral("tune_drive:%1,%2;").arg(receiver).arg(percent);
+}
+
+QString tuneCommand(int receiver, bool on) { return QStringLiteral("tune:%1,%2;").arg(receiver).arg(onOff(on)); }
 
 QString keyCommand(int receiver, bool withAudio)
 {
@@ -205,9 +248,13 @@ bool isAllowedText(const QString& text)
         "|modulation:[0-9],[A-Za-z0-9_-]{1,16}"
         "|rx_filter_band:[0-9],-?[0-9]{1,6},-?[0-9]{1,6}"
         "|agc_mode:[0-9],(?:normal|fast|off)"
+        "|rx_(?:nb|nr|anf|nf)_enable:[0-9],(?:true|false)"
         "|[rx]it_enable:[0-9],(?:true|false)"
         "|[rx]it_offset:[0-9],-?[0-9]{1,5}"
-        "|drive:[0-9],(?:[0-9]|[1-9][0-9]|100)"
+        "|(?:tune_)?drive:[0-9],(?:[0-9]|[1-9][0-9]|100)"
+        "|(?:lock|sql_enable|tune):[0-9],(?:true|false)"
+        "|sql_level:[0-9],(?:0|-(?:[1-9][0-9]?|1[0-3][0-9]|140))"
+        "|volume:(?:0|-(?:[1-9]|[1-5][0-9]|60))"
         "|trx:[0-9],(?:true|true,tci|false)"
         "|cw_macros:[0-9],[A-Za-z0-9 !\"$'()+\\-./=?@_&^~*]{1,250}"
         "|cw_macros_stop);\\z"));

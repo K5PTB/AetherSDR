@@ -398,6 +398,18 @@ ReceiveDispatch RadioModel::requestTxSlice(SliceModel* source, bool enabled,
     return result;
 }
 
+void RadioModel::toggleSliceTransmit(SliceModel* source)
+{
+    if (!source || QThread::currentThread() != thread()) { return; }
+    const bool on = !source->isTxSlice();
+    if (!m_backend || !isConnected() || !backendCapabilities().operatorTxSwitch) {
+        source->setTxSlice(on);
+        return;
+    }
+    if (slice(source->sliceId()) != source || !sliceOwnedByUs(source->sliceId())) { return; }
+    reportReceiveDispatch(m_backend->requestOperatorTxSwitch(on), QStringLiteral("transmit switch"), true);
+}
+
 ReceiveDispatch RadioModel::requestFullDuplex(bool enabled, QObject* replyContext,
                                              const RadioControlCompletion& completion)
 {

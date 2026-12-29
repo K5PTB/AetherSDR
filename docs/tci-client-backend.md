@@ -51,11 +51,42 @@ Connect with **Connect by IP > TCI server** and `host` or `host:port`. Without a
 | Filter request | a width only: the edges come back where tcid puts them | both edges | what the server reports |
 | Audio | only with a sound device | always | the greeting's `audio_*` lines decide |
 
+## TUNE
+
+`tune` is the server's own carrier, at its `tune_drive` power, and a server need not limit how
+long it lasts (tcid does not). AetherSDR stops it after 15 s, when the TX button goes off and
+when the session ends. A stop sends `tune:0,false;` and an unkey, and is never gated.
+
+## Squelch and volume
+
+The squelch level (`sql_level`, -140..0 dB) is shown as 0..100 %, and greyed for a server that
+reports only `sql_enable`. `volume` is the radio's own, shown as the radio's line out; AetherSDR's
+volume on this computer is separate.
+
+## No split for now
+
+AetherSDR's split creates a second slice and moves transmit to it. There is one receiver here, so
+one slice, and VFO B is not emulated as another: it could not be listened to. The Split button is
+greyed, and `split_enable` is never sent. While the server reports it on, nothing is keyed from
+here: the radio would transmit on VFO B, which is not shown. Not excluded for good: it needs a
+way to fit AetherSDR's split.
+
+## The TX button
+
+There is one slice, so its TX button is AetherSDR's own transmit switch
+(`RadioCapabilities::operatorTxSwitch`). Off, every key from AetherSDR is refused with the
+reason, and an over in progress is unkeyed. Nothing is sent to change the radio: its own PTT
+and other clients of the server still transmit. Only the button turns it on again. A program
+that asks AetherSDR for the TX slice is refused, and the switch is remembered for each radio over a
+reconnect and a restart.
+
 ## Not there yet
 
 - **Spectrum.** TCI has it only as raw IQ, which neither server sends. The pan is empty
   and says so (`RadioCapabilities::panWithoutSpectrum`).
-- TUNE (`tune`, `tune_drive`), NB, NR, ANF, APF, squelch, lock, split, CW speed, volume.
+- APF, CW speed, mute.
+- A level for NB, NR and ANF, and the manual notch's frequency: TCI 2.1 has only the
+  switches (`rx_nb_enable`, `rx_nr_enable`, `rx_anf_enable`, `rx_nf_enable`).
 - Greying a control the server reports but never lets anyone change.
 - Watts: TCI gives power in percent and does not say of how many watts. 100 W is assumed.
 - A resampler: audio is asked for at 24 kHz, and any other rate is dropped with a warning.

@@ -473,6 +473,7 @@ private:
 
     SliceModel*    m_slice{nullptr};
     TransmitModel* m_txModel{nullptr};
+    void toggleTransmit();         // the TX badge, painted or not
     RadioModel*    m_radioModel{nullptr};
     ControlAvailabilityRegistry* m_filterAvailability{nullptr};
     std::optional<ReceiveFilterControl> m_receiveFilterControl;

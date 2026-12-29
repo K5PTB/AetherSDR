@@ -2014,9 +2014,10 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_titleBar, &TitleBar::lineoutMuteChanged, this, [this](bool muted) {
         // Both paths where the radio has a line out (#4665); a radio without
         // one has only this computer's output to mute (MixerControlAvailability.h).
+        const auto lineoutControl = m_radioModel.backendCapabilities().lineoutControl;
         const bool lineout = lineoutControlsAvailable(
-            m_radioModel.isConnected(), m_radioModel.hasCommandPlane(),
-            m_radioModel.backendCapabilities().lineoutControl.has_value());
+            m_radioModel.isConnected(), m_radioModel.hasCommandPlane(), lineoutControl.has_value())
+            && (!lineoutControl || lineoutControl->mute);
         const bool pcAudio = AppSettings::instance()
             .value("PcAudioEnabled", "True").toString() == "True";
         if (!lineout && !pcAudio) {
@@ -8498,6 +8499,9 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
     // session history rather than on the connected radio.
     if (m_appletPanel && m_appletPanel->txApplet()) {
         m_appletPanel->txApplet()->setRadioSideDspAvailable(radioSideDsp);
+        m_appletPanel->txApplet()->setTunePowerOffered(
+            !connected || !caps.transmitDriveControl || caps.transmitDriveControl->tunePowerSettable,
+            tr("This radio's TUNE power is set on the radio itself"));
     }
 
     // ── APF on the P/CW pane's CW face (#4879) ──────────────────────────────

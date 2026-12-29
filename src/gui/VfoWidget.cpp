@@ -1,5 +1,7 @@
 #include "VfoWidget.h"
 #include "DspAdvancedControls.h"
+#include "DisplaySquelchRouting.h"
+#include "SplitEntryPolicy.h"
 #include "AudioButtonIcon.h"
 
 #include <QList>
@@ -695,9 +697,7 @@ void VfoWidget::mousePressEvent(QMouseEvent* ev)
 
         // Click on painted TX badge → toggle TX assignment
         if (ev->button() == Qt::LeftButton && txRect.contains(ev->pos())) {
-            if (m_slice) {
-                m_slice->setTxSlice(!m_slice->isTxSlice());
-            }
+            toggleTransmit();
             update();  // repaint TX badge color
             return;
         }
@@ -986,10 +986,7 @@ void VfoWidget::buildUI()
     m_txBadge = new QPushButton("TX");
     m_txBadge->setFixedSize(28, 20);
     updateTxBadgeStyle(false);
-    connect(m_txBadge, &QPushButton::clicked, this, [this] {
-        if (m_slice)
-            m_slice->setTxSlice(!m_slice->isTxSlice());
-    });
+    connect(m_txBadge, &QPushButton::clicked, this, &VfoWidget::toggleTransmit);
     hdr->addWidget(m_txBadge);
 
     m_sliceBadge = new QLabel("A");
@@ -5803,6 +5800,16 @@ void VfoWidget::setSlice(SliceModel* slice)
     syncFromSlice();
 }
 
+void VfoWidget::toggleTransmit()
+{
+    if (!m_slice) { return; }
+    if (m_radioModel) {
+        m_radioModel->toggleSliceTransmit(m_slice);
+    } else {
+        m_slice->setTxSlice(!m_slice->isTxSlice());
+    }
+}
+
 void VfoWidget::updateTxBadgeStyle(bool isTx)
 {
     if (isTx) {
@@ -7213,7 +7220,7 @@ void VfoWidget::syncSqlVisuals()
                 m_sqlSlider->setRange(0, manualSqlMaximum());
                 m_sqlSlider->setValue(clampManualSqlLevel(
                     m_slice->receiveSquelchLevel()));
-                m_sqlSlider->setEnabled(m_sqlBtn->isEnabled());
+                m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled());
                 break;
             case LocalSqlMode::Auto:
                 m_sqlBtn->setText("AUTO");
@@ -7225,7 +7232,7 @@ void VfoWidget::syncSqlVisuals()
                     + kDisabledBtn);
                 m_sqlSlider->setRange(5, 20);
                 m_sqlSlider->setValue(autoSqlMarginDb());
-                m_sqlSlider->setEnabled(m_sqlBtn->isEnabled());
+                m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled());
                 break;
             }
             m_sqlSlider->setToolTip(
@@ -7262,7 +7269,7 @@ void VfoWidget::syncSqlVisuals()
             : QString(kDspToggle) + kDisabledBtn);
         m_sqlSlider->setRange(0, manualSqlMaximum());
         m_sqlSlider->setValue(clampManualSqlLevel(level));
-        m_sqlSlider->setEnabled(m_sqlBtn->isEnabled() && on);
+        m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled() && on);
         m_sqlSlider->setToolTip(m_slice && m_slice->externalReceiveReplacementActive()
             ? QStringLiteral("Kiwi SQL threshold (0-99, mapped to a signed "
                              "dB offset from the receiver noise floor). "
@@ -7326,7 +7333,7 @@ void VfoWidget::syncSqlVisuals()
     case RxApplet::SqlMode::Manual: {
         m_sqlSlider->setRange(0, m_rxApplet->sqlManualMaximum());
         m_sqlSlider->setValue(m_rxApplet->sqlManualLevel());
-        m_sqlSlider->setEnabled(m_sqlBtn->isEnabled());
+        m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled());
         m_sqlSlider->setToolTip(m_slice && m_slice->externalReceiveReplacementActive()
             ? QStringLiteral("Kiwi SQL threshold (0-99, mapped to a signed "
                              "dB offset from the receiver noise floor). "
@@ -7341,7 +7348,7 @@ void VfoWidget::syncSqlVisuals()
     case RxApplet::SqlMode::Auto: {
         m_sqlSlider->setRange(5, 20);
         m_sqlSlider->setValue(m_rxApplet->autoSqlMarginDb());
-        m_sqlSlider->setEnabled(m_sqlBtn->isEnabled());
+        m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled());
         m_sqlSlider->setToolTip(
             QStringLiteral("Auto SQL margin (5-20 dB). dB above the measured "
                            "noise floor where the squelch gate opens."));
@@ -7616,7 +7623,34 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 return unavailable.isEmpty()
                     ? tr("Use Advanced DSP → NRF → Window to adjust this filter") : unavailable;
             });
+        // A radio that switches its NB or NR but keeps the level to itself.
+        m_filterAvailability->registerRestriction(m_dspLevelSlider,
+            tr("This radio's level for this is set on the radio itself"),
+            [this](bool connected, const RadioCapabilities& caps) {
+                if (!connected || !caps.receiveDspControl) { return true; }
+                switch (m_dspLevelTarget) {
+                case LvlNB: return caps.receiveDspControl->takesLevel(Feature::Nb);
+                case LvlNR: return caps.receiveDspControl->takesLevel(Feature::Nr);
+                case LvlAnf: return caps.receiveDspControl->takesLevel(Feature::Anf);
+                case LvlMn: return caps.receiveDspControl->takesLevel(Feature::ManualNotch);
+                default: return true;
+                }
+            });
         for (QWidget* widget : m_ritControls) { registerSignalControl(widget, Feature::Rit); }
+        // The same answer enterSplit() gives, before the click.
+        m_filterAvailability->registerRestriction(m_splitBadge,
+            tr("This radio cannot create a second slice for split"),
+            [](bool connected, const RadioCapabilities& caps) {
+                SplitEntryPolicy::Inputs in;
+                in.connected = in.canTransmit = true;
+                in.canCreateSlices = caps.canCreateSlices;
+                in.canCreatePan = caps.panLifecycleControl
+                    && caps.panLifecycleControl->supports(PanLifecycleAction::Create);
+                in.canSplitOnNewReceiver = caps.panLifecycleControl
+                    && caps.panLifecycleControl->splitOnNewReceiver
+                        == PanLifecycleControl::SplitOnNewReceiver::Supported;
+                return !connected || SplitEntryPolicy::decide(in).refusal != SplitEntryPolicy::Refusal::Unsupported;
+            });
 
         m_filterAvailability->registerWidget(m_autoAgcTButton,
             tr("Auto AGC-T requires a connected supported radio, an enabled license, and confirmed slice status"),
@@ -7647,6 +7681,16 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                     : m_slice && m_slice->receiveSquelchOn());
             },
             [this] { return m_slice && m_slice->receiveSquelchOn(); });
+        m_filterAvailability->registerRestriction(m_sqlBtn,
+            tr("This radio does not offer its squelch to AetherSDR"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || !caps.squelchControl || caps.squelchControl->enable;
+            });
+        m_filterAvailability->registerRestriction(m_sqlSlider,
+            tr("This radio's squelch level is set on the radio itself"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || !caps.squelchControl || caps.squelchControl->level;
+            });
     }
     if (m_radioModel) {
         connect(m_radioModel, &RadioModel::antennaAliasesChanged,

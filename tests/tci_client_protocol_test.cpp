@@ -82,6 +82,13 @@ private slots:
         QCOMPARE(offsetCommand(Offset::Rit, 0, -120).value(), QStringLiteral("rit_offset:0,-120;"));
         QCOMPARE(offsetEnableCommand(Offset::Xit, 0, true), QStringLiteral("xit_enable:0,true;"));
         QVERIFY(!offsetCommand(Offset::Xit, 0, 100000));
+        QCOMPARE(noiseCommand(NoiseControl::Nb, 0, true), QStringLiteral("rx_nb_enable:0,true;"));
+        QCOMPARE(noiseCommand(NoiseControl::Notch, 0, false), QStringLiteral("rx_nf_enable:0,false;"));
+        for (const auto which : {NoiseControl::Nb, NoiseControl::Nr, NoiseControl::Anf, NoiseControl::Notch}) {
+            QVERIFY(isAllowedText(noiseCommand(which, 0, true)));
+        }
+        QVERIFY(!isAllowedText(QStringLiteral("rx_nb_param:0,1,2;")));
+        QVERIFY(!isAllowedText(QStringLiteral("rx_nb_enable:0,true;trx:0,true;")));
         QCOMPARE(driveCommand(0, 100).value(), QStringLiteral("drive:0,100;"));
         QVERIFY(!driveCommand(0, 101));
         QVERIFY(!driveCommand(0, -1));
@@ -97,10 +104,15 @@ private slots:
               << *vfoCommand(0, 0) << *filterCommand(0, -999999, 999999) << *offsetCommand(Offset::Rit, 0, -99999)
               << offsetEnableCommand(Offset::Rit, 0, false) << *driveCommand(0, 7) << keyCommand(0, true)
               << keyCommand(0, false) << unkeyCommand(0) << *cwMacrosCommand(0, QStringLiteral("CQ, DE")).command
-              << cwMacrosStopCommand();
+              << cwMacrosStopCommand() << lockCommand(0, true) << squelchCommand(0, false) << *squelchLevelCommand(0, -140)
+              << *squelchLevelCommand(0, 0) << *squelchLevelCommand(0, -7) << *volumeCommand(-60) << *volumeCommand(0)
+              << *tuneDriveCommand(0, 100) << tuneCommand(0, true) << tuneCommand(0, false);
+        QVERIFY(!squelchLevelCommand(0, -141) && !squelchLevelCommand(0, 1) && !volumeCommand(-61) && !volumeCommand(1));
+        QVERIFY(!tuneDriveCommand(0, 101) && !tuneDriveCommand(0, -1));
         for (const QString& t : built) { QVERIFY2(isAllowedText(t), qPrintable(t)); }
-        for (const char* t : {"tune:0,true;", "trx:0,true,mic;", "trx:0,true;\n", "vfo:0,0,1;trx:0,true;", "cw_msg:0,a,b,c;",
-                              "tune_drive:0,100;", "keyer:0,true;", "drive:0,101;", "", "trx:0,true"}) {
+        for (const char* t : {"tune:0,true,1;", "tune:0;", "trx:0,true,mic;", "trx:0,true;\n", "vfo:0,0,1;trx:0,true;", "cw_msg:0,a,b,c;",
+                              "tune_drive:0,101;", "sql_level:0,-141;", "sql_level:0,5;", "volume:-61;", "volume:0,0;",
+                              "split_enable:0,true;", "vfo:0,1,14205000;", "keyer:0,true;", "drive:0,101;", "", "trx:0,true"}) {
             QVERIFY2(!isAllowedText(QString::fromLatin1(t)), t);
         }
     }

@@ -38,6 +38,14 @@ public:
     bool connected{false};
     int atuStarts{0};
     int atuBypasses{0};
+    QList<bool> txSwitch;
+    int txSliceClaims{0};
+    ReceiveDispatch requestOperatorTxSwitch(bool on) override { txSwitch << on; return ReceiveDispatch::LocalOnly; }
+    ReceiveDispatch requestSliceControl(int, const SliceControlRequest& request) override
+    {
+        txSliceClaims += request.field == SliceControlRequest::Field::TxSlice;
+        return ReceiveDispatch::Dispatched;
+    }
     RadioCapabilities capabilities() const override { return caps; }
     bool isConnected() const override { return connected; }
     void connectRadio(const RadioConnectRequest&) override { connected = true; }
@@ -106,6 +114,38 @@ static void permittedStartDispatchesOnce()
     f.radio.transmitModel().atuBypass();
     check(f.backend->atuBypasses == 1, "bypass reaches the backend");
     check(f.backend->atuStarts == 1, "bypass does not re-dispatch a start");
+}
+
+// The TX button of a radio with AetherSDR's own transmit switch goes to the switch, not to
+// the choice of TX slice; off, every source is refused with the switch's reason.
+static void operatorTxSwitchBlocksEverySource()
+{
+    Fixture f(QStringLiteral("tci"), /*canTransmit=*/true);
+    f.backend->connected = true;
+    f.radio.toggleSliceTransmit(f.slice);
+    check(f.backend->txSwitch.isEmpty() && f.backend->txSliceClaims == 1,
+          "without the switch the TX button chooses the TX slice");
+
+    f.backend->caps.operatorTxSwitch = OperatorTxSwitch{QStringLiteral("switched off here")};
+    f.radio.toggleSliceTransmit(f.slice);
+    check(f.backend->txSwitch == QList<bool>{false}, "the TX button switches transmit off");
+    check(f.backend->txSliceClaims == 1, "and claims no TX slice");
+    using Source = TransmitModel::PttSource;
+    check(f.radio.localPttInterlockMessageForTest(Source::Cat) != QStringLiteral("switched off here"),
+          "while on, the switch refuses nothing");
+
+    SliceDelta off;
+    off.txSlice = false;
+    f.slice->applyChanges(off);
+    for (const Source source : {Source::Mox, Source::Cat, Source::Dax, Source::Tune, Source::Wspr}) {
+        check(f.radio.localPttInterlockMessageForTest(source) == QStringLiteral("switched off here"),
+              "switched off, the key is refused with the reason");
+    }
+    f.radio.transmitModel().atuStart();
+    check(f.backend->atuStarts == 0, "switched off, an ATU start dispatches nothing");
+    check(f.interlocks.contains(QStringLiteral("operator-tx-off")), "and says why");
+    f.radio.toggleSliceTransmit(f.slice);
+    check(f.backend->txSwitch == (QList<bool>{false, true}), "the TX button switches it on again");
 }
 
 static void receiveOnlyBackendBlocksStart()
@@ -321,6 +361,7 @@ int main(int argc, char** argv)
     if (!profile.isValid()) { return 1; }
     QCoreApplication app(argc, argv);
     permittedStartDispatchesOnce();
+    operatorTxSwitchBlocksEverySource();
     receiveOnlyBackendBlocksStart();
     receiveOnlyModeBlocksStart();
     receiveOnlyModeBlocksTune();
