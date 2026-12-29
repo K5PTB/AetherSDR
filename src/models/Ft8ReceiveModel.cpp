@@ -6,6 +6,7 @@
 #include "BandSettings.h"
 #include "DecoderAudioModel.h"
 #include "Ft8Contest.h"
+#include "Ft8CodecDecoder.h"
 #include "Ft8Jt9Decoder.h"
 #include "Ft8Message.h"
 #include "Ft8ReplayFile.h"
@@ -124,6 +125,9 @@ struct Ft8ReceiveModel::Impl {
     QString sessionGrid;   // a UDP Location request
 
     std::unique_ptr<Ft8Decoder> decoder;
+    bool ownDecoder = true;                 // made here, by the chosen program; a test brings its own
+    bool codec = false;                     // it is an Ft8CodecDecoder
+    std::function<Ft8QsoState()> qsoSource;
     bool running = false;
 
     std::unique_ptr<Resampler> resampler;   // 24 kHz -> 12 kHz
@@ -227,6 +231,7 @@ struct Ft8ReceiveModel::Impl {
 Ft8ReceiveModel::Ft8ReceiveModel(RadioModel& radio, std::unique_ptr<Ft8Decoder> decoder, QObject* parent)
     : QObject(parent), m(std::make_unique<Impl>(radio))
 {
+    m->ownDecoder = !decoder;
     m->decoder = decoder ? std::move(decoder) : std::make_unique<Ft8Jt9Decoder>();
     qRegisterMetaType<Ft8Decode>();
     Impl& d = *m;
@@ -242,15 +247,7 @@ Ft8ReceiveModel::Ft8ReceiveModel(RadioModel& radio, std::unique_ptr<Ft8Decoder> 
         qCInfo(lcFt8) << "audio route status" << int(m->audio->routeStatus())
                          << "(0 inactive, 1 shared RX mix, 2 DAX unavailable, 3 DAX/native)";
     });
-    connect(d.decoder.get(), &Ft8Decoder::problem, this, &Ft8ReceiveModel::statusChanged);
-    connect(d.decoder.get(), &Ft8Decoder::runningChanged, this, &Ft8ReceiveModel::onDecoderRunning);
-    connect(d.decoder.get(), &Ft8Decoder::passStarted, this, [this](const Ft8DecoderSlot& slot, int) {
-        m->passStart = double(m->clockMs() - slot.startMs) / 1000.0;
-        emit decodingChanged(true);
-    });
-    connect(d.decoder.get(), &Ft8Decoder::decoded, this, &Ft8ReceiveModel::onDecoded);
-    connect(d.decoder.get(), &Ft8Decoder::passFinished, this, &Ft8ReceiveModel::onPassFinished);
-    connect(d.decoder.get(), &Ft8Decoder::idle, this, &Ft8ReceiveModel::onDecoderIdle);
+    connectDecoder();
     d.decoder->setSettings(decoderSettings());
     d.cleanupTimer = new QTimer(this);
     d.cleanupTimer->setInterval(kDayMs);
@@ -265,6 +262,20 @@ Ft8ReceiveModel::~Ft8ReceiveModel()
 {
     stop();
     m->audio.reset();
+}
+
+void Ft8ReceiveModel::connectDecoder()
+{
+    Impl& d = *m;
+    connect(d.decoder.get(), &Ft8Decoder::problem, this, &Ft8ReceiveModel::statusChanged);
+    connect(d.decoder.get(), &Ft8Decoder::runningChanged, this, &Ft8ReceiveModel::onDecoderRunning);
+    connect(d.decoder.get(), &Ft8Decoder::passStarted, this, [this](const Ft8DecoderSlot& slot, int) {
+        m->passStart = double(m->clockMs() - slot.startMs) / 1000.0;
+        emit decodingChanged(true);
+    });
+    connect(d.decoder.get(), &Ft8Decoder::decoded, this, &Ft8ReceiveModel::onDecoded);
+    connect(d.decoder.get(), &Ft8Decoder::passFinished, this, &Ft8ReceiveModel::onPassFinished);
+    connect(d.decoder.get(), &Ft8Decoder::idle, this, &Ft8ReceiveModel::onDecoderIdle);
 }
 
 bool Ft8ReceiveModel::isRunning() const { return m->running; }
@@ -348,7 +359,11 @@ void Ft8ReceiveModel::blockLevel(const qint16* x, int n, float* pxDb, float* pxM
     *pxMaxDb = peak > 0 ? float(20.0 * std::log10(double(peak))) : 0.0f;
 }
 
-void Ft8ReceiveModel::setQsoSource(std::function<Ft8QsoState()> source) { m->decoder->setQsoSource(std::move(source)); }
+void Ft8ReceiveModel::setQsoSource(std::function<Ft8QsoState()> source)
+{
+    m->qsoSource = std::move(source);
+    m->decoder->setQsoSource(m->qsoSource);
+}
 
 bool Ft8ReceiveModel::isTransmitting() const { return m->radio.transmitModel().isTransmitting(); }
 bool Ft8ReceiveModel::isRadioConnected() const { return m->radio.isConnected(); }
@@ -401,6 +416,15 @@ QString Ft8ReceiveModel::jt9Path() const
 
 bool Ft8ReceiveModel::start()
 {
+    // jt9 and wsjt-codec's interface need different drivers. The program changes only here, as the settings say.
+    const bool codec = !ft8IsJt9(m->config.decoder.jt9Path);
+    if (m->ownDecoder && codec != m->codec && !m->running) {
+        if (codec) m->decoder = std::make_unique<Ft8CodecDecoder>();
+        else m->decoder = std::make_unique<Ft8Jt9Decoder>();
+        m->codec = codec;
+        connectDecoder();
+        m->decoder->setQsoSource(m->qsoSource);
+    }
     m->decoder->setSettings(decoderSettings());
     return m->decoder->start();
 }

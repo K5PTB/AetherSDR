@@ -339,6 +339,23 @@ void twoDecodersApart(const QString& jt9)
 
 } // namespace
 
+// A program that isn't jt9 goes to the wsjt-codec driver, and back again.
+void otherDecoder()
+{
+    RadioModel radio;
+    Ft8ReceiveModel model(radio);
+    QStringList said;
+    QObject::connect(&model, &Ft8ReceiveModel::statusChanged, [&](const QString& s) { said << s; });
+    Ft8ToolConfig cfg;
+    cfg.decoder.jt9Path = QCoreApplication::applicationFilePath() + QStringLiteral("-none");
+    model.setConfig(cfg);
+    check(!model.start() && said.value(0).startsWith(QLatin1String("Decoder not found")), "decoder: another program gets the other driver");
+    said.clear();
+    cfg.decoder.jt9Path = QStringLiteral("/fake/jt9");
+    model.setConfig(cfg);
+    check(!model.start() && said.value(0).startsWith(QLatin1String("jt9 not found")), "decoder: jt9 gets its own again");
+}
+
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -349,6 +366,7 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     slotAssembly();
     versionGate();
+    otherDecoder();
     crashedRunIsCleanedUp(argv[0]);
     QString jt9;
     for (const QString& c : QStringList{qEnvironmentVariable("AETHER_FT8_JT9")} + ft8DefaultJt9Candidates()) {

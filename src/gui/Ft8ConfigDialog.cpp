@@ -21,6 +21,7 @@
 #include "models/Ft8FrequencyList.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8ReceiveModel.h"
+#include "models/Ft8CodecInfo.h"
 #include "models/Ft8Jt9Version.h"
 #include "models/Ft8LogSecrets.h"
 #include "models/Ft8LogUploads.h"
@@ -639,8 +640,10 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     auto* browse = plainButton(tr("Browse..."));
     browse->setObjectName(QStringLiteral("ft8CfgJt9Browse"));
     connect(browse, &QPushButton::clicked, this, [this] {
-        const QString f = QFileDialog::getOpenFileName(this, tr("jt9 program"), m_jt9Path->text());
-        if (!f.isEmpty()) m_jt9Path->setText(f);
+        const QString f = QFileDialog::getOpenFileName(this, tr("Decoder program"), m_jt9Path->text());
+        if (f.isEmpty()) return;
+        m_jt9Path->setText(f);
+        emit m_jt9Path->editingFinished();
     });
     m_jt9Version = new QLabel;
     m_jt9Version->setObjectName(QStringLiteral("ft8CfgJt9Version"));
@@ -711,11 +714,24 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     // The jt9 in use: the typed path, else the platform default. Its WSJT-X release gates the group:
     // below 3.0.2, or unknown, the options are disabled and a stored "on" stays as it is.
     const auto syncMt = [this](const Ft8Jt9Version& v) {
+        QString jt9 = m_jt9Path->text().trimmed();
+        if (jt9.isEmpty()) jt9 = Ft8ReceiveModel::defaultJt9Path();
+        const bool isJt9 = ft8IsJt9(jt9);
+        const Ft8CodecInfo codec = isJt9 ? Ft8CodecInfo() : Ft8CodecInfo::known(jt9);
         const QString release = v.valid() ? tr("WSJT-X %1").arg(v.text()) : tr("WSJT-X version not known");
         m_jt9Version->setText(v.supported() ? release
                                             : tr("%1: not supported (use WSJT-X %2)").arg(release, Ft8Jt9Version::supportedText()));
-        const bool allowed = v.supportsMultithread();
+        if (!isJt9) {
+            QStringList can;
+            if (codec.decodes(Ft8Mode::Ft8)) can.append(QStringLiteral("FT8"));
+            if (codec.decodes(Ft8Mode::Ft4)) can.append(QStringLiteral("FT4"));
+            m_jt9Version->setText(!codec.valid() ? tr("Not a decoder the FT8 window knows")
+                                  : codec.streams ? tr("%1 (%2)").arg(codec.text(), can.join(QStringLiteral(", ")))
+                                  : tr("%1 (%2), no early decodes").arg(codec.text(), can.join(QStringLiteral(", "))));
+        }
+        const bool allowed = isJt9 ? v.supportsMultithread() : codec.multithread;
         const QString why = allowed ? QString()
+            : !isJt9 ? tr("This decoder has no multithreaded FT8 decoder")
             : v.valid() ? tr("Needs WSJT-X 3.0.2; this jt9 is %1").arg(v.text())
                         : tr("Needs WSJT-X 3.0.2; this jt9's version could not be read");
         const bool on = m_mtEnabled->isChecked();
@@ -741,6 +757,16 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
         const QFileInfo file(jt9);
         const QString name = file.fileName().toLower();
         syncMt({});
+        if (file.isFile() && !ft8IsJt9(jt9)) {
+            // A program that isn't jt9 is run to ask what it is. The answer is kept: syncMt reads it.
+            auto* asked = new QFutureWatcher<Ft8CodecInfo>(this);
+            connect(asked, &QFutureWatcher<Ft8CodecInfo>::finished, this, [this, asked, input, syncMt] {
+                asked->deleteLater();
+                if (input == m_jt9Path->text().trimmed()) { syncMt({}); }
+            });
+            asked->setFuture(QtConcurrent::run([jt9] { return Ft8CodecInfo::detect(jt9); }));
+            return;
+        }
         if (!file.isFile() || (name != QLatin1String("jt9") && name != QLatin1String("jt9.exe"))) { return; }
         auto* watcher = new QFutureWatcher<Ft8Jt9Version>(this);
         connect(watcher, &QFutureWatcher<Ft8Jt9Version>::finished, this, [this, watcher, input, syncMt] {

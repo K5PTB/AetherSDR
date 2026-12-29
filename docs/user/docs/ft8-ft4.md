@@ -33,6 +33,7 @@ This is a different tool from the [FT8 Receiver](./ft8-receiver.md), which runs 
 
   On Linux, install the official package from the WSJT-X website. A distribution's own package (Debian ships 2.7.0) is refused, and an AppImage doesn't work because its `jt9` isn't a separate program.
 - WSJT-X 3.0.2 for the multithreaded FT8 decoder. With 3.0.0 or 3.0.1 the window decodes without it.
+- Experimental: instead of `jt9`, **Decoder program** also takes `wsjt-codec`, a separate download on the WSJT-X 3.3.0 beta release pages, or another decoder with the same interface. The **Decoder** page shows what it is and which modes it decodes. A decoder that takes only whole slots shows its decodes after the slot, not while it fills.
 - The computer's clock synchronized to within a second, as for WSJT-X.
 
 ## Setup

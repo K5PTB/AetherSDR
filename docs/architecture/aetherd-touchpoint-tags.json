@@ -1325,6 +1325,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8CodecInfo.h": {
+  "tag": "universal",
+  "note": "What a decoder program with wsjt-codec's interface says it can do (asked by running it briefly); decoder support, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8Jt9Version.h": {
   "tag": "universal",
   "note": "Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state.",

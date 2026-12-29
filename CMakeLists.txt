@@ -1759,6 +1759,10 @@ set(MODEL_SOURCES
     src/models/Ft8Saver.cpp
     src/models/Ft8ReplayFile.cpp
     src/models/Ft8Decoder.h
+    src/models/Ft8CodecDecoder.cpp
+    src/models/Ft8CodecDecoder.h
+    src/models/Ft8CodecInfo.cpp
+    src/models/Ft8CodecInfo.h
     src/models/Ft8Jt9Decoder.cpp
     src/models/Ft8Jt9Decoder.h
     src/models/Ft8Jt9Ipc.h

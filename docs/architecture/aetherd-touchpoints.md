@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 385 touchpoint headers (271 core, 114 models) — 385/385 tagged, 0/385 converted.
+**Totals:** 386 touchpoint headers (271 core, 115 models) — 386/386 tagged, 0/386 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -309,6 +309,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/Ft8AlertPlayer.h` | 2 | ui-support — FT8/FT4 alert sounds: plays short built-in tones on the desktop's audio output; no radio state. | unconverted |
 | `models/Ft8Alerts.h` | 2 | ui-support — FT8/FT4 alert rules (My Call, CQ, new DXCC ...) deciding which decode sounds an alert; presentation of decodes, no radio state. | unconverted |
 | `models/Ft8CabrilloLog.h` | 2 | universal — The FT8/FT4 contest log and its Cabrillo export: a file beside the ADIF log; radio-agnostic. | unconverted |
+| `models/Ft8CodecInfo.h` | 1 | universal — What a decoder program with wsjt-codec's interface says it can do (asked by running it briefly); decoder support, no radio state. | unconverted |
 | `models/Ft8Contest.h` | 1 | universal — The FT8/FT4 contests' names, exchanges and logging rules (WSJT-X's); radio-agnostic. | unconverted |
 | `models/Ft8DecodeFilter.h` | 2 | universal — WSJT-X decode filters (hide, show-only, CQ only, ignore lists) applied to decoded messages; radio-agnostic. | unconverted |
 | `models/Ft8FalseDecodeFilter.h` | 1 | universal — WSJT-X false-decode checks (ALLCALL7, callsign sanity) on jt9 output; radio-agnostic. | unconverted |

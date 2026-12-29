@@ -186,6 +186,7 @@ private:
     void advanceReplay();
     void finishReplay(const QString& why);
     Ft8DecoderSettings decoderSettings() const;
+    void connectDecoder();
     void onDecoderRunning(bool on);
     void onDecoded(const Ft8DecoderSlot& slot, int pass, const Ft8DecodedMessage& message);
     void onPassFinished(const Ft8DecoderSlot& slot, int pass, int decodes, bool last);

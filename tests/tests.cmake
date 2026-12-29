@@ -9205,6 +9205,13 @@ target_include_directories(ft8_jt9_ipc_test PRIVATE src)
 target_link_libraries(ft8_jt9_ipc_test PRIVATE Qt6::Core)
 add_test(NAME ft8_jt9_ipc_test COMMAND ft8_jt9_ipc_test)
 
+# The decoder on wsjt-codec's interface, against a stand-in (this program itself).
+add_executable(ft8_codec_decoder_test tests/ft8_codec_decoder_test.cpp)
+target_include_directories(ft8_codec_decoder_test PRIVATE src)
+target_link_libraries(ft8_codec_decoder_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_codec_decoder_test COMMAND ft8_codec_decoder_test)
+set_tests_properties(ft8_codec_decoder_test PROPERTIES TIMEOUT 60)
+
 # FT8/FT4 QSO controls: the panel against a stand-in engine, every way it can arm and every way it is disarmed.
 add_executable(ft8_qso_panel_test
     tests/ft8_qso_panel_test.cpp
