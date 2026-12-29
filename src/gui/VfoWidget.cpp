@@ -1,5 +1,6 @@
 #include "VfoWidget.h"
 #include "DspAdvancedControls.h"
+#include "DisplaySquelchRouting.h"
 #include "AudioButtonIcon.h"
 
 #include <QList>
@@ -7104,7 +7105,7 @@ void VfoWidget::syncSqlVisuals()
                 m_sqlSlider->setRange(0, manualSqlMaximum());
                 m_sqlSlider->setValue(clampManualSqlLevel(
                     m_slice->receiveSquelchLevel()));
-                m_sqlSlider->setEnabled(m_sqlBtn->isEnabled());
+                m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled());
                 break;
             case LocalSqlMode::Auto:
                 m_sqlBtn->setText("AUTO");
@@ -7116,7 +7117,7 @@ void VfoWidget::syncSqlVisuals()
                     + kDisabledBtn);
                 m_sqlSlider->setRange(5, 20);
                 m_sqlSlider->setValue(autoSqlMarginDb());
-                m_sqlSlider->setEnabled(m_sqlBtn->isEnabled());
+                m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled());
                 break;
             }
             m_sqlSlider->setToolTip(
@@ -7153,7 +7154,7 @@ void VfoWidget::syncSqlVisuals()
             : QString(kDspToggle) + kDisabledBtn);
         m_sqlSlider->setRange(0, manualSqlMaximum());
         m_sqlSlider->setValue(clampManualSqlLevel(level));
-        m_sqlSlider->setEnabled(m_sqlBtn->isEnabled() && on);
+        m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled() && on);
         m_sqlSlider->setToolTip(m_slice && m_slice->externalReceiveReplacementActive()
             ? QStringLiteral("Kiwi SQL threshold (0-99, mapped to a signed "
                              "dB offset from the receiver noise floor). "
@@ -7217,7 +7218,7 @@ void VfoWidget::syncSqlVisuals()
     case RxApplet::SqlMode::Manual: {
         m_sqlSlider->setRange(0, m_rxApplet->sqlManualMaximum());
         m_sqlSlider->setValue(m_rxApplet->sqlManualLevel());
-        m_sqlSlider->setEnabled(m_sqlBtn->isEnabled());
+        m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled());
         m_sqlSlider->setToolTip(m_slice && m_slice->externalReceiveReplacementActive()
             ? QStringLiteral("Kiwi SQL threshold (0-99, mapped to a signed "
                              "dB offset from the receiver noise floor). "
@@ -7232,7 +7233,7 @@ void VfoWidget::syncSqlVisuals()
     case RxApplet::SqlMode::Auto: {
         m_sqlSlider->setRange(5, 20);
         m_sqlSlider->setValue(m_rxApplet->autoSqlMarginDb());
-        m_sqlSlider->setEnabled(m_sqlBtn->isEnabled());
+        m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled());
         m_sqlSlider->setToolTip(
             QStringLiteral("Auto SQL margin (5-20 dB). dB above the measured "
                            "noise floor where the squelch gate opens."));
@@ -7544,6 +7545,16 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
             [this] { return m_slice && m_slice->receiveSquelchOn(); });
         m_filterAvailability->registerReceiveLock(m_sqlBtn, tr("squelch"));
         m_filterAvailability->registerReceiveLock(m_sqlSlider, tr("squelch"));
+        m_filterAvailability->registerRestriction(m_sqlBtn,
+            tr("This radio does not offer its squelch to AetherSDR"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::Squelch);
+            });
+        m_filterAvailability->registerRestriction(m_sqlSlider,
+            tr("This radio's squelch level is set on the radio itself"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::SquelchLevel);
+            });
         // Controls the radio does not offer to AetherSDR (X6200 controls sweep).
         for (QWidget* widget : m_xitControls) {
             m_filterAvailability->registerRestriction(widget,

@@ -108,6 +108,8 @@ protected:
     [[nodiscard]] QString refusedStartHint() const override;
     // NB and NR go over the Panel until the firmware's TCI has them.
     [[nodiscard]] bool noiseControlsOverTci() const override { return false; }
+    // Its TCI server answers lock and tune with a fixed false.
+    [[nodiscard]] bool operatingControlsOverTci() const override { return false; }
     void onTransmitSwitchedOff() override;
     bool sendAgcMode(const QString& neutral) override;
     void onSettingSent() override;

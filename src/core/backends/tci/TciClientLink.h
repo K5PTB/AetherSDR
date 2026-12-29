@@ -44,6 +44,9 @@ public:
     // requestUnkey goes out whenever the socket is open, keyed or not: never gated.
     bool requestKey(int receiver, bool withAudio);
     bool requestUnkey(int receiver);
+    // TUNE, the server's own carrier. The stop goes out whenever the socket is open, and
+    // close() sends it when a TUNE is outstanding.
+    bool requestTune(int receiver, bool on);
     bool sendTxAudio(int receiver, const std::vector<float>& mono, int channels);
 
     void pingNow();
@@ -72,6 +75,7 @@ private:
     std::optional<int> m_audioReceiver;    // audio_start sent for it
     std::optional<int> m_keyed;            // a key requested for it, not yet unkeyed
     bool m_keyedWithAudio = false;
+    std::optional<int> m_tuning;           // TUNE requested for it, not yet stopped
 };
 
 }  // namespace AetherSDR::tci

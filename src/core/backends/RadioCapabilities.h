@@ -1006,7 +1006,8 @@ struct RadioCapabilities {
     // The radio's own line-out mixer (Flex by its command plane; otherwise
     // IRadioBackend::setLineoutGain / setLineoutMute must apply it). Absent: the
     // radio has no line out, so `mixer lineout` text reaches nothing (#4665).
-    struct LineoutControl {};
+    // mute: it can be muted apart from its level (TCI has the level only).
+    struct LineoutControl { bool mute = true; };
     std::optional<LineoutControl> lineoutControl;
 
 
@@ -1123,10 +1124,11 @@ struct RadioCapabilities {
     // and microphone profile lists. Listed only by a radio that does not offer them, so the
     // families whose slice or profile flags are false for other reasons are not greyed.
     // TunePower: a TUNE power AetherSDR can set (the X6200 keeps it on the radio).
+    // Squelch: the radio's squelch; SquelchLevel: its threshold, when only on/off is offered.
     // SwrSweep: the pan menu's sweep, which retunes under a tune carrier.
     enum class OptionalControl { Xit, ClientTune, SpeechProcessor, CwTransmit, TransverterSetup,
                                  ReceiveSlices, TxSliceSelection, Profiles, TunePower, SwrSweep,
-                                 AntennaSelection };
+                                 AntennaSelection, Squelch, SquelchLevel };
     QSet<OptionalControl> unofferedControls;
     bool offers(OptionalControl control) const { return !unofferedControls.contains(control); }
 

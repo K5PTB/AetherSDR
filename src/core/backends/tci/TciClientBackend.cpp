@@ -41,6 +41,11 @@ constexpr quint32 kHasRit = 1U << 1;
 constexpr quint32 kHasDrive = 1U << 2;
 constexpr quint32 kHasCwKeyer = 1U << 3;
 constexpr quint32 kHasNoiseBase = 1U << 4;     // and the three bits above it, by NoiseControl
+constexpr quint32 kHasLock = 1U << 8;
+constexpr quint32 kHasSquelch = 1U << 9;
+constexpr quint32 kHasSquelchLevel = 1U << 10;
+constexpr quint32 kHasVolume = 1U << 11;
+constexpr quint32 kHasTunePower = 1U << 12;
 
 struct NoiseMap {
     NoiseControl control;
@@ -54,6 +59,16 @@ constexpr NoiseMap kNoise[kNoiseControls] = {
     {NoiseControl::Anf, ReceiveDspControl::Feature::Anf, SliceDspRequest::Feature::Anf, &SliceDelta::anf},
     {NoiseControl::Notch, ReceiveDspControl::Feature::ManualNotch, SliceDspRequest::Feature::Mn, &SliceDelta::mn},
 };
+
+// AetherSDR's 0..100 to and from TCI's dB: the squelch in even steps, the volume as an
+// amplitude, where -60 is silence.
+int squelchDbFrom(int percent) { return kSquelchMinDb + qRound(std::clamp(percent, 0, 100) * -kSquelchMinDb / 100.0); }
+int squelchPercentFrom(int db) { return qRound((db - kSquelchMinDb) * 100.0 / -kSquelchMinDb); }
+int volumeDbFrom(int percent)
+{
+    return percent <= 0 ? kVolumeMinDb : std::max(kVolumeMinDb, qRound(20.0 * std::log10(std::min(percent, 100) / 100.0)));
+}
+int volumePercentFrom(int db) { return db <= kVolumeMinDb ? 0 : qRound(100.0 * std::pow(10.0, db / 20.0)); }
 
 qint64 nowMs() { return QDateTime::currentMSecsSinceEpoch(); }
 
@@ -91,6 +106,8 @@ TciClientBackend::TciClientBackend(QObject* parent)
     once(m_cwRefusalWait, kCwRefusalWaitMs, &TciClientBackend::onCwRefusalWait);
     m_txLagCheck.setInterval(100);
     connect(&m_txLagCheck, &QTimer::timeout, this, &TciClientBackend::checkTxLag);
+    m_tuneWatch.setInterval(kTuneWatchMs);
+    connect(&m_tuneWatch, &QTimer::timeout, this, &TciClientBackend::watchTune);
     m_linkProbe.setInterval(kLinkProbeMs);
     connect(&m_linkProbe, &QTimer::timeout, this, [this] {
         if (m_link) { m_link->pingNow(); }
@@ -122,6 +139,21 @@ TciClientBackend::TciClientBackend(QObject* parent)
     m_powerReq.init(this, kCoalesceMs,
         [this](int percent) { return settable() && sent(m_link->send(driveCommand(kReceiver, percent))); },
         [this](bool) { publishPower(); });
+    m_lockReq.init(this, kCoalesceMs,
+        [this](bool on) { return settable() && sent(m_link->send(lockCommand(kReceiver, on))); },
+        [this](bool) { publishLock(); });
+    m_squelchReq.init(this, kCoalesceMs,
+        [this](bool on) { return settable() && sent(m_link->send(squelchCommand(kReceiver, on))); },
+        [this](bool) { publishSquelch(); });
+    m_squelchDbReq.init(this, kCoalesceMs,
+        [this](int db) { return settable() && sent(m_link->send(squelchLevelCommand(kReceiver, db))); },
+        [this](bool) { publishSquelch(); });
+    m_volumeReq.init(this, kCoalesceMs,
+        [this](int db) { return settable() && sent(m_link->send(volumeCommand(db))); },
+        [this](bool) { publishVolume(); });
+    m_tunePowerReq.init(this, kCoalesceMs,
+        [this](int percent) { return settable() && sent(m_link->send(tuneDriveCommand(kReceiver, percent))); },
+        [this](bool) { publishTunePower(); });
     m_agcReq.init(this, kCoalesceMs,
         [this](const QString& neutral) { return settable() && sendAgcMode(neutral); },
         [this](bool timedOut) {
@@ -187,7 +219,9 @@ quint32 TciClientBackend::offeredControls() const
         if (m_server.noise[static_cast<std::size_t>(i)]) { noise |= kHasNoiseBase << i; }
     }
     return noise | (m_server.agc ? kHasAgc : 0U) | (m_rit.known() ? kHasRit : 0U) | (m_server.drive ? kHasDrive : 0U)
-        | (m_server.cwSpeed ? kHasCwKeyer : 0U);
+        | (m_server.cwSpeed ? kHasCwKeyer : 0U) | (m_server.lock ? kHasLock : 0U)
+        | (m_server.squelch ? kHasSquelch : 0U) | (m_server.squelchDb ? kHasSquelchLevel : 0U)
+        | (m_server.volumeDb ? kHasVolume : 0U) | (m_server.tuneDrive ? kHasTunePower : 0U);
 }
 
 void TciClientBackend::announceControls()
@@ -243,6 +277,14 @@ RadioCapabilities TciClientBackend::capabilities() const
         tr("The TCI server sends audio and settings only. Tuning, mode and audio work as usual.")};
     // One receiver, so no second slice for +RX or split.
     c.unofferedControls = {RadioCapabilities::OptionalControl::ReceiveSlices};
+    if (!(m_offered & kHasTunePower)) { c.unofferedControls << RadioCapabilities::OptionalControl::TunePower; }
+    c.hasRadioDialLock = (m_offered & kHasLock) != 0;
+    if (!(m_offered & kHasSquelch)) { c.unofferedControls << RadioCapabilities::OptionalControl::Squelch; }
+    if (!(m_offered & kHasSquelchLevel)) { c.unofferedControls << RadioCapabilities::OptionalControl::SquelchLevel; }
+    if (m_offered & kHasVolume) {
+        c.lineoutControl = RadioCapabilities::LineoutControl{/*mute*/ false};
+        c.radioSetupControl = RadioSetupControl{{RadioSetupField::LineoutGain}};      // RadioModel asks this one
+    }
     // An empty record: nothing about the pan can be set.
     c.panDisplayControl = PanDisplayControl{};
     c.radioOwnsDbmScale = false;
@@ -278,6 +320,7 @@ void TciClientBackend::connectRadio(const RadioConnectRequest& request)
     }
     m_phase = Phase::Connecting;
     m_settleMs = positiveParam(request.params, "tci.settleMs", kSettleMs);
+    m_tuneLimitMs = positiveParam(request.params, "tci.tuneLimitMs", kTuneLimitMs);
     m_txLagLimitMs = positiveParam(request.params, "tci.txLagLimitMs", kTxLinkLagMs);
 
     QUrl url;
@@ -340,6 +383,11 @@ void TciClientBackend::clearRequests()
     m_agcReq.clear();
     for (auto& request : m_noiseReq) { request.clear(); }
     m_powerReq.clear();
+    m_lockReq.clear();
+    m_squelchReq.clear();
+    m_squelchDbReq.clear();
+    m_volumeReq.clear();
+    m_tunePowerReq.clear();
     m_filterForNewMode.reset();
     m_filterFormWait.stop();
 }
@@ -360,6 +408,11 @@ void TciClientBackend::teardown(const QString& reason)
         m_link.clear();
     }
     endTxIntent();
+    m_tuneIntent = false;                      // the link's close() sent the stop
+    m_tuneSeen = false;
+    m_tuneAwaitEarlierEnd = false;
+    m_tuneOperation = {};
+    m_tuneWatch.stop();
     endCwText();
     m_cwPendingSpace = false;
     m_server = {};
@@ -455,10 +508,15 @@ void TciClientBackend::completeConnect()
         s.xitFreq = *m_xit.hz;
     }
     emit sliceChanged(kSlice, s);
+    publishLock();
+    publishSquelch();
+    publishVolume();
 
     if (!m_server.receiveOnly) {
         TransmitDelta t;
         t.mox = m_radioTx;
+        if (m_server.tuneDrive) { t.tunePower = *m_server.tuneDrive; }
+        if (m_server.tune) { t.tune = *m_server.tune; }
         t.transmitFreq = static_cast<double>(*m_server.freq) / 1.0e6;
         if (m_server.drive) { t.rfPower = *m_server.drive; }
         if (m_server.cwSpeed) { t.cwSpeed = *m_server.cwSpeed; }
@@ -501,6 +559,18 @@ void TciClientBackend::onCommand(const Command& c)
                 emit transmitChanged(t);
             }
         }
+    } else if (c.name == QLatin1String("volume")) {
+        const auto db = argInt(c, 0);
+        if (db && *db >= kVolumeMinDb && *db <= 0 && operatingControlsOverTci()) {
+            m_server.volumeDb = static_cast<int>(*db);
+            announceControls();
+            if (m_volumeReq.asked() == *m_server.volumeDb) {
+                m_volumeReq.confirm();
+            } else {
+                m_volumeReq.settleWithin(kAdjustedMs);
+            }
+            publishVolume();
+        }
     } else if (argInt(c, 0) == kReceiver) {
         onReceiverCommand(c);
     }
@@ -528,9 +598,61 @@ bool TciClientBackend::onNoiseCommand(const Command& c)
     return false;
 }
 
+bool TciClientBackend::onOperatingCommand(const Command& c)
+{
+    const bool lock = c.name == QLatin1String("lock");
+    const bool squelch = c.name == QLatin1String("sql_enable");
+    if (lock || squelch) {
+        const auto on = argBool(c, 1);
+        if (!on || !operatingControlsOverTci()) { return true; }
+        (lock ? m_server.lock : m_server.squelch) = on;
+        announceControls();
+        auto& request = lock ? m_lockReq : m_squelchReq;
+        if (request.asked() == *on) {
+            request.confirm();
+        } else {
+            request.settleWithin(kAdjustedMs);
+        }
+        if (lock) { publishLock(); } else { publishSquelch(); }
+        return true;
+    }
+    if (c.name == QLatin1String("sql_level")) {
+        const auto db = argInt(c, 1);
+        if (!db || *db < kSquelchMinDb || *db > 0 || !operatingControlsOverTci()) { return true; }
+        m_server.squelchDb = static_cast<int>(*db);
+        announceControls();
+        if (m_squelchDbReq.asked() == *m_server.squelchDb) {
+            m_squelchDbReq.confirm();
+        } else {
+            m_squelchDbReq.settleWithin(kAdjustedMs);
+        }
+        publishSquelch();
+        return true;
+    }
+    if (c.name == QLatin1String("tune_drive")) {
+        const auto percent = argInt(c, 1);
+        if (!percent || *percent < 0 || *percent > 100 || !operatingControlsOverTci()) { return true; }
+        m_server.tuneDrive = static_cast<int>(*percent);
+        announceControls();
+        if (m_tunePowerReq.asked() == *m_server.tuneDrive) {
+            m_tunePowerReq.confirm();
+        } else {
+            m_tunePowerReq.settleWithin(kAdjustedMs);
+        }
+        publishTunePower();
+        return true;
+    }
+    if (c.name == QLatin1String("tune")) {
+        const auto on = argBool(c, 1);
+        if (on && operatingControlsOverTci()) { onTuneReported(*on); }
+        return true;
+    }
+    return false;
+}
+
 void TciClientBackend::onReceiverCommand(const Command& c)
 {
-    if (onNoiseCommand(c)) { return; }
+    if (onNoiseCommand(c) || onOperatingCommand(c)) { return; }
     if (c.name == QLatin1String("vfo")) {
         const auto hz = argInt(c, 2);
         if (argInt(c, 1) != 0 || !hz || *hz < 0) { return; }      // channel B is not the slice
@@ -596,6 +718,8 @@ void TciClientBackend::onReceiverCommand(const Command& c)
             offset(which).hz = static_cast<int>(*hz);
             onOffsetReported(which);
         }
+    } else if (c.name == QLatin1String("split_enable")) {
+        m_server.split = argBool(c, 1).value_or(m_server.split);
     } else if (c.name == QLatin1String("tx_enable")) {
         m_server.txEnabled = argBool(c, 1);
     } else if (c.name == QLatin1String("trx")) {
@@ -699,6 +823,46 @@ void TciClientBackend::publishPower()
     emit transmitChanged(t);
 }
 
+void TciClientBackend::publishLock()
+{
+    if (m_connected && m_server.lock && !m_lockReq.pending()) { emit radioDialLockChanged(*m_server.lock); }
+}
+
+void TciClientBackend::publishSquelch()
+{
+    if (!m_connected) { return; }
+    SliceDelta s;
+    if (m_server.squelch && !m_squelchReq.pending()) { s.squelchOn = m_server.squelch; }
+    if (m_server.squelchDb && !m_squelchDbReq.pending()) {
+        s.squelchLevel = squelchPercentFrom(*m_server.squelchDb);
+    }
+    if (s.squelchOn || s.squelchLevel) { emit sliceChanged(kSlice, s); }
+}
+
+void TciClientBackend::publishVolume()
+{
+    if (!m_connected || !m_server.volumeDb || m_volumeReq.pending()) { return; }
+    RadioDelta d;
+    d.lineoutGain = volumePercentFrom(*m_server.volumeDb);
+    emit radioChanged(d);
+}
+
+void TciClientBackend::publishTunePower()
+{
+    if (!m_connected || !m_server.tuneDrive || m_tunePowerReq.pending()) { return; }
+    TransmitDelta t;
+    t.tunePower = *m_server.tuneDrive;
+    emit transmitChanged(t);
+}
+
+void TciClientBackend::publishTune(bool on)
+{
+    if (!m_connected) { return; }
+    TransmitDelta t;
+    t.tune = on;
+    emit transmitChanged(t);
+}
+
 void TciClientBackend::publishOffset(Offset which)
 {
     const OffsetState& o = offset(which);
@@ -732,7 +896,7 @@ void TciClientBackend::onOffsetReported(Offset which)
 bool TciClientBackend::settable() const
 {
     if (!m_connected || !m_link) { return false; }
-    if (m_radioTx || m_txIntent) {
+    if (m_radioTx || m_txIntent || m_tuneIntent) {
         qCInfo(lcTci) << "no setting while transmitting; request refused";
         return false;
     }
@@ -874,6 +1038,41 @@ ReceiveDispatch TciClientBackend::requestOffset(Offset which, const IncrementalT
     return ReceiveDispatch::Dispatched;
 }
 
+ReceiveDispatch TciClientBackend::requestSliceLock(int sliceId, bool locked)
+{
+    if (sliceId != kSlice || !m_connected || !m_server.lock) { return ReceiveDispatch::Unsupported; }
+    if (!m_lockReq.pending() && m_server.lock == locked) {
+        publishLock();                         // already so: a server may not answer
+    } else {
+        m_lockReq.ask(locked, m_settleMs);
+    }
+    return ReceiveDispatch::Dispatched;
+}
+
+ReceiveDispatch TciClientBackend::requestSliceSquelch(int sliceId, const SliceSquelchRequest& request)
+{
+    if (sliceId != kSlice || !m_connected || !m_server.squelch || !request.valid()
+        || request.kind != SliceSquelchRequest::Kind::Manual) {
+        return ReceiveDispatch::Unsupported;
+    }
+    // The level first, so the squelch never opens or closes at the old one.
+    if (m_server.squelchDb) {
+        const int db = squelchDbFrom(request.level);
+        if (m_squelchDbReq.pending() || m_server.squelchDb != db) { m_squelchDbReq.ask(db, m_settleMs); }
+    }
+    if (m_squelchReq.pending() || m_server.squelch != request.enabled) { m_squelchReq.ask(request.enabled, m_settleMs); }
+    publishSquelch();
+    return ReceiveDispatch::Dispatched;
+}
+
+void TciClientBackend::setLineoutGain(int percent)
+{
+    if (!m_connected || !m_server.volumeDb) { return; }
+    const int db = volumeDbFrom(percent);
+    if (!m_volumeReq.pending() && m_server.volumeDb == db) { return; }
+    m_volumeReq.ask(db, m_settleMs);
+}
+
 void TciClientBackend::setTxPower(int percent)
 {
     if (!m_connected || !m_server.drive) { return; }
@@ -884,6 +1083,12 @@ void TciClientBackend::setTxPower(int percent)
 
 ReceiveDispatch TciClientBackend::requestTransmitControl(const TransmitControlRequest& request, TunePowerContext)
 {
+    if (m_connected && m_server.tuneDrive && request.valid()
+        && request.field == TransmitControlRequest::Field::TunePower) {
+        const int want = std::get<int>(request.value);
+        if (m_tunePowerReq.pending() || m_server.tuneDrive != want) { m_tunePowerReq.ask(want, m_settleMs); }
+        return ReceiveDispatch::Dispatched;
+    }
     if (!m_connected || !m_server.drive || !request.valid()
         || request.field != TransmitControlRequest::Field::RfPower) {
         return ReceiveDispatch::Unsupported;
@@ -929,6 +1134,10 @@ void TciClientBackend::setKeying(bool key, const TxCoordinator::Operation& opera
     }
     if (const QString refusal = transmitRefusal(); !refusal.isEmpty()) {
         emit transmitFailed(tr("Not keyed: %1").arg(refusal));
+        return;
+    }
+    if (m_tuneIntent) {
+        emit transmitFailed(tr("Not keyed: TUNE is on. Stop it first."));
         return;
     }
     if (m_linkSlow) {
@@ -996,6 +1205,11 @@ ReceiveDispatch TciClientBackend::requestOperatorTxSwitch(bool on)
             endTxIntent();
             if (m_link) { m_link->requestUnkey(kReceiver); }
         }
+        if (m_tuneIntent) {
+            stopTune();
+            publishTune(false);
+            emit transmitFailed(tr("TUNE stopped: transmit was turned off in AetherSDR."));
+        }
         if (m_cwText) {
             if (m_link) { m_link->send(cwMacrosStopCommand()); }
             endCwText();
@@ -1017,6 +1231,10 @@ QString TciClientBackend::transmitRefusal() const
     if (m_server.receiveOnly) { return tr("the TCI server is receive only."); }
     if (m_server.txEnabled == false) {
         return tr("the TCI server says the radio cannot transmit now. It may have lost the connection to the radio.");
+    }
+    if (m_server.split) {
+        return tr("the radio is in split and would transmit on its other VFO, which AetherSDR does not show. Turn split "
+                  "off at the radio.");
     }
     return {};
 }
@@ -1236,19 +1454,121 @@ void TciClientBackend::onTxSensors(const Command& c)
     m_swrLast = *swr;
 }
 
-void TciClientBackend::setTune(bool on, int, const TxCoordinator::Operation& operation,
+// ---- TUNE ----
+
+void TciClientBackend::setTune(bool on, int tunePowerPercent, const TxCoordinator::Operation& operation,
                                const TxCoordinator::Completion& completion)
 {
     if (!TxCoordinator::Command{operation, on}.permitsDispatch(TxCoordinator::monotonicMs())) { return; }
     if (!on) {
-        completion.finish();                   // never started from here
+        // NEVER gated, as an unkey. It also ends a TUNE that was not started here.
+        qCInfo(lcTci) << "TUNE stop requested";
+        stopTune();
+        completion.finish();
         return;
     }
-    if (!m_connected) { return; }
-    emit transmitFailed(tr("TUNE is not available over TCI yet. Use the radio's own TUNE."));
-    TransmitDelta t;
-    t.tune = false;                            // undo the button
-    emit transmitChanged(t);
+    if (!m_connected || !m_link) { return; }
+    if (m_tuneIntent) {
+        completion.finish();                   // one start per press
+        return;
+    }
+    const auto refuse = [this](const QString& reason) {
+        qCWarning(lcTci) << "TUNE:" << reason;
+        emit transmitFailed(reason);
+        publishTune(m_server.tune.value_or(false));              // undo the button
+    };
+    if (!m_server.tune) {
+        refuse(tr("This TCI server does not offer TUNE. Use the radio's own."));
+        return;
+    }
+    if (const QString refusal = transmitRefusal(); !refusal.isEmpty()) {
+        refuse(tr("TUNE not started: %1").arg(refusal));
+        return;
+    }
+    const bool earlierEnding = m_unkeyAtMs != 0 && *m_server.tune;
+    if (m_linkSlow || m_txIntent || m_cwText || (m_radioTx && !earlierEnding)) {
+        refuse(m_linkSlow ? tr("TUNE not started: the network to the TCI server is still catching up. Try again in a moment.")
+                          : tr("TUNE not started: the radio is already transmitting."));
+        return;
+    }
+    // Only a server that reported a TUNE power gets one.
+    const int percent = std::clamp(tunePowerPercent, 0, 100);
+    if (m_server.tuneDrive && (m_tunePowerReq.pending() || m_server.tuneDrive != percent)
+        && !m_link->send(tuneDriveCommand(kReceiver, percent))) {
+        refuse(tr("The TUNE power could not be sent to the TCI server."));
+        return;
+    }
+    if (!m_link->requestTune(kReceiver, true)) {
+        refuse(tr("TUNE could not be sent to the TCI server."));
+        return;
+    }
+    m_tuneIntent = true;
+    m_tuneSeen = false;
+    m_tuneAwaitEarlierEnd = earlierEnding;
+    m_tuneOperation = operation;
+    m_tuneClock.start();
+    m_tuneWatch.start();
+    qCInfo(lcTci) << "TUNE requested, at most" << m_tuneLimitMs << "ms";
+    completion.finish();
+}
+
+void TciClientBackend::stopTune()
+{
+    if (std::exchange(m_tuneIntent, false)) {
+        if (m_radioTx) { m_unkeyAtMs = nowMs(); }
+        // As well as the TUNE stop: whichever of the two the server heeds ends it.
+        if (m_link) {
+            m_link->requestTune(kReceiver, false);
+            m_link->requestUnkey(kReceiver);
+        }
+    } else if (m_link) {
+        m_link->requestTune(kReceiver, false);
+    }
+    m_tuneSeen = false;
+    m_tuneAwaitEarlierEnd = false;
+    m_tuneOperation = {};
+    m_tuneWatch.stop();
+}
+
+void TciClientBackend::watchTune()
+{
+    if (!m_tuneIntent) {
+        m_tuneWatch.stop();
+        return;
+    }
+    QString reason;
+    if (m_tuneClock.elapsed() >= m_tuneLimitMs) {
+        reason = tr("TUNE stopped after %1 s, AetherSDR's limit for a TCI radio.").arg(m_tuneLimitMs / 1000);
+    } else if (!m_tuneSeen && m_tuneClock.elapsed() >= kTuneConfirmMs) {
+        reason = tr("The TCI server did not start TUNE within %1 s; it was withdrawn.").arg(kTuneConfirmMs / 1000);
+    } else if (TxCoordinator::Command{m_tuneOperation, true}.permitsDispatch(TxCoordinator::monotonicMs())) {
+        return;
+    }
+    qCWarning(lcTci) << "TUNE:" << (reason.isEmpty() ? QStringLiteral("the transmission was withdrawn") : reason);
+    stopTune();
+    publishTune(false);
+    if (!reason.isEmpty()) { emit transmitFailed(reason); }
+}
+
+void TciClientBackend::onTuneReported(bool on)
+{
+    m_server.tune = on;
+    if (m_tuneIntent && on) {
+        if (m_tuneAwaitEarlierEnd) { return; }                   // still the one before
+        m_tuneSeen = true;
+    } else if (m_tuneIntent) {
+        if (std::exchange(m_tuneAwaitEarlierEnd, false)) { return; }
+        const bool started = m_tuneSeen;
+        stopTune();
+        const QString hint = refusedStartHint();
+        emit transmitFailed(started
+            ? tr("The radio ended TUNE (a time limit, its own protection, or a stop at the radio).")
+            : tr("The TCI server refused TUNE: %1")
+                  .arg(!hint.isEmpty() ? hint
+                           : tr("the radio or another program is on the air, the radio is in CW, or the server has no "
+                                "working transmit audio.")));
+    }
+    publishTune(on);
 }
 
 void TciClientBackend::invokeExtension(const QString& ns, const QString& verb, quint64 requestId, const QVariant&)
@@ -1269,7 +1589,7 @@ QString TciClientBackend::sendCwText(const QString& text, const TxCoordinator::O
     if (const QString mode = modeName(); mode != QLatin1String("CW") && mode != QLatin1String("CWL")) {
         return tr("the radio keys CW text only in a CW mode");
     }
-    if (m_txIntent) { return tr("AetherSDR is already transmitting"); }
+    if (m_txIntent || m_tuneIntent) { return tr("AetherSDR is already transmitting"); }
     // Live typing sends a character at a time. A server ignores a text that keys nothing,
     // so a lone space waits and goes in front of the next one.
     if (!text.isEmpty() && text.trimmed().isEmpty()) {

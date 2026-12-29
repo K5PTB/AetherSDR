@@ -5,6 +5,7 @@
 #include "core/backends/tci/TciClientProtocol.h"
 #include "core/backends/tci/TciControlRequest.h"
 
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QTimer>
 
@@ -56,6 +57,10 @@ public:
     // The server asks for transmit audio on its own clock; asks this far behind real time
     // mean an unkey would reach the radio late too, so the transmission is ended.
     static constexpr int kTxLinkLagMs = 500;
+    // A server's TUNE may have no time limit of its own (tcid's has none).
+    static constexpr int kTuneLimitMs = 15000;
+    static constexpr int kTuneConfirmMs = 3000;
+    static constexpr int kTuneWatchMs = 100;
     // The radio still on the air this long after our unkey: said, and keying waits until
     // the radio is on receive and a ping comes back within kLinkOkRttMs.
     static constexpr int kTxTailWarnMs = 1000;
@@ -91,6 +96,10 @@ public:
     // NB, NR, ANF and the manual notch, on and off. TCI has no level for them, and the notch's
     // frequency stays at the radio.
     ReceiveDispatch requestSliceDsp(int sliceId, const SliceDspRequest& request) override;
+    ReceiveDispatch requestSliceLock(int sliceId, bool locked) override;
+    ReceiveDispatch requestSliceSquelch(int sliceId, const SliceSquelchRequest& request) override;
+    // The radio's own volume, 0..100 %. AetherSDR's is not touched.
+    void setLineoutGain(int percent) override;
 
     // Reads the transmit switch as it was left for this radio.
     void configureSettingsScope(const RadioSettingsScope& scope, const RadioSerialIdentity& identity) override;
@@ -137,6 +146,8 @@ protected:
     virtual bool sendAgcMode(const QString& neutral);
     // False: the layer has the radio's noise controls elsewhere and TCI's are ignored.
     [[nodiscard]] virtual bool noiseControlsOverTci() const { return true; }
+    // False: the layer has lock, squelch, volume and TUNE elsewhere and TCI's are ignored.
+    [[nodiscard]] virtual bool operatingControlsOverTci() const { return true; }
     // A setting went out over TCI.
     virtual void onSettingSent() {}
     // What to check when the server keeps ignoring settings.
@@ -173,10 +184,20 @@ protected:
     void publishAgc();
     void publishOffset(Offset which);
     void publishPower();
+    void publishLock();
+    void publishSquelch();
+    void publishVolume();
+    void publishTunePower();
 
 private:
     void rememberTxSwitch();
     bool onNoiseCommand(const Command& c);
+    bool onOperatingCommand(const Command& c);
+    void onTuneReported(bool on);
+    void watchTune();
+    // Ends this client's TUNE and sends the stop.
+    void stopTune();
+    void publishTune(bool on);
     void publishNoise(int index);
     enum class Phase { Idle, Connecting, Connected };
 
@@ -194,6 +215,13 @@ private:
         std::optional<QString> agc;
         std::array<std::optional<bool>, kNoiseControls> noise;
         std::optional<int> drive;
+        std::optional<bool> lock;
+        std::optional<bool> squelch;
+        std::optional<int> squelchDb;
+        std::optional<int> volumeDb;
+        std::optional<bool> tune;
+        bool split = false;                    // on: it would transmit on VFO B, which is not shown
+        std::optional<int> tuneDrive;
         std::optional<int> cwSpeed;
         std::optional<bool> txEnabled;         // tcid: false while it cannot reach its radio
     };
@@ -264,6 +292,8 @@ private:
     ControlRequest<QString> m_agcReq;          // AetherSDR's name
     std::array<ControlRequest<bool>, kNoiseControls> m_noiseReq;
     ControlRequest<int> m_powerReq;
+    ControlRequest<bool> m_lockReq, m_squelchReq;
+    ControlRequest<int> m_squelchDbReq, m_volumeReq, m_tunePowerReq;
     OffsetState m_rit, m_xit;
     // The slice's filter for a mode the server has not confirmed yet.
     std::optional<FilterEdges> m_filterForNewMode;
@@ -296,6 +326,15 @@ private:
     bool m_linkSlow = false;
     int m_lastRttMs = -1;
     QTimer m_linkProbe;
+
+    // TUNE asked for by this client and not yet ended; m_tuneSeen once the server said so.
+    bool m_tuneIntent = false;
+    bool m_tuneSeen = false;
+    bool m_tuneAwaitEarlierEnd = false;        // asked for while an earlier one was ending
+    int m_tuneLimitMs = kTuneLimitMs;
+    TxCoordinator::Operation m_tuneOperation;
+    QElapsedTimer m_tuneClock;
+    QTimer m_tuneWatch;
 
     // CW text: from this client's first cw_macros until cw_macros_empty, a refusal, or a
     // stop. m_cwKeyed once the radio transmitted during it.

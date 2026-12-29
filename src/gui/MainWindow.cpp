@@ -2045,9 +2045,10 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_titleBar, &TitleBar::lineoutMuteChanged, this, [this](bool muted) {
         // Both paths where the radio has a line out (#4665); a radio without
         // one has only this computer's output to mute (MixerControlAvailability.h).
+        const auto lineoutControl = m_radioModel.backendCapabilities().lineoutControl;
         const bool lineout = lineoutControlsAvailable(
-            m_radioModel.isConnected(), m_radioModel.hasCommandPlane(),
-            m_radioModel.backendCapabilities().lineoutControl.has_value());
+            m_radioModel.isConnected(), m_radioModel.hasCommandPlane(), lineoutControl.has_value())
+            && (!lineoutControl || lineoutControl->mute);
         const bool pcAudio = AppSettings::instance()
             .value("PcAudioEnabled", "True").toString() == "True";
         if (!lineout && !pcAudio) {

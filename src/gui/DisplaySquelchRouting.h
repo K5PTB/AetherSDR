@@ -56,4 +56,11 @@ inline void applyFloor(const QList<SliceModel*>& slices, const QString& panId,
         slice->applyDisplayAutoSquelchLevel(level);
     }
 }
+// A radio may offer the squelch's on/off without a level (TCI's sql_enable alone).
+inline bool squelchLevelOffered(const RadioModel* radio)
+{
+    return !radio || !radio->isConnected()
+        || radio->backendCapabilities().offers(RadioCapabilities::OptionalControl::SquelchLevel);
+}
+
 } // namespace AetherSDR::DisplaySquelchRouting

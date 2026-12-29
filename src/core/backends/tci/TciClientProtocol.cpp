@@ -172,6 +172,33 @@ std::optional<QString> driveCommand(int receiver, int percent)
     return QStringLiteral("drive:%1,%2;").arg(receiver).arg(percent);
 }
 
+QString lockCommand(int receiver, bool on) { return QStringLiteral("lock:%1,%2;").arg(receiver).arg(onOff(on)); }
+
+QString squelchCommand(int receiver, bool on)
+{
+    return QStringLiteral("sql_enable:%1,%2;").arg(receiver).arg(onOff(on));
+}
+
+std::optional<QString> squelchLevelCommand(int receiver, int db)
+{
+    if (db < kSquelchMinDb || db > 0) { return std::nullopt; }
+    return QStringLiteral("sql_level:%1,%2;").arg(receiver).arg(db);
+}
+
+std::optional<QString> volumeCommand(int db)
+{
+    if (db < kVolumeMinDb || db > 0) { return std::nullopt; }
+    return QStringLiteral("volume:%1;").arg(db);
+}
+
+std::optional<QString> tuneDriveCommand(int receiver, int percent)
+{
+    if (percent < 0 || percent > 100) { return std::nullopt; }
+    return QStringLiteral("tune_drive:%1,%2;").arg(receiver).arg(percent);
+}
+
+QString tuneCommand(int receiver, bool on) { return QStringLiteral("tune:%1,%2;").arg(receiver).arg(onOff(on)); }
+
 QString keyCommand(int receiver, bool withAudio)
 {
     return withAudio ? QStringLiteral("trx:%1,true,tci;").arg(receiver)
@@ -224,7 +251,10 @@ bool isAllowedText(const QString& text)
         "|rx_(?:nb|nr|anf|nf)_enable:[0-9],(?:true|false)"
         "|[rx]it_enable:[0-9],(?:true|false)"
         "|[rx]it_offset:[0-9],-?[0-9]{1,5}"
-        "|drive:[0-9],(?:[0-9]|[1-9][0-9]|100)"
+        "|(?:tune_)?drive:[0-9],(?:[0-9]|[1-9][0-9]|100)"
+        "|(?:lock|sql_enable|tune):[0-9],(?:true|false)"
+        "|sql_level:[0-9],(?:0|-(?:[1-9][0-9]?|1[0-3][0-9]|140))"
+        "|volume:(?:0|-(?:[1-9]|[1-5][0-9]|60))"
         "|trx:[0-9],(?:true|true,tci|false)"
         "|cw_macros:[0-9],[A-Za-z0-9 !\"$'()+\\-./=?@_&^~*]{1,250}"
         "|cw_macros_stop);\\z"));

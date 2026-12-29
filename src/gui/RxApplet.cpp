@@ -18,6 +18,7 @@
 #include "FrequencyEntryParser.h"
 #include "GuardedSlider.h"
 #include "SquelchSlider.h"
+#include "DisplaySquelchRouting.h"
 #include "CenterMarkSlider.h"
 #include "ComboStyle.h"
 #include "InteractionSettings.h"
@@ -1411,7 +1412,7 @@ void RxApplet::applySqlModeVisuals()
             // user's chosen manual threshold. Kiwi replacement receive has
             // its own visible squelch state, independent of the Flex cache.
             m_sqlSlider->setValue(sqlManualLevel());
-            m_sqlSlider->setEnabled(m_sqlBtn->isEnabled());
+            m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled());
             m_sqlSlider->setToolTip(usingExternalReceiveSquelch()
                 ? QStringLiteral("Kiwi SQL threshold (0-99, mapped to a "
                                  "signed dB offset from the receiver noise "
@@ -1427,7 +1428,7 @@ void RxApplet::applySqlModeVisuals()
             const int margin = std::clamp(
                 autoSqlMarginDb(), 5, 20);
             m_sqlSlider->setValue(margin);
-            m_sqlSlider->setEnabled(m_sqlBtn->isEnabled());
+            m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled());
             m_sqlSlider->setToolTip(
                 "Auto SQL margin (5–20 dB). dB above the measured noise "
                 "floor where the squelch gate opens.");
@@ -2326,11 +2327,17 @@ void RxApplet::setRadioModel(RadioModel* radioModel)
         m_filterAvailability->registerWidget(m_sqlSlider,
             tr("Enable squelch in a supported receive mode to adjust its threshold"),
             [this, supportsSquelch](bool connected, const RadioCapabilities& caps) {
-                return supportsSquelch(connected, caps) && m_sqlMode != SqlMode::Off;
+                return supportsSquelch(connected, caps) && m_sqlMode != SqlMode::Off
+                    && (!connected || caps.offers(RadioCapabilities::OptionalControl::SquelchLevel));
             },
             [this] { return m_sqlMode != SqlMode::Off; });
         m_filterAvailability->registerReceiveLock(m_sqlBtn, tr("squelch"));
         m_filterAvailability->registerReceiveLock(m_sqlSlider, tr("squelch"));
+        m_filterAvailability->registerRestriction(m_sqlBtn,
+            tr("This radio does not offer its squelch to AetherSDR"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::Squelch);
+            });
         m_filterAvailability->registerWidget(m_filterPassband,
             tr("Receive filter adjustment is unavailable in this mode"),
             [this](bool, const RadioCapabilities& caps) {

@@ -59,6 +59,16 @@ constexpr int kNoiseControls = 4;
 [[nodiscard]] QString offsetEnableCommand(Offset which, int receiver, bool on);
 [[nodiscard]] std::optional<QString> offsetCommand(Offset which, int receiver, int hz);
 [[nodiscard]] std::optional<QString> driveCommand(int receiver, int percent);
+[[nodiscard]] QString lockCommand(int receiver, bool on);
+[[nodiscard]] QString squelchCommand(int receiver, bool on);
+inline constexpr int kSquelchMinDb = -140;       // TCI's range: -140..0
+[[nodiscard]] std::optional<QString> squelchLevelCommand(int receiver, int db);
+inline constexpr int kVolumeMinDb = -60;         // TCI's range: -60 (silent)..0
+// The radio's own volume, not AetherSDR's.
+[[nodiscard]] std::optional<QString> volumeCommand(int db);
+[[nodiscard]] std::optional<QString> tuneDriveCommand(int receiver, int percent);
+// Keys the transmitter with a steady carrier, until it is sent with false.
+[[nodiscard]] QString tuneCommand(int receiver, bool on);
 // Keys the transmitter. withAudio: the transmit audio comes from this client
 // (`trx:N,true,tci;`), else from wherever the radio takes it (`trx:N,true;`).
 [[nodiscard]] QString keyCommand(int receiver, bool withAudio);
@@ -74,7 +84,7 @@ struct CwText {
 [[nodiscard]] QString cwMacrosStopCommand();
 
 // Exactly the texts the builders above can make. The link refuses anything else, so a
-// keying text can only ever be one of the three above.
+// keying text can only ever be one of those above.
 [[nodiscard]] bool isAllowedText(const QString& text);
 
 // ---- Binary audio ----
