@@ -51,7 +51,7 @@ int fakeCodec()
         return all;
     };
     if (read(8) != QByteArray("WSJT\x00\x01\x0c\x00", 8)) return 1;
-    say(whole ? R"({"v":1,"t":"ready","modes":["FT8"],"encodes":[],"protocol":1,"decoder":"fakedec"})"
+    say(whole ? R"({"v":1,"t":"ready","modes":["FT8"],"encodes":[],"protocol":1,"decoder":"fakedec","version":"0.1"})"
               : R"({"v":1,"t":"ready","modes":["FT8","FT4"],"encodes":[],"protocol":1})");
     QByteArray label;
     qint64 samples = 0;
@@ -221,7 +221,7 @@ void testWholeSlots(const QString& log)
     QFile::remove(r.settings.program);
     QFile::copy(QCoreApplication::applicationFilePath(), r.settings.program);
     r.decoder.setSettings(r.settings);
-    check(r.up(), "whole slots: the decoder answers");
+    check(r.up() && Ft8CodecInfo::known(r.settings.program).text() == QLatin1String("fakedec 0.1"), "whole slots: the decoder answers, with its version");
     check(r.decoder.passSeconds(Ft8Mode::Ft8) == QVector<double>({14.4}), "whole slots: one look at a slot");
     r.decoder.beginSlot(slotAt(0));
     r.feed(100000);

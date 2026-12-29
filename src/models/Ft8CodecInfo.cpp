@@ -95,6 +95,7 @@ Ft8CodecInfo Ft8CodecInfo::fromReady(const QJsonObject& ready)
         return i;
     const QString other = ready.value(QLatin1String("decoder")).toString();
     i.name = other.isEmpty() ? QStringLiteral("wsjt-codec") : other;
+    i.release = ready.value(QLatin1String("version")).toString();
     for (const QJsonValue& m : ready.value(QLatin1String("modes")).toArray()) i.modes.append(m.toString());
     i.streams = other.isEmpty() || ready.value(QLatin1String("live_audio")).toBool();
     i.multithread = other.isEmpty() || ready.value(QLatin1String("multithreaded_ft8")).toBool();
@@ -122,7 +123,7 @@ Ft8CodecInfo Ft8CodecInfo::detect(const QString& program)
         i = fromReady(QJsonDocument::fromJson(line.trimmed()).object());
         if (i.valid()) break;
     }
-    if (i.name == QLatin1String("wsjt-codec")) {
+    if (i.name == QLatin1String("wsjt-codec") && i.release.isEmpty()) {
         static const QRegularExpression re(QStringLiteral(R"(^wsjt-codec\s+(\S+))"));
         i.release = re.match(QString::fromUtf8(outputOf(path, {QStringLiteral("-v")}, dir.path(), {}))).captured(1);
     }
