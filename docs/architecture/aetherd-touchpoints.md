@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 325 touchpoint headers (257 core, 68 models) — 325/325 tagged, 0/325 converted.
+**Totals:** 326 touchpoint headers (258 core, 68 models) — 326/326 tagged, 0/326 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -185,6 +185,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/TailnetShimDownloader.h` | 1 | peripheral(tailnet-shim) — Pinned, SHA-256-verified download of the tailnet shim's Docker waveform image for FLEX-8000/Aurora radios (RFC #6271 D2). Not SmartSDR wire: AetherSDR's own HTTP API to a separate service (the shim) that happens to run in the radio's container runtime, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/PgxlConnection.h). | unconverted |
 | `core/TailnetShimRelease.h` | 1 | peripheral(tailnet-shim) — Pinned version, URL, size and SHA-256 of the tailnet shim Docker waveform image (RFC #6271 D2). Not SmartSDR wire: AetherSDR's own HTTP API to a separate service (the shim) that happens to run in the radio's container runtime, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/PgxlConnection.h). | unconverted |
 | `core/TailnetShimTokenStore.h` | 3 | peripheral(tailnet-shim) — OS-keychain storage of the tailnet shim's admin token, keyed by the Flex chassis serial (RFC #6271). Not SmartSDR wire: AetherSDR's own HTTP API to a separate service (the shim) that happens to run in the radio's container runtime, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/PgxlConnection.h). | unconverted |
+| `core/TciOwnListeners.h` | 1 | universal — Ports on which this process's own TCI servers listen, so that a connection to a TCI server is not made to AetherSDR itself | unconverted |
 | `core/TciServer.h` | 4 | mixed(flex) — TCI WebSocket server for WSJT-X et al: protocol surface is canonical radio state, but audio/IQ rides Flex DAX | unconverted |
 | `core/TgxlConnection.h` | 4 | peripheral(4o3a) — Direct TCP client for the 4O3A Tuner Genius XL (port 9010, relay/autotune), reverse-engineered from the 4O3A management app — a standalone accessory transport, not SmartSDR. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam (reclassified from vendor(flex), #4087 follow-up). | unconverted |
 | `core/ThemeManager.h` | 209 | ui-support — Qt token-based theming singleton (colors/fonts/QSS, theme files, editor hooks) — pure client GUI plumbing, no radio state. | unconverted |

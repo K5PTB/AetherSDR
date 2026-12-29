@@ -17,6 +17,7 @@
 #include <QScopeGuard>
 #include <QMutexLocker>
 #include "LogManager.h"
+#include "TciOwnListeners.h"
 #include "TciPeerProcess.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -862,7 +863,10 @@ bool TciServer::start(quint16 requestedPort)
     }, Qt::BlockingQueuedConnection);
     m_running.store(started, std::memory_order_release);
     m_boundPort.store(bound, std::memory_order_release);
-    if (started) { m_meterTimer->start(); }
+    if (started) {
+        TciOwnListeners::add(bound);
+        m_meterTimer->start();
+    }
     else { stopIo(); }
     return started;
 }
@@ -908,7 +912,7 @@ void TciServer::stopIo()
         }
     } else { m_io->stop(); }
     m_running.store(false, std::memory_order_release);
-    m_boundPort.store(0, std::memory_order_release);
+    TciOwnListeners::remove(m_boundPort.exchange(0, std::memory_order_acq_rel));
     m_clientCount.store(0, std::memory_order_release);
     emit clientCountChanged(0);
     emit clientsChanged();

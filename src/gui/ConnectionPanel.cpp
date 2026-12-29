@@ -1,6 +1,8 @@
 #include "ConnectionPanel.h"
 #include "ExperimentalRadioSupport.h"
+#include "TciServerAddress.h"
 #include "core/AppSettings.h"
+#include "core/TciOwnListeners.h"
 #include "models/ConnectionWorkspace.h"
 #include "core/backends/ConnectionSharingPolicy.h"  // in-use share gate (#4448), shared with MainWindow_Session
 #include "core/backends/anan/AnanDiscovery.h" // shared nickname + MAC->serial helpers
@@ -380,9 +382,9 @@ QString normalizeManualIp(const QString& ip)
     // Host names are remembered too (QHostAddress parses numeric only); the
     // IC-705's documented default is ic-705.local. The charset is conservative
     // (alphanumeric ends; letters, digits, . - _) so this widens what is stored,
-    // not what reaches a resolver.
+    // not what reaches a resolver. A TCI server's address may carry its port.
     static const QRegularExpression hostName(
-        QStringLiteral("^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$"));
+        QStringLiteral("^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?(:[0-9]{1,5})?$"));
     if (trimmed.size() <= 253 && hostName.match(trimmed).hasMatch())
         return trimmed;
 
@@ -468,6 +470,8 @@ QString familyFromProfile(const QJsonObject& profile)
         return QString::fromLatin1(ConnectionPanel::kFamilyIcom);
     if (family == QLatin1String(ConnectionPanel::kFamilyRtl))
         return QString::fromLatin1(ConnectionPanel::kFamilyRtl);
+    if (family == QLatin1String(ConnectionPanel::kFamilyTci))
+        return QString::fromLatin1(ConnectionPanel::kFamilyTci);
     return QString::fromLatin1(ConnectionPanel::kFamilyFlex);
 }
 
@@ -1090,6 +1094,9 @@ ConnectionPanel::ConnectionPanel(QWidget* parent, RemoteDiscovery remoteDiscover
     m_manualRadioTypeCombo->addItem(tr("Hermes-Lite 2"), QString::fromLatin1(kFamilyHl2));
     m_manualRadioTypeCombo->addItem(tr("ANAN-G2"), QString::fromLatin1(kFamilyAnan));
     m_manualRadioTypeCombo->addItem(tr("Icom (network)"), QString::fromLatin1(kFamilyIcom));
+#ifdef HAVE_WEBSOCKETS
+    m_manualRadioTypeCombo->addItem(tr("TCI server"), QString::fromLatin1(kFamilyTci));
+#endif
 #ifdef AETHER_BACKEND_RTL
     m_manualRadioTypeCombo->addItem(tr("RTL-SDR (USB)"), QString::fromLatin1(kFamilyRtl));
 #endif
@@ -2088,10 +2095,11 @@ bool ConnectionPanel::automationConnectByIp(const QString& hostOrIp,
         && wantedFamily != QLatin1String(kFamilyFlex)
         && wantedFamily != QLatin1String(kFamilyHl2)
         && wantedFamily != QLatin1String(kFamilyAnan)
-        && wantedFamily != QLatin1String(kFamilyIcom)) {
+        && wantedFamily != QLatin1String(kFamilyIcom)
+        && wantedFamily != QLatin1String(kFamilyTci)) {
         setAutomationError(
             error,
-            QStringLiteral("unknown radio family '%1' (use flex, hl2, anan or icom)")
+            QStringLiteral("unknown radio family '%1' (use flex, hl2, anan, icom or tci)")
                 .arg(family.trimmed()));
         return false;
     }
@@ -2933,6 +2941,7 @@ void ConnectionPanel::setManualFamily(const QString& family)
       : lowered == QLatin1String(kFamilyAnan) ? QString::fromLatin1(kFamilyAnan)
       : lowered == QLatin1String(kFamilyIcom) ? QString::fromLatin1(kFamilyIcom)
       : lowered == QLatin1String(kFamilyRtl)  ? QString::fromLatin1(kFamilyRtl)
+      : lowered == QLatin1String(kFamilyTci)  ? QString::fromLatin1(kFamilyTci)
                                               : QString::fromLatin1(kFamilyFlex);
     const int index = m_manualRadioTypeCombo->findData(wanted);
     if (index < 0 || index == m_manualRadioTypeCombo->currentIndex()) {
@@ -3078,6 +3087,7 @@ void ConnectionPanel::updateManualFamilyHints()
     const bool hl2  = family == QLatin1String(kFamilyHl2);
     const bool anan = family == QLatin1String(kFamilyAnan);
     const bool icom = family == QLatin1String(kFamilyIcom);
+    const bool tci  = family == QLatin1String(kFamilyTci);
 
     // The credentials and network selectors belong to Icom alone. Hiding the
     // row CONTAINERS rather than the fields keeps their labels from being left
@@ -3161,6 +3171,11 @@ void ConnectionPanel::updateManualFamilyHints()
                       "Use this path when discovery broadcasts cannot reach the radio — a VPN, a "
                       "routed subnet, or a switch that drops broadcasts. AetherSDR sends an "
                       "openHPSDR Protocol 2 discovery request straight to the address you enter.")
+                : tci
+                ? QStringLiteral(
+                      "A program or radio that offers TCI, such as tcid or ExpertSDR3. Add the port "
+                      "after a colon when it is not 50001. TCI has no password: use it on a network "
+                      "you trust.")
                 : QStringLiteral(
                       "Use this path for VPN or other routed networks where discovery broadcasts "
                       "cannot reach the radio. Enter the radio IP address and AetherSDR will take "
@@ -3171,6 +3186,7 @@ void ConnectionPanel::updateManualFamilyHints()
             icom ? QStringLiteral("Example: radio.local or 192.168.1.90")
           : hl2  ? QStringLiteral("Example: 192.168.1.21")
           : anan ? QStringLiteral("Example: 172.16.10.14")
+          : tci  ? QStringLiteral("Example: 192.168.1.40:50002")
                  : QStringLiteral("Example: 10.0.0.25"));
     }
 }
@@ -3751,6 +3767,11 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
         return;
     }
 
+    if (currentManualFamily() == QLatin1String(kFamilyTci)) {
+        probeTciServer(trimmedIp, bindSettings);
+        return;
+    }
+
     RadioBindSettings flexBind = bindSettings;
     if (!resolveNamedSourceFamily(trimmedIp, &flexBind))
         return;
@@ -4214,6 +4235,90 @@ ConnectionPanel::AnanProbeResult ConnectionPanel::probeAnan(
     }
 
     return AnanProbeResult::NoAnswer;
+}
+
+// Whether something listens there, and at which address a name resolves to. Nothing is
+// sent: the backend finds out whether it speaks TCI.
+void ConnectionPanel::probeTciServer(const QString& typed, const RadioBindSettings& bindSettings)
+{
+    const quint64 generation = m_connectionGeneration;
+    const auto fail = [this, generation](const QString& message) {
+        if (generation != m_connectionGeneration) { return; }
+        resetManualConnectButton();
+        setManualMessage(message, true);
+        reportStartupProbeFailure(message);
+    };
+    const auto server = TciServerAddress::parse(typed);
+    if (!server) {
+        fail(tr("\"%1\" is not an address. Enter a host name or IP address, with the port after a colon when "
+                "it is not 50001.").arg(typed));
+        return;
+    }
+    auto* sock = new QTcpSocket(this);
+    m_probeSocket = sock;
+    if (bindSettings.mode == RadioBindMode::Explicit && !sock->bind(bindSettings.bindAddress, 0)) {
+        sock->deleteLater();
+        fail(tr("AetherSDR could not use that source path. Try Auto or choose another path."));
+        return;
+    }
+    const auto unanswered = [sock, fail, server = *server](const QString& why) {
+        sock->disconnect();
+        sock->abort();
+        sock->deleteLater();
+        fail(tr("No TCI server answered at %1, port %2 (%3).").arg(server.host).arg(server.port).arg(why));
+    };
+    connect(sock, &QTcpSocket::errorOccurred, this, [sock, unanswered] { unanswered(sock->errorString()); });
+    QTimer::singleShot(5000, sock, [sock, unanswered] {
+        if (sock->state() != QAbstractSocket::ConnectedState) { unanswered(tr("no answer within 5 seconds")); }
+    });
+    connect(sock, &QTcpSocket::connected, this, [this, sock, typed, bindSettings, generation, fail, server = *server] {
+        // Before it is saved as a radio. The backend refuses it too, for every other way in.
+        if (TciOwnListeners::contains(sock->peerAddress(), server.port)) {
+            sock->disconnect();
+            sock->abort();
+            sock->deleteLater();
+            fail(tr("That is AetherSDR's own TCI server, not a radio. If the TCI server you want runs on this "
+                    "computer, give its port after a colon."));
+            return;
+        }
+        RadioInfo info;
+        info.family = QString::fromLatin1(kFamilyTci);
+        info.address = sock->peerAddress();
+        info.port = server.port;
+        info.model = QStringLiteral("TCI");
+        info.name = tr("TCI server");
+        info.nickname = info.name;
+        // TCI has no serial number: the address as typed is the only identity there is.
+        info.serial = QStringLiteral("tci:%1:%2").arg(server.host.toLower()).arg(server.port);
+        info.isRouted = true;
+        info.bindSettings = bindSettings;
+        info.sessionBindAddress = sock->localAddress();
+        sock->disconnect();
+        sock->abort();
+        sock->deleteLater();
+        if (generation != m_connectionGeneration) { return; }
+
+        // An address that is saved already is that entry, with its name and location, not a
+        // second one.
+        const QJsonObject saved = m_pendingWorkspaceConnection.isEmpty()
+            ? savedManualPath(typed, info.family) : QJsonObject();
+        if (!saved.isEmpty()) {
+            m_pendingWorkspaceConnection = saved.value("id").toString();
+            for (const QJsonValue& station : m_workspace.value("stations").toArray()) {
+                if (!ConnectionWorkspace::find(station.toObject().value("connections").toArray(),
+                                               m_pendingWorkspaceConnection).isEmpty()) {
+                    m_pendingWorkspaceStation = station.toObject().value("id").toString();
+                }
+            }
+        }
+        saveManualProfile(typed, bindSettings, info.sessionBindAddress, 0, /*rememberWorkspace=*/saved.isEmpty());
+        rememberManualIp(typed);
+        resetManualConnectButton();
+        setManualMessage(tr("Found a server at %1. Connecting now…").arg(typed));
+        clearPendingIcomCredentials();
+        finishManualProbe(info, false, generation);
+    });
+    sock->connectToHost(server->host, server->port);
 }
 
 void ConnectionPanel::probeFlexRadio(const QString& trimmedIp, const RadioBindSettings& bindSettings)
