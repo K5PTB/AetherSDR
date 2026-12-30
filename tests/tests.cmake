@@ -9004,18 +9004,89 @@ target_compile_definitions(worked_before_test PRIVATE
 target_link_libraries(worked_before_test PRIVATE aethercore Qt6::Core)
 add_test(NAME worked_before_test COMMAND worked_before_test)
 
-# FT8/FT4 settings document (Ft8ToolConfig): unknown keys, other sets and a newer schema survive a save.
-# Pure JSON, no AppSettings.
+# FT8/FT4 settings document (Ft8ToolConfig): defaults, round trip, clamping,
+# unknown keys and other sets surviving a save. Pure JSON, no AppSettings.
 add_executable(ft8_config_test tests/ft8_config_test.cpp)
 target_include_directories(ft8_config_test PRIVATE src)
 target_link_libraries(ft8_config_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_config_test COMMAND ft8_config_test)
 
-# FT8/FT4 saving (Ft8Saver): ALL.TXT is appended to, and the 30-day cleanup removes only our .wav files. In a temp dir.
+# FT8/FT4 differences (Ft8Mode.h): the slot maths with half-second boundaries and nutc,
+# the constants jt9 is given, and jt9's decode line with its '~' or '+' mode column.
+add_executable(ft8_mode_test tests/ft8_mode_test.cpp)
+target_include_directories(ft8_mode_test PRIVATE src)
+target_link_libraries(ft8_mode_test PRIVATE Qt6::Core)
+add_test(NAME ft8_mode_test COMMAND ft8_mode_test)
+
+# FT8/FT4 saving (Ft8Saver): the ALL.TXT line against WSJT-X's write_all, the
+# split names, the .wav bytes and the 30-day cleanup. Files in a temp dir.
 add_executable(ft8_saver_test tests/ft8_saver_test.cpp)
 target_include_directories(ft8_saver_test PRIVATE src)
 target_link_libraries(ft8_saver_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_saver_test COMMAND ft8_saver_test)
+
+# FT8/FT4 working-frequencies list (Ft8FrequencyList): the seeding from WSJT-X's
+# default list, the region / mode / date filters, the band selector's order, labels.
+add_executable(ft8_frequency_list_test tests/ft8_frequency_list_test.cpp)
+target_include_directories(ft8_frequency_list_test PRIVATE src)
+target_link_libraries(ft8_frequency_list_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_frequency_list_test COMMAND ft8_frequency_list_test)
+
+# FT8/FT4 map station selection (Ft8MapSelection): the age-out and the Show filter. Header only.
+add_executable(ft8_map_selection_test tests/ft8_map_selection_test.cpp)
+target_include_directories(ft8_map_selection_test PRIVATE src)
+target_link_libraries(ft8_map_selection_test PRIVATE Qt6::Core)
+add_test(NAME ft8_map_selection_test COMMAND ft8_map_selection_test)
+
+# FT8/FT4 Rx Frequency pane rule (Ft8RxPaneRule): for us, or within 10 Hz of
+# the Rx offset. Pure, header only.
+add_executable(ft8_rx_pane_rule_test tests/ft8_rx_pane_rule_test.cpp)
+target_include_directories(ft8_rx_pane_rule_test PRIVATE src)
+target_link_libraries(ft8_rx_pane_rule_test PRIVATE Qt6::Core)
+add_test(NAME ft8_rx_pane_rule_test COMMAND ft8_rx_pane_rule_test)
+
+# FT8/FT4 waterfall (Ft8WaterfallWidget): a click maps to the audio offset.
+add_executable(ft8_waterfall_click_test
+    tests/ft8_waterfall_click_test.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_waterfall_click_test PRIVATE src)
+target_link_libraries(ft8_waterfall_click_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ft8_waterfall_click_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_waterfall_click_test COMMAND ft8_waterfall_click_test)
+set_tests_properties(ft8_waterfall_click_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
+# FT8/FT4 settings window (Ft8ConfigDialog) on CanonWindow: OK and Cancel,
+# validation, and the radio's suggestions.
+add_executable(ft8_config_dialog_test
+    tests/ft8_config_dialog_test.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_config_dialog_test PRIVATE src tests)
+target_link_libraries(ft8_config_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test)
+set_target_properties(ft8_config_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_config_dialog_test COMMAND ft8_config_dialog_test)
+set_tests_properties(ft8_config_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
+# FT8/FT4 tool: the decode stage schedule and the multithreaded decoder's parameter block
+# (WSJT-X 3.0.2 mainwindow.cpp). Pure header, no Qt objects.
+add_executable(ft8_stage_schedule_test tests/ft8_stage_schedule_test.cpp)
+target_include_directories(ft8_stage_schedule_test PRIVATE src)
+target_link_libraries(ft8_stage_schedule_test PRIVATE Qt6::Core)
+add_test(NAME ft8_stage_schedule_test COMMAND ft8_stage_schedule_test)
 
 # The control words jt9 is driven by, WSJT-X 3.0's and 3.2's. Pure header.
 add_executable(ft8_jt9_ipc_test tests/ft8_jt9_ipc_test.cpp)
@@ -9023,7 +9094,13 @@ target_include_directories(ft8_jt9_ipc_test PRIVATE src)
 target_link_libraries(ft8_jt9_ipc_test PRIVATE Qt6::Core)
 add_test(NAME ft8_jt9_ipc_test COMMAND ft8_jt9_ipc_test)
 
-# FT8/FT4 window: it decodes while it is open, also across the switch to the globe, and only then.
+# Which WSJT-X release a jt9 came from, and where a stock install keeps it.
+add_executable(ft8_jt9_version_test tests/ft8_jt9_version_test.cpp)
+target_include_directories(ft8_jt9_version_test PRIVATE src)
+target_link_libraries(ft8_jt9_version_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_jt9_version_test COMMAND ft8_jt9_version_test)
+
+# FT8/FT4 window: decodes in the panes, on the waterfall and on the map, from a stand-in decoder.
 add_executable(ft8_window_test
     tests/ft8_window_test.cpp
     src/gui/Ft8Window.cpp
@@ -9063,8 +9140,8 @@ set_tests_properties(ft8_window_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 120)
 
-# FT8/FT4 receive model and decoder: slots with a stand-in decoder, the accepted jt9 releases, a crashed run's cleanup,
-# and, with an installed WSJT-X of a supported release, two decoders side by side. Exit 77 (skipped) without one.
+# FT8/FT4 receive model and decoder: slots with a stand-in decoder, replay files, the accepted jt9 releases, and,
+# with an installed WSJT-X of a supported release, decodes against jt9's own. Exit 77 (skipped) without one.
 add_executable(ft8_receive_model_test tests/ft8_receive_model_test.cpp)
 target_include_directories(ft8_receive_model_test PRIVATE src tests)
 target_link_libraries(ft8_receive_model_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)

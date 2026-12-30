@@ -1,21 +1,34 @@
-// The FT8/FT4 window, offscreen, with a stand-in decoder: it decodes while it is open, also when the map switches to the
-// globe (on macOS, Qt then hides the window and shows it again), and stops when it closes.
+// The FT8/FT4 window, offscreen, with a stand-in decoder: what a decode does in the panes, on the waterfall and
+// on the map, the band and mode controls, the layout it remembers, and that it decodes only while it is open.
 // No radio, audio device, jt9 or socket.
 #include "core/AppSettings.h"
 #include "core/DxccColorProvider.h"
+#include "gui/Ft8InputMeter.h"
+#include "gui/Ft8WaterfallWidget.h"
 #include "gui/Ft8Window.h"
 #include "models/BandSettings.h"
 #include "models/Ft8Decoder.h"
 #include "models/Ft8ReceiveModel.h"
+#include "models/Ft8WsjtxCredit.h"
 #include "models/RadioModel.h"
 
 #include "OfflineMapNetwork.h"
 #include "TestSettingsProfile.h"
 
-#include <QApplication>
 #include <QCheckBox>
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QComboBox>
 #include <QElapsedTimer>
+#include <QHeaderView>
+#include <QLabel>
+#include <QSignalSpy>
+#include <QSplitter>
+#include <QTableWidget>
+#include <QTest>
 #include <QThread>
+#include <QToolButton>
+#include <QWheelEvent>
 
 #include <cstdio>
 
@@ -28,6 +41,16 @@ extern "C" const char* __lsan_default_suppressions()
     return "leak:QOpenGLWidget::resizeEvent\n";
 }
 #endif
+
+namespace AetherSDR {
+class Ft8ReceiveModelTestAccess {
+public:
+    static void feed(Ft8ReceiveModel& model, const std::vector<float>& samples, qint64 captureMs)
+    {
+        model.ingest(samples.data(), int(samples.size()), captureMs, captureMs, false);
+    }
+};
+} // namespace AetherSDR
 
 using namespace AetherSDR;
 
@@ -65,6 +88,16 @@ public:
     void feed(const qint16*, int) override {}
     void dropSlot() override {}
     void discard() override {}
+    void decode(const char* message, int snr, int hz)
+    {
+        Ft8DecodedMessage m;
+        m.snr = snr;
+        m.hz = hz;
+        m.message = QString::fromLatin1(message);
+        m.line = m.message;
+        emit decoded(slot, 50, m);
+    }
+    void finish(int decodes) { emit passFinished(slot, 50, decodes, true); emit idle(); }
 
     Ft8DecoderSettings settings;
     Ft8DecoderSlot slot;
@@ -72,6 +105,23 @@ public:
 private:
     bool m_running = false;
 };
+
+QTableWidget* tableNamed(QWidget& w, const char* name)
+{
+    for (QTableWidget* t : w.findChildren<QTableWidget*>()) {
+        if (t->accessibleName() == QLatin1String(name)) { return t; }
+    }
+    return nullptr;
+}
+
+// The row whose message cell holds `message`; -1: none.
+int rowOf(const QTableWidget* t, const char* message)
+{
+    for (int r = 0; r < t->rowCount(); ++r) {
+        if (t->item(r, 4) && t->item(r, 4)->text() == QLatin1String(message)) { return r; }
+    }
+    return -1;
+}
 
 } // namespace
 
@@ -110,9 +160,147 @@ int main(int argc, char** argv)
         globe->click();
         settle();
         check(model.isRunning(), "...nor does switching back");
+        auto* credit = window.findChild<QLabel*>(QStringLiteral("ft8WsjtxCredit"));
+        check(credit && credit->accessibleDescription() == QLatin1String(Ft8WsjtxCredit::kNotice),
+              "WSJT-X's copyright notice is in the header, word for word");
+
+        {   // The smallest window, with the map's edge dragged as far left as it goes.
+            const QSize before = window.size();
+            window.resize(window.minimumSizeHint());
+            settle();
+            auto* waterfall = window.findChild<QWidget*>(QStringLiteral("ft8Waterfall"));
+            auto* split = waterfall ? window.findChild<QSplitter*>(QStringLiteral("ft8TopSplit")) : nullptr;
+            check(waterfall && split, "(the waterfall and the edge beside it are found)");
+            if (waterfall && split) {
+                const QList<int> sizes = split->sizes();
+                split->setSizes({0, 10000});
+                settle(50);
+                check(waterfall->width() >= 480 && split->sizes().value(1) >= 240, "the waterfall is never narrower than a pixel for each FT8 tone");
+                check(window.width() <= 1024 && window.height() <= 768, "and the smallest window still fits a 1024x768 screen");
+                split->setSizes(sizes);
+            }
+            window.resize(before);
+            settle(50);
+        }
+
+        QTableWidget* band = tableNamed(window, "FT8 Band activity");
+        QTableWidget* rx = tableNamed(window, "FT8 RX/QSO");
+        check(band && rx, "(both decode lists are found)");
+        if (!band || !rx) { return 1; }
+
+        // One slot of the present time, so the map keeps its stations.
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const qint64 slot = now - now % 15000;
+        Ft8ReceiveModelTestAccess::feed(model, std::vector<float>(1200, 0.0f), slot);
+        decoder->decode("CQ W1AW FN31", -5, 700);
+        decoder->decode("K1ABC G3ABC -12", -14, 2400);
+        decoder->decode("DL1ABC IT9XYZ JM68", -9, 1504);
+        decoder->decode("CQ IT9XYZ JM68", -9, 900);
+        decoder->finish(4);
+        settle();
+        check(rowOf(band, "CQ W1AW FN31") > 0 && band->rowCount() == 5, "Band activity: a slot header and every decode under it");
+        check(rowOf(rx, "K1ABC G3ABC -12") > 0 && rowOf(rx, "DL1ABC IT9XYZ JM68") > 0 && rowOf(rx, "CQ W1AW FN31") < 0,
+              "Rx Frequency: messages to me and those near the Rx offset, nothing else");
+        bool fits = true;
+        for (int c : {0, 1, 2, 3}) {
+            fits = fits && static_cast<QAbstractItemView*>(band)->sizeHintForColumn(c) <= band->columnWidth(c);
+        }
+        check(fits, "the UTC, dB, DT and Hz columns show their contents whole");
+        const auto country = [&](const char* message) { return band->item(rowOf(band, message), 5)->text(); };
+        check(country("CQ W1AW FN31") == QLatin1String("United States"), "a CQ shows its country");
+        check(country("CQ IT9XYZ JM68") == QLatin1String("Italy"), "Sicily shows as Italy, its DXCC entity");
+        check(country("K1ABC G3ABC -12").isEmpty(), "a message that is no CQ shows none, unless asked to");
+        auto* waterfall = window.findChild<Ft8WaterfallWidget*>();
+        auto* mapSub = [&]() -> QLabel* {
+            for (QLabel* l : window.findChildren<QLabel*>()) {
+                if (l->accessibleName() == QLatin1String("FT8 map summary")) { return l; }
+            }
+            return nullptr;
+        }();
+        check(waterfall && waterfall->rxOffset() == 1500, "the waterfall shows the Rx offset");
+        check(mapSub && mapSub->text().startsWith(QLatin1String("2 stations")),
+              "the map has the two stations that sent a grid, and not the one that didn't");
+
+        // The mode: the decoder's next slot is FT4.
+        auto* mode = window.findChild<QComboBox*>(QStringLiteral("ft8Mode"));
+        mode->setCurrentText(QStringLiteral("FT4"));
+        emit mode->activated(mode->currentIndex());
+        Ft8ReceiveModelTestAccess::feed(model, std::vector<float>(1200, 0.0f), slot + 7500);
+        check(model.mode() == Ft8Mode::Ft4 && decoder->slot.mode == Ft8Mode::Ft4, "the Mode box switches the next slot to FT4");
+
+        // The band selector asks for a tune; it never touches a slice itself. Without a slice it asks for nothing.
+        QSignalSpy tune(&window, &Ft8Window::tuneRequested);
+        auto* bandBox = window.findChild<QComboBox*>(QStringLiteral("ft8BandCombo"));
+        emit bandBox->activated(1);
+        check(bandBox->count() > 5 && tune.isEmpty(), "the band selector lists the bands, and tunes nothing without a slice");
+
+        {   // The band and mode selectors retune the radio: not by a wheel or a stray key on a closed list.
+            for (QComboBox* box : {bandBox, mode}) {
+                box->setEnabled(true);
+                QSignalSpy chosen(box, &QComboBox::activated);
+                const int before = box->currentIndex();
+                const QPointF at(box->rect().center());
+                QWheelEvent wheel(at, box->mapToGlobal(at), {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                QApplication::sendEvent(box, &wheel);
+                QTest::keyClick(box, Qt::Key_4);
+                check(chosen.isEmpty() && box->currentIndex() == before, "a wheel or a digit on a closed selector changes nothing");
+                QTest::keyClick(box, Qt::Key_Down);
+                check(box->view()->isVisible() && chosen.isEmpty(), "Down opens the list instead of choosing");
+                box->hidePopup();
+            }
+        }
+        {   // The meter says in words what its color shows.
+            auto* meter = window.findChild<Ft8InputMeter*>();
+            meter->setLevel(60.0f, 88.0f);
+            check(meter->readingText() == QLatin1String("60 dB clip") && meter->accessibleDescription() == QLatin1String("60 dB clip"), "clipping is said in words");
+            for (int i = 0; i < 10; ++i) { meter->setLevel(12.0f, 20.0f); }
+            check(meter->readingText() == QLatin1String("12 dB low"), "too low is said in words");
+            meter->setLevel(35.0f, 50.0f);
+            check(meter->readingText() == QLatin1String("35 dB"), "a good level is only the reading");
+        }
+        window.showTuneRefused(QStringLiteral("Unlock <b>x</b>"));
+        check(window.warningText() == QLatin1String("Unlock <b>x</b>"), "a refused tune is said in the window");
+        {   // The Message column follows the window.
+            const int width = band->columnWidth(4);
+            const QSize size = window.size();
+            window.resize(size.width() + 1400, size.height());
+            settle();
+            check(band->columnWidth(4) > width, "a wider window gives the Message column the room");
+            window.resize(size);
+            settle();
+        }
+
+        // Clear, then the layout the next window gets.
+        auto* clear = window.findChild<QToolButton*>(QStringLiteral("ft8ClearChip"));
+        clear->click();
+        check(band->rowCount() == 0 && rx->rowCount() > 0, "Clear erases Band activity and leaves the Rx Frequency pane");
+        band->horizontalHeader()->resizeSection(0, 140);
+        settle(50);
         window.hide();
         settle(50);
         check(!model.isRunning(), "closing the window stops decoding");
+        Ft8Window again(&model, &dxcc);
+        again.show();
+        settle();
+        QTableWidget* band2 = tableNamed(again, "FT8 Band activity");
+        check(band2 && band2->columnWidth(0) == 140, "a column width set by hand comes back in the next window");
+        check(AppSettings::instance().value(QStringLiteral("Ft8WindowLayout")).toString().startsWith(QLatin1Char('{')),
+              "the layout is one JSON object");
+        again.hide();
+
+        // The decode lists' font is the operator's, over the window's.
+        const QFont plain = band2->font();
+        Ft8ToolConfig larger = model.config();
+        larger.display.fontPt = 21;
+        model.setConfig(larger);
+        Ft8Window large(&model, &dxcc);
+        large.show();
+        settle();
+        const QTableWidget* big = tableNamed(large, "FT8 RX/QSO");
+        check(big && big->font().pointSize() == 21 && big->font().families() == plain.families() && plain.pointSize() != 21
+                  && big->verticalHeader()->defaultSectionSize() > band2->verticalHeader()->defaultSectionSize(),
+              "a size chosen for the decode lists: that size, the same typeface, taller rows");
+        large.hide();
     }
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
