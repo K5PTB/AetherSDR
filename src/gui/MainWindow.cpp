@@ -10,6 +10,7 @@
 
 #include "MainWindow.h"
 #include "models/CquamModel.h"
+#include "X6200PairingPanel.h"
 #include <utility>
 #include "core/AppActivity.h"
 #include "core/backends/AutoRfGainControl.h"
@@ -5299,6 +5300,20 @@ void MainWindow::showConnectionDialog()
     }
 }
 
+bool MainWindow::deferConnectionHideForPairing()
+{
+    if (!m_x6200PairingPanel || !m_radioModel.isConnected()
+        || !m_radioModel.backendDeclaresExtension(QStringLiteral("x6200"))) {
+        return false;
+    }
+    if (m_x6200PairingPanel->isPaired()) {
+        m_connHideAwaitsPairing = false;
+        return false;
+    }
+    m_connHideAwaitsPairing = true;
+    return true;
+}
+
 void MainWindow::hideConnectionDialog()
 {
     if (m_connPanel) {
@@ -7150,8 +7165,9 @@ void MainWindow::onConnectionStateChanged(bool connected)
         }
         updateNr2Availability();  // Disable NR2 if connected via SmartLink/Opus (#1597)
         // TX audio stream will start when the radio assigns a stream ID
-        // Auto-hide the connection dialog on successful connect
-        m_connPanel->hide();
+        // Auto-hide the connection dialog on successful connect (an X6200 waits
+        // for its pairing status: unpaired, the window stays for Pair).
+        if (!deferConnectionHideForPairing()) { m_connPanel->hide(); }
 
         // Close reconnect dialog if it was showing
         if (m_reconnectDlg) {
@@ -8504,6 +8520,18 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
             tr("This radio's TUNE power is set on the radio itself"));
     }
 
+    // ── Controls the radio does not offer to AetherSDR: greyed with a reason ─
+    //
+    // Permissive while disconnected, so a disconnect puts every control back
+    // exactly as it was. The pan menu and the VFO/RX widgets take their own
+    // (applyRadioSideDspToPanDisplay, ControlAvailabilityRegistry).
+    if (m_appletPanel) {
+        if (auto* band = m_appletPanel->bandApplet()) {
+            band->setTransverterSetupOffered(!connected
+                || caps.offers(RadioCapabilities::OptionalControl::TransverterSetup));
+        }
+    }
+
     // ── APF on the P/CW pane's CW face (#4879) ──────────────────────────────
     //
     // NOT hasRadioSideDsp: Icom declares that true for NR/NB/notch and has no
@@ -8776,6 +8804,19 @@ void MainWindow::applyRadioSideDspToPanDisplay(SpectrumWidget* sw) const
     auto* menu = sw->overlayMenu();
     if (menu) {
         menu->setWnbAvailability(m_radioModel.hasRadioSideDsp(), panWnbSupported());
+        // Empty on every radio that does not lock its receive controls, and
+        // whenever disconnected.
+        menu->setReceiveControlsLockedReason(m_radioModel.isConnected()
+            ? m_radioModel.backendCapabilities().receiveControlsLockedReason : QString());
+        // Greyed when the radio does not offer them; everything on when disconnected.
+        {
+            const bool connected = m_radioModel.isConnected();
+            const RadioCapabilities offered = connected ? m_radioModel.backendCapabilities()
+                                                        : RadioCapabilities{};
+            menu->setOfferedControls(offered.offers(RadioCapabilities::OptionalControl::ReceiveSlices),
+                offered.offers(RadioCapabilities::OptionalControl::SwrSweep),
+                offered.offers(RadioCapabilities::OptionalControl::AntennaSelection));
+        }
         // The Black Level button's HW position, which is a radio-side display
         // computation rather than radio-side audio DSP — so it needs its own
         // capability, not a ride on hasRadioSideDsp. (#4606)

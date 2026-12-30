@@ -34,6 +34,10 @@ class TciClientLink;
 // never gated.
 //
 // One receiver, TCI's number 0, which is slice 0.
+//
+// A radio that has more than TCI can carry gets a backend of its own on top of this one
+// (xiegu::X6200Backend): it overrides what it adds and leaves everything else to TCI. The
+// protected virtuals are where such a layer joins in.
 class TciClientBackend : public IRadioBackend {
     Q_OBJECT
 
@@ -124,20 +128,64 @@ public:
     void invokeExtension(const QString& ns, const QString& verb, quint64 requestId,
                          const QVariant& arg = {}) override;
 
-private:
+protected:
+    // ---- What a layer may change ----
+    // The session starts only once this is true too; call completeConnectWhenReady() when
+    // it becomes so.
+    [[nodiscard]] virtual bool layerReady() const { return true; }
+    // After connected() and the first pan, slice and transmit reports.
+    virtual void onSessionStarted() {}
+    // The session is over and isConnected() is false; disconnected() has not been sent.
+    virtual void onSessionEnded() {}
+    [[nodiscard]] virtual QString connectTimeoutReason() const;
+    // Why this client may not transmit now; empty when it may. Asked before every key,
+    // TUNE and CW text, never before an unkey.
+    [[nodiscard]] virtual QString transmitRefusal() const;
+    // False: the layer only receives, and the server is taken as receive only whatever it says.
+    [[nodiscard]] virtual bool layerCanTransmit() const { return true; }
+    // What to check when the server refused a start or a CW text; empty: the usual causes.
+    [[nodiscard]] virtual QString refusedStartHint() const { return {}; }
+    // The operator turned transmit off: end what the layer itself has on the air.
+    virtual void onTransmitSwitchedOff() {}
+    // `neutral` is AetherSDR's name (off, slow, med, fast). False: not sent.
+    virtual bool sendAgcMode(const QString& neutral);
+    // False: the layer has the radio's noise controls elsewhere and TCI's are ignored.
+    [[nodiscard]] virtual bool noiseControlsOverTci() const { return true; }
+    // False: the layer has lock, squelch, volume and TUNE elsewhere and TCI's are ignored.
+    [[nodiscard]] virtual bool operatingControlsOverTci() const { return true; }
+    // A setting went out over TCI.
+    virtual void onSettingSent() {}
+    // What to check when the server keeps ignoring settings.
+    [[nodiscard]] virtual QString ignoredSettingHint() const;
+    // The top of the power meter, not a claim about the radio.
+    [[nodiscard]] virtual double maxPowerWatts() const;
+    virtual void publishPan();
+
+    // ---- For a layer to use ----
     static constexpr int kSlice = 0;
     [[nodiscard]] static QString panId() { return QStringLiteral("0"); }
     void completeConnectWhenReady();
-    [[nodiscard]] QString connectTimeoutReason() const;
     [[nodiscard]] static QString ownServerReason();
-    // Why this client may not transmit now; empty when it may. Asked before every key,
-    // TUNE and CW text, never before an unkey.
-    [[nodiscard]] QString transmitRefusal() const;
-    [[nodiscard]] static QString transmitOffReason();
+    void endSession(const QString& reason);
+    [[nodiscard]] bool sessionOpen() const { return m_phase != Phase::Idle; }
+    [[nodiscard]] int settleMs() const { return m_settleMs; }
+    // The server's frequency, Hz; 0 before it has said one.
+    [[nodiscard]] qint64 dialHz() const { return m_server.freq.value_or(0); }
     [[nodiscard]] QString modeName() const;
+    [[nodiscard]] bool radioTransmitting() const { return m_radioTx; }
+    [[nodiscard]] bool keyRequested() const { return m_txIntent; }
+    [[nodiscard]] bool cwTextRunning() const { return m_cwText; }
+    [[nodiscard]] bool transmitSwitchedOff() const { return m_txSwitchedOff; }
+    [[nodiscard]] static QString transmitOffReason();
+    // RIT or XIT as asked for, else as the server has it; lastHz is the last one in use.
+    struct OffsetValue {
+        bool on = false;
+        int hz = 0;
+        int lastHz = 0;
+    };
+    [[nodiscard]] OffsetValue offsetValue(Offset which) const;
     // The server's value again, undoing what the UI showed. Nothing while a request for
     // that control is still open.
-    void publishPan();
     void publishFrequency();
     void publishMode();
     void publishAgc();
@@ -149,6 +197,7 @@ private:
     void publishMute();
     void publishTunePower();
 
+private:
     void rememberTxSwitch();
     bool onNoiseCommand(const Command& c);
     bool onOperatingCommand(const Command& c);
@@ -214,6 +263,7 @@ private:
 
     // A setting may go out now: never on the air, where a tune would move the transmitter.
     [[nodiscard]] bool settable() const;
+    bool sent(bool ok);
     void onUnanswered(bool timedOut, const char* what);
     void flushFilterForNewMode();
     [[nodiscard]] OffsetState& offset(Offset which) { return which == Offset::Rit ? m_rit : m_xit; }

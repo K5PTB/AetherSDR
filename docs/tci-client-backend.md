@@ -58,6 +58,19 @@ server starts from the same port: a connection to it is refused (`TciOwnListener
 | Filter request | a width only: the edges come back where tcid puts them | both edges | what the server reports |
 | Audio | only with a sound device | always | the greeting's `audio_*` lines decide |
 
+## A radio with more than TCI
+
+A radio that TCI does not cover fully gets a backend that inherits from `TciClientBackend`
+and overrides only what it adds; everything else passes through to TCI. The protected
+virtuals in `TciClientBackend.h` are where a layer joins in: when the session may start and
+what follows its start and end, why transmitting is refused, how an AGC mode is asked for,
+and what the pan shows.
+
+`xiegu::X6200Backend` is the first. Its second socket, the firmware's Panel, adds the
+spectrum and zoom, pairing, RF gain, preamp, attenuator, NB, NR, squelch, LOCK, TUNE, the
+ATU, and AGC slow and med. When the firmware and this backend both have one of those over
+TCI, its Panel code goes.
+
 ## TUNE
 
 `tune` is the server's own carrier, at its `tune_drive` power, and a server need not limit how

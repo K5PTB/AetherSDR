@@ -1,7 +1,7 @@
 #include "VfoWidget.h"
 #include "DspAdvancedControls.h"
-#include "DisplaySquelchRouting.h"
 #include "SplitEntryPolicy.h"
+#include "DisplaySquelchRouting.h"
 #include "AudioButtonIcon.h"
 
 #include <QList>
@@ -3209,14 +3209,14 @@ void VfoWidget::buildTabContent()
             m_xitBtn->setToolTip("Transmit Incremental Tuning \u2014 offsets the transmit frequency without moving receive.");
             row->addWidget(m_xitBtn);
 
-            auto* zero = new QPushButton("0");
-            zero->setFixedHeight(22);
-            zero->setStyleSheet(kZeroBtnStyle);
-            connect(zero, &QPushButton::clicked, this, [this] {
+            auto* xitZero = new QPushButton("0");
+            xitZero->setFixedHeight(22);
+            xitZero->setStyleSheet(kZeroBtnStyle);
+            connect(xitZero, &QPushButton::clicked, this, [this] {
                 if (m_slice) m_slice->setXit(m_xitBtn->isChecked(), 0);
             });
             row->addSpacing(2);
-            row->addWidget(zero);
+            row->addWidget(xitZero);
             row->addSpacing(2);
 
             auto* minus = new TriBtn(TriBtn::Left);
@@ -3229,6 +3229,7 @@ void VfoWidget::buildTabContent()
 
             auto* plus = new TriBtn(TriBtn::Right);
             row->addWidget(plus);
+            m_xitControls = {m_xitBtn, xitZero, minus, m_xitLabel, plus};
 
             connect(m_xitBtn, &QPushButton::toggled, this, [this](bool on) {
                 if (!m_updatingFromModel && m_slice) m_slice->setXit(on, m_slice->xitFreq());
@@ -7434,11 +7435,16 @@ void VfoWidget::updateDspParameterResetControls()
                                                               m_radioModel->receiveControlSession(), target, &caps)
             : tr("Connect to a radio to reset DSP parameters");
     };
+    // The target menu greys with Reset when no target can be reset at all
+    // (no radio, no reset support, an unsupported mode). While any target is
+    // available it stays live, so a dimmed current choice can still be changed.
+    bool anyTargetAvailable = false;
     auto* targets = qobject_cast<QStandardItemModel*>(m_dspResetTarget->model());
     if (targets) {
         for (int row = 0; row < m_dspResetTarget->count(); ++row) {
             const std::optional<DspParameterResetTarget> choice = dspParameterResetTarget(row);
             const QString reason = choice ? unavailableReason(*choice) : tr("Select a valid DSP parameter reset target");
+            anyTargetAvailable = anyTargetAvailable || reason.isEmpty();
             QStandardItem* item = targets->item(row);
             item->setEnabled(reason.isEmpty());
             item->setSelectable(reason.isEmpty());
@@ -7454,6 +7460,7 @@ void VfoWidget::updateDspParameterResetControls()
     const QString reason = target ? unavailableReason(*target) : tr("Select a valid DSP parameter reset target");
     const QString description = reason.isEmpty() ? scope : reason + QStringLiteral(". ") + scope;
     m_dspResetButton->setEnabled(reason.isEmpty());
+    m_dspResetTarget->setEnabled(anyTargetAvailable);
     m_dspResetButton->setToolTip(description);
     m_dspResetButton->setAccessibleDescription(description);
     m_dspResetTarget->setToolTip(description);
@@ -7543,6 +7550,23 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 return !connected || caps.hasDaxStreams
                     || (m_slice && m_slice->externalReceiveReplacementActive());
             });
+        // A radio with one antenna port and no port list (the X6200): nothing to
+        // pick, unless a Kiwi receiver or a station switch is on offer. Greyed
+        // here instead of refused on click (AntennaChoiceGate.h).
+        m_filterAvailability->registerRestriction(m_rxAntBtn,
+            tr("This radio has one antenna port"),
+            [this](bool connected, const RadioCapabilities& caps) {
+                const bool virtualAntennas = m_kiwiSdrManager
+                    && !m_kiwiSdrManager->virtualAntennaTokens().isEmpty();
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::AntennaSelection)
+                    || virtualAntennas || (m_radioModel && m_radioModel->hasStationAntennas());
+            });
+        m_filterAvailability->registerRestriction(m_txAntBtn,
+            tr("This radio has one antenna port"),
+            [this](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::AntennaSelection)
+                    || (m_radioModel && m_radioModel->hasStationAntennas());
+            });
         using Feature = ReceiveDspControl::Feature;
         const auto signalAvailable = [this](bool connected, const RadioCapabilities& caps, Feature feature) {
             return !connected || !caps.receiveDspControl
@@ -7557,6 +7581,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         };
         registerSignalControl(m_nbBtn, Feature::Nb);
         registerSignalControl(m_nrBtn, Feature::Nr);
+        // Greyed while the backend locks its receive controls (X6200 unpaired).
+        m_filterAvailability->registerReceiveLock(m_nbBtn, tr("the radio's noise blanker"));
+        m_filterAvailability->registerReceiveLock(m_nrBtn, tr("the radio's noise reduction"));
         registerSignalControl(m_anfBtn, Feature::Anf);
         registerSignalControl(m_mnBtn, Feature::ManualNotch);
         const auto noiseFilterReason = [this](NoiseFilter filter, const QString& name,
@@ -7637,20 +7664,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 }
             });
         for (QWidget* widget : m_ritControls) { registerSignalControl(widget, Feature::Rit); }
-        // The same answer enterSplit() gives, before the click.
-        m_filterAvailability->registerRestriction(m_splitBadge,
-            tr("This radio cannot create a second slice for split"),
-            [](bool connected, const RadioCapabilities& caps) {
-                SplitEntryPolicy::Inputs in;
-                in.connected = in.canTransmit = true;
-                in.canCreateSlices = caps.canCreateSlices;
-                in.canCreatePan = caps.panLifecycleControl
-                    && caps.panLifecycleControl->supports(PanLifecycleAction::Create);
-                in.canSplitOnNewReceiver = caps.panLifecycleControl
-                    && caps.panLifecycleControl->splitOnNewReceiver
-                        == PanLifecycleControl::SplitOnNewReceiver::Supported;
-                return !connected || SplitEntryPolicy::decide(in).refusal != SplitEntryPolicy::Refusal::Unsupported;
-            });
+        // Greyed while the backend locks its controls (X6200 unpaired: it only listens).
+        for (QWidget* widget : m_ritControls) { m_filterAvailability->registerReceiveLock(widget, tr("RIT")); }
+        m_filterAvailability->registerReceiveLock(m_lockVfoBtn.data(), tr("the VFO lock"));
 
         m_filterAvailability->registerWidget(m_autoAgcTButton,
             tr("Auto AGC-T requires a connected supported radio, an enabled license, and confirmed slice status"),
@@ -7681,6 +7697,8 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                     : m_slice && m_slice->receiveSquelchOn());
             },
             [this] { return m_slice && m_slice->receiveSquelchOn(); });
+        m_filterAvailability->registerReceiveLock(m_sqlBtn, tr("squelch"));
+        m_filterAvailability->registerReceiveLock(m_sqlSlider, tr("squelch"));
         m_filterAvailability->registerRestriction(m_sqlBtn,
             tr("This radio does not offer its squelch to AetherSDR"),
             [](bool connected, const RadioCapabilities& caps) {
@@ -7690,6 +7708,28 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
             tr("This radio's squelch level is set on the radio itself"),
             [](bool connected, const RadioCapabilities& caps) {
                 return !connected || !caps.squelchControl || caps.squelchControl->level;
+            });
+        // Controls the radio does not offer to AetherSDR (X6200 controls sweep).
+        for (QWidget* widget : m_xitControls) {
+            m_filterAvailability->registerRestriction(widget,
+                tr("XIT is not available on this radio from AetherSDR"),
+                [](bool connected, const RadioCapabilities& caps) {
+                    return !connected || caps.offers(RadioCapabilities::OptionalControl::Xit);
+                });
+        }
+        // The same answer enterSplit() gives, before the click.
+        m_filterAvailability->registerRestriction(m_splitBadge,
+            tr("This radio cannot create a second slice for split"),
+            [](bool connected, const RadioCapabilities& caps) {
+                SplitEntryPolicy::Inputs in;
+                in.connected = in.canTransmit = true;
+                in.canCreateSlices = caps.canCreateSlices;
+                in.canCreatePan = caps.panLifecycleControl
+                    && caps.panLifecycleControl->supports(PanLifecycleAction::Create);
+                in.canSplitOnNewReceiver = caps.panLifecycleControl
+                    && caps.panLifecycleControl->splitOnNewReceiver
+                        == PanLifecycleControl::SplitOnNewReceiver::Supported;
+                return !connected || SplitEntryPolicy::decide(in).refusal != SplitEntryPolicy::Refusal::Unsupported;
             });
     }
     if (m_radioModel) {

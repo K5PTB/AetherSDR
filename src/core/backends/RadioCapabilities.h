@@ -16,6 +16,7 @@
 #include <QList>
 #include <QMap>
 #include <QString>
+#include <QSet>
 #include <QStringList>
 #include <QVector>
 #include <QVariantMap>
@@ -1119,6 +1120,23 @@ struct RadioCapabilities {
     // Aetherial EQ) on this: on a false radio it is the only DSP there is. Broader
     // than hasExtendedDsp (8000-series NRS/RNN/NRF).
     bool hasRadioSideDsp = false;
+
+    // Non-empty: the receive front-end controls this backend offers (pan RF gain,
+    // preamp, attenuator; the slice's radio-side NB and NR; squelch; RIT; the VFO lock)
+    // are shown with the radio's values but cannot be changed now. The GUI greys them and
+    // shows this sentence with %1 replaced by the control's name, e.g. "Pair with the radio
+    // to enable %1" on an X6200 that is not paired. A backend announces a change with
+    // capabilitiesChanged(). Empty: they can be changed.
+    QString receiveControlsLockedReason;
+
+    // Controls a radio does not offer to AetherSDR: listed ones are greyed with a reason.
+    // Empty (the default) keeps every control as before. (X6200 controls sweep.)
+    // ReceiveSlices: +RX. Listed only by a radio that does not offer it, so the families whose
+    // slice flags are false for other reasons are not greyed.
+    // SwrSweep: the pan menu's sweep, which retunes under a tune carrier.
+    enum class OptionalControl { Xit, TransverterSetup, ReceiveSlices, SwrSweep, AntennaSelection };
+    QSet<OptionalControl> unofferedControls;
+    bool offers(OptionalControl control) const { return !unofferedControls.contains(control); }
 
     // The radio computes the waterfall black level per tile and embeds it in the
     // stream (Flex `display panafall set <id> auto_black=1`). Enables the HW step of
