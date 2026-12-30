@@ -15,16 +15,15 @@ namespace AetherSDR::xiegu {
 class X6200PanelLink;
 
 // Family "x6200": a Xiegu X6200 running OpenX6X00 firmware. The radio is a TCI server, and
-// tci::TciClientBackend does everything TCI has: frequency, mode, filter, AGC, RIT,
-// S-meter and audio. This layer adds what only the firmware's Panel socket
+// tci::TciClientBackend does everything TCI has: frequency, mode, filter, AGC, RIT, power,
+// S-meter, audio, keying and CW text. This layer adds what only the firmware's Panel socket
 // has (docs/x6200-panel-controls.md), and nothing it adds repeats a TCI command:
 //  - the spectrum, processed or raw ("psd?"), and AetherSDR's zoom over it;
-//  - pairing: unpaired, AetherSDR listens and tunes; it sets nothing else (Paul, 2026-12-18);
+//  - pairing: unpaired, AetherSDR listens and tunes; it transmits nothing and sets nothing
+//    else (Paul, 2026-12-18);
 //  - RF gain, preamp, attenuator, NB, NR, squelch and LOCK;
+//  - the radio's own TUNE and its ATU cycle;
 //  - AGC "slow" and "med", for which the firmware has no TCI 2.1 word.
-//
-// It only receives: layerCanTransmit() is false, so the TCI layer refuses every key, TUNE
-// and CW text, and no command here can key the radio.
 //
 // The session needs both sockets, and ends when either is lost. A TCI setting takes control
 // of the radio from the Panel, also when it is our own, so the next Panel setting takes it
@@ -48,6 +47,15 @@ public:
     static constexpr int kRawAskEveryMs = 30;
     static constexpr int kRawMaxInFlight = 3;
     static constexpr int kRawRetryMs = 500;
+    // TUNE and the ATU cycle (docs/x6200-panel-controls.md section 9). TUNE is renewed
+    // every kTuneRenewMs (the radio drops it after 3 s) and given kTuneConfirmMs to show
+    // as tune 1. The ATU key is held kAtuHoldMs (a short press switches the ATU in or out
+    // of line); no TX within kAtuStartMs of the press means the radio refused it.
+    static constexpr int kTuneRenewMs = 1000;
+    static constexpr int kTuneConfirmMs = 3000;
+    static constexpr int kAtuHoldMs = 1500;
+    static constexpr int kAtuStartMs = 4000;
+
     explicit X6200Backend(QObject* parent = nullptr);
     ~X6200Backend() override;
 
@@ -57,11 +65,10 @@ public:
     // TCI's, after what the radio is known to refuse.
     void setSliceFrequency(int sliceId, double hz) override;
     void setSliceMode(int sliceId, const QString& mode) override;
+    void setTxPower(int percent) override;
     ReceiveDispatch requestSliceControl(int sliceId, const SliceControlRequest& request) override;
-    // Receive only: the transmit power stays the radio's.
-    void setTxPower(int percent) override { Q_UNUSED(percent); }
-    ReceiveDispatch requestTransmitControl(const TransmitControlRequest&, TunePowerContext) override
-    { return ReceiveDispatch::Unsupported; }
+    QString sendCwText(const QString& text, const TxCoordinator::Operation& operation,
+                       const TxCoordinator::Completion& completion = {}) override;
 
     // Zoom B (docs/x6200-zoom.md): AetherSDR's zoom asks for a view width; a centre (a
     // drag, an anchored zoom) places the view inside the radio's span and never retunes.
@@ -72,6 +79,12 @@ public:
                                       const RadioControlCompletion& completion = {},
                                       const RadioControlFence& current = {}) override;
     void setPanBandwidth(const QString& panId, double hz) override;
+    // The radio's own TUNE and ATU cycle. Both key the transmitter; both need a paired
+    // session that may transmit.
+    void setTune(bool on, int tunePowerPercent, const TxCoordinator::Operation& operation,
+                 const TxCoordinator::Completion& completion = {}) override;
+    void setAtu(bool start, const TxCoordinator::Operation& operation,
+                const TxCoordinator::Completion& completion = {}) override;
     // The receive front end (docs/x6200-panel-controls.md section 8): Panel `set`, paired
     // only, confirmed by the Panel's `state`.
     void setPanRfGain(const QString& panId, int gain) override;
@@ -91,15 +104,17 @@ protected:
     void onSessionStarted() override;
     void onSessionEnded() override;
     [[nodiscard]] QString connectTimeoutReason() const override;
-    // Receive only.
-    [[nodiscard]] bool layerCanTransmit() const override { return false; }
+    [[nodiscard]] QString transmitRefusal() const override;
+    [[nodiscard]] QString refusedStartHint() const override;
     // NB and NR go over the Panel until the firmware's TCI has them.
     [[nodiscard]] bool noiseControlsOverTci() const override { return false; }
     // Its TCI server answers lock and tune with a fixed false.
     [[nodiscard]] bool operatingControlsOverTci() const override { return false; }
+    void onTransmitSwitchedOff() override;
     bool sendAgcMode(const QString& neutral) override;
     void onSettingSent() override;
     [[nodiscard]] QString ignoredSettingHint() const override;
+    [[nodiscard]] double maxPowerWatts() const override { return kX6200PowerMaxW; }
     void publishPan() override;
 
 private:
@@ -107,6 +122,7 @@ private:
     void onState(const PanelState& state);
     void onSpectrum(const SpectrumFrame& frame);
     void onRawSpectrum(const RawSpectrumFrame& frame);
+    void onRadioTx(bool tx);
     // The pan's span: the raw frames' own span while they flow, else the Panel's 100 kHz / zoom.
     [[nodiscard]] double panSpanMhz(int zoom) const;
     // What the pan shows: the view AetherSDR zoomed to, else the radio's span.
@@ -135,7 +151,7 @@ private:
     void publishPairing();
     void failPairingRequests(const QString& reason);
     [[nodiscard]] QVariantMap pairingStatus() const;
-    // Paired: the Panel takes a `set`.
+    // Paired: the Panel takes a `set`, and this client may transmit.
     [[nodiscard]] bool panelControlPath() const;
     bool panelSet(const std::optional<QString>& command);
     void snapBackPending();
@@ -156,6 +172,17 @@ private:
     // True when the radio's lock refuses a tune or mode change. The hold of a firmware app
     // is told once, naming the app.
     bool refusedByLock();
+
+    void renewTune();
+    void onTuneConfirmTimeout();
+    // Ends this client's TUNE: `tune 0` when sendStop and the link is up. Never gated.
+    void stopTune(bool sendStop);
+    void publishTune(bool on);
+    void releaseAtuKey();
+    void onAtuStartTimeout();
+    void finishAtuCycle(const QString& status);
+    void publishAtuStatus(const QString& status);
+    void onTuneAtuState(const PanelState& state, bool tuneMoved, bool atuMoved);
 
     void initTimer(QTimer& timer, int intervalMs, void (X6200Backend::*slot)());
     // The radio's own dial ranges (board.h): HF/6 m and the VHF air band, receive only.
@@ -189,6 +216,25 @@ private:
     std::optional<double> m_viewCentreHz;
     qint64 m_panDialHz = 0;                // the dial at the last publishPan
     bool m_panPublishQueued = false;
+
+    // TUNE (docs section 9): m_tuneIntent while this client holds a `tune 1 PRESS`
+    // lease; m_tuneSeen once the radio's state showed tune 1 for it. The lease is
+    // renewed only while the coordinator still permits m_tuneOperation.
+    bool m_tuneIntent = false;
+    bool m_tuneSeen = false;
+    bool m_radioTune = false;              // the radio's state.tune, whoever started it
+    quint32 m_tunePress = 0;
+    TxCoordinator::Operation m_tuneOperation;
+    QTimer m_tuneRenew;
+    QTimer m_tuneConfirm;
+    // The ATU cycle: the key held kAtuHoldMs (a short press would switch the ATU in or
+    // out of line instead), then the cycle runs on its own and shows as TX. No TX within
+    // kAtuStartMs of the press: the radio refused it, silently.
+    bool m_atuKeyHeld = false;
+    bool m_atuCycle = false;               // pressed, the cycle not yet over
+    bool m_atuCycleTx = false;             // the radio transmitted for it
+    QTimer m_atuRelease;
+    QTimer m_atuStart;
 
     // Pairing. The token is held only to send `auth`; never logged.
     QString m_credentialId;

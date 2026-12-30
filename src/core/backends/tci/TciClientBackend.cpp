@@ -254,7 +254,7 @@ RadioCapabilities TciClientBackend::capabilities() const
         c.sliceFrequencyControl = {SliceFrequencyControl::Authority::Radio, *m_server.minHz, *m_server.maxHz};
     }
 
-    c.canTransmit = !m_server.receiveOnly && layerCanTransmit();
+    c.canTransmit = !m_server.receiveOnly;
     c.takesTxAudioOverSeam = c.canTransmit;
     c.hasRadioPttReadback = c.canTransmit;
     if (c.canTransmit) { c.operatorTxSwitch = OperatorTxSwitch{transmitOffReason()}; }
@@ -471,7 +471,6 @@ void TciClientBackend::onReady()
 {
     if (m_server.ready) { return; }
     m_server.ready = true;
-    if (!layerCanTransmit()) { m_server.receiveOnly = true; }
     m_link->send(rxSensorsCommand(kSensorMs));
     if (!m_server.receiveOnly) { m_link->send(txSensorsCommand(kSensorMs)); }
     if (m_server.audio) {
@@ -564,7 +563,7 @@ void TciClientBackend::onCommand(const Command& c)
     } else if (c.name == QLatin1String("device")) {
         m_server.device = c.args.value(0).left(64);
     } else if (c.name == QLatin1String("receive_only")) {
-        m_server.receiveOnly = argBool(c, 0).value_or(false) || !layerCanTransmit();
+        m_server.receiveOnly = argBool(c, 0).value_or(false);
     } else if (c.name == QLatin1String("vfo_limits")) {
         const auto low = argInt(c, 0);
         const auto high = argInt(c, 1);

@@ -2299,6 +2299,11 @@ void RxApplet::setRadioModel(RadioModel* radioModel)
                     return !connected || caps.offers(RadioCapabilities::OptionalControl::Xit);
                 });
         }
+        m_filterAvailability->registerRestriction(m_txBadge,
+            tr("This radio's only slice always transmits"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::TxSliceSelection);
+            });
         m_filterAvailability->registerWidget(m_autoAgcTButton,
             tr("Auto AGC-T requires a connected supported radio, an enabled license, and confirmed slice status"),
             [this](bool, const RadioCapabilities&) {

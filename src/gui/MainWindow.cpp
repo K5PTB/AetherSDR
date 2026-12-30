@@ -8515,9 +8515,6 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
     // session history rather than on the connected radio.
     if (m_appletPanel && m_appletPanel->txApplet()) {
         m_appletPanel->txApplet()->setRadioSideDspAvailable(radioSideDsp);
-        m_appletPanel->txApplet()->setTunePowerOffered(
-            !connected || !caps.transmitDriveControl || caps.transmitDriveControl->tunePowerSettable,
-            tr("This radio's TUNE power is set on the radio itself"));
     }
 
     // ── Controls the radio does not offer to AetherSDR: greyed with a reason ─
@@ -8526,6 +8523,32 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
     // exactly as it was. The pan menu and the VFO/RX widgets take their own
     // (applyRadioSideDspToPanDisplay, ControlAvailabilityRegistry).
     if (m_appletPanel) {
+        const bool clientTune = !connected
+            || caps.offers(RadioCapabilities::OptionalControl::ClientTune);
+        const bool profilesOffered = !connected || caps.offers(RadioCapabilities::OptionalControl::Profiles);
+        // A radio that locks its controls until paired gives its own sentence.
+        const QString lockReason = connected ? caps.receiveControlsLockedReason : QString();
+        if (auto* tx = m_appletPanel->txApplet()) {
+            tx->setClientTuneOffered(clientTune, !lockReason.isEmpty() ? lockReason.arg(tr("TUNE"))
+                : tr("Use TUNE on the radio: AetherSDR cannot start a tune carrier on this radio"));
+            tx->setTunePowerOffered(!connected || !caps.transmitDriveControl || caps.transmitDriveControl->tunePowerSettable,
+                tr("This radio's TUNE power is set on the radio itself"));
+            tx->setTunerLockedReason(lockReason.isEmpty() ? QString() : lockReason.arg(tr("the ATU")));
+            tx->setTransmitLockedReason(lockReason);
+            tx->setProfilesOffered(profilesOffered,
+                tr("This radio has no profiles AetherSDR can load"));
+        }
+        if (auto* cw = m_appletPanel->phoneCwApplet()) {
+            cw->setOfferedControls(profilesOffered,
+                !connected || caps.offers(RadioCapabilities::OptionalControl::SpeechProcessor),
+                !connected || caps.offers(RadioCapabilities::OptionalControl::CwTransmit));
+        }
+        if (m_cwxPanel) {
+            m_cwxPanel->setSpeedOffered(
+                !connected || caps.offers(RadioCapabilities::OptionalControl::CwTransmit),
+                tr("Set the CW speed on the radio (KEY Speed); this shows the radio's speed"));
+            m_cwxPanel->setTransmitLockedReason(lockReason);
+        }
         if (auto* band = m_appletPanel->bandApplet()) {
             band->setTransverterSetupOffered(!connected
                 || caps.offers(RadioCapabilities::OptionalControl::TransverterSetup));
@@ -8814,7 +8837,8 @@ void MainWindow::applyRadioSideDspToPanDisplay(SpectrumWidget* sw) const
             const RadioCapabilities offered = connected ? m_radioModel.backendCapabilities()
                                                         : RadioCapabilities{};
             menu->setOfferedControls(offered.offers(RadioCapabilities::OptionalControl::ReceiveSlices),
-                offered.offers(RadioCapabilities::OptionalControl::SwrSweep),
+                offered.offers(RadioCapabilities::OptionalControl::ClientTune)
+                    && offered.offers(RadioCapabilities::OptionalControl::SwrSweep),
                 offered.offers(RadioCapabilities::OptionalControl::AntennaSelection));
         }
         // The Black Level button's HW position, which is a radio-side display

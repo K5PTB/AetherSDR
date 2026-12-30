@@ -141,8 +141,6 @@ protected:
     // Why this client may not transmit now; empty when it may. Asked before every key,
     // TUNE and CW text, never before an unkey.
     [[nodiscard]] virtual QString transmitRefusal() const;
-    // False: the layer only receives, and the server is taken as receive only whatever it says.
-    [[nodiscard]] virtual bool layerCanTransmit() const { return true; }
     // What to check when the server refused a start or a CW text; empty: the usual causes.
     [[nodiscard]] virtual QString refusedStartHint() const { return {}; }
     // The operator turned transmit off: end what the layer itself has on the air.

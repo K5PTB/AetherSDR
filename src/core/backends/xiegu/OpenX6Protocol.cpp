@@ -426,6 +426,18 @@ std::optional<QString> panelSetRxCommand(PanelRxControl control, int value)
     return QStringLiteral("set %1 %2").arg(QLatin1String(name)).arg(value);
 }
 
+std::optional<QString> panelTuneCommand(bool on, quint32 press)
+{
+    if (!on) { return QStringLiteral("tune 0"); }
+    if (press == 0) { return std::nullopt; }
+    return QStringLiteral("tune 1 %1").arg(press);
+}
+
+QString panelSetAtuCommand(bool inLine)
+{
+    return inLine ? QStringLiteral("set atu 1") : QStringLiteral("set atu 0");
+}
+
 std::optional<QString> panelSetZoomCommand(int zoom)
 {
     if (zoom != 1 && zoom != 2 && zoom != 4 && zoom != 8) { return std::nullopt; }
@@ -486,6 +498,11 @@ std::vector<float> cropSpectrumToView(const std::vector<float>& bins, double cen
         }
     }
     return out;
+}
+
+QString panelAtuKeyCommand(bool down)
+{
+    return down ? QStringLiteral("key ATU 1") : QStringLiteral("key ATU 0");
 }
 
 QString x6200CredentialId(const QString& host, quint16 panelPort)

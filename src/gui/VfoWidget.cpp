@@ -7731,6 +7731,11 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                         == PanLifecycleControl::SplitOnNewReceiver::Supported;
                 return !connected || SplitEntryPolicy::decide(in).refusal != SplitEntryPolicy::Refusal::Unsupported;
             });
+        m_filterAvailability->registerRestriction(m_txBadge,
+            tr("This radio's only slice always transmits"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::TxSliceSelection);
+            });
     }
     if (m_radioModel) {
         connect(m_radioModel, &RadioModel::antennaAliasesChanged,
