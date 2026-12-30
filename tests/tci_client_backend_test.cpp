@@ -1,14 +1,17 @@
 // TciClientBackend (family "tci") with an injected transport: no socket and no peer. The
 // greetings are input data, as tcid (2026-12-27) and the Xiegu X6200's OpenX6X00 firmware
 // send them. Pins:
-//  - it connects, also when the values come after `ready`, and plays the receive audio;
-//  - tuning reaches the radio, and never while the radio is on the air;
-//  - a lost server ends the session, and is told as a danger when the radio was on the air;
-//  - transmit: one start per key, never retried; an unkey is never gated; every way a
-//    transmission has to end, and every state in which none may start.
+//  - connected() once, after `ready` with a frequency and a mode, then capabilities, pan,
+//    slice; a server without them is an error that says which part is missing;
+//  - a setter sends one TCI 2.1 command, the model moves only on the server's report, and
+//    a request that is not taken is undone after the settle time and never before;
+//  - each server gets its own filter form back;
+//  - transmit: one start per key, never retried; taken only when the server asks for audio
+//    (or reports trx without audio); an unkey is never gated.
 #include "TestSettingsProfile.h"
 #include "TxTestAuthority.h"
 #include "core/AppSettings.h"
+#include "core/TciOwnListeners.h"
 #include "core/backends/tci/TciClientBackend.h"
 #include "core/backends/tci/TciClientProtocol.h"
 #include "core/backends/tci/TciTransport.h"
@@ -226,6 +229,26 @@ private slots:
         QCOMPARE(pcm.samples().at(1), 0.5f);
     }
 
+    void receiveOnlyServerOffersNoTransmit()
+    {
+        QString greeting = kTcid;
+        greeting.replace(QStringLiteral("receive_only:false"), QStringLiteral("receive_only:true"));
+        greeting.remove(kAudioLines);
+        Session r(greeting);
+        r.backend.connectRadio(r.request);
+        QTRY_COMPARE(r.connectedSpy.count(), 1);
+        QTRY_VERIFY(!r.received.isEmpty());
+        QTest::qWait(100);
+        QCOMPARE(r.received, QStringList{"rx_sensors_enable:true,100;"});    // no audio described, none asked for
+        QVERIFY(!r.backend.capabilities().canTransmit);
+        QVERIFY(r.backend.capabilities().panWithoutSpectrum); // or the connecting overlay never ends
+        TxTestAuthority auth;
+        r.backend.setKeying(true, auth.operation);
+        QCOMPARE(r.failures.count(), 1);
+        QTest::qWait(100);
+        QCOMPARE(r.received.size(), 1);
+    }
+
     // The operator transmits at the radio: a new frequency would move the transmitter, and
     // some servers go on sending receive audio.
     void nothingIsSetWhileTheRadioTransmits()
@@ -247,6 +270,27 @@ private slots:
         QTRY_COMPARE(audio.count(), 1);
         r.backend.setSliceFrequency(0, 14080000.0);
         QTRY_COMPARE(r.sent(), QStringList{"vfo:0,0,14080000;"});
+    }
+
+    // What is missing decides what the operator is told.
+    void incompleteServersNeverConnect_data()
+    {
+        QTest::addColumn<QString>("greeting");
+        QTest::addColumn<QString>("says");
+        QTest::newRow("silent") << QString() << "did not greet";
+        QTest::newRow("no radio") << "device:Dummy;start;ready;" << "no frequency and mode";
+    }
+    void incompleteServersNeverConnect()
+    {
+        QFETCH(QString, greeting);
+        QFETCH(QString, says);
+        Session r(greeting);
+        r.request.params.insert(QStringLiteral("tci.connectTimeoutMs"), 400);
+        r.backend.connectRadio(r.request);
+        QTRY_COMPARE(r.errorSpy.count(), 1);
+        QVERIFY2(r.errorSpy.first().at(0).toString().contains(says), qPrintable(r.errorSpy.first().at(0).toString()));
+        QCOMPARE(r.connectedSpy.count(), 0);
+        QCOMPARE(r.disconnectedSpy.count(), 0);
     }
 
     // tcid sends values when its radio first answers, which can be after `ready`.
@@ -289,6 +333,184 @@ private slots:
         r.backend.setSliceFrequency(0, 14090000.0);
         QTest::qWait(100);
         QCOMPARE(r.sent().size(), 1);
+    }
+
+    void draggingIsCoalescedAndHeld()
+    {
+        Session r(kTcid);
+        QVERIFY(r.connectNow());
+        r.slices.clear();
+        for (int i = 1; i <= 20; ++i) { r.backend.setSliceFrequency(0, 14074000.0 + i * 10); }
+        QTRY_COMPARE(r.sent(), (QStringList{"vfo:0,0,14074010;", "vfo:0,0,14074200;"}));
+        r.say("vfo:0,0,14074010;");                                      // the first answer, already old
+        QTest::qWait(100);
+        QCOMPARE(r.slices.count(), 0);
+        r.say("vfo:0,0,14074200;");
+        QTRY_COMPARE(r.slices.count(), 1);
+    }
+
+    void refusedRequestsAreUndoneAfterTheSettleTime()
+    {
+        Session r(kTcid, 400);
+        QVERIFY(r.connectNow());
+        r.slices.clear();
+        r.backend.setSliceFrequency(0, 14080000.0);
+        QTest::qWait(250);
+        QCOMPARE(r.slices.count(), 0);
+        QTRY_COMPARE(r.slices.count(), 1);
+        QVERIFY(std::abs(*r.slice(&SliceDelta::frequency) - 14.074) < 1e-9);
+        QCOMPARE(r.warnings.count(), 1);
+        r.backend.setSliceMode(0, QStringLiteral("CW"));
+        QTest::qWait(600);
+        QCOMPARE(r.slice(&SliceDelta::mode).value(), QStringLiteral("USB"));
+        QCOMPARE(r.warnings.count(), 1);                                 // said once
+        // A late answer is the server's state all the same.
+        r.say("modulation:0,cw;");
+        QTRY_COMPARE(r.slice(&SliceDelta::mode).value(), QStringLiteral("CW"));
+        // A mode the server does not list is not asked for.
+        const auto before = r.sent().size();
+        r.backend.setSliceMode(0, QStringLiteral("DIGU"));
+        QTest::qWait(100);
+        QCOMPARE(r.sent().size(), before);
+    }
+
+    // The UI sends a mode and its filter together. The filter waits for the mode and for
+    // the server's own edges in it, which show the form to answer in.
+    void filterFollowsTheModeInTheServersForm()
+    {
+        Session r(kOpenX);
+        QVERIFY(r.connectNow());
+        QCOMPARE(r.slice(&SliceDelta::filterLow).value(), -400);
+        QCOMPARE(r.slice(&SliceDelta::filterHigh).value(), 400);
+        r.backend.setSliceFilter(0, -250, 250);
+        QTRY_COMPARE(r.sent(), QStringList{"rx_filter_band:0,450,950;"});
+        r.say("rx_filter_band:0,450,950;");
+        QTRY_COMPARE(r.slice(&SliceDelta::filterLow).value(), -250);
+
+        r.backend.setSliceMode(0, QStringLiteral("AM"));
+        r.backend.setSliceFilter(0, -3000, 3000);
+        QTRY_COMPARE(r.sent().size(), 2);
+        QTest::qWait(100);
+        QCOMPARE(r.sent().value(r.sent().size() - 1), QStringLiteral("modulation:0,am;"));
+        r.say("modulation:0,am;");
+        QTest::qWait(100);
+        QCOMPARE(r.sent().size(), 2);                                    // the CW edges say nothing about AM
+        r.say("rx_filter_band:0,0,4000;");
+        QTRY_COMPARE(r.sent().value(r.sent().size() - 1), QStringLiteral("rx_filter_band:0,0,3000;"));
+        r.say("rx_filter_band:0,0,3000;");
+        QTRY_COMPARE(r.slice(&SliceDelta::filterHigh).value(), 3000);
+        QCOMPARE(r.slice(&SliceDelta::filterLow).value(), -3000);
+
+        // A sideband mode has one form: no wait for the edges.
+        r.backend.setSliceMode(0, QStringLiteral("LSB"));
+        r.backend.setSliceFilter(0, -2800, -200);
+        r.say("modulation:0,lsb;");
+        QTRY_COMPARE(r.sent().value(r.sent().size() - 1), QStringLiteral("rx_filter_band:0,-2800,-200;"));
+    }
+
+    void filterGoesOutWhenTheServerSendsNoNewEdges()
+    {
+        Session r(kTcid);
+        QVERIFY(r.connectNow());
+        r.backend.setSliceMode(0, QStringLiteral("CW"));
+        r.backend.setSliceFilter(0, -200, 200);
+        r.say("modulation:0,cw;");
+        QTRY_COMPARE_WITH_TIMEOUT(r.sent().size(), 2, TciClientBackend::kFilterFormWaitMs + 1000);
+        QVERIFY(r.sent().value(r.sent().size() - 1).startsWith(QLatin1String("rx_filter_band:0,")));
+    }
+
+    // tcid can set only a width: it answers with edges of its own, sometimes after
+    // repeating the old ones. Shown soon, not after the whole settle time.
+    void anAdjustedFilterIsShownSoon()
+    {
+        Session r(kTcid, 5000);
+        QVERIFY(r.connectNow());
+        r.backend.setSliceFilter(0, 300, 2100);
+        QTRY_COMPARE(r.sent().size(), 1);
+        r.slices.clear();
+        r.say("rx_filter_band:0,300,2700;");                             // the old value once more
+        QTest::qWait(TciClientBackend::kAdjustedMs + 200);
+        QCOMPARE(r.slices.count(), 0);
+        r.say("rx_filter_band:0,600,2400;");
+        QTRY_COMPARE_WITH_TIMEOUT(r.slices.count(), 1, 1500);
+        QCOMPARE(r.slice(&SliceDelta::filterLow).value(), 600);
+        QCOMPARE(r.slice(&SliceDelta::filterHigh).value(), 2400);
+        // A newer request keeps the answer to the one before off the screen.
+        r.backend.setSliceFilter(0, 300, 1800);
+        r.say("rx_filter_band:0,500,2300;");
+        QTest::qWait(100);
+        r.backend.setSliceFilter(0, 300, 1500);
+        QTest::qWait(TciClientBackend::kAdjustedMs + 200);
+        QCOMPARE(r.slices.count(), 1);
+        r.say("rx_filter_band:0,300,1500;");
+        QTRY_COMPARE(r.slice(&SliceDelta::filterHigh).value(), 1500);
+        QCOMPARE(r.warnings.count(), 0);
+    }
+
+    void agcAndPower()
+    {
+        Session r(kTcid, 5000);
+        QVERIFY(r.connectNow());
+        r.backend.setSliceAgc(0, QStringLiteral("fast"), 0);
+        QTRY_COMPARE(r.sent(), QStringList{"agc_mode:0,fast;"});
+        r.say("agc_mode:0,fast;");
+        QTRY_COMPARE(r.slice(&SliceDelta::agcMode).value(), QStringLiteral("fast"));
+        r.backend.setSliceAgc(0, QStringLiteral("med"), 0);
+        QTRY_COMPARE(r.sent().value(r.sent().size() - 1), QStringLiteral("agc_mode:0,normal;"));
+
+        TransmitControlRequest power;
+        power.field = TransmitControlRequest::Field::RfPower;
+        power.value = 45;
+        QCOMPARE(r.backend.requestTransmitControl(power), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(r.sent().value(r.sent().size() - 1), QStringLiteral("drive:0,45;"));
+        r.say("drive:0,40;");                                            // the most this radio gives
+        QTRY_COMPARE_WITH_TIMEOUT(r.transmit(&TransmitDelta::rfPower).value(), 40, 1500);
+        power.field = TransmitControlRequest::Field::TunePower;
+        QCOMPARE(r.backend.requestTransmitControl(power), ReceiveDispatch::Unsupported);
+    }
+
+    void ritWithSeparateOnAndOffset()
+    {
+        Session r(kTcid);
+        QVERIFY(r.connectNow());
+        SliceControlRequest rit;
+        rit.field = SliceControlRequest::Field::Rit;
+        rit.value = IncrementalTuning{true, 120};
+        QCOMPARE(r.backend.requestSliceControl(0, rit), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(r.sent(), (QStringList{"rit_offset:0,120;", "rit_enable:0,true;"}));
+        r.slices.clear();
+        r.say("rit_offset:0,120;");
+        QTest::qWait(100);
+        QCOMPARE(r.slices.count(), 0);                                   // half of it
+        r.say("rit_enable:0,true;");
+        QTRY_COMPARE(r.slice(&SliceDelta::ritOn).value_or(false), true);
+        QCOMPARE(r.slice(&SliceDelta::ritFreq).value(), 120);
+        rit.field = SliceControlRequest::Field::Xit;
+        rit.value = IncrementalTuning{false, -50};
+        QTest::qWait(60);
+        r.backend.requestSliceControl(0, rit);
+        QTRY_COMPARE(r.sent().value(r.sent().size() - 1), QStringLiteral("xit_offset:0,-50;"));  // still off: only the offset
+    }
+
+    // OpenX6X00 has one RIT value, 0 = off: it forgets the offset, and On brings it back.
+    void ritOnAServerThatForgetsTheOffset()
+    {
+        Session r(kOpenX);
+        QVERIFY(r.connectNow());
+        r.say("rit_enable:0,true;rit_offset:0,300;");
+        QTRY_COMPARE(r.slice(&SliceDelta::ritFreq).value_or(0), 300);
+        SliceControlRequest rit;
+        rit.field = SliceControlRequest::Field::Rit;
+        rit.value = IncrementalTuning{false, 300};
+        r.backend.requestSliceControl(0, rit);
+        QTRY_COMPARE(r.sent(), QStringList{"rit_enable:0,false;"});
+        r.say("rit_enable:0,false;rit_offset:0,0;");
+        QTRY_COMPARE(r.slice(&SliceDelta::ritFreq).value(), 0);
+        QCOMPARE(r.slice(&SliceDelta::ritOn).value(), false);
+        QTest::qWait(60);
+        rit.value = IncrementalTuning{true, 0};
+        r.backend.requestSliceControl(0, rit);
+        QTRY_COMPARE(r.sent().mid(1), (QStringList{"rit_offset:0,300;", "rit_enable:0,true;"}));
     }
 
     void keyIsTakenWhenTheServerAsksForAudio()
@@ -341,6 +563,39 @@ private slots:
         QTRY_COMPARE(speaker.count(), 1);
     }
 
+    // trx true may be the operator at the radio: with no request for audio our key was not taken.
+    void trxAloneDoesNotConfirmAKeyWithAudio()
+    {
+        Session r(kTcid);
+        QVERIFY(r.connectNow());
+        TxTestAuthority auth;
+        r.backend.setKeying(true, auth.operation);
+        QTRY_COMPARE(r.sent(), QStringList{kKey});
+        r.say("trx:0,true;");
+        QTRY_COMPARE_WITH_TIMEOUT(r.failures.count(), 1, TciClientBackend::kKeyConfirmMs + 1000);
+        QTRY_COMPARE(r.sent(), (QStringList{kKey, kUnkey}));             // withdrawn, not repeated
+    }
+
+    void controlOnlyServerIsKeyedWithoutAudio()
+    {
+        QString greeting = kTcid;
+        greeting.remove(kAudioLines);
+        Session r(greeting);
+        r.backend.connectRadio(r.request);
+        QTRY_COMPARE(r.connectedSpy.count(), 1);
+        QTRY_COMPARE(r.received.size(), 2);                              // the two sensor requests
+        TxTestAuthority auth;
+        r.backend.setKeying(true, auth.operation);
+        QTRY_COMPARE(r.received.size(), 3);
+        QCOMPARE(r.received.last(), QStringLiteral("trx:0,true;"));
+        r.say("trx:0,true;");
+        QTest::qWait(TciClientBackend::kKeyConfirmMs + 300);
+        QCOMPARE(r.failures.count(), 0);
+        r.say("trx:0,false;");
+        QTRY_COMPARE(r.failures.count(), 1);                             // the radio ended it
+        QVERIFY(r.failures.first().at(0).toString().contains(QLatin1String("ended")));
+    }
+
     void refusedKeyIsReportedNotRetried()
     {
         Session r(kTcid);
@@ -357,6 +612,30 @@ private slots:
         QCOMPARE(r.failures.count(), 1);
         r.backend.setKeying(true, auth.operation);                       // the operator keys again
         QTRY_COMPARE(r.sent().count(kKey), 2);
+    }
+
+    // Keyed again before the radio is back from the over before: that over's trx false is
+    // not a refusal of the new one.
+    void quickRekeyIsNotReadAsRefused()
+    {
+        Session r(kTcid);
+        QVERIFY(r.connectNow());
+        TxTestAuthority auth;
+        r.backend.setKeying(true, auth.operation);
+        QTRY_COMPARE(r.sent().size(), 1);
+        r.say("trx:0,true;");
+        r.socket->sendBinaryMessage(askFrame(512));
+        QTRY_COMPARE(r.binary.size(), 1);
+        r.backend.setKeying(false, auth.operation);
+        r.backend.setKeying(true, auth.operation);
+        QTRY_COMPARE(r.sent(), (QStringList{kKey, kUnkey, kKey}));
+        r.say("trx:0,false;");
+        r.say("trx:0,true;");
+        r.socket->sendBinaryMessage(askFrame(512));
+        QTRY_COMPARE(r.binary.size(), 2);
+        QCOMPARE(r.failures.count(), 0);
+        r.say("trx:0,false;");
+        QTRY_COMPARE(r.failures.count(), 1);
     }
 
     void unkeyIsNeverGated()
@@ -417,6 +696,82 @@ private slots:
         QTest::qWait(TciClientBackend::kLinkProbeMs + 300);
         r.backend.setKeying(true, auth.operation);
         QTRY_COMPARE(r.sent().count(kKey), 2);
+    }
+
+    void cwTextThroughTheRadiosKeyer()
+    {
+        Session r(kOpenX, 400);
+        QVERIFY(r.connectNow());
+        TxTestAuthority auth;
+        QVERIFY(r.backend.capabilities().hasRadioSideCwKeyer);
+        QCOMPARE(r.transmit(&TransmitDelta::cwSpeed).value(), 20);
+        QVERIFY(r.backend.sendCwText(QStringLiteral("DE K5PTB"), auth.operation).isEmpty());
+        QVERIFY(r.backend.sendCwText(QStringLiteral(" "), auth.operation).isEmpty());     // waits for text
+        QVERIFY(r.backend.sendCwText(QStringLiteral("K"), auth.operation).isEmpty());
+        QTRY_COMPARE(r.sent(), (QStringList{"cw_macros:0,DE K5PTB;", "cw_macros:0, K;"}));
+        // Keyed whole: the back-to-receive comes before the end, and is no refusal.
+        r.say("trx:0,true;");
+        QTRY_COMPARE(r.transmit(&TransmitDelta::mox).value(), true);
+        r.say("trx:0,false;");
+        QTest::qWait(TciClientBackend::kCwRefusalWaitMs + 200);
+        QCOMPARE(r.failures.count(), 0);
+        r.say("cw_macros_empty:0;");
+        QTest::qWait(50);
+        // Refused: trx false and nothing after it.
+        QVERIFY(r.backend.sendCwText(QStringLiteral("TEST"), auth.operation).isEmpty());
+        r.say("trx:0,false;");
+        QTRY_COMPARE(r.failures.count(), 1);
+        r.backend.abortCwText(auth.operation);
+        QTRY_COMPARE(r.sent().value(r.sent().size() - 1), QStringLiteral("cw_macros_stop;"));
+        r.say("modulation:0,usb;");
+        QTRY_COMPARE(r.slice(&SliceDelta::mode).value(), QStringLiteral("USB"));
+        QVERIFY(!r.backend.sendCwText(QStringLiteral("CQ"), auth.operation).isEmpty());
+    }
+
+    void noiseControlsFollowTheServer()
+    {
+        QString greeting = kTcid;
+        greeting.replace(QStringLiteral("start;ready;"),
+                         QStringLiteral("rx_nb_enable:0,false;rx_nr_enable:0,true;rx_nf_enable:0,false;start;ready;"));
+        Session r(greeting, 1500);
+        QVERIFY(r.connectNow());
+        using F = ReceiveDspControl::Feature;
+        const auto dsp = [&r] { return *r.backend.capabilities().receiveDspControl; };
+        QVERIFY(dsp().features.contains(F::Nb) && dsp().features.contains(F::Nr) && dsp().features.contains(F::ManualNotch));
+        QVERIFY(!dsp().features.contains(F::Anf));                       // the server left it out
+        QVERIFY(!dsp().takesLevel(F::Nr));
+        QCOMPARE(r.slice(&SliceDelta::nr), std::optional<bool>(true));
+        QCOMPARE(r.slice(&SliceDelta::nb), std::optional<bool>(false));
+
+        SliceDspRequest want;
+        want.feature = SliceDspRequest::Feature::Nb;
+        want.enabled = true;
+        QCOMPARE(r.backend.requestSliceDsp(0, want), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(r.sent(), QStringList{"rx_nb_enable:0,true;"});
+        QCOMPARE(r.slice(&SliceDelta::nb), std::optional<bool>(false));               // not before the server says so
+        r.say("rx_nb_enable:0,true;");
+        QTRY_COMPARE(r.slice(&SliceDelta::nb), std::optional<bool>(true));
+
+        // The radio refuses: its real state is the answer, shown soon.
+        want.feature = SliceDspRequest::Feature::Mn;
+        r.backend.requestSliceDsp(0, want);
+        QTRY_COMPARE(r.sent().last(), QStringLiteral("rx_nf_enable:0,true;"));
+        r.slices.clear();
+        r.say("rx_nf_enable:0,false;");
+        QTRY_COMPARE_WITH_TIMEOUT(r.slices.count(), 1, 1000);
+        QCOMPARE(r.slice(&SliceDelta::mn), std::optional<bool>(false));
+
+        // Switched at the radio; one reported later is offered then; no level goes out.
+        r.say("rx_nr_enable:0,false;");
+        QTRY_COMPARE(r.slice(&SliceDelta::nr), std::optional<bool>(false));
+        want.feature = SliceDspRequest::Feature::Anf;
+        QCOMPARE(r.backend.requestSliceDsp(0, want), ReceiveDispatch::Unsupported);
+        r.say("rx_anf_enable:0,true;");
+        QTRY_VERIFY(dsp().features.contains(F::Anf));
+        QTRY_COMPARE(r.slice(&SliceDelta::anf), std::optional<bool>(true));
+        want.field = SliceDspRequest::Field::Level;
+        QCOMPARE(r.backend.requestSliceDsp(0, want), ReceiveDispatch::Unsupported);
+        QCOMPARE(r.sent().size(), 2);
     }
 
     void transmitSwitchBlocksEveryKeyUntilTheButtonTurnsItOn()
@@ -524,6 +879,83 @@ private slots:
         QTRY_COMPARE(r.sent().last(), QStringLiteral("cw_macros_stop;"));
     }
 
+    void lockSquelchAndVolumeFollowTheServer()
+    {
+        QString greeting = kTcid;
+        greeting.replace(QStringLiteral("start;ready;"),
+                         QStringLiteral("lock:0,false;sql_enable:0,false;volume:-20;start;ready;"));
+        Session r(greeting);
+        QSignalSpy locks(&r.backend, &IRadioBackend::radioDialLockChanged);
+        QSignalSpy radio(&r.backend, &IRadioBackend::radioChanged);
+        QVERIFY(r.connectNow());
+        const auto caps = [&r] { return r.backend.capabilities(); };
+        QVERIFY(caps().hasRadioDialLock && caps().lineoutControl && !caps().lineoutControl->mute);
+        QVERIFY(caps().radioSetupControl && caps().radioSetupControl->supports(RadioSetupField::LineoutGain));
+        QVERIFY(caps().squelchControl && caps().squelchControl->enable);
+        QVERIFY(!caps().squelchControl->level);                 // on and off only
+        QCOMPARE(locks.last().at(0).toBool(), false);
+        QCOMPARE(radio.last().at(0).value<RadioDelta>().lineoutGain, std::optional<int>(10));
+
+        QCOMPARE(r.backend.requestSliceLock(0, true), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(r.sent(), QStringList{"lock:0,true;"});
+        QCOMPARE(locks.count(), 1);                                      // not before the server says so
+        r.say("lock:0,true;");
+        QTRY_COMPARE(locks.last().at(0).toBool(), true);
+
+        SliceSquelchRequest sql;
+        sql.enabled = true;
+        sql.level = 50;
+        QCOMPARE(r.backend.requestSliceSquelch(0, sql), ReceiveDispatch::Dispatched);
+        QTRY_COMPARE(r.sent().last(), QStringLiteral("sql_enable:0,true;"));
+        QCOMPARE(r.sent().size(), 2);                                    // no level to a server without one
+        r.say("sql_enable:0,true;sql_level:0,-140;");
+        QTRY_VERIFY(caps().squelchControl->level);
+        QTRY_COMPARE(r.slice(&SliceDelta::squelchOn), std::optional<bool>(true));
+        QCOMPARE(r.slice(&SliceDelta::squelchLevel), std::optional<int>(0));
+        (void)r.backend.requestSliceSquelch(0, sql);
+        QTRY_COMPARE(r.sent().last(), QStringLiteral("sql_level:0,-70;"));
+        r.say("sql_level:0,-70;");
+        QTRY_COMPARE(r.slice(&SliceDelta::squelchLevel), std::optional<int>(50));
+
+        r.backend.setLineoutGain(50);
+        QTRY_COMPARE(r.sent().last(), QStringLiteral("volume:-6;"));
+        r.say("volume:-6;");
+        QTRY_COMPARE(radio.last().at(0).value<RadioDelta>().lineoutGain, std::optional<int>(50));
+        r.backend.setLineoutGain(0);
+        QTRY_COMPARE(r.sent().last(), QStringLiteral("volume:-60;"));
+
+        // Mute is offered once the server has reported it.
+        r.backend.setLineoutMute(true);
+        QTest::qWait(100);
+        QCOMPARE(r.sent().last(), QStringLiteral("volume:-60;"));
+        r.say("mute:false;");
+        QTRY_VERIFY(caps().lineoutControl->mute);
+        QVERIFY(caps().radioSetupControl->supports(RadioSetupField::LineoutMute));
+        r.backend.setLineoutMute(true);
+        QTRY_COMPARE(r.sent().last(), QStringLiteral("mute:true;"));
+        QCOMPARE(radio.last().at(0).value<RadioDelta>().lineoutMute, std::optional<bool>(false));
+        r.say("mute:true;");
+        QTRY_COMPARE(radio.last().at(0).value<RadioDelta>().lineoutMute, std::optional<bool>(true));
+    }
+
+    // Our own server and other servers share a default port. By name or by address, it is
+    // refused before a word is sent.
+    void ourOwnServerIsNotARadio()
+    {
+        TciOwnListeners::add(50001);
+        Session r(kTcid);
+        r.request.port = 0;                                              // the default
+        r.backend.connectRadio(r.request);
+        QTRY_COMPARE(r.errorSpy.count(), 1);
+        QVERIFY(r.errorSpy.first().at(0).toString().contains(QStringLiteral("own TCI server")));
+        QTest::qWait(50);
+        QCOMPARE(r.connectedSpy.count(), 0);
+        QVERIFY(r.received.isEmpty());
+        TciOwnListeners::remove(50001);
+        r.backend.connectRadio(r.request);                               // the server was stopped
+        QTRY_COMPARE(r.connectedSpy.count(), 1);
+    }
+
     // No unkey can reach the radio then: the operator has to be told.
     void aLinkLostWhileTransmittingIsSaid()
     {
@@ -547,6 +979,22 @@ private slots:
             QTRY_COMPARE(r.errorSpy.count(), 1);
             QCOMPARE(r.errorSpy.first().at(0).toString().contains(QStringLiteral("back on receive")), warned);
         }
+    }
+
+    void controlsTheServerNeverReportedAreNotSent()
+    {
+        Session r(kTcid);
+        QVERIFY(r.connectNow());
+        QCOMPARE(r.backend.requestSliceLock(0, true), ReceiveDispatch::Unsupported);
+        QCOMPARE(r.backend.requestSliceSquelch(0, SliceSquelchRequest{}), ReceiveDispatch::Unsupported);
+        r.backend.setLineoutGain(50);
+        r.backend.setLineoutMute(true);
+        QCOMPARE(r.backend.requestTransmitControl({TransmitControlRequest::Field::TunePower, 10}),
+                 ReceiveDispatch::Unsupported);
+        QVERIFY(!r.backend.capabilities().transmitDriveControl->tunePowerSettable);
+        QVERIFY(!r.backend.capabilities().squelchControl->enable);
+        QTest::qWait(150);
+        QVERIFY(r.sent().isEmpty());
     }
 
     void nothingIsKeyedWhileTheRadioIsInSplit()
@@ -609,6 +1057,19 @@ private slots:
         QCOMPARE(r.failures.count(), 1);
         QCOMPARE(r.transmit(&TransmitDelta::tune).value_or(true), false);
         QCOMPARE(TciClientBackend::kTuneLimitMs, 15000);
+    }
+
+    void tuneRefusedByTheServerIsSaid()
+    {
+        Session r(kTcid);
+        QVERIFY(r.connectNow());
+        TxTestAuthority auth;
+        r.backend.setTune(true, 10, auth.operation);
+        QTRY_COMPARE(r.sent(), QStringList{"tune:0,true;"});
+        r.say("tune:0,false;");
+        QTRY_COMPARE_WITH_TIMEOUT(r.failures.count(), 1, 1000);          // at once, not after the wait for a start
+        QVERIFY(r.failures.last().at(0).toString().contains(QStringLiteral("refused")));
+        QCOMPARE(r.transmit(&TransmitDelta::tune).value_or(true), false);
     }
 
     void tuneIsStoppedWhenTheSessionOrTheSwitchEndsIt()

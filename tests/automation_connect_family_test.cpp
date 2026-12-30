@@ -267,6 +267,41 @@ int main(int argc, char** argv)
               "an agreeing argument is still an argument");
     }
 
+    // ── A TCI server has no discovery: its type is always the caller's ──────
+    {
+        const QString target = QString(QLatin1String(kUnknownAddress)) + QStringLiteral(":50002");
+        const QJsonObject reply = AutomationServerTestAccess::connect(server, QStringLiteral("ip"),
+                                                                      target + QStringLiteral(" tci"));
+        settle();
+        check(reply.value(QStringLiteral("ok")).toBool() && conn.lastFamily == QLatin1String("tci"),
+              "connect ip <address:port> tci reaches the connection panel as tci");
+    }
+
+    // ── Every type the dialog offers is accepted, and only those ────────────
+    // The bridge refused x6200 and anan while the dialog took them, so a bridge
+    // run could not reach an X6200 by its address (radiocert, 2026-12-18).
+    for (const QString& type : {QStringLiteral("anan"), QStringLiteral("icom"), QStringLiteral("x6200")}) {
+        conn.byIpCalls = 0;
+        conn.lastFamily = QStringLiteral("<unset>");
+        const QJsonObject reply =
+            AutomationServerTestAccess::connect(server, QStringLiteral("ip"),
+                                                QLatin1String(kUnknownAddress) + QLatin1Char(' ') + type);
+        settle();
+        check(reply.value(QStringLiteral("ok")).toBool()
+                  && reply.value(QStringLiteral("family")).toString() == type
+                  && conn.lastFamily == type,
+              qPrintable(QStringLiteral("connect ip <address> %1 reaches the connection panel as %1").arg(type)));
+    }
+    {
+        conn.byIpCalls = 0;
+        const QJsonObject reply =
+            AutomationServerTestAccess::connect(server, QStringLiteral("ip"),
+                                                QLatin1String(kUnknownAddress) + QStringLiteral(" kenwood"));
+        settle();
+        check(!reply.value(QStringLiteral("ok")).toBool() && conn.byIpCalls == 0,
+              "an unknown radio type is refused before anything connects");
+    }
+
     // ── An undiscovered address still falls back to the dialog selector ─────
     {
         conn.byIpCalls = 0;

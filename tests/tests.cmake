@@ -2261,6 +2261,12 @@ target_include_directories(tci_client_protocol_test PRIVATE src tests)
 target_link_libraries(tci_client_protocol_test PRIVATE aethercore Qt6::Core Qt6::Test)
 set_target_properties(tci_client_protocol_test PROPERTIES AUTOMOC ON)
 add_test(NAME tci_client_protocol_test COMMAND tci_client_protocol_test)
+# OpenX6X00 codecs for the Xiegu X6200 backend: pure bytes in, values out.
+add_executable(x6200_protocol_test tests/x6200_protocol_test.cpp)
+target_include_directories(x6200_protocol_test PRIVATE src tests)
+target_link_libraries(x6200_protocol_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(x6200_protocol_test PROPERTIES AUTOMOC ON)
+add_test(NAME x6200_protocol_test COMMAND x6200_protocol_test)
 
 add_executable(icom_scope_test
     tests/icom_scope_test.cpp
@@ -9101,6 +9107,15 @@ target_include_directories(atu_pretune_centers_test PRIVATE src)
 target_link_libraries(atu_pretune_centers_test PRIVATE Qt6::Core)
 add_test(NAME atu_pretune_centers_test COMMAND atu_pretune_centers_test)
 
+# The client TX test tone: one tone, and the two-tone splatter/IMD stimulus (each
+# tone at the level); setFrequencyHz() returns it to one tone.
+add_executable(client_tx_test_tone_test
+    tests/client_tx_test_tone_test.cpp
+    src/core/ClientTxTestTone.cpp
+)
+target_include_directories(client_tx_test_tone_test PRIVATE src)
+add_test(NAME client_tx_test_tone_test COMMAND client_tx_test_tone_test)
+
 add_executable(cw_sidetone_test
     tests/cw_sidetone_test.cpp
     src/core/CwSidetoneGenerator.cpp
@@ -10184,6 +10199,18 @@ if(Qt6WebSockets_FOUND)
     set_target_properties(tci_client_backend_test PROPERTIES AUTOMOC ON)
     add_test(NAME tci_client_backend_test COMMAND tci_client_backend_test)
     set_tests_properties(tci_client_backend_test PROPERTIES TIMEOUT 120)
+    # Socket-owning test: the Xiegu X6200 backend (family "x6200", M1 view-only)
+    # against a fake Panel and a fake TCI QWebSocketServer on 127.0.0.1 and
+    # EPHEMERAL ports; nothing leaves the machine. The silent connect, the Icom
+    # publish order, state deltas, spectrum/meter/audio, setters and setKeying
+    # sending nothing, and disconnect emitting once and then nothing.
+    add_executable(x6200_backend_test tests/x6200_backend_test.cpp)
+    target_include_directories(x6200_backend_test PRIVATE src tests)
+    target_link_libraries(x6200_backend_test PRIVATE
+        aethercore Qt6::Core Qt6::Network Qt6::WebSockets Qt6::Test)
+    set_target_properties(x6200_backend_test PROPERTIES AUTOMOC ON)
+    add_test(NAME x6200_backend_test COMMAND x6200_backend_test)
+    set_tests_properties(x6200_backend_test PROPERTIES TIMEOUT 120)
 
     # Socket-owning test: the remote-engine backend (family "aetherd",
     # aetherd-remote-backend.md) against an in-process aetherd on 127.0.0.1 and

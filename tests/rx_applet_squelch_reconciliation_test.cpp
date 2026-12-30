@@ -1323,6 +1323,164 @@ private slots:
         QCOMPARE(button->accessibleDescription(), inactive);
     }
 
+    // X6200 controls sweep: what a radio does not offer is greyed, with the reason on
+    // both channels, in the RX applet and the VFO; the radio offering it (or no
+    // radio) brings back the control's own enabled state and texts.
+    void unofferedControlsGreyedWithReason()
+    {
+        RadioModel radio;
+        RxApplet rx;
+        VfoWidget vfo;
+        rx.setRadioModel(&radio);
+        vfo.setRadioModel(&radio);
+        QPushButton* rxXit = control<QPushButton>(rx, QStringLiteral("XIT toggle"));
+        QPushButton* rxTx = nullptr;
+        for (QPushButton* b : rx.findChildren<QPushButton*>()) {
+            if (b->text() == QStringLiteral("TX")) { rxTx = b; }
+        }
+        QPushButton* vfoXit = nullptr;
+        for (QPushButton* b : vfo.findChildren<QPushButton*>()) {
+            if (b->text() == QStringLiteral("XIT")) { vfoXit = b; }
+        }
+        QPushButton* split = control<QPushButton>(vfo, QStringLiteral("Split mode"));
+        QPushButton* vfoTx = control<QPushButton>(vfo, QStringLiteral("TX slice selector"));
+        QVERIFY(rxXit && rxTx && vfoXit && split && vfoTx);
+        const QString ownXitTip = rxXit->toolTip();
+        const QString ownXitDescription = rxXit->accessibleDescription();
+        QVERIFY(!ownXitTip.isEmpty());
+
+        RadioCapabilities caps;
+        caps.canCreateSlices = false;
+        caps.canTransmit = true;
+        caps.maxSlices = 1;
+        caps.unofferedControls = {RadioCapabilities::OptionalControl::Xit,
+                                  RadioCapabilities::OptionalControl::ReceiveSlices,
+                                  RadioCapabilities::OptionalControl::TxSliceSelection};
+        emit radio.capabilitiesChanged(true, caps);
+        const QString xitReason = QStringLiteral("XIT is not available on this radio from AetherSDR");
+        for (QPushButton* b : {rxXit, vfoXit}) {
+            QVERIFY(!b->isEnabled());
+            QCOMPARE(b->toolTip(), xitReason);
+            QCOMPARE(b->accessibleDescription(), xitReason);
+        }
+        const QString txReason = QStringLiteral("This radio's only slice always transmits");
+        for (QPushButton* b : {rxTx, vfoTx}) {
+            QVERIFY(!b->isEnabled());
+            QCOMPARE(b->accessibleDescription(), txReason);
+        }
+        QVERIFY(!split->isEnabled());
+        QCOMPARE(split->accessibleDescription(),
+                 QStringLiteral("This radio cannot create a second slice for split"));
+
+        // A one-receiver radio that withholds nothing (HL2, Icom: their slice flags are false
+        // for other reasons) is not greyed by them. Split is: it asks the split policy.
+        RadioCapabilities single;
+        single.canCreateSlices = false;
+        single.canTransmit = true;
+        single.maxSlices = 1;
+        emit radio.capabilitiesChanged(true, single);
+        QVERIFY(rxTx->isEnabled() && vfoTx->isEnabled() && !split->isEnabled());
+        QVERIFY(rxXit->isEnabled() && vfoXit->isEnabled());
+
+        // A radio that offers it all (a Flex-like record) restores everything.
+        RadioCapabilities multi;
+        multi.canCreateSlices = true;
+        multi.canTransmit = true;
+        multi.maxSlices = 4;
+        emit radio.capabilitiesChanged(true, multi);
+        QVERIFY(rxXit->isEnabled() && vfoXit->isEnabled());
+        QCOMPARE(rxXit->toolTip(), ownXitTip);
+        QCOMPARE(rxXit->accessibleDescription(), ownXitDescription);
+        QVERIFY(rxTx->isEnabled() && vfoTx->isEnabled() && split->isEnabled());
+
+        // And so does disconnecting from the radio that withheld it.
+        emit radio.capabilitiesChanged(true, caps);
+        QVERIFY(!rxXit->isEnabled());
+        emit radio.capabilitiesChanged(false, caps);
+        QVERIFY(rxXit->isEnabled() && vfoXit->isEnabled() && rxTx->isEnabled() && split->isEnabled());
+        QCOMPARE(rxXit->toolTip(), ownXitTip);
+    }
+
+    // RIT the radio does not take is greyed control by control in the applet, so
+    // each button carries the grey and the reason. Greying the row's container
+    // disabled the buttons but left them looking live, with no reason on hover.
+    void unsupportedRitGreyedPerControl()
+    {
+        RadioCapabilities caps;
+        ReceiveDspControl dsp;
+        dsp.modes = {QStringLiteral("USB")};
+        dsp.features = {ReceiveDspControl::Feature::Agc};
+        caps.receiveDspControl = dsp;
+        RadioModel radio;
+        auto backend = std::make_unique<EngineSqlBackend>();
+        backend->published = caps;
+        EngineSqlBackend* source = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("test"));
+        SliceModel slice(0);
+        status(slice, false, 26, QStringLiteral("USB"));
+        RxApplet rx;
+        rx.setRadioModel(&radio);
+        rx.setSlice(&slice);
+        QPushButton* rit = control<QPushButton>(rx, QStringLiteral("RIT toggle"));
+        QVERIFY(rit);
+
+        emit radio.capabilitiesChanged(true, caps);
+        QVERIFY(!rit->isEnabled());
+        QCOMPARE(rit->toolTip(),
+                 QStringLiteral("Receive incremental tuning is unavailable in this mode"));
+
+        dsp.features.append(ReceiveDspControl::Feature::Rit);
+        caps.receiveDspControl = dsp;
+        source->published = caps;
+        emit radio.capabilitiesChanged(true, caps);
+        QVERIFY(rit->isEnabled());
+    }
+
+    // A transceiver with one antenna port and no port list (the X6200): the RX
+    // and TX ANT buttons in the RX applet and on the VFO flag are greyed with
+    // the reason, and come back when the radio offers a choice.
+    void singleAntennaPortGreysAntennaButtons()
+    {
+        RadioCapabilities caps;
+        caps.canTransmit = true;
+        caps.unofferedControls = {RadioCapabilities::OptionalControl::AntennaSelection};
+        RadioModel radio;
+        auto backend = std::make_unique<EngineSqlBackend>();
+        backend->published = caps;
+        EngineSqlBackend* source = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("test"));
+        SliceModel slice(0);
+        status(slice, false, 26, QStringLiteral("USB"));
+        RxApplet rx;
+        rx.setRadioModel(&radio);
+        rx.setSlice(&slice);
+        VfoWidget vfo;
+        vfo.setRadioModel(&radio);
+        vfo.setSlice(&slice);
+        const QString reason = QStringLiteral("This radio has one antenna port");
+
+        emit radio.capabilitiesChanged(true, caps);
+        for (QWidget* owner : {static_cast<QWidget*>(&rx), static_cast<QWidget*>(&vfo)}) {
+            for (const QString& name : {QStringLiteral("RX antenna"), QStringLiteral("TX antenna")}) {
+                QPushButton* button = control<QPushButton>(*owner, name);
+                QVERIFY2(button, qPrintable(name));
+                QVERIFY2(!button->isEnabled(), qPrintable(name));
+                QCOMPARE(button->toolTip(), reason);
+            }
+        }
+
+        caps.unofferedControls.clear();
+        source->published = caps;
+        emit radio.capabilitiesChanged(true, caps);
+        for (QWidget* owner : {static_cast<QWidget*>(&rx), static_cast<QWidget*>(&vfo)}) {
+            for (const QString& name : {QStringLiteral("RX antenna"), QStringLiteral("TX antenna")}) {
+                QPushButton* button = control<QPushButton>(*owner, name);
+                QVERIFY2(button->isEnabled(), qPrintable(name));
+                QVERIFY(button->toolTip() != reason);
+            }
+        }
+    }
+
     // #6092: a radio that publishes no squelch-to-pan mapping has no Auto SQL.
     void autoSkippedWhenUnavailable()
     {
