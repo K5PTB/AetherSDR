@@ -709,6 +709,7 @@ void Ft8Window::buildStationControls()
     // The band selector: tunes the slice and sets DIGU.
     m_band = new StationCombo(bodyWidget());
     m_band->setObjectName(QStringLiteral("ft8BandCombo"));
+    m_band->setAccessibleName(tr("Band"));
     m_band->setMinimumContentsLength(6);   // narrow: it must not widen the left grid
     m_band->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     const QString bandTip = tr("Tune the slice to a working frequency and set its mode to DIGU. "
@@ -718,6 +719,7 @@ void Ft8Window::buildStationControls()
     connect(m_band, &QComboBox::currentIndexChanged, this, [this] { updateBandOffList(); });
     m_mode = new StationCombo(bodyWidget());
     m_mode->setObjectName(QStringLiteral("ft8Mode"));
+    m_mode->setAccessibleName(tr("Mode"));
     m_mode->addItems({QStringLiteral("FT8"), QStringLiteral("FT4")});
     m_mode->setCurrentText(Ft8ModeInfo::name(m_model->mode()));
     m_mode->setToolTip(tr("Mode: FT8 (15 s slots) or FT4 (7.5 s slots). Switching retunes to the new mode's "

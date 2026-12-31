@@ -24,7 +24,7 @@ constexpr int kVersionToolTimeoutMs = 3000;
 
 struct Known {
     Ft8Jt9Version version;
-    QDateTime     modified;        // the jt9's, when it was read: an upgrade in place is read afresh
+    QString       stamp;           // of the files it was read from: an upgrade in place is read afresh
     bool          fixed = false;   // set by a test, for a path that need not exist
 };
 
@@ -37,12 +37,6 @@ QHash<QString, Known>& cache()
 
 QString keyFor(const QString& jt9Path) { return QFileInfo(jt9Path).absoluteFilePath(); }
 
-void remember(const QString& jt9Path, const Ft8Jt9Version& v)
-{
-    QMutexLocker lock(&g_cacheMutex);
-    cache().insert(keyFor(jt9Path), {v, QFileInfo(jt9Path).lastModified(), false});
-}
-
 // wsjtx_app_version, beside jt9; empty: there is none.
 QString versionTool(const QString& jt9Path)
 {
@@ -52,6 +46,22 @@ QString versionTool(const QString& jt9Path)
     const QString tool = QFileInfo(jt9Path).absoluteDir().filePath(QStringLiteral("wsjtx_app_version"));
 #endif
     return QFileInfo(tool).isExecutable() ? tool : QString();
+}
+
+QString stampOf(const QString& jt9Path)
+{
+    QString stamp;
+    for (const QString& path : {jt9Path, versionTool(jt9Path)}) {
+        const QFileInfo f(path);
+        if (!path.isEmpty()) stamp += QStringLiteral("%1/%2 ").arg(f.lastModified().toMSecsSinceEpoch()).arg(f.size());
+    }
+    return stamp;
+}
+
+void remember(const QString& jt9Path, const Ft8Jt9Version& v)
+{
+    QMutexLocker lock(&g_cacheMutex);
+    cache().insert(keyFor(jt9Path), {v, stampOf(jt9Path), false});
 }
 
 Ft8Jt9Version answerOf(QProcess& tool)
@@ -150,7 +160,7 @@ std::optional<Ft8Jt9Version> Ft8Jt9Version::known(const QString& jt9Path)
     QMutexLocker lock(&g_cacheMutex);
     const auto it = cache().constFind(key);
     if (it == cache().constEnd()) return std::nullopt;
-    if (!it->fixed && it->modified != QFileInfo(key).lastModified()) return std::nullopt;
+    if (!it->fixed && it->stamp != stampOf(key)) return std::nullopt;
     return it->version;
 }
 
