@@ -15924,3 +15924,152 @@ target_include_directories(capped_download_retry_policy_test PRIVATE src)
 target_link_libraries(capped_download_retry_policy_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 set_target_properties(capped_download_retry_policy_test PROPERTIES AUTOMOC ON)
 add_test(NAME capped_download_retry_policy_test COMMAND capped_download_retry_policy_test)
+
+# Development tests of the FT8/FT4 PRs. LOCAL: not for a PR (AGENTS.md, "When to add a test").
+
+add_executable(ft8_mode_test tests/ft8_mode_test.cpp)
+target_include_directories(ft8_mode_test PRIVATE src)
+target_link_libraries(ft8_mode_test PRIVATE Qt6::Core)
+add_test(NAME ft8_mode_test COMMAND ft8_mode_test)
+
+add_executable(ft8_frequency_list_test tests/ft8_frequency_list_test.cpp)
+target_include_directories(ft8_frequency_list_test PRIVATE src)
+target_link_libraries(ft8_frequency_list_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_frequency_list_test COMMAND ft8_frequency_list_test)
+
+add_executable(ft8_map_selection_test tests/ft8_map_selection_test.cpp)
+target_include_directories(ft8_map_selection_test PRIVATE src)
+target_link_libraries(ft8_map_selection_test PRIVATE Qt6::Core)
+add_test(NAME ft8_map_selection_test COMMAND ft8_map_selection_test)
+
+add_executable(ft8_rx_pane_rule_test tests/ft8_rx_pane_rule_test.cpp)
+target_include_directories(ft8_rx_pane_rule_test PRIVATE src)
+target_link_libraries(ft8_rx_pane_rule_test PRIVATE Qt6::Core)
+add_test(NAME ft8_rx_pane_rule_test COMMAND ft8_rx_pane_rule_test)
+
+add_executable(ft8_waterfall_click_test
+    tests/ft8_waterfall_click_test.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_waterfall_click_test PRIVATE src)
+target_link_libraries(ft8_waterfall_click_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ft8_waterfall_click_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_waterfall_click_test COMMAND ft8_waterfall_click_test)
+set_tests_properties(ft8_waterfall_click_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
+add_executable(ft8_config_dialog_test
+    tests/ft8_config_dialog_test.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_config_dialog_test PRIVATE src tests)
+target_link_libraries(ft8_config_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test)
+set_target_properties(ft8_config_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_config_dialog_test COMMAND ft8_config_dialog_test)
+set_tests_properties(ft8_config_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
+add_executable(ft8_stage_schedule_test tests/ft8_stage_schedule_test.cpp)
+target_include_directories(ft8_stage_schedule_test PRIVATE src)
+target_link_libraries(ft8_stage_schedule_test PRIVATE Qt6::Core)
+add_test(NAME ft8_stage_schedule_test COMMAND ft8_stage_schedule_test)
+
+add_executable(ft8_jt9_version_test tests/ft8_jt9_version_test.cpp)
+target_include_directories(ft8_jt9_version_test PRIVATE src)
+target_link_libraries(ft8_jt9_version_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_jt9_version_test COMMAND ft8_jt9_version_test)
+
+add_executable(ft8_highlighter_test tests/ft8_highlighter_test.cpp)
+target_include_directories(ft8_highlighter_test PRIVATE src)
+target_link_libraries(ft8_highlighter_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+add_test(NAME ft8_highlighter_test COMMAND ft8_highlighter_test)
+
+add_executable(ft8_decode_filter_test tests/ft8_decode_filter_test.cpp)
+target_include_directories(ft8_decode_filter_test PRIVATE src)
+target_link_libraries(ft8_decode_filter_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_decode_filter_test COMMAND ft8_decode_filter_test)
+
+add_executable(ft8_false_decode_filter_test tests/ft8_false_decode_filter_test.cpp)
+target_include_directories(ft8_false_decode_filter_test PRIVATE src)
+target_link_libraries(ft8_false_decode_filter_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_false_decode_filter_test COMMAND ft8_false_decode_filter_test)
+
+add_executable(ft8_alerts_test tests/ft8_alerts_test.cpp)
+target_include_directories(ft8_alerts_test PRIVATE src)
+target_link_libraries(ft8_alerts_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+add_test(NAME ft8_alerts_test COMMAND ft8_alerts_test)
+
+add_executable(dxcc_color_provider_test tests/dxcc_color_provider_test.cpp)
+target_include_directories(dxcc_color_provider_test PRIVATE src)
+target_link_libraries(dxcc_color_provider_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+add_test(NAME dxcc_color_provider_test COMMAND dxcc_color_provider_test)
+
+add_executable(ft8_config_dev_test tests/ft8_config_dev_test.cpp)
+target_include_directories(ft8_config_dev_test PRIVATE src)
+target_link_libraries(ft8_config_dev_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_config_dev_test COMMAND ft8_config_dev_test)
+
+add_executable(ft8_saver_dev_test tests/ft8_saver_dev_test.cpp)
+target_include_directories(ft8_saver_dev_test PRIVATE src)
+target_link_libraries(ft8_saver_dev_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_saver_dev_test COMMAND ft8_saver_dev_test)
+
+add_executable(ft8_window_dev_test
+    tests/ft8_window_dev_test.cpp
+    src/gui/Ft8Window.cpp
+    src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/map/MapProviderNetworkAccessManager.cpp
+    src/gui/map/CityLightsItem.cpp
+    src/gui/map/CityLightsSource.cpp
+    src/gui/map/OperaRadarNetwork.cpp
+    src/gui/map/LibreRadarNetwork.cpp
+    src/gui/map/RegionalRadarComposite.cpp
+    src/gui/map/WeatherRadarController.cpp
+    src/gui/map/WeatherRadarLegend.cpp
+    src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
+    src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
+    src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/PathForecastPathItem.cpp src/gui/map/PathForecastRoute.cpp
+    src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/map/WeatherRadarPlaybackItem.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_window_dev_test PRIVATE src tests)
+target_link_libraries(ft8_window_dev_test PRIVATE aetherdesktop_support qgeoview
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Test Qt6::OpenGL Qt6::OpenGLWidgets)
+target_compile_definitions(ft8_window_dev_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(AETHER_GPU_SPECTRUM)   # the map as the app has it: on macOS its first globe makes the native window anew
+    target_compile_definitions(ft8_window_dev_test PRIVATE AETHER_GPU_SPECTRUM)
+endif()
+set_target_properties(ft8_window_dev_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_window_dev_test COMMAND ft8_window_dev_test)
+set_tests_properties(ft8_window_dev_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 120)
+
+add_executable(ft8_receive_model_dev_test tests/ft8_receive_model_dev_test.cpp)
+target_include_directories(ft8_receive_model_dev_test PRIVATE src tests)
+target_link_libraries(ft8_receive_model_dev_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+target_compile_definitions(ft8_receive_model_dev_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME ft8_receive_model_dev_test COMMAND ft8_receive_model_dev_test)
+set_tests_properties(ft8_receive_model_dev_test PROPERTIES SKIP_RETURN_CODE 77
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 300)

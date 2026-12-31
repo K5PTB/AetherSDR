@@ -1,0 +1,766 @@
+// FT8/FT4 tool settings window (Ft8ConfigDialog): OK returns the edits, Cancel
+// leaves the input, bad input blocks OK, and the
+// radio only suggests an empty call and grid. No modal loop: the buttons are
+// clicked programmatically.
+
+#include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
+#include "gui/CanonWindow.h"
+#include "core/CtyDatParser.h"
+#include "gui/Ft8ConfigDialog.h"
+#include "models/Ft8Jt9Version.h"
+
+#include <QApplication>
+#include <QTemporaryDir>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFile>
+#include <QLabel>
+#include <QDir>
+#include <QListWidget>
+#include <QImage>
+#include <QIcon>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QTreeWidget>
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+
+using namespace AetherSDR;
+
+#include <QTest>
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool ok, const char* name)
+{
+    std::printf("[%s] %s\n", ok ? "OK" : "FAIL", name);
+    g_failures += !ok;
+}
+
+template <class T>
+T* find(QWidget& w, const char* name)
+{
+    return w.findChild<T*>(QLatin1String(name));
+}
+
+Ft8ToolConfig configured()
+{
+    Ft8ToolConfig c;
+    c.station.myCall = QStringLiteral("K5PTB");
+    c.station.myGrid = QStringLiteral("EM13");
+    return c;
+}
+
+void okReturnsTheEdits()
+{
+    Ft8ConfigDialog d(configured(), QStringLiteral("W1AW"), QStringLiteral("FN31"));
+    find<QLineEdit>(d, "ft8CfgMyCall")->setText(QStringLiteral("g0abc"));
+    find<QLineEdit>(d, "ft8CfgMyGrid")->setText(QStringLiteral("io91wm"));
+    find<QCheckBox>(d, "ft8CfgAutoGrid")->setChecked(true);
+    find<QRadioButton>(d, "ft8CfgDepthFast")->setChecked(true);
+    find<QCheckBox>(d, "ft8CfgEnableAp")->setChecked(true);
+    find<QLineEdit>(d, "ft8CfgJt9Path")->setText(QStringLiteral("/opt/jt9"));
+    find<QSpinBox>(d, "ft8CfgStartHz")->setValue(200);
+    find<QSpinBox>(d, "ft8CfgEndHz")->setValue(2900);
+    find<QPushButton>(d, "ft8CfgOk")->click();
+    const Ft8ToolConfig c = d.config();
+    check(d.result() == QDialog::Accepted, "OK accepts");
+    check(c.station.myCall == QLatin1String("G0ABC") && c.station.myGrid == QLatin1String("IO91WM"),
+          "call and grid come back upper case");
+    check(c.station.autoGrid && c.decoder.depth == 1 && c.decoder.enableAp
+              && c.decoder.jt9Path == QLatin1String("/opt/jt9"),
+          "AutoGrid, depth, AP and the jt9 path come back");
+    check(c.waterfall.startHz == 200 && c.waterfall.endHz == 2900, "the frequency range comes back");
+}
+
+void rxOffsetAndClicksRoundTrip()
+{
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* rx = find<QSpinBox>(d, "ft8CfgRxOffset");
+        auto* off = find<QCheckBox>(d, "ft8CfgDisableClicks");
+        check(rx && rx->isEnabled() && rx->value() == 1500, "Rx offset is enabled, WSJT-X's 1500");
+        check(off && off->isEnabled() && !off->isChecked(), "Disable clicks is enabled and off");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config() == configured(), "the defaults round trip");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QSpinBox>(d, "ft8CfgRxOffset")->setValue(2210);
+        find<QCheckBox>(d, "ft8CfgDisableClicks")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config().decoder.rxOffsetHz == 2210
+                  && d.config().decoder.disableWaterfallClicks,
+              "the Rx offset and Disable clicks come back");
+    }
+    {   // The mode is the FT8/FT4 window's, not a control here: it passes through OK untouched.
+        Ft8ToolConfig in = configured();
+        in.decoder.mode = QStringLiteral("FT4");
+        Ft8ConfigDialog d(in, QString(), QString());
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config().decoder.mode == QLatin1String("FT4"),
+              "decoder.mode survives the settings window");
+    }
+    {   // The spin box follows the waterfall range.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QSpinBox>(d, "ft8CfgStartHz")->setValue(1700);
+        auto* rx = find<QSpinBox>(d, "ft8CfgRxOffset");
+        check(rx->minimum() == 1700 && rx->value() == 1700, "a higher Start pulls the Rx offset up");
+    }
+}
+
+void decodeListsAndDisplayRoundTrip()
+{
+    {   // WSJT-X's defaults are shown, and come back unchanged.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        const char* on[] = {"ft8CfgShowDxcc", "ft8CfgInsertBlank", "ft8CfgDetailedBlank", "ft8CfgAlternateErase"};
+        const char* off[] = {"ft8CfgFromTop", "ft8CfgPrincipalPrefix", "ft8CfgDxccAll", "ft8CfgMiles",
+                             "ft8CfgShowDistance", "ft8CfgShowAzimuth", "ft8CfgEraseOnBand",
+                             "ft8CfgReduceFalse", "ft8CfgHideAp"};
+        bool defaultsOk = true, enabledOk = true;
+        for (const char* n : on) {
+            auto* c = find<QCheckBox>(d, n);
+            defaultsOk &= c && c->isChecked();
+            enabledOk &= c && c->isEnabled();
+        }
+        for (const char* n : off) {
+            auto* c = find<QCheckBox>(d, n);
+            defaultsOk &= c && !c->isChecked();
+            enabledOk &= c && c->isEnabled();
+        }
+        check(defaultsOk, "the Decode Lists and Display defaults are WSJT-X's");
+        check(enabledOk, "the Decode Lists and Display controls are enabled");
+        check(find<QPushButton>(d, "ft8CfgFontButton")->isEnabled(), "the font button is enabled");
+        auto* align = find<QCheckBox>(d, "ft8CfgAlign");
+        check(align->isChecked() && !align->isEnabled()
+                  && align->toolTip() == QLatin1String("Always: AetherSDR shows these in columns"),
+              "Align is shown checked and disabled with its own tooltip");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() == QDialog::Accepted && d.config() == configured(), "untouched defaults round trip");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        for (const char* n : {"ft8CfgFromTop", "ft8CfgPrincipalPrefix", "ft8CfgDxccAll", "ft8CfgMiles",
+                              "ft8CfgShowDistance", "ft8CfgShowAzimuth", "ft8CfgEraseOnBand", "ft8CfgReduceFalse",
+                              "ft8CfgHideAp"})
+            find<QCheckBox>(d, n)->setChecked(true);
+        for (const char* n : {"ft8CfgInsertBlank", "ft8CfgDetailedBlank", "ft8CfgAlternateErase"})
+            find<QCheckBox>(d, n)->setChecked(false);
+        find<QCheckBox>(d, "ft8CfgShowDxcc")->setChecked(false);
+        check(!find<QCheckBox>(d, "ft8CfgPrincipalPrefix")->isEnabled()
+                  && !find<QCheckBox>(d, "ft8CfgDxccAll")->isEnabled(),
+              "the prefix and all-messages options follow Show DXCC");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8ToolConfig c = d.config();
+        check(d.result() == QDialog::Accepted, "OK accepts the display edits");
+        check(c.display.decodesFromTop && c.display.principalPrefix && c.display.dxccAllMessages
+                  && c.display.miles && c.display.showDistance && c.display.showAzimuth
+                  && c.display.eraseOnBandChange && c.decoder.reduceFalseDecodes && c.decoder.hideAp,
+              "the checked display options come back");
+        check(!c.display.insertBlank && !c.display.detailedBlank && !c.display.alternateErase && !c.display.showDxcc,
+              "the unchecked display options come back");
+    }
+    {   // A stored font is kept through OK.
+        Ft8ToolConfig in = configured();
+        in.display.fontFamily = QStringLiteral("Courier");
+        in.display.fontPt = 12;
+        Ft8ConfigDialog d(in, QString(), QString());
+        check(find<QLabel>(d, "ft8CfgFontLabel")->text().contains(QLatin1String("Courier")),
+              "the font label names the stored font");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().display.fontFamily == QLatin1String("Courier") && d.config().display.fontPt == 12,
+              "the font comes back through OK");
+    }
+    {   // Cancel discards display edits.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QCheckBox>(d, "ft8CfgMiles")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgCancel")->click();
+        check(!d.config().display.miles, "Cancel discards a display edit");
+    }
+}
+
+void frequenciesAndRegionRoundTrip()
+{
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* region = find<QComboBox>(d, "ft8CfgRegion");
+        auto* table = find<QTableWidget>(d, "ft8CfgFreqTable");
+        check(region && region->isEnabled() && region->currentIndex() == 0 && region->count() == 4,
+              "IARU Region is enabled, All by default");
+        check(table && table->isEnabled() && table->rowCount() == 168, "the Frequencies table holds WSJT-X's 168 rows");
+        int visible = 0;
+        for (int r = 0; r < table->rowCount(); ++r) visible += !table->isRowHidden(r);
+        check(visible == 25, "filtered to FT8 by default: 25 rows");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config() == configured(), "the untouched defaults round trip, list included");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QComboBox>(d, "ft8CfgRegion")->setCurrentIndex(2);
+        auto* table = find<QTableWidget>(d, "ft8CfgFreqTable");
+        find<QPushButton>(d, "ft8CfgFreqAdd")->click();
+        const int row = table->rowCount() - 1;
+        table->item(row, 1)->setText(QStringLiteral("14.080500"));
+        table->item(row, 3)->setText(QStringLiteral("local net"));
+        table->item(row, 7)->setCheckState(Qt::Checked);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8ToolConfig c = d.config();
+        check(d.result() == QDialog::Accepted && c.station.iaruRegion == 2,
+              "the region comes back");
+        check(c.frequencies.list.size() == 169 && c.frequencies.list.last().hz == 14080500
+                  && c.frequencies.list.last().mode == QLatin1String("FT8") && c.frequencies.list.last().preferred
+                  && c.frequencies.list.last().description == QLatin1String("local net"),
+              "an added row comes back with its fields");
+    }
+    {
+        Ft8ToolConfig edited = configured();
+        edited.frequencies.list.removeFirst();
+        Ft8ConfigDialog d(edited, QString(), QString());
+        check(find<QTableWidget>(d, "ft8CfgFreqTable")->rowCount() == 167, "an edited list is shown as stored");
+        find<QPushButton>(d, "ft8CfgFreqReset")->click();
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().frequencies.list == Ft8FrequencyList::defaults(), "Reset to WSJT-X defaults restores the list");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* table = find<QTableWidget>(d, "ft8CfgFreqTable");
+        find<QPushButton>(d, "ft8CfgFreqAdd")->click();   // an empty frequency
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgFreqError")->text().isEmpty(),
+              "a row without a frequency blocks OK with a reason");
+        table->item(table->rowCount() - 1, 1)->setText(QStringLiteral("14.0805"));
+        table->item(table->rowCount() - 1, 5)->setText(QStringLiteral("not a date"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.result() != QDialog::Accepted, "a bad date blocks OK");
+    }
+}
+
+void cancelKeepsTheInput()
+{
+    const Ft8ToolConfig in = configured();
+    Ft8ConfigDialog d(in, QString(), QString());
+    find<QLineEdit>(d, "ft8CfgMyCall")->setText(QStringLiteral("G0ABC"));
+    find<QSpinBox>(d, "ft8CfgStartHz")->setValue(500);
+    find<QPushButton>(d, "ft8CfgCancel")->click();
+    check(d.result() == QDialog::Rejected, "Cancel rejects");
+    check(d.config() == in, "Cancel leaves config() equal to the input");
+}
+
+void badInputBlocksOk()
+{
+    Ft8ConfigDialog d(configured(), QString(), QString());
+    find<QLineEdit>(d, "ft8CfgMyGrid")->setText(QStringLiteral("ZZ99"));
+    find<QPushButton>(d, "ft8CfgOk")->click();
+    check(d.result() != QDialog::Accepted, "a bad grid blocks OK");
+    check(!find<QLabel>(d, "ft8CfgGridError")->text().isEmpty(), "the grid error is shown");
+    check(d.config() == configured(), "a blocked OK changes nothing");
+
+    find<QLineEdit>(d, "ft8CfgMyGrid")->setText(QStringLiteral("EM1"));
+    find<QPushButton>(d, "ft8CfgOk")->click();
+    check(d.result() != QDialog::Accepted, "a 3-character grid blocks OK");
+
+    find<QLineEdit>(d, "ft8CfgMyGrid")->setText(QStringLiteral("EM13"));
+    find<QLineEdit>(d, "ft8CfgMyCall")->setText(QStringLiteral("HELLO"));
+    find<QPushButton>(d, "ft8CfgOk")->click();
+    check(d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgCallError")->text().isEmpty(),
+          "a call with no digit blocks OK");
+    check(find<QLabel>(d, "ft8CfgGridError")->text().isEmpty(), "a fixed grid clears its error");
+
+    find<QLineEdit>(d, "ft8CfgMyCall")->setText(QStringLiteral("<K1ABC>"));
+    find<QSpinBox>(d, "ft8CfgStartHz")->setValue(2700);
+    find<QSpinBox>(d, "ft8CfgEndHz")->setValue(3100);
+    find<QPushButton>(d, "ft8CfgOk")->click();
+    check(d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgRangeError")->text().isEmpty(),
+          "End below Start + 500 blocks OK");
+
+    find<QSpinBox>(d, "ft8CfgStartHz")->setValue(2000);
+    find<QPushButton>(d, "ft8CfgOk")->click();
+    check(d.result() == QDialog::Accepted, "a valid form is accepted (a <call> is read through bareCall)");
+}
+
+// The multithreaded decoder group: live, WSJT-X's defaults, sub-controls
+// follow the checkbox, and OK returns the edits.
+// A typed path runs nothing until it is finished: its version program would be started for each character.
+void typedPathIsReadWhenFinished()
+{
+    QTemporaryDir dir;
+    const QString jt9 = dir.filePath(QStringLiteral("jt9")), ran = dir.filePath(QStringLiteral("ran"));
+    for (const auto& [path, body] : {std::pair{jt9, QByteArray("#!/bin/sh\n")},
+                                     std::pair{dir.filePath(QStringLiteral("wsjtx_app_version")), QByteArray("#!/bin/sh\ntouch '") + ran.toUtf8() + "'\necho 'WSJT-X 3.0.2'\n"}}) {
+        QFile f(path);
+        check(f.open(QIODevice::WriteOnly) && f.write(body) == body.size(), "(a stand-in is written)");
+        f.close();
+        f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+    }
+#ifndef Q_OS_WIN
+    Ft8ConfigDialog d(Ft8ToolConfig(), {}, {});
+    d.show();
+    auto* path = find<QLineEdit>(d, "ft8CfgJt9Path");
+    path->clear();
+    QTest::keyClicks(path, jt9);
+    QTest::qWait(300);
+    check(!QFile::exists(ran), "a path being typed runs nothing");
+    emit path->editingFinished();
+    check(QTest::qWaitFor([&] { return find<QLabel>(d, "ft8CfgJt9Version")->text() == QLatin1String("WSJT-X 3.0.2"); }, 3000)
+              && QFile::exists(ran), "a finished one is read, in the background");
+#endif
+}
+
+void multithreadRoundTrip()
+{
+    // The group needs a jt9 from WSJT-X 3.0.2: fixed answers for stand-in files, not the real install.
+    QTemporaryDir dir;
+    const auto stand = [&](const char* release) {
+        QDir(dir.path()).mkpath(QLatin1String(release));
+        const QString exe = dir.filePath(QLatin1String(release) + QStringLiteral("/jt9"));
+        QFile f(exe);
+        check(f.open(QIODevice::WriteOnly), "(a stand-in jt9)");
+        return exe;
+    };
+    const QString jt9302 = stand("302"), jt9300 = stand("300"), jt9330 = stand("330"), jt9unknown = stand("unknown");
+    Ft8Jt9Version::setCachedForTest(jt9302, {3, 0, 2});
+    Ft8Jt9Version::setCachedForTest(jt9300, {3, 0, 0});
+    Ft8Jt9Version::setCachedForTest(jt9unknown, {});
+    Ft8ToolConfig cfg = configured();
+    cfg.decoder.jt9Path = jt9302;
+    Ft8ConfigDialog d(cfg, QString(), QString());
+    auto* on = find<QCheckBox>(d, "ft8CfgMtEnabled");
+    QTest::qWait(100);   // the release is read in the background
+    check(on && on->isEnabled() && !on->isChecked(), "Use multithreaded FT8 decoder is live and off by default");
+    check(find<QLabel>(d, "ft8CfgJt9Version")->text().contains(QLatin1String("3.0.2")),
+          "the detected WSJT-X version is shown next to the decoder path");
+    check(!find<QComboBox>(d, "ft8CfgMtStart")->isEnabled(), "its parameters are disabled while it is off");
+    check(find<QComboBox>(d, "ft8CfgMtStart")->currentIndex() == 3 && find<QComboBox>(d, "ft8CfgMtCycles")->currentIndex() == 2,
+          "WSJT-X's defaults: Normal start, 3 cycles");
+    on->setChecked(true);
+    QTest::qWait(100);
+    check(find<QComboBox>(d, "ft8CfgMtStart")->isEnabled(), "turning it on enables its parameters");
+    find<QComboBox>(d, "ft8CfgMtStart")->setCurrentIndex(1);
+    find<QComboBox>(d, "ft8CfgMtThreads")->setCurrentIndex(4);
+    find<QComboBox>(d, "ft8CfgMtSensitivity")->setCurrentIndex(0);
+    find<QCheckBox>(d, "ft8CfgMtHideDupes")->setChecked(false);
+
+    // Version gate: a jt9 below 3.0.2, or of unknown version, disables the group but keeps the stored "on".
+    auto* path = find<QLineEdit>(d, "ft8CfgJt9Path");
+    const auto choose = [&](const QString& exe) {
+        path->setText(exe);
+        emit path->editingFinished();
+        QTest::qWait(100);   // the release is read in the background
+    };
+    choose(jt9300);
+    check(!on->isEnabled() && !find<QComboBox>(d, "ft8CfgMtStart")->isEnabled()
+              && on->toolTip() == QLatin1String("Needs WSJT-X 3.0.2; this jt9 is 3.0.0")
+              && find<QLabel>(d, "ft8CfgJt9Version")->text().contains(QLatin1String("3.0.0")),
+          "jt9 3.0.0: the multithreaded options are disabled, with the 3.0.0 tooltip");
+    check(on->isChecked(), "jt9 3.0.0: the stored \"on\" stays checked");
+    choose(jt9unknown);
+    check(!on->isEnabled() && !find<QComboBox>(d, "ft8CfgMtCycles")->isEnabled(),
+          "jt9 of unknown version: the multithreaded options are disabled");
+    // RFC #8044 condition 1: a release outside those checked, or an unknown one, is marked not supported; 3.0.0 is not.
+    check(find<QLabel>(d, "ft8CfgJt9Version")->text().contains(QLatin1String("not supported (use WSJT-X 3.0.0, 3.0.1 and 3.0.2)")),
+          "jt9 of unknown version: the label says it is not supported, and which are");
+    Ft8Jt9Version::setCachedForTest(jt9330, {3, 3, 0});
+    choose(jt9330);
+    check(find<QLabel>(d, "ft8CfgJt9Version")->text().startsWith(QLatin1String("WSJT-X 3.3.0: not supported")),
+          "jt9 3.3.0: not supported");
+    choose(jt9300);
+    check(!find<QLabel>(d, "ft8CfgJt9Version")->text().contains(QLatin1String("not supported")), "jt9 3.0.0: supported");
+    choose(jt9unknown);
+    choose(jt9302);
+    check(on->isEnabled() && find<QComboBox>(d, "ft8CfgMtStart")->isEnabled(), "back on a 3.0.2 jt9: enabled again");
+    choose(jt9300);
+    find<QPushButton>(d, "ft8CfgOk")->click();
+    const auto& mt = d.config().decoder.multithread;
+    check(mt.enabled && mt.decoderStart == 1 && mt.threads == 4 && mt.sensitivity == 1 && !mt.hideDupes && mt.cycles == 3,
+          "OK on a gated jt9 still returns the multithreaded settings (stored, not applied)");
+}
+
+void savingPageRoundTrip()
+{
+    using Saving = Ft8ToolConfig::Saving;
+    auto navOf = [](Ft8ConfigDialog& d) { return d.findChildren<QTreeWidget*>().value(0); };
+    {   // WSJT-X's defaults are shown, enabled, and come back unchanged.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* none = find<QRadioButton>(d, "ft8CfgSaveNone");
+        auto* split = find<QRadioButton>(d, "ft8CfgAllTxtNoSplit");
+        check(none && none->isChecked() && none->isEnabled() && split && split->isChecked() && split->isEnabled()
+                  && !find<QCheckBox>(d, "ft8CfgRemoveOld")->isChecked() && find<QCheckBox>(d, "ft8CfgRemoveOld")->isEnabled(),
+              "Save None, don't split and no cleanup, all enabled");
+        check(find<QLineEdit>(d, "ft8CfgSaveDir")->text().isEmpty() && !find<QLineEdit>(d, "ft8CfgSaveDir")->placeholderText().isEmpty()
+                  && find<QPushButton>(d, "ft8CfgSaveDirSelect")->isEnabled() && find<QPushButton>(d, "ft8CfgSaveDirOpen")->isEnabled()
+                  && find<QPushButton>(d, "ft8CfgAllTxtDirSelect")->isEnabled() && find<QPushButton>(d, "ft8CfgAllTxtDirOpen")->isEnabled(),
+              "the directories show the default as a placeholder, with Select and Open folder");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config() == configured(), "the Saving defaults round trip");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QRadioButton>(d, "ft8CfgSaveDecoded")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgRemoveOld")->setChecked(true);
+        find<QRadioButton>(d, "ft8CfgAllTxtYearly")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgSaveDir")->setText(QStringLiteral("/tmp/ft8-wav"));
+        find<QLineEdit>(d, "ft8CfgAllTxtDir")->setText(QStringLiteral("/tmp/ft8-log"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Saving& s = d.config().saving;
+        check(d.result() == QDialog::Accepted && s.wav == Saving::Wav::Decoded && s.removeOld
+                  && s.allTxt == Saving::AllTxt::Yearly && s.saveDir == QLatin1String("/tmp/ft8-wav")
+                  && s.allTxtDir == QLatin1String("/tmp/ft8-log"),
+              "OK returns the Saving edits");
+    }
+    for (auto [save, split] : {std::pair{"ft8CfgSaveAll", "ft8CfgAllTxtMonthly"}, std::pair{"ft8CfgSaveNone", "ft8CfgAllTxtDisabled"}}) {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QRadioButton>(d, save)->setChecked(true);
+        find<QRadioButton>(d, split)->setChecked(true);
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Saving& s = d.config().saving;
+        check(QLatin1String(save) == QLatin1String("ft8CfgSaveAll") ? s.wav == Saving::Wav::All && s.allTxt == Saving::AllTxt::Monthly
+                                                                    : s.wav == Saving::Wav::None && s.allTxt == Saving::AllTxt::Disabled,
+              "the other Save and ALL.TXT choices come back");
+    }
+    {   // A directory that is a file blocks OK, with a reason.
+        QTemporaryDir tmp;   // a file of our own: /etc/hosts does not exist on Windows
+        QFile file(tmp.filePath(QStringLiteral("a-file")));
+        const bool made = file.open(QIODevice::WriteOnly) && file.write("x") == 1;
+        file.close();
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QLineEdit>(d, "ft8CfgSaveDir")->setText(file.fileName());
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(made && d.result() != QDialog::Accepted && !find<QLabel>(d, "ft8CfgSaveError")->text().isEmpty(),
+              "a save directory that is a file blocks OK with a reason");
+    }
+    {   // A stored Saving section is shown as stored.
+        Ft8ToolConfig stored = configured();
+        stored.saving.wav = Saving::Wav::All;
+        stored.saving.allTxt = Saving::AllTxt::Disabled;
+        stored.saving.removeOld = true;
+        stored.saving.saveDir = QStringLiteral("/tmp/ft8-wav");
+        Ft8ConfigDialog d(stored, QString(), QString());
+        check(find<QRadioButton>(d, "ft8CfgSaveAll")->isChecked() && find<QRadioButton>(d, "ft8CfgAllTxtDisabled")->isChecked()
+                  && find<QCheckBox>(d, "ft8CfgRemoveOld")->isChecked()
+                  && find<QLineEdit>(d, "ft8CfgSaveDir")->text() == QLatin1String("/tmp/ft8-wav"),
+              "a stored Saving section is shown as stored");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config() == stored, "and comes back unchanged");
+    }
+}
+
+void prefillRules()
+{
+    {
+        Ft8ConfigDialog d(Ft8ToolConfig(), QStringLiteral("w1aw"), QStringLiteral("fn31pr"));
+        check(find<QLineEdit>(d, "ft8CfgMyCall")->text() == QLatin1String("W1AW"), "an empty call takes the radio's");
+        check(find<QLineEdit>(d, "ft8CfgMyGrid")->text() == QLatin1String("FN31PR"), "an empty grid takes the GPS grid");
+        check(d.config() == Ft8ToolConfig(), "the suggestions are not config() before OK");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config().station.myCall == QLatin1String("W1AW") && d.config().station.myGrid == QLatin1String("FN31PR"),
+              "OK saves the suggestions");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QStringLiteral("W1AW"), QStringLiteral("FN31"));
+        check(find<QLineEdit>(d, "ft8CfgMyCall")->text() == QLatin1String("K5PTB")
+                  && find<QLineEdit>(d, "ft8CfgMyGrid")->text() == QLatin1String("EM13"),
+              "a set call and grid are never replaced by the radio's");
+    }
+}
+
+void territoryGuide()
+{
+    Ft8ConfigDialog d(configured(), QString(), QString());
+    auto* count = find<QLabel>(d, "ft8CfgHint");
+    Q_UNUSED(count);
+    auto* t1 = find<QLineEdit>(d, "ft8CfgTerritory1");
+    check(t1 != nullptr, "Territory 1 field exists");
+    // With no country list loaded the preview says so; with an empty text it says nothing matches.
+    const QList<QLabel*> labels = d.findChildren<QLabel*>(QStringLiteral("ft8CfgHint"));
+    bool emptyNote = false;
+    for (QLabel* l : labels) emptyNote |= l->text() == QLatin1String("empty: matches nothing");
+    check(emptyNote, "an empty territory is marked as matching nothing");
+    t1->setText(QStringLiteral("Germany"));
+    bool noList = false;
+    for (QLabel* l : d.findChildren<QLabel*>(QStringLiteral("ft8CfgHint"))) noList |= l->text() == QLatin1String("no country list loaded");
+    check(noList, "without cty.dat the preview says there is no country list");
+    check(find<QPushButton>(d, "ft8CfgCountryNames") && find<QPushButton>(d, "ft8CfgCountryNames")->isEnabled(),
+          "the Country names button is there");
+}
+
+void territoryCountsAndPicker()
+{
+    const QString path = QDir(QDir::tempPath()).filePath(QStringLiteral("ft8_cfg_test_cty.dat"));
+    {
+        QFile f(path);
+        f.open(QIODevice::WriteOnly);
+        f.write("United States:           05:  08:  NA:   37.53:    91.67:     5.0:  K:\n    K,W,N;\n"
+                "Fed. Rep. of Germany:    14:  28:  EU:   51.00:   -10.00:    -1.0:  DL:\n    DL,DA;\n"
+                "Cook Islands:            32:  62:  OC:  -21.00:   160.00:    10.0:  E5:\n    E5;\n"
+                "Easter Island:           12:  14:  SA:  -27.00:   109.00:     6.0:  CE0Y:\n    CE0Y;\n");
+    }
+    CtyDatParser cty;
+    check(cty.loadFromFile(path), "fixture cty.dat loads");
+    Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, &cty);
+    auto* t1 = find<QLineEdit>(d, "ft8CfgTerritory1");
+    auto labelWith = [&](const QString& text) {
+        for (QLabel* l : d.findChildren<QLabel*>(QStringLiteral("ft8CfgHint")))
+            if (l->text() == text) return true;
+        return false;
+    };
+    t1->setText(QStringLiteral("Is."));
+    check(labelWith(QStringLiteral("matches 2 entities")), "\"Is.\" matches the two island entities");
+    t1->setText(QStringLiteral("Germany"));
+    check(labelWith(QStringLiteral("matches 1 entity")), "\"Germany\" matches one entity");
+    t1->setText(QStringLiteral("Narnia"));
+    check(labelWith(QStringLiteral("matches no entity")), "a misspelt territory matches no entity");
+
+    find<QPushButton>(d, "ft8CfgCountryNames")->click();
+    auto* picker = d.findChild<CanonWindow*>(QStringLiteral("Ft8CountryNamesDialog"));
+    check(picker != nullptr, "Country names opens its window");
+    if (!picker) return;
+    auto* table = picker->findChild<QTableWidget*>(QStringLiteral("ft8CfgCountryTable"));
+    check(table && table->rowCount() == 4 && table->item(0, 0)->text() == QLatin1String("Cook Is.")
+              && table->item(0, 1)->text() == QLatin1String("E5") && table->item(0, 2)->text() == QLatin1String("OC"),
+          "the list shows abbreviated names with prefix and continent, sorted");
+    auto* abbrev = picker->findChild<QTableWidget*>(QStringLiteral("ft8CfgAbbrevTable"));
+    check(abbrev && abbrev->rowCount() == 19, "the abbreviation table is listed");
+    auto* use2 = picker->findChild<QPushButton*>(QStringLiteral("ft8CfgCountryUse2"));
+    check(use2 && !use2->isEnabled(), "Use for Territory N waits for a selection");
+    picker->findChild<QLineEdit*>(QStringLiteral("ft8CfgCountrySearch"))->setText(QStringLiteral("germ"));
+    int shown = 0;
+    for (int r = 0; r < table->rowCount(); ++r) shown += !table->isRowHidden(r);
+    check(shown == 1, "the search box filters the list");
+    for (int r = 0; r < table->rowCount(); ++r)
+        if (!table->isRowHidden(r)) table->selectRow(r);
+    check(use2->isEnabled(), "selecting a name enables the Use buttons");
+    use2->click();
+    check(find<QLineEdit>(d, "ft8CfgTerritory2")->text() == QLatin1String("Germany"),
+          "Use for Territory 2 fills that field with the matched name");
+    picker->close();
+    QFile::remove(path);
+}
+
+void alertsPageRoundTrip()
+{
+    {   // WSJT-X's defaults: alerts off, every category off; the page is built.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        bool allOffAndEnabled = true;
+        for (const QString& key : Ft8ToolConfig::Alerts::categoryKeys()) {
+            auto* c = d.findChild<QCheckBox*>(QStringLiteral("ft8CfgAlert_") + key);
+            allOffAndEnabled &= c && c->isEnabled() && !c->isChecked();
+        }
+        check(allOffAndEnabled, "every wired category is an enabled check box, off by default");
+        auto* on = find<QCheckBox>(d, "ft8CfgAlertsEnabled");
+        auto* test = find<QPushButton>(d, "ft8CfgAlertsTest");
+        check(on && on->isEnabled() && !on->isChecked() && test && test->isEnabled()
+                  && find<QLineEdit>(d, "ft8CfgAlertWanted")->isEnabled(),
+              "Enable Audio Alerts (off), Test and the Wanted list are enabled");
+        find<QPushButton>(d, "ft8CfgOk")->click();   // Test is never clicked: no sound in tests
+        check(d.config() == configured(), "the Alerts defaults round trip");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QCheckBox>(d, "ft8CfgAlertsEnabled")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgAlert_cq")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgAlert_myCall")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgAlert_dxccBand")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgAlertWanted")->setText(QStringLiteral(" k1abc, vp8;  em13,k1abc"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8ToolConfig::Alerts& a = d.config().alerts;
+        check(a.enabled && a.categories == QStringList({"myCall", "dxccBand", "cq"})
+                  && a.wanted == QStringList({"K1ABC", "VP8;", "EM13"}),
+              "OK returns the checked categories in priority order and the Wanted list upper-cased");
+        Ft8ConfigDialog again(d.config(), QString(), QString());
+        check(find<QCheckBox>(again, "ft8CfgAlertsEnabled")->isChecked() && find<QCheckBox>(again, "ft8CfgAlert_cq")->isChecked()
+                  && find<QCheckBox>(again, "ft8CfgAlert_dxccBand")->isChecked()
+                  && !find<QCheckBox>(again, "ft8CfgAlert_grid")->isChecked()
+                  && find<QLineEdit>(again, "ft8CfgAlertWanted")->text() == QLatin1String("K1ABC, VP8;, EM13"),
+              "the controls show the stored alerts");
+    }
+}
+
+void colorsPageRoundTrip()
+{
+    // Two rules start with a color of their own; "Default" restores only the selected one.
+    Ft8ToolConfig start = configured();
+    start.highlight.rules[16].color = QStringLiteral("#123456");   // New DXCC
+    start.highlight.rules[17].color = QStringLiteral("#654321");   // New DXCC on Band
+    Ft8ConfigDialog d(start, QString(), QString());
+    auto* table = find<QTableWidget>(d, "ft8CfgRules");
+    check(table && table->rowCount() == 25, "the Colors page lists the 16 WSJT-X rules and the 9 Filters menu rules");
+    check(table->item(9, 0)->text() == QLatin1String("My Call in message")
+              && table->item(24, 0)->text() == QLatin1String("Transmitted message"),
+          "WSJT-X's rules follow the Filters menu rules, in its Default 1 order");
+    check(find<QCheckBox>(d, "ft8CfgHlByMode")->isEnabled() && find<QCheckBox>(d, "ft8CfgHl73")->isEnabled()
+              && find<QPushButton>(d, "ft8CfgReset1")->isEnabled() && find<QLineEdit>(d, "ft8CfgLotwUrl")->isEnabled()
+              && find<QSpinBox>(d, "ft8CfgLotwDays")->isEnabled() && table->isEnabled(),
+          "the Colors controls are enabled");
+    check(!find<QPushButton>(d, "ft8CfgRescan")->isEnabled() && !find<QPushButton>(d, "ft8CfgLotwFetch")->isEnabled(),
+          "without the running application's log and LoTW list, Rescan and Fetch Now are disabled");
+    check(find<QLineEdit>(d, "ft8CfgAdifPath")->isReadOnly(), "the ADIF path is read-only");
+    check(find<QCheckBox>(d, "ft8CfgHl73")->isChecked() && !find<QCheckBox>(d, "ft8CfgHlByMode")->isChecked()
+              && find<QSpinBox>(d, "ft8CfgLotwDays")->value() == 365,
+          "the options show WSJT-X's defaults");
+
+    // The swatch is the item's icon, so a selected row cannot cover it.
+    const auto swatchAt = [&](int row) {
+        const QImage img = table->item(row, 1)->data(Qt::DecorationRole).value<QIcon>().pixmap(40, 16).toImage();
+        return img.pixelColor(img.width() / 2, img.height() / 2);
+    };
+    check(table->columnCount() == 2 && swatchAt(16) == QColor(0x12, 0x34, 0x56),
+          "each rule row has one color swatch (its icon)");
+    table->selectRow(16);
+    check(swatchAt(16) == QColor(0x12, 0x34, 0x56) && table->item(16, 1)->background().style() == Qt::NoBrush,
+          "the swatch survives selecting its row");
+    table->selectRow(0);
+    check(find<QPushButton>(d, "ft8CfgRuleColor")->isEnabled() && find<QPushButton>(d, "ft8CfgRuleDefault")->isEnabled(),
+          "the Color and Default buttons are enabled");
+
+    // Disable the first rule, move the third up, restore a color, set an option.
+    table->item(9, 0)->setCheckState(Qt::Unchecked);
+    table->selectRow(11);   // "New Continent on Band"
+    find<QPushButton>(d, "ft8CfgRuleUp")->click();
+    table->selectRow(16);   // "New DXCC"
+    find<QPushButton>(d, "ft8CfgRuleDefault")->click();
+    find<QCheckBox>(d, "ft8CfgHlByMode")->setChecked(true);
+    find<QCheckBox>(d, "ft8CfgHlOnlyFields")->setChecked(true);
+    find<QCheckBox>(d, "ft8CfgHl73")->setChecked(false);
+    check(!find<QCheckBox>(d, "ft8CfgHlAllFrom")->isChecked(), "all-from-station is off by default");
+    find<QCheckBox>(d, "ft8CfgHlAllFrom")->setChecked(true);
+    find<QLineEdit>(d, "ft8CfgLotwUrl")->setText(QStringLiteral("http://example.invalid/lotw.csv"));
+    find<QSpinBox>(d, "ft8CfgLotwDays")->setValue(30);
+    find<QPushButton>(d, "ft8CfgOk")->click();
+    const Ft8ToolConfig::Highlight& h = d.config().highlight;
+    check(!h.rules[9].enabled && h.rules[9].key == QLatin1String("myCall"), "OK returns a disabled rule");
+    check(h.rules[10].key == QLatin1String("continentBand") && h.rules[11].key == QLatin1String("continent"),
+          "OK returns the moved rule order");
+    check(h.rules[16].key == QLatin1String("dxcc") && h.rules[16].color == QLatin1String("#ff00ff"),
+          "OK returns the rule's Default 1 color after Default");
+    check(h.rules[17].key == QLatin1String("dxccBand") && h.rules[17].color == QLatin1String("#654321"),
+          "Default leaves the other rules' colors alone");
+    check(h.byMode && h.onlyFields && !h.also73 && h.allFromStation && h.lotwUrl == QLatin1String("http://example.invalid/lotw.csv")
+              && h.lotwDays == 30,
+          "OK returns the options, the LoTW URL and the age");
+
+    // Reset to Default 2.
+    Ft8ConfigDialog d2(configured(), QString(), QString());
+    find<QPushButton>(d2, "ft8CfgReset2")->click();
+    find<QPushButton>(d2, "ft8CfgOk")->click();
+    check(d2.config().highlight.rules == Ft8ToolConfig::Highlight::scheme2()
+              && d2.config().highlight.rules[9].key == QLatin1String("lotw"),
+          "Reset Highlighting to Default 2");
+    Ft8ConfigDialog d3(d2.config(), QString(), QString());
+    find<QPushButton>(d3, "ft8CfgReset1")->click();
+    find<QPushButton>(d3, "ft8CfgOk")->click();
+    check(d3.config().highlight.rules == Ft8ToolConfig::Highlight::scheme1(), "Reset Highlighting to Default 1");
+}
+
+void filtersPageRoundTrip()
+{
+    {   // WSJT-X's defaults are shown, enabled, and come back unchanged.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        bool off = true, enabled = true;
+        for (const char* n : {"ft8CfgHideListOn", "ft8CfgShowOnlyOn", "ft8CfgAlwaysPassOn", "ft8CfgCallingOnly",
+                              "ft8CfgTwoDays", "ft8CfgCqOnly", "ft8CfgHideWorkedBand", "ft8CfgHideWorkedToday",
+                              "ft8CfgHideIgnored", "ft8CfgHideContinentEU", "ft8CfgHideContinentAN",
+                              "ft8CfgHideTerritory1", "ft8CfgHideTerritory4", "ft8CfgHl_workedBand",
+                              "ft8CfgHl_whitelist", "ft8CfgHl_territory3"}) {
+            auto* c = find<QCheckBox>(d, n);
+            off &= c && !c->isChecked();
+            enabled &= c && c->isEnabled();
+        }
+        check(off, "the Filters defaults are WSJT-X's (everything off)");
+        check(enabled, "the Filters controls are enabled");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        check(d.config() == configured(), "the Filters defaults round trip");
+    }
+    {
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        find<QCheckBox>(d, "ft8CfgHideListOn")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgHideListAdd")->click();
+        find<QListWidget>(d, "ft8CfgHideList")->item(0)->setText(QStringLiteral("k1abc"));   // upper-cased on edit
+        find<QPushButton>(d, "ft8CfgHideListAdd")->click();
+        find<QListWidget>(d, "ft8CfgHideList")->item(1)->setText(QStringLiteral("test"));
+        find<QPushButton>(d, "ft8CfgHideListDelete")->click();   // the new row is selected: "test" goes
+        find<QCheckBox>(d, "ft8CfgShowOnlyOn")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgShowOnlyListAdd")->click();
+        find<QListWidget>(d, "ft8CfgShowOnlyList")->item(0)->setText(QStringLiteral("DL"));
+        find<QCheckBox>(d, "ft8CfgAlwaysPassOn")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgAlwaysPassListAdd")->click();
+        find<QListWidget>(d, "ft8CfgAlwaysPassList")->item(0)->setText(QStringLiteral("VK"));
+        find<QCheckBox>(d, "ft8CfgCallingOnly")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgTwoDays")->setChecked(true);
+        find<QLineEdit>(d, "ft8CfgTerritory1")->setText(QStringLiteral("Fr."));
+        find<QLineEdit>(d, "ft8CfgTerritory4")->setText(QStringLiteral("U.S.A."));
+        find<QCheckBox>(d, "ft8CfgHideTerritory1")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgHideTerritory4")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgCqOnly")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgHideWorkedBand")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgHideWorkedToday")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgHideIgnored")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgHideContinentEU")->setChecked(true);
+        find<QCheckBox>(d, "ft8CfgHideContinentAN")->setChecked(true);
+        find<QPushButton>(d, "ft8CfgIgnoreListAdd")->click();
+        find<QListWidget>(d, "ft8CfgIgnoreList")->item(0)->setText(QStringLiteral("w1aw"));
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const Ft8ToolConfig::Filters& f = d.config().filters;
+        check(d.result() == QDialog::Accepted && f.hideListOn && f.hideList == QStringList{QStringLiteral("K1ABC")},
+              "OK returns the hide list (entries upper case, Delete works)");
+        check(f.showOnlyOn && f.showOnly == QStringList{QStringLiteral("DL")} && f.alwaysPassOn
+                  && f.alwaysPass == QStringList{QStringLiteral("VK")},
+              "OK returns the show-only and always-pass lists");
+        check(f.callingOnly && f.twoDays && f.cqOnly && f.hideWorkedBand && f.hideWorkedToday && f.hideIgnored,
+              "OK returns the check boxes");
+        check(f.territory[0] == QLatin1String("Fr.") && f.territory[3] == QLatin1String("U.S.A.")
+                  && f.hideTerritory[0] && !f.hideTerritory[1] && f.hideTerritory[3],
+              "OK returns the territories and their Hide boxes");
+        check(f.hideContinents == QStringList({QStringLiteral("EU"), QStringLiteral("AN")}), "OK returns the continents");
+        check(f.ignoreList == QStringList{QStringLiteral("W1AW")}, "OK returns the Ignore List");
+    }
+    {   // The highlight items are the Colors rules: one flag, two places.
+        Ft8ConfigDialog d(configured(), QString(), QString());
+        auto* table = find<QTableWidget>(d, "ft8CfgRules");
+        find<QCheckBox>(d, "ft8CfgHl_ignored")->setChecked(true);
+        check(table->item(3, 0)->text() == QLatin1String("Callsign on the Ignore List")
+                  && table->item(3, 0)->checkState() == Qt::Checked,
+              "ticking a Filters highlight item ticks its Colors rule");
+        table->item(8, 0)->setCheckState(Qt::Checked);
+        check(find<QCheckBox>(d, "ft8CfgHl_whitelist")->isChecked(), "ticking the Colors rule ticks the Filters item");
+        find<QPushButton>(d, "ft8CfgOk")->click();
+        const auto& rules = d.config().highlight.rules;
+        check(rules[3].key == QLatin1String("ignored") && rules[3].enabled && rules[8].key == QLatin1String("whitelist")
+                  && rules[8].enabled && !rules[2].enabled,
+              "OK returns the highlight rules enabled");
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    TestSettingsProfile profile("ft8-config-dialog");
+    QApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+    AppSettings::instance().load();
+
+    okReturnsTheEdits();
+    decodeListsAndDisplayRoundTrip();
+    rxOffsetAndClicksRoundTrip();
+    cancelKeepsTheInput();
+    badInputBlocksOk();
+    typedPathIsReadWhenFinished();
+    multithreadRoundTrip();
+    savingPageRoundTrip();
+    frequenciesAndRegionRoundTrip();
+    prefillRules();
+    territoryGuide();
+    territoryCountsAndPicker();
+    alertsPageRoundTrip();
+    colorsPageRoundTrip();
+    filtersPageRoundTrip();
+
+    return g_failures ? 1 : 0;
+}
