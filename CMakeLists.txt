@@ -1720,6 +1720,7 @@ set(MODEL_SOURCES
     src/models/MeterModel.cpp
     src/models/TunerModel.cpp
     src/models/AmpModel.cpp
+    src/models/PassiveAmpModel.cpp
     src/models/TransmitModel.cpp
     src/models/EqualizerModel.cpp
     src/models/TnfModel.cpp
@@ -1908,6 +1909,8 @@ set(GUI_SOURCES
     src/gui/Kpa500AdvancedWidget.cpp
     src/gui/SpeLcdWidget.cpp
     src/gui/VkampApplet.cpp
+    src/gui/PassiveAmpApplet.cpp
+    src/gui/PassiveAmpSettingsWidget.cpp
     src/gui/Kpa1500Applet.cpp
     src/gui/RfkitApplet.cpp
     src/gui/LpMeterApplet.cpp
