@@ -19,6 +19,16 @@
 
 #include <cstdio>
 
+#ifdef Q_OS_LINUX
+// Qt 6.12's QOpenGLWidget never frees its QOpenGLContext when that can't be created, as on the offscreen platform without
+// OpenGL. It does so on its own, in a program with nothing else in it. Only allocations inside that Qt function are left
+// out: ours, GlobeMapView::resizeEvent's included, are still reported.
+extern "C" const char* __lsan_default_suppressions()
+{
+    return "leak:QOpenGLWidget::resizeEvent\n";
+}
+#endif
+
 using namespace AetherSDR;
 
 namespace {
