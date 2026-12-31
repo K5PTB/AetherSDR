@@ -21,7 +21,7 @@ This is a different tool from the [FT8 Receiver](./ft8-receiver.md), which runs 
 
 ## Requirements
 
-- WSJT-X **3.0.0, 3.0.1, 3.0.2 or 3.2.0** installed. Any other version is refused, with a message naming it. The window looks for `jt9` here:
+- WSJT-X **3.0.0, 3.0.1, 3.0.2 or 3.2.0** installed. Any other version is refused, with a message naming it. The release candidate 3.2.0-rc1 itself stops working after December 31, 2026. The window looks for `jt9` here:
 
   | Platform | Location |
   |----------|----------|
@@ -49,7 +49,7 @@ The window decodes whenever it is open, and stops when you close it.
 - **Band activity** lists every decode. **RX/QSO** lists the messages near your receive offset and those addressed to you.
 - The waterfall shows each decoded callsign on its signal. Click a signal to move the receive offset to it.
 - The map shows the stations that sent a grid. **Display** sets how long they stay, and the globe, paths and a dark map.
-- **Rx**, at the bottom right, sets the level the decoder hears. About 30 dB on the meter with only noise is right; red means that the peaks may clip.
+- **Rx**, at the bottom right, sets the level the decoder hears. About 30 dB on the meter with only noise is right. The meter turns red and says **clip** when the peaks may clip, and yellow and **low** when there is too little.
 
 A slot is not decoded if its audio started more than a second late (half a second for FT4), if audio is missing in it, or if the radio transmitted during it.
 
@@ -91,6 +91,10 @@ The installed WSJT-X is a version whose decoder interface hasn't been checked, s
 
 1. In Terminal, run `sysctl kern.sysv.shmmax`. If it says `52428800`, close WSJT-X or another AetherSDR's FT8/FT4 window, then close this window and open it again.
 2. If it says anything smaller, WSJT-X's setting is not in force. Install it as WSJT-X's own instructions for macOS say, turn on **sysctl** in **System Settings → General → Login Items & Extensions** if it is off, and restart the Mac. A macOS upgrade can turn it off.
+
+### "jt9 stopped responding"
+
+`jt9` did not finish a decode within a minute, so decoding was stopped. Close the window and open it again.
 
 ### "Running, but there is no active slice"
 

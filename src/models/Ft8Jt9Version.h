@@ -16,10 +16,15 @@
 // unset (lib/jt9a.f90), 3.0.2 fixes it. A "-devel" or "-rc1" suffix counts as
 // its number.
 //
-// Results are cached per jt9 path for the life of the process.
+// Answers are cached per jt9 path until the file changes. A program that did not answer in time is asked again.
 
 #include <QString>
 #include <QStringList>
+
+#include <functional>
+#include <optional>
+
+class QObject;
 
 namespace AetherSDR {
 
@@ -53,12 +58,13 @@ struct Ft8Jt9Version {
     // An Info.plist document: CFBundleShortVersionString, else CFBundleVersion.
     static Ft8Jt9Version parseInfoPlist(const QString& xml);
 
-    // The release behind this jt9 program (cached per path; an unreadable
-    // answer is cached too).
+    // The release behind this jt9 program, if it has been read already. Never waits.
+    static std::optional<Ft8Jt9Version> known(const QString& jt9Path);
+    // Reads it without blocking (WSJT-X's version program gets 3 s) and calls `done` in the caller's thread, never from
+    // inside this call, and not at all once `context` is gone.
+    static void detectAsync(const QString& jt9Path, QObject* context, std::function<void(const Ft8Jt9Version&)> done);
+    // Reads it and waits for the answer: for the tests, never the GUI thread.
     static Ft8Jt9Version detect(const QString& jt9Path);
-    // The same without the cache or the process: for the version sources only
-    // (used by detect and by the tests, which point it at fixtures).
-    static Ft8Jt9Version detectUncached(const QString& jt9Path);
     // Tests only: fix the answer for a path.
     static void setCachedForTest(const QString& jt9Path, const Ft8Jt9Version& v);
     static void clearCache();

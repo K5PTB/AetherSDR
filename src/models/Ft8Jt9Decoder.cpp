@@ -4,18 +4,19 @@
 #include "Ft8Jt9Decoder.h"
 
 #include "Ft8Jt9DecData.h"
-#include "Ft8Jt9Version.h"
 #include "Ft8Message.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSharedMemory>
+#include <QStandardPaths>
 #include <QThread>
 #include <QTimeZone>
 #include <QTimer>
@@ -26,6 +27,10 @@
 #include <utility>
 
 #ifdef Q_OS_UNIX
+#include <sys/ipc.h>
+#include <sys/shm.h>
+#include <unistd.h>
+
 #include <cerrno>
 #include <csignal>
 #endif
@@ -41,10 +46,29 @@ constexpr int kMaxSlotSamples = 15 * Ft8ModeInfo::kSampleRate;   // FT8's slot, 
 // The shared-memory key's stem. Each run adds this process's id and a run count, so two AetherSDR instances, or a
 // run that starts while the last one's jt9 is still exiting, never share a decoder (RFC #8044 condition 4).
 const QString kKeyStem = QStringLiteral("aethersdr-ft8");
+constexpr int kExitTimeoutMs = 3000;   // for a jt9 told to quit
+constexpr int kStuckMs = 60000;        // no stage takes this long, on a slow computer either: a slot is 15 s at most
+
+// Marks shared memory for removal: the system frees it when its last user lets go of it, whoever that is and however it
+// ends. Without this it stays when a jt9 outlives us. On Windows it always goes with its last user.
+void markForRemoval(QSharedMemory* shm)
+{
+#ifdef Q_OS_UNIX
+    if (!shm || !shm->isAttached()) return;
+    const QNativeIpcKey key = shm->nativeIpcKey();
+    if (key.type() != QNativeIpcKey::Type::SystemV) return;
+    const QByteArray file = QFile::encodeName(key.nativeKey());
+    const key_t id = ::ftok(file.constData(), int(key.type()));   // as Qt makes it
+    const int segment = id == key_t(-1) ? -1 : ::shmget(id, 0, 0);
+    if (segment >= 0) ::shmctl(segment, IPC_RMID, nullptr);
+#else
+    Q_UNUSED(shm);
+#endif
+}
 
 // A stopped run's jt9 and its shared memory, until the jt9 has exited: it was told to quit (Ft8Jt9Ipc::quit), which it
 // sees within 10 ms when idle (jt9a.f90) or after the decode in progress. Nothing here waits on the GUI thread; a
-// jt9 still there after 3 s is killed. The memory is released only after the jt9 has gone, so the segment is
+// jt9 still there after 3 s (kExitTimeoutMs) is killed. The memory is released only after the jt9 has gone, so the segment is
 // removed with it (a detach while jt9 is attached would leave it behind on macOS and Linux).
 class Jt9Reaper {
 public:
@@ -60,7 +84,7 @@ public:
         }
         pending().push_back({p, s});
         QObject::connect(p, &QProcess::finished, p, [p] { finish(p); });
-        QTimer::singleShot(3000, p, [p] {
+        QTimer::singleShot(kExitTimeoutMs, p, [p] {
             if (p->state() != QProcess::NotRunning) p->kill();
         });
     }
@@ -77,18 +101,25 @@ public:
         }
         waiters().push_back({QPointer<QObject>(ctx), std::move(fn)});
     }
-    // At shutdown (the decoder's destructor): the jt9s still exiting get up to a second each, then are killed. This is
-    // the one wait on the GUI thread, made only as the program ends, like its other shutdown joins.
-    static void finishAll()
+    // As a decoder is destroyed, perhaps with the program: the jt9s still exiting are killed, without waiting for them.
+    // Their memory is marked for removal, so the system frees it as the last of them goes.
+    static void abandonAll()
     {
         while (!pending().empty()) {
-            QProcess* p = pending().front().proc;
-            if (p->state() != QProcess::NotRunning && !p->waitForFinished(1000)) {
-                p->kill();
-                p->waitForFinished(1000);
+            const Entry e = pending().front();
+            pending().erase(pending().begin());
+            e.proc->disconnect();
+            if (e.proc->state() == QProcess::NotRunning) {
+                e.proc->deleteLater();
+            } else {
+                // Not deleted here: ~QProcess would wait for it.
+                QObject::connect(e.proc, &QProcess::finished, e.proc, &QObject::deleteLater);
+                e.proc->kill();
             }
-            finish(p);
+            markForRemoval(e.shm);
+            release(e.shm);
         }
+        runWaiters();
     }
 
 private:
@@ -125,30 +156,33 @@ private:
         list.erase(it);
         p->disconnect();
         p->deleteLater();
-        if (list.empty()) {
-            std::vector<Waiter> ready;
-            ready.swap(waiters());
-            for (Waiter& w : ready) {
-                if (w.ctx) QTimer::singleShot(0, w.ctx.data(), std::move(w.fn));
-            }
+        if (list.empty()) runWaiters();
+    }
+    static void runWaiters()
+    {
+        std::vector<Waiter> ready;
+        ready.swap(waiters());
+        for (Waiter& w : ready) {
+            if (w.ctx) QTimer::singleShot(0, w.ctx.data(), std::move(w.fn));
         }
     }
 };
 
-QString runsFolder() { return QDir::tempPath() + QStringLiteral("/aethersdr-ft8"); }
-
 // A run that ended in a crash leaves its shared memory behind on macOS and Linux, and perhaps its jt9. macOS has
 // room for only two decoders' worth, and each run has a key of its own, so nothing would ever free it. The runs
 // whose process is gone are found by their folders (<time>-<pid>-<run>). Each one's jt9 is told to quit, as
-// WSJT-X tells an orphaned one (main.cpp); the memory is freed when the last user, the caller, lets go of it.
+// WSJT-X tells an orphaned one (main.cpp); the memory is freed when the last user lets go of it: the caller, or a jt9
+// that is still in the middle of a decode.
 std::vector<std::unique_ptr<QSharedMemory>> claimDeadRuns()
 {
     std::vector<std::unique_ptr<QSharedMemory>> claimed;
 #ifdef Q_OS_UNIX
     static const QRegularExpression name(QStringLiteral("^\\d{6}_\\d{6}-((\\d+)-\\d+)$"));
-    for (const QFileInfo& folder : QDir(runsFolder()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+    // Only real folders of our own: this ends in deleting them.
+    for (const QFileInfo& folder : QDir(Ft8Jt9Decoder::runsFolder())
+                                       .entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
         const QRegularExpressionMatch m = name.match(folder.fileName());
-        if (!m.hasMatch()) continue;
+        if (!m.hasMatch() || folder.ownerId() != ::getuid()) continue;
         const auto pid = pid_t(m.captured(2).toLongLong());
         if (pid <= 0 || ::kill(pid, 0) == 0 || errno != ESRCH) continue;   // alive, or not ours to judge
         auto left = std::make_unique<QSharedMemory>(
@@ -158,6 +192,7 @@ std::vector<std::unique_ptr<QSharedMemory>> claimDeadRuns()
                 Ft8Jt9Ipc::quit(left->data());
                 left->unlock();
             }
+            markForRemoval(left.get());
             qCInfo(lcFt8).noquote() << "releasing the shared memory of a run that ended early:" << folder.fileName();
             claimed.push_back(std::move(left));
         }
@@ -179,27 +214,45 @@ template <size_t N> void pad(char (&dst)[N], const QString& s)
 Ft8Jt9Decoder::Ft8Jt9Decoder(QObject* parent)
     : Ft8Decoder(parent), m_audio(size_t(kMaxSlotSamples), 0)
 {
+    m_stuck.setSingleShot(true);
+    m_stuck.setInterval(kStuckMs);
+    connect(&m_stuck, &QTimer::timeout, this, [this] {
+        qCWarning(lcFt8) << "jt9 has not finished stage" << m_busyStage << "after" << kStuckMs / 1000 << "s";
+        stop();
+        emit problem(tr("jt9 stopped responding. Decoding stopped: close and reopen the window to restart it."));
+    });
 }
 
 Ft8Jt9Decoder::~Ft8Jt9Decoder()
 {
     blockSignals(true);   // the receive model may be half gone
     stop();
-    Jt9Reaper::finishAll();
+    Jt9Reaper::abandonAll();
 }
 
 QString Ft8Jt9Decoder::defaultProgram() { return ft8PickJt9(ft8DefaultJt9Candidates()); }
 
+QString Ft8Jt9Decoder::runsFolder()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/ft8-runs");
+}
+
+// Absolute: the program that runs is the one whose release was read.
 QString Ft8Jt9Decoder::program() const
 {
-    return m_settings.program.isEmpty() ? defaultProgram() : m_settings.program;
+    return m_settings.program.isEmpty() ? defaultProgram() : QFileInfo(m_settings.program).absoluteFilePath();
+}
+
+Ft8Jt9Version Ft8Jt9Decoder::release() const
+{
+    return m_running ? m_release : Ft8Jt9Version::known(program()).value_or(Ft8Jt9Version());
 }
 
 Ft8MultithreadSettings Ft8Jt9Decoder::effectiveMultithread() const
 {
     Ft8MultithreadSettings mt = m_settings.multithread;
     // The stored "on" is kept in the settings and ignored here, not overwritten.
-    if (mt.enabled && !Ft8Jt9Version::detect(program()).supportsMultithread()) mt.enabled = false;
+    if (mt.enabled && !release().supportsMultithread()) mt.enabled = false;
     return mt;
 }
 
@@ -224,18 +277,16 @@ void Ft8Jt9Decoder::withLock(const std::function<void()>& fn)
 
 bool Ft8Jt9Decoder::start()
 {
-    if (m_running) return true;
+    if (m_running || m_startDeferred) return true;
     // An earlier run's jt9 is still exiting (normally ~10 ms; 3 s at most): start once it has, so the new block of
     // shared memory is never asked for while the old one is held. Nothing waits here.
     if (Jt9Reaper::busy()) {
-        if (!m_startDeferred) {
-            m_startDeferred = true;
-            Jt9Reaper::whenIdle(this, [this] {
-                if (!m_startDeferred) return;   // stopped meanwhile
-                m_startDeferred = false;
-                start();
-            });
-        }
+        m_startDeferred = true;
+        Jt9Reaper::whenIdle(this, [this] {
+            if (!m_startDeferred) return;   // stopped meanwhile
+            m_startDeferred = false;
+            start();
+        });
         return true;
     }
 
@@ -258,8 +309,22 @@ bool Ft8Jt9Decoder::start()
                               "WSJT-X website), or set its path in Settings, then close and reopen the window.").arg(jt9));
         return false;
     }
-    // Read the jt9's release now (cached), not in the middle of a slot. Only the releases checked are run.
-    const Ft8Jt9Version jt9Version = Ft8Jt9Version::detect(jt9);
+    // Only the releases checked are run. Reading it can take WSJT-X's version program some seconds: the start waits for
+    // that, the GUI thread doesn't.
+    std::optional<Ft8Jt9Version> read = Ft8Jt9Version::known(jt9);
+    if (m_justRead && m_justRead->first == jt9) read = m_justRead->second;
+    m_justRead.reset();
+    if (!read) {
+        m_startDeferred = true;
+        Ft8Jt9Version::detectAsync(jt9, this, [this, jt9](const Ft8Jt9Version& v) {
+            if (!m_startDeferred) return;   // stopped meanwhile
+            m_startDeferred = false;
+            m_justRead = {jt9, v};
+            start();
+        });
+        return true;
+    }
+    const Ft8Jt9Version jt9Version = *read;
     if (!jt9Version.supported()) {
         const QString which = jt9Version.valid() ? tr("This jt9 is from WSJT-X %1").arg(jt9Version.text())
                                                  : tr("This jt9's WSJT-X version could not be read");
@@ -280,8 +345,10 @@ bool Ft8Jt9Decoder::start()
     const QString key = kKeyStem + QLatin1Char('-') + run;
     m_runDir = runsFolder() + QLatin1Char('/')
         + QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyMMdd_hhmmss")) + QLatin1Char('-') + run;
-    QDir().mkpath(m_runDir + QStringLiteral("/data"));
-    QDir().mkpath(m_runDir + QStringLiteral("/temp"));
+    if (!QDir().mkpath(m_runDir + QStringLiteral("/data")) || !QDir().mkpath(m_runDir + QStringLiteral("/temp"))) {
+        emit problem(tr("Cannot create jt9's working folder %1. Close and reopen the window to try again.").arg(m_runDir));
+        return false;
+    }
 
     // Shared memory, as WSJT-X main.cpp:378-410 sets it up.
     m_incompatible = false;
@@ -313,7 +380,7 @@ bool Ft8Jt9Decoder::start()
         qCWarning(lcFt8) << "jt9 exited" << code << status;
         readLines();   // what it said last
         if (!m_running || m_proc.get() != proc) return;   // a receiver of its last decodes stopped us
-        const QString release = Ft8Jt9Version::detect(proc->program()).text();
+        const QString release = m_release.text();
         const bool incompatible = m_incompatible;
         stop();
         if (incompatible) {
@@ -350,6 +417,7 @@ bool Ft8Jt9Decoder::start()
 
     discard();
     m_busy = false;
+    m_release = jt9Version;
     m_running = true;
     qCInfo(lcFt8).noquote() << QStringLiteral("jt9 running (%1), depth %2, mycall '%3', grid '%4'; output in %5")
         .arg(jt9).arg(m_settings.depth).arg(m_settings.myCall, m_settings.myGrid, m_runDir);
@@ -368,6 +436,7 @@ void Ft8Jt9Decoder::stop()
     m_shm.reset();
     discard();
     m_busy = false;
+    m_stuck.stop();
     emit runningChanged(false);
 }
 
@@ -491,7 +560,12 @@ void Ft8Jt9Decoder::startStage(int stage)
     m_busyDecodes = 0;
     bool asked = false;
     withLock([&] { asked = m_ipc.requestDecode(m_shm->data(), stage); });
-    if (!asked) qCWarning(lcFt8) << "jt9 was not ready for stage" << stage;   // it has quit, or is about to
+    if (!asked) {   // it has quit, or is about to: this stage is lost, and nothing waits for it
+        qCWarning(lcFt8) << "jt9 was not ready for stage" << stage;
+        m_busy = false;
+        return;
+    }
+    m_stuck.start();
     emit passStarted(m_busySlot, stage);
 }
 
@@ -499,6 +573,7 @@ void Ft8Jt9Decoder::finishStage()
 {
     withLock([this] { m_ipc.acknowledge(m_shm->data(), m_busyStage); });   // decodeDone(): we saw it finish
     m_busy = false;
+    m_stuck.stop();
     const Ft8DecoderSlot slot = m_busySlot;   // a receiver may stop us or start another slot
     emit passFinished(slot, m_busyStage, m_busyDecodes, m_busyLast);
     if (!m_running || m_busy) return;
@@ -527,19 +602,20 @@ void Ft8Jt9Decoder::readLines()
             continue;
         }
         if (!m_busy) continue;   // a late line after stop/reset
+        Ft8ModeInfo::Line parsed;
+        if (!Ft8ModeInfo::parseLine(line, &parsed)) {   // jt9 has something to say, and it is not a decode
+            qCWarning(lcFt8).noquote() << "jt9:" << line;
+            continue;
+        }
         ++m_busyDecodes;
         qCDebug(lcFt8).noquote() << m_busyStage << line;
         Ft8DecodedMessage out;
         out.line = line;
-        out.message = line;
-        Ft8ModeInfo::Line parsed;
-        if (Ft8ModeInfo::parseLine(line, &parsed)) {
-            out.snr = parsed.snr;
-            out.dt = parsed.dt;
-            out.hz = parsed.hz;
-            out.message = parsed.message;
-            out.ap = parsed.ap;
-        }
+        out.snr = parsed.snr;
+        out.dt = parsed.dt;
+        out.hz = parsed.hz;
+        out.message = parsed.message;
+        out.ap = parsed.ap;
         emit decoded(m_busySlot, m_busyStage, out);
     }
 }

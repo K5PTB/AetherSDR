@@ -271,38 +271,41 @@ void MainWindow::showFt8Window()
 void MainWindow::tuneFt8Slice(double mhz, const QString& mode)
 {
     if (!m_ft8Receive || mhz <= 0.0) return;
+    const auto refuse = [this](const QString& why) {   // said where the operator is looking, too
+        statusBar()->showMessage(why, 5000);
+        if (m_ft8Window) m_ft8Window->showTuneRefused(why);
+    };
     // A tune moves the dial under a transmission.
     if (m_radioModel.transmitModel().isTransmitting()) {
-        statusBar()->showMessage(tr("Not tuning while transmitting"), 3000);
+        refuse(tr("Not tuning while transmitting"));
         return;
     }
     SliceModel* slice = m_ft8Receive->slice();
     if (!slice || m_radioModel.slice(slice->sliceId()) != slice) {
-        statusBar()->showMessage(tr("No slice to tune for FT8"), 3000);
+        refuse(tr("No slice to tune for FT8"));
         return;
     }
     if (slice->isLocked()) {
         slice->notifyTuneBlockedByLock();
-        statusBar()->showMessage(tr("Unlock the slice to tune it for FT8"), 3000);
+        refuse(tr("Unlock the slice to tune it for FT8"));
         return;
     }
 
     // As in tuneToNet(): a band above 54 MHz may be transverter-only, and an
     // AbsoluteJump skips the band-stack check that would refuse it (#3930).
-    if (mhz > 54.0 || slice->frequency() > 54.0) {
+    // A radio without a band stack is held to its tuning range on every band.
+    const RadioCapabilities backendCaps = m_radioModel.backendCapabilities();
+    if (mhz > 54.0 || slice->frequency() > 54.0 || !backendCaps.radioBandStack) {
         const QString targetBand = BandSettings::bandForFrequency(mhz);
         const QString currentBand = BandSettings::bandForFrequency(slice->frequency());
-        if (targetBand != currentBand) {
+        if (targetBand != currentBand || !backendCaps.radioBandStack) {
             const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
-            const RadioCapabilities backendCaps = m_radioModel.backendCapabilities();
             const auto admissibility = XvtrPolicy::evaluateBandTune(
                 backendCaps.radioBandStack.has_value(), targetBand, mhz,
                 backendCaps.tuningMinHz, backendCaps.tuningMaxHz, xvtrs,
                 m_radioModel.capabilities());
             if (!admissibility.supported) {
-                statusBar()->showMessage(
-                    tr("Can't tune %1 \u2014 %2").arg(targetBand, bandTuneRefusalText(admissibility, targetBand)),
-                    5000);
+                refuse(tr("Can't tune %1 \u2014 %2").arg(targetBand, bandTuneRefusalText(admissibility, targetBand)));
                 return;
             }
         }
@@ -316,7 +319,15 @@ void MainWindow::tuneFt8Slice(double mhz, const QString& mode)
     if (!alive || !original || !m_radioModel.controlSessionCurrent(session)
         || m_radioModel.slice(sliceId) != original)
         return;
-    if (!mode.isEmpty() && slice->mode() != mode) slice->setMode(mode);
+    if (mode.isEmpty() || slice->mode() == mode) return;
+    // Some radios have no DIGU: upper sideband carries the same audio.
+    const QStringList offered = slice->modeList();
+    const QString usable = offered.isEmpty() || offered.contains(mode) ? mode : QStringLiteral("USB");
+    if (offered.isEmpty() || offered.contains(usable)) {
+        if (slice->mode() != usable) slice->setMode(usable);
+    } else {
+        refuse(tr("Tuned, but this radio offers neither %1 nor USB").arg(mode));
+    }
 }
 
 void MainWindow::startKissTncOnStartupIfConfigured()

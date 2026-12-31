@@ -5,10 +5,15 @@
 
 #include "Ft8Decoder.h"
 #include "Ft8Jt9Ipc.h"
+#include "Ft8Jt9Version.h"
 #include "Ft8StageSchedule.h"
+
+#include <QTimer>
 
 #include <functional>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 class QProcess;
@@ -25,6 +30,8 @@ public:
     ~Ft8Jt9Decoder() override;
 
     static QString defaultProgram();   // where a stock WSJT-X keeps its jt9
+    // The runs' working folders, one for each run: in this user's own cache folder, never a shared one.
+    static QString runsFolder();
 
     bool start() override;
     void stop() override;
@@ -46,6 +53,7 @@ private:
     void finishStage();
     void readLines();
     QString program() const;
+    Ft8Jt9Version release() const;   // of the jt9 in use, or of the one a start would run
 
     Ft8DecoderSettings m_settings;
 
@@ -54,8 +62,10 @@ private:
     Ft8Jt9Ipc m_ipc;                // how this jt9 is told what to do
     bool m_incompatible = false;    // this jt9 said that it does not know them
     std::unique_ptr<QProcess> m_proc;
+    Ft8Jt9Version m_release;        // its WSJT-X release, while it runs
     bool m_running = false;
-    bool m_startDeferred = false;   // waiting for an earlier run to let go of its memory
+    bool m_startDeferred = false;   // waiting for an earlier run to let go of its memory, or for the jt9's release
+    std::optional<std::pair<QString, Ft8Jt9Version>> m_justRead;   // a program and its release, for the start that asked
     QString m_runDir;
 
     // The slot being filled.
@@ -75,6 +85,7 @@ private:
     int m_busyStage = 0;
     int m_busyDecodes = 0;
     bool m_busyLast = false;
+    QTimer m_stuck;                 // a stage that never ends
     // Stages whose audio was complete while jt9 was busy. They run late, in order: skipping the
     // 13.5 s stage would leave ft8_decode's dd1 holding the 11.8 s snapshot, which the 14.4 s
     // stage copies (11.8-13.5 s become silence). jt9 bounds a late 13.5 s stage itself (it

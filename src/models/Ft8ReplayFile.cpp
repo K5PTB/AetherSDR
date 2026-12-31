@@ -20,6 +20,8 @@ namespace Ft8Replay {
 
 namespace {
 
+constexpr qint64 kMaxBytes = 4 * 1024 * 1024;   // a 15 s slot is 360 kB
+
 quint32 le32(const char* p)
 {
     return quint32(quint8(p[0])) | quint32(quint8(p[1])) << 8 | quint32(quint8(p[2])) << 16 | quint32(quint8(p[3])) << 24;
@@ -68,6 +70,7 @@ bool readWav(const QString& path, std::vector<qint16>* samples, QString* error)
     };
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return fail(f.errorString());
+    if (f.size() > kMaxBytes) return fail(QStringLiteral("too long for a recording of one slot"));
     const QByteArray b = f.readAll();
     if (b.size() < 12 || std::memcmp(b.constData(), "RIFF", 4) != 0 || std::memcmp(b.constData() + 8, "WAVE", 4) != 0)
         return fail(QStringLiteral("not a RIFF .wav file"));

@@ -6,7 +6,7 @@
 // signalmeter.cpp) drawn horizontally. It shows the level of the audio the decoder is fed: a bar from 0 to 90 dB, a
 // marker at the highest of the last 10 readings, and the reading as text. The bar is red when the peak may clip, yellow
 // when the level is too low and green otherwise. The bar moves with AetherSDR's meter ballistics (MeterSmoother); the
-// text, the marker and the color go by the readings themselves.
+// text, the marker and the color go by the readings themselves, and the text says what the color does.
 
 #include "MeterSmoother.h"
 
@@ -40,7 +40,8 @@ public:
     QColor markerColor() const;
     // "%d dB" of the reading rounded to the nearest dB.
     static QString readingText(float pxDb);
-    QString readingText() const { return readingText(m_px); }
+    // With a word for the states the color shows: "88 dB clip", "12 dB low".
+    QString readingText() const;
 
     static constexpr float kMaxDb = 90.0f;
     static constexpr int kPeakCount = 10;
@@ -57,6 +58,7 @@ private:
     float m_pxMax = 0.0f;
     std::array<float, kPeakCount> m_recent{};
     int m_next = 0;
+    Level m_said = Level::Good;   // the state a screen reader was last told
     MeterSmoother m_smooth;   // the bar's length, 0 to 1
     QTimer m_animTimer;
     QElapsedTimer m_animElapsed;

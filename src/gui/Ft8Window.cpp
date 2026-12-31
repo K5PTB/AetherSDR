@@ -10,6 +10,7 @@
 #include "FramelessResizer.h"
 #include "Ft8ConfigDialog.h"
 #include "Ft8InputMeter.h"
+#include "GuardedSlider.h"
 #include "Ft8WaterfallWidget.h"
 #include "ModemChrome.h"
 #include "core/AppSettings.h"
@@ -180,6 +181,42 @@ static void showAboutFt8(QWidget* window)
     box->open();
 }
 
+// Space or Enter: what a click does.
+bool isActivationKey(const QKeyEvent* event)
+{
+    return event->key() == Qt::Key_Space || event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
+}
+
+// The band and mode selectors retune the radio. A wheel turned over them does nothing (GuardedComboBox), and the keys
+// that would step through a closed list open it instead: a choice is made in the open list.
+class StationCombo : public GuardedComboBox {
+public:
+    using GuardedComboBox::GuardedComboBox;
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        switch (event->key()) {
+        case Qt::Key_Up:
+        case Qt::Key_Down:
+        case Qt::Key_PageUp:
+        case Qt::Key_PageDown:
+        case Qt::Key_Home:
+        case Qt::Key_End:
+        case Qt::Key_Space:
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+        case Qt::Key_F4:
+            if (!ControlsLock::isLocked()) showPopup();
+            event->accept();
+            return;
+        default:
+            // Letters and digits would pick an entry by its text.
+            if (event->text().isEmpty() || !event->text().at(0).isPrint()) GuardedComboBox::keyPressEvent(event);
+        }
+    }
+};
+
 // The header's credit to WSJT-X, right-justified against the close button: one line, with WSJT-X's own copyright
 // notice in its tooltip, and in a message box on a click (as WSJT-X's Help > Copyright Notice shows it).
 class WsjtxCreditLabel : public QLabel {
@@ -195,10 +232,19 @@ public:
         setToolTip(QStringLiteral("<qt>%1</qt>").arg(notice.toHtmlEscaped()));
         setAccessibleName(tr("WSJT-X copyright notice"));
         setAccessibleDescription(notice);
+        setFocusPolicy(Qt::TabFocus);
     }
 
 protected:
-    void mousePressEvent(QMouseEvent*) override
+    void mousePressEvent(QMouseEvent*) override { showNotice(); }
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (isActivationKey(event)) showNotice();
+        else QLabel::keyPressEvent(event);
+    }
+
+private:
+    void showNotice()
     {
         // The style guide's message box, as the rest of the window is.
         auto* box = new CanonMessageBox(tr("WSJT-X copyright notice"), QString::fromLatin1(Ft8WsjtxCredit::kNotice), window());
@@ -219,12 +265,16 @@ public:
         setObjectName(QStringLiteral("ft8Warning"));
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         setCursor(Qt::PointingHandCursor);
+        setTextFormat(Qt::PlainText);   // it may hold a file's name
+        setFocusPolicy(Qt::TabFocus);
         hide();
     }
     void setFullText(const QString& text)
     {
         m_full = text;
-        setToolTip(text.isEmpty() ? QString() : tr("%1\n(click to dismiss)").arg(text));
+        setAccessibleDescription(text);
+        setToolTip(text.isEmpty() ? QString()
+                                  : QStringLiteral("<qt>%1<br>%2</qt>").arg(text.toHtmlEscaped(), tr("(click to dismiss)")));
         setVisible(!text.isEmpty());
         elide();
     }
@@ -250,6 +300,11 @@ protected:
         }
     }
     void mousePressEvent(QMouseEvent*) override { setFullText(QString()); }
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (isActivationKey(event)) setFullText(QString());
+        else QLabel::keyPressEvent(event);
+    }
 
 private:
     // The sheet's padding and the rounded ends, which the label's own width includes.
@@ -313,7 +368,7 @@ protected:
         p.drawText(QRectF(0, 0, width(), height() - 9), Qt::AlignLeft | Qt::AlignVCenter,
                    QObject::tr("Slot %1").arg(slot));
         p.drawText(QRectF(0, 0, width(), height() - 9), Qt::AlignRight | Qt::AlignVCenter,
-                   QStringLiteral("%1 s").arg(s, 0, 'f', 1));
+                   m_running ? QStringLiteral("%1 s").arg(s, 0, 'f', 1) : QObject::tr("Stopped"));
     }
 
 private:
@@ -490,6 +545,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_clearChip});
 
     m_qso = makeTable(bodyWidget());
+    for (QTableWidget* t : {m_activity, m_qso}) t->viewport()->installEventFilter(this);   // the Message column's room
     // The operator's column widths: a drag marks the table (the Message column stops following the pane) and
     // saves, after 500 ms of quiet and when the window hides.
     m_colTimer = new QTimer(this);
@@ -651,7 +707,7 @@ QWidget* Ft8Window::buildHeaderBar()
 void Ft8Window::buildStationControls()
 {
     // The band selector: tunes the slice and sets DIGU.
-    m_band = new QComboBox(bodyWidget());
+    m_band = new StationCombo(bodyWidget());
     m_band->setObjectName(QStringLiteral("ft8BandCombo"));
     m_band->setMinimumContentsLength(6);   // narrow: it must not widen the left grid
     m_band->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -660,7 +716,7 @@ void Ft8Window::buildStationControls()
     m_band->setToolTip(bandTip);
     m_band->setProperty("baseTip", bandTip);   // updateBandOffList adds the off-list line
     connect(m_band, &QComboBox::currentIndexChanged, this, [this] { updateBandOffList(); });
-    m_mode = new QComboBox(bodyWidget());
+    m_mode = new StationCombo(bodyWidget());
     m_mode->setObjectName(QStringLiteral("ft8Mode"));
     m_mode->addItems({QStringLiteral("FT8"), QStringLiteral("FT4")});
     m_mode->setCurrentText(Ft8ModeInfo::name(m_model->mode()));
@@ -692,7 +748,9 @@ void Ft8Window::buildStationControls()
             logDir->setToolTip(Ft8Saver::allTxtDir(m_model->config().saving));
             const QString dir = m_model->outputDir();
             m_outputAction->setEnabled(!dir.isEmpty());
-            m_outputAction->setToolTip(dir.isEmpty() ? tr("Nothing is written while decoding is stopped") : dir);
+            const QString why = dir.isEmpty() ? tr("Nothing is written while decoding is stopped") : dir;
+            m_outputAction->setToolTip(why);
+            m_outputAction->setStatusTip(why);
         });
         menu->addSeparator();
         auto* about = menu->addAction(tr("About FT8/FT4..."), this, [this] { showAboutFt8(this); });
@@ -880,15 +938,17 @@ void Ft8Window::tick()
     m_myCall = Ft8Message::baseCall(m_model->myCall());
     m_clock->update();
     if (currentMapBand() != m_mapBand) refreshMap();   // the band changed: its stations at once
+    if (m_model->myGrid() != m_homeGrid) applyMyGrid();   // the radio's GPS has one now, or another
 }
 
 void Ft8Window::applyMyGrid()
 {
-    const QString grid = m_model->myGrid();
-    m_haveHome = MaidenheadLocator::toLatLon(grid, m_homeLat, m_homeLon);
+    const bool had = m_haveHome;
+    m_homeGrid = m_model->myGrid();
+    m_haveHome = MaidenheadLocator::toLatLon(m_homeGrid, m_homeLat, m_homeLon);
     if (m_haveHome) {
         m_map->setHomePosition(m_homeLat, m_homeLon, m_model->myCall());
-        m_map->resetToHome();
+        if (!had) m_map->resetToHome();   // the first one: later ones leave the operator's view alone
     }
     refreshMap();
 }
@@ -905,6 +965,7 @@ void Ft8Window::openSettings()
     // The Decode Lists apply from the next decode on, as in WSJT-X: no row is drawn again.
     m_saveTimer->stop();                     // the whole config is on disk now
     m_myCall = Ft8Message::baseCall(m_model->myCall());
+    m_haveHome = false;                      // a grid set by hand centers the map
     applyMyGrid();
     rebuildBandCombo();                      // the Frequencies page and the IARU region
     tick();
@@ -955,7 +1016,7 @@ void Ft8Window::requestRetune(double mhz)
 // band selector's rows. The decodes already shown stay.
 void Ft8Window::applyMode()
 {
-    const Ft8Mode mode = m_model->mode();
+    const Ft8Mode mode = Ft8ModeInfo::fromName(m_model->config().decoder.mode);   // a replayed file has its own
     m_clock->setMode(mode);
     m_clock->setStages(m_model->stageSeconds());
     m_waterfall->setMode(mode);
@@ -989,6 +1050,7 @@ void Ft8Window::syncBandCombo(SliceModel* slice)
 {
     m_band->setEnabled(slice && !m_model->isTransmitting());
     if (m_band->view()->isVisible()) return;   // the operator is choosing
+    updateBandOffList();                       // why it is off, too
     int entry = -1;
     if (slice) {
         // A selection the radio has not echoed yet stays shown for a moment.
@@ -1016,9 +1078,12 @@ void Ft8Window::updateBandOffList()
         m_band->update();
     }
     const QString baseTip = m_band->property("baseTip").toString();
-    m_band->setToolTip(off ? baseTip + QLatin1Char('\n')
-                                 + tr("The dial is not on a frequency in the list (Settings, Frequencies)")
-                           : baseTip);
+    QString tip = baseTip;
+    if (!m_model->slice()) tip = tr("Nothing to tune: there is no active slice");
+    else if (m_model->isTransmitting()) tip = tr("Not while transmitting");
+    else if (off) tip += QLatin1Char('\n') + tr("The dial is not on a frequency in the list (Settings, Frequencies)");
+    m_band->setToolTip(tip);
+    m_band->setAccessibleDescription(tip);
 }
 
 void Ft8Window::onBandActivated(int index)
@@ -1032,6 +1097,13 @@ void Ft8Window::onBandActivated(int index)
         return;
     }
     requestRetune(double(m_bandEntries[entry].hz) / 1.0e6);
+}
+
+void Ft8Window::showTuneRefused(const QString& why)
+{
+    m_bandPendingMhz = 0;
+    syncBandCombo(m_model->slice());
+    showWarning(why);
 }
 
 void Ft8Window::startMonitoring()
@@ -1127,6 +1199,7 @@ QFrame* Ft8Window::buildDisplayPanel()
         auto* c = new QCheckBox(QString::fromLatin1(name), ny);
         c->setEnabled(false);
         c->setToolTip(tr("Not yet in AetherSDR's FT8 tool"));
+        c->setAccessibleDescription(c->toolTip());
         grid->addWidget(c, n / 3, n % 3);
         ++n;
     }

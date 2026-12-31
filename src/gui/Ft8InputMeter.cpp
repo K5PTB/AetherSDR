@@ -56,6 +56,11 @@ void Ft8InputMeter::setLevel(float pxDb, float pxMaxDb)
         m_animElapsed.start();
         m_animTimer.start();
     }
+    // Several readings a second: only a change of state is worth announcing.
+    if (state() != m_said || accessibleDescription().isEmpty()) {
+        m_said = state();
+        setAccessibleDescription(readingText());
+    }
     update();
 }
 
@@ -98,11 +103,22 @@ QString Ft8InputMeter::readingText(float pxDb)
     return QStringLiteral("%1 dB").arg(int(pxDb + 0.5f));
 }
 
+QString Ft8InputMeter::readingText() const
+{
+    const QString reading = readingText(m_px);
+    switch (state()) {
+    case Level::Clipping: return tr("%1 clip").arg(reading);
+    case Level::TooLow: return tr("%1 low").arg(reading);
+    case Level::Good: break;
+    }
+    return reading;
+}
+
 QSize Ft8InputMeter::sizeHint() const
 {
     QFont f = font();
     f.setPixelSize(11);
-    return {kBarWidth + 6 + QFontMetrics(f).horizontalAdvance(QStringLiteral("90 dB")),
+    return {kBarWidth + 6 + QFontMetrics(f).horizontalAdvance(tr("%1 clip").arg(QStringLiteral("90 dB"))),
             std::max(kBarHeight + 4, QFontMetrics(f).height())};
 }
 

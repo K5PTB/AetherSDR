@@ -27,3 +27,7 @@ a slower build can miss a decode or read an SNR differently.
 - Ten busy 20 m slots: each release gave the same 435 messages.
 - The two slots in `tests/fixtures/ft8_offair`: 3.0.2 gave 95 messages and 3.0.0 gave 94 of them, in two runs. That 3.0.0
   build takes two to four times as long per pass as the other two.
+
+**Results, 2026-12-26 (Apple M2).** WSJT-X's own macOS build of 3.2.0-rc1 against 3.0.2, three busy 20 m slots.
+- Standard decoder: the same 129 messages.
+- Multithreaded decoder: 3.0.2's 128 messages, and one more.

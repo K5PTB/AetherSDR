@@ -52,6 +52,8 @@ public:
     void refreshSlice();
     // The header chip's whole text (empty: nothing to warn of).
     QString warningText() const;
+    // The band selector's tune was not done, and why.
+    void showTuneRefused(const QString& why);
     // Decoding starts when the window opens, unless it is running already.
     void startMonitoringAtOpen();
     // WSJT-X's File > Open / "Decode remaining files in directory": a file, a folder, or a file and the
@@ -218,6 +220,7 @@ private:
     QString m_myCall;                 // base call, for "to me" / "from me"
     double m_homeLat = 0, m_homeLon = 0;
     bool m_haveHome = false;
+    QString m_homeGrid;            // the grid it was made of
 
     struct SlotHeader {
         int row = -1;

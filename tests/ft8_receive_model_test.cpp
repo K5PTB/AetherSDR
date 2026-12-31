@@ -3,6 +3,7 @@
 // with an installed WSJT-X of a supported release, two decoders run apart and decode (condition 4). Without one, exit 77.
 // Nothing here opens a radio, an audio device or a socket. AETHER_FT8_JT9 names a jt9 to use instead of the installed one.
 #include "models/Ft8Decoder.h"
+#include "models/Ft8Jt9Decoder.h"
 #include "models/Ft8Jt9Version.h"
 #include "models/Ft8ReceiveModel.h"
 #include "models/RadioModel.h"
@@ -167,7 +168,7 @@ void versionGate()
         const char* says;
     };
     for (const Case& c : {Case{{2, 7, 0}, "WSJT-X 2.7.0"}, Case{{3, 3, 0}, "WSJT-X 3.3.0"}, Case{{3, 0, 3}, "WSJT-X 3.0.3"},
-                          Case{{}, "could not be read"}}) {
+                          Case{{3, 1, 0}, "WSJT-X 3.1.0"}, Case{{3, 2, 1}, "WSJT-X 3.2.1"}, Case{{}, "could not be read"}}) {
         V::setCachedForTest(exe, c.version);
         RadioModel radio;
         Ft8ReceiveModel model(radio);
@@ -190,11 +191,11 @@ void versionGate()
 QString runKey(qint64 pid) { return QStringLiteral("aethersdr-ft8-%1-1").arg(pid); }
 
 #ifdef Q_OS_UNIX
-[[noreturn]] void crashedRun()
+[[noreturn]] void crashedRun(const QString& runsFolder)
 {
     QCoreApplication::setApplicationName(QStringLiteral("ft8-crash"));
     const qint64 pid = ::getpid();
-    QDir().mkpath(QStringLiteral("%1/aethersdr-ft8/261210_120000-%2-1").arg(QDir::tempPath()).arg(pid));
+    QDir().mkpath(QStringLiteral("%1/261210_120000-%2-1").arg(runsFolder).arg(pid));
     auto* memory = new QSharedMemory(QSharedMemory::legacyNativeKey(runKey(pid)));
     const bool ok = memory->create(4096);
     std::printf("%lld %d\n", static_cast<long long>(pid), ok ? 1 : 0);
@@ -207,13 +208,20 @@ void crashedRunIsCleanedUp(const char* self)
 {
 #ifdef Q_OS_UNIX
     QProcess crash;
-    crash.start(QString::fromLocal8Bit(self), {QStringLiteral("--crash")});
+    crash.start(QString::fromLocal8Bit(self), {QStringLiteral("--crash"), Ft8Jt9Decoder::runsFolder()});
     crash.waitForFinished(10000);
     const QList<QByteArray> said = crash.readAllStandardOutput().trimmed().split(' ');
     check(said.size() == 2 && said[1] == "1", "(a run ended without cleaning up)");
     if (said.size() != 2) { return; }
     const qint64 pid = said[0].toLongLong();
-    const QString folder = QStringLiteral("%1/aethersdr-ft8/261210_120000-%2-1").arg(QDir::tempPath()).arg(pid);
+    const QString folder = QStringLiteral("%1/261210_120000-%2-1").arg(Ft8Jt9Decoder::runsFolder()).arg(pid);
+    // Something of the user's, behind a link named like a dead run.
+    QTemporaryDir precious;
+    QFile keep(precious.filePath(QStringLiteral("keep.txt")));
+    check(keep.open(QIODevice::WriteOnly) && keep.write("x") == 1, "(a file that must survive)");
+    keep.close();
+    const QString link = QStringLiteral("%1/261210_120001-%2-1").arg(Ft8Jt9Decoder::runsFolder()).arg(pid);
+    check(QFile::link(precious.path(), link), "(a link to its folder, among the runs)");
 
     // Any start will do; this "jt9" exits at once.
     QTemporaryDir dir;
@@ -233,6 +241,8 @@ void crashedRunIsCleanedUp(const char* self)
     QSharedMemory left(QSharedMemory::legacyNativeKey(runKey(pid)));
     check(!left.attach(), "a start frees the shared memory that a crashed run left behind");
     check(!QFileInfo::exists(folder), "...and removes its folder");
+    check(keep.exists(), "...but never follows a link out of the runs' folder");
+    QFile::remove(link);
     model.stop();
     Ft8Jt9Version::clearCache();
 #else
@@ -315,7 +325,7 @@ int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
 #ifdef Q_OS_UNIX
-    if (argc == 2 && QByteArray(argv[1]) == "--crash") { crashedRun(); }
+    if (argc == 3 && QByteArray(argv[1]) == "--crash") { crashedRun(QString::fromLocal8Bit(argv[2])); }
 #endif
     TestSettingsProfile settings(QStringLiteral("ft8-receive-model-test"));
     QApplication app(argc, argv);

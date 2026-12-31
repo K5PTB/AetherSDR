@@ -2722,6 +2722,14 @@ MainWindow::~MainWindow()
         m_ax25HfPacketDecodeDialog = nullptr;
     }
 
+    // The FT8/FT4 window uses the receive model, a member that is destroyed before
+    // deleteChildren() would reach the window.
+    if (m_ft8Window) {
+        ShutdownTrace trace("ft8.window.destroy");
+        delete m_ft8Window.data();
+        m_ft8Window = nullptr;
+    }
+
     // ~AgcCalibrationDialog stops a running sweep, and onFinished() rewires
     // the audio source through raw TciServer and AudioEngine pointers. Both
     // are freed below, before deleteChildren() would reach the dialog.

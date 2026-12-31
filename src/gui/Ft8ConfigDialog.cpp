@@ -74,6 +74,8 @@ QWidget* formRow(const QString& label, QWidget* field, QLabel* error = nullptr)
     h->setContentsMargins(0, 0, 0, 0);
     auto* l = new QLabel(label);
     l->setMinimumWidth(150);
+    l->setBuddy(field);
+    if (field->accessibleName().isEmpty()) field->setAccessibleName(QString(label).remove(QLatin1Char(':')).trimmed());
     h->addWidget(l);
     h->addWidget(field);
     if (error) h->addWidget(error, 1);
@@ -435,20 +437,35 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
                           "from WSJT-X 3.0.2 or later (3.0.0's fails live). Takes effect at the next slot.")));
     // The jt9 in use: the typed path, else the platform default. Its WSJT-X release gates the group:
     // below 3.0.2, or unknown, the options are disabled and a stored "on" stays as it is.
-    const auto syncMt = [this] {
+    m_syncJt9 = [this] {
         QString jt9 = m_jt9Path->text().trimmed();
         if (jt9.isEmpty()) jt9 = Ft8ReceiveModel::defaultJt9Path();
-        const Ft8Jt9Version v = Ft8Jt9Version::detect(jt9);
-        const QString release = v.valid() ? tr("WSJT-X %1").arg(v.text()) : tr("WSJT-X version not known");
-        m_jt9Version->setText(v.supported() ? release
+        // Read in the background: what is typed may name a program that is slow to answer.
+        const std::optional<Ft8Jt9Version> known = Ft8Jt9Version::known(jt9);
+        const Ft8Jt9Version v = known ? *known : m_jt9Read.first == jt9 ? m_jt9Read.second : Ft8Jt9Version();
+        const bool reading = !known && m_jt9Read.first != jt9;
+        if (reading && m_jt9Asked != jt9) {
+            m_jt9Asked = jt9;
+            Ft8Jt9Version::detectAsync(jt9, this, [this, jt9](const Ft8Jt9Version& read) {
+                if (m_jt9Asked != jt9) return;   // the path has changed since
+                m_jt9Asked.clear();
+                m_jt9Read = {jt9, read};
+                m_syncJt9();
+            });
+        }
+        const QString release = v.valid() ? tr("WSJT-X %1").arg(v.text())
+            : reading ? tr("Reading the WSJT-X version...") : tr("WSJT-X version not known");
+        m_jt9Version->setText(v.supported() || reading ? release
                                             : tr("%1: not supported (use WSJT-X %2)").arg(release, Ft8Jt9Version::supportedText()));
         const bool allowed = v.supportsMultithread();
         const QString why = allowed ? QString()
+            : reading ? release
             : v.valid() ? tr("Needs WSJT-X 3.0.2 or later; this jt9 is %1").arg(v.text())
                         : tr("Needs WSJT-X 3.0.2 or later; this jt9's version could not be read");
         const bool on = m_mtEnabled->isChecked();
         m_mtEnabled->setEnabled(allowed);
         m_mtEnabled->setToolTip(why);
+        m_mtEnabled->setAccessibleDescription(why);
         for (QWidget* w : {static_cast<QWidget*>(m_mtThreads), static_cast<QWidget*>(m_mtCycles),
                            static_cast<QWidget*>(m_mtSensitivity), static_cast<QWidget*>(m_mtStart),
                            static_cast<QWidget*>(m_mtRxSens), static_cast<QWidget*>(m_mtWideDx),
@@ -459,11 +476,12 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
             else w->setToolTip(allowed ? tr("When jt9 decodes in the slot: 2-Stage at 11.8 and 14.1 s, "
                                             "3-Stage at 11.8, 13.2 and 14.4 s, Early 13.8 s, Normal 14.1 s, "
                                             "Late 14.4 s.") : why);
+            w->setAccessibleDescription(w->toolTip());
         }
     };
-    connect(m_mtEnabled, &QCheckBox::toggled, this, syncMt);
-    connect(m_jt9Path, &QLineEdit::textChanged, this, syncMt);
-    syncMt();
+    connect(m_mtEnabled, &QCheckBox::toggled, this, m_syncJt9);
+    connect(m_jt9Path, &QLineEdit::textChanged, this, m_syncJt9);
+    m_syncJt9();
 
     QList<QWidget*> parts = {decode, program, freq, display, multi};
     return scrollPage(parts);
@@ -553,6 +571,7 @@ QWidget* Ft8ConfigDialog::buildDecodeListsPage()
     align->setChecked(true);
     align->setEnabled(false);
     align->setToolTip(tr("Always: AetherSDR shows these in columns"));
+    align->setAccessibleDescription(align->toolTip());
     av->addWidget(align);
     m_eraseOnBand = check("ft8CfgEraseOnBand", tr("Erase decodes after band change"), d.eraseOnBandChange,
                           tr("Erase Band activity and the RX/QSO pane when the band changes."));

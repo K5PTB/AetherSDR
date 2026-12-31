@@ -3,6 +3,7 @@
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #include "Ft8Jt9Version.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -11,6 +12,9 @@
 #include <QMutexLocker>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QTimer>
+
+#include <utility>
 
 namespace AetherSDR {
 
@@ -18,11 +22,42 @@ namespace {
 
 constexpr int kVersionToolTimeoutMs = 3000;
 
+struct Known {
+    Ft8Jt9Version version;
+    QDateTime     modified;        // the jt9's, when it was read: an upgrade in place is read afresh
+    bool          fixed = false;   // set by a test, for a path that need not exist
+};
+
 QMutex g_cacheMutex;
-QHash<QString, Ft8Jt9Version>& cache()
+QHash<QString, Known>& cache()
 {
-    static QHash<QString, Ft8Jt9Version> c;
+    static QHash<QString, Known> c;
     return c;
+}
+
+QString keyFor(const QString& jt9Path) { return QFileInfo(jt9Path).absoluteFilePath(); }
+
+void remember(const QString& jt9Path, const Ft8Jt9Version& v)
+{
+    QMutexLocker lock(&g_cacheMutex);
+    cache().insert(keyFor(jt9Path), {v, QFileInfo(jt9Path).lastModified(), false});
+}
+
+// wsjtx_app_version, beside jt9; empty: there is none.
+QString versionTool(const QString& jt9Path)
+{
+#ifdef Q_OS_WIN
+    const QString tool = QFileInfo(jt9Path).absoluteDir().filePath(QStringLiteral("wsjtx_app_version.exe"));
+#else
+    const QString tool = QFileInfo(jt9Path).absoluteDir().filePath(QStringLiteral("wsjtx_app_version"));
+#endif
+    return QFileInfo(tool).isExecutable() ? tool : QString();
+}
+
+Ft8Jt9Version answerOf(QProcess& tool)
+{
+    if (tool.exitStatus() != QProcess::NormalExit || tool.exitCode() != 0) return {};
+    return Ft8Jt9Version::parseText(QString::fromLocal8Bit(tool.readAllStandardOutput()));
 }
 
 } // namespace
@@ -69,47 +104,27 @@ Ft8Jt9Version Ft8Jt9Version::parseInfoPlist(const QString& xml)
     return {};
 }
 
-Ft8Jt9Version Ft8Jt9Version::detectUncached(const QString& jt9Path)
+namespace {
+
+// The sources that need no program: the release as written in files beside jt9.
+Ft8Jt9Version fromFiles(const QString& jt9Path)
 {
-    const QFileInfo jt9(jt9Path);
-    if (!jt9.isFile()) return {};
-    const QDir dir = jt9.absoluteDir();
+    const QDir dir = QFileInfo(jt9Path).absoluteDir();
 
-    // 1. wsjtx_app_version -v, beside jt9.
-#ifdef Q_OS_WIN
-    const QString tool = dir.filePath(QStringLiteral("wsjtx_app_version.exe"));
-#else
-    const QString tool = dir.filePath(QStringLiteral("wsjtx_app_version"));
-#endif
-    if (QFileInfo(tool).isExecutable()) {
-        QProcess p;
-        p.setProgram(tool);
-        p.setArguments({QStringLiteral("-v")});
-        p.start();
-        if (p.waitForStarted(kVersionToolTimeoutMs) && p.waitForFinished(kVersionToolTimeoutMs)
-            && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0) {
-            const Ft8Jt9Version v = parseText(QString::fromLocal8Bit(p.readAllStandardOutput()));
-            if (v.valid()) return v;
-        } else if (p.state() != QProcess::NotRunning) {
-            p.kill();
-            p.waitForFinished(1000);
-        }
-    }
-
-    // 2. The bundle's Info.plist: <app>/Contents/MacOS/jt9 -> <app>/Contents/Info.plist.
+    // The bundle's Info.plist: <app>/Contents/MacOS/jt9 -> <app>/Contents/Info.plist.
     QDir contents = dir;
     if (contents.dirName() == QLatin1String("MacOS") && contents.cdUp()) {
         QFile plist(contents.filePath(QStringLiteral("Info.plist")));
         if (plist.open(QIODevice::ReadOnly)) {
-            const Ft8Jt9Version v = parseInfoPlist(QString::fromUtf8(plist.read(256 * 1024)));
+            const Ft8Jt9Version v = Ft8Jt9Version::parseInfoPlist(QString::fromUtf8(plist.read(256 * 1024)));
             if (v.valid()) return v;
         }
     }
 
-    // 3. A WSJT-X build tree: jt9 built in place (e.g. ~/wsjtx/build-jt9, a jt9-only build that
-    //    makes no wsjtx_app_version) sits beside the build's CMakeCache.txt, which records the
-    //    project version as CMAKE_PROJECT_VERSION:STATIC=3.0.2.0. Only accepted when the same cache
-    //    names the WSJT-X project, so another program's cache is never read as WSJT-X's.
+    // A WSJT-X build tree: jt9 built in place (e.g. ~/wsjtx/build-jt9, a jt9-only build that
+    // makes no wsjtx_app_version) sits beside the build's CMakeCache.txt, which records the
+    // project version as CMAKE_PROJECT_VERSION:STATIC=3.0.2.0. Only accepted when the same cache
+    // names the WSJT-X project, so another program's cache is never read as WSJT-X's.
     QFile cache(dir.filePath(QStringLiteral("CMakeCache.txt")));
     if (cache.open(QIODevice::ReadOnly)) {
         const QString text = QString::fromUtf8(cache.read(512 * 1024));
@@ -120,33 +135,82 @@ Ft8Jt9Version Ft8Jt9Version::detectUncached(const QString& jt9Path)
                                             QRegularExpression::MultilineOption);
         const auto m = ver.match(text);
         if (proj.match(text).hasMatch() && m.hasMatch()) {
-            const Ft8Jt9Version v = parseText(m.captured(1));
+            const Ft8Jt9Version v = Ft8Jt9Version::parseText(m.captured(1));
             if (v.valid()) return v;
         }
     }
     return {};
 }
 
+} // namespace
+
+std::optional<Ft8Jt9Version> Ft8Jt9Version::known(const QString& jt9Path)
+{
+    const QString key = keyFor(jt9Path);
+    QMutexLocker lock(&g_cacheMutex);
+    const auto it = cache().constFind(key);
+    if (it == cache().constEnd()) return std::nullopt;
+    if (!it->fixed && it->modified != QFileInfo(key).lastModified()) return std::nullopt;
+    return it->version;
+}
+
+void Ft8Jt9Version::detectAsync(const QString& jt9Path, QObject* context, std::function<void(const Ft8Jt9Version&)> done)
+{
+    const auto later = [context, done = std::move(done)](const Ft8Jt9Version& v) {
+        QTimer::singleShot(0, context, [done, v] { done(v); });
+    };
+    if (const auto v = known(jt9Path)) return later(*v);
+    // A missing jt9 is not remembered: it may be installed while the window is open.
+    if (!QFileInfo(jt9Path).isFile()) return later({});
+    const QString tool = versionTool(jt9Path);
+    if (tool.isEmpty()) {
+        const Ft8Jt9Version v = fromFiles(jt9Path);
+        remember(jt9Path, v);
+        return later(v);
+    }
+    // The process belongs to `context`: gone with it, unanswered.
+    auto* p = new QProcess(context);
+    const auto finish = [p, jt9Path, later](Ft8Jt9Version v, bool answered) {
+        p->disconnect();
+        if (p->state() == QProcess::NotRunning) {
+            p->deleteLater();
+        } else {   // too slow: deleted once it has gone, so that nothing waits for it
+            QObject::connect(p, &QProcess::finished, p, &QObject::deleteLater);
+            p->kill();
+        }
+        if (!v.valid()) v = fromFiles(jt9Path);
+        if (v.valid() || answered) remember(jt9Path, v);   // no answer in time: asked again the next time
+        later(v);
+    };
+    QObject::connect(p, &QProcess::finished, p, [p, finish] { finish(answerOf(*p), true); });
+    QObject::connect(p, &QProcess::errorOccurred, p, [finish](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) finish({}, false);
+    });
+    QTimer::singleShot(kVersionToolTimeoutMs, p, [p, finish] {
+        if (p->state() != QProcess::NotRunning) finish({}, false);
+    });
+    p->start(tool, {QStringLiteral("-v")});
+}
+
 Ft8Jt9Version Ft8Jt9Version::detect(const QString& jt9Path)
 {
-    const QString key = QFileInfo(jt9Path).absoluteFilePath();
-    {
-        QMutexLocker lock(&g_cacheMutex);
-        const auto it = cache().constFind(key);
-        if (it != cache().constEnd()) return *it;
+    if (const auto v = known(jt9Path)) return *v;
+    if (!QFileInfo(jt9Path).isFile()) return {};
+    Ft8Jt9Version v;
+    if (const QString tool = versionTool(jt9Path); !tool.isEmpty()) {
+        QProcess p;
+        p.start(tool, {QStringLiteral("-v")});
+        if (p.waitForFinished(kVersionToolTimeoutMs)) v = answerOf(p);
     }
-    // A missing jt9 is not cached: it may be installed while the window is open.
-    if (!QFileInfo(key).isFile()) return {};
-    const Ft8Jt9Version v = detectUncached(key);
-    QMutexLocker lock(&g_cacheMutex);
-    cache().insert(key, v);
+    if (!v.valid()) v = fromFiles(jt9Path);
+    if (v.valid()) remember(jt9Path, v);
     return v;
 }
 
 void Ft8Jt9Version::setCachedForTest(const QString& jt9Path, const Ft8Jt9Version& v)
 {
     QMutexLocker lock(&g_cacheMutex);
-    cache().insert(QFileInfo(jt9Path).absoluteFilePath(), v);
+    cache().insert(keyFor(jt9Path), {v, {}, true});
 }
 
 void Ft8Jt9Version::clearCache()

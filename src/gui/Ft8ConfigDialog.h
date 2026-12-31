@@ -8,9 +8,13 @@
 // Edits a copy: config() is the input until OK, then the validated result.
 
 #include "CanonWindow.h"
+#include "models/Ft8Jt9Version.h"
 #include "models/Ft8ToolConfig.h"
 
 #include <QFont>
+
+#include <functional>
+#include <utility>
 
 class QButtonGroup;
 class QCheckBox;
@@ -86,6 +90,9 @@ private:
     QCheckBox* m_disableClicks{nullptr};
     QLineEdit* m_jt9Path{nullptr};
     QLabel* m_jt9Version{nullptr};     // the WSJT-X release behind that jt9, read-only
+    std::function<void()> m_syncJt9;   // shows it, and what it allows
+    QString m_jt9Asked;                // the program whose release is being read
+    std::pair<QString, Ft8Jt9Version> m_jt9Read;   // the last one read, and its release
     QSpinBox* m_startHz{nullptr};
     QSpinBox* m_endHz{nullptr};
     QLabel* m_rangeError{nullptr};
