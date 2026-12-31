@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 350 touchpoint headers (262 core, 88 models) — 350/350 tagged, 0/350 converted.
+**Totals:** 371 touchpoint headers (262 core, 109 models) — 371/371 tagged, 0/371 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -27,8 +27,8 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/AutomationServer.h` | 3 | ui-support — QLocalServer GUI-automation/test bridge (dumpTree/grab/invoke on QWidgets); dev tooling, stays in gui shell | unconverted |
 | `core/BandStackSettings.h` | 4 | universal — Per-radio band-stack memories (freq/mode/filter/AGC/NB-NR) — canonical radio state; only the XML store is client-side | unconverted |
 | `core/BundledRuntime.h` | 2 | ui-support — Process environment on Linux: keeps the C++ runtime AppRun put on LD_LIBRARY_PATH away from programs the app starts and gives it back to the tree's own binaries; pure client plumbing, no radio state. | unconverted |
-| `core/CallsignInfo.h` | 1 | universal — Callsign lookup result struct (name/QTH/grid, JSON cache form); radio-agnostic spot/logging data. | unconverted |
-| `core/CallsignLookupService.h` | 3 | universal — Orchestrates QRZ/cty.dat callsign lookups + cache; radio-agnostic spot/logging integration. | unconverted |
+| `core/CallsignInfo.h` | 3 | universal — Callsign lookup result struct (name/QTH/grid, JSON cache form); radio-agnostic spot/logging data. | unconverted |
+| `core/CallsignLookupService.h` | 4 | universal — Orchestrates QRZ/cty.dat callsign lookups + cache; radio-agnostic spot/logging integration. | unconverted |
 | `core/CallsignUtils.h` | 2 | universal — Stateless callsign parsing/validation helpers; radio-agnostic. | unconverted |
 | `core/CatPort.h` | 2 | ui-support — CAT server (TCP+PTY, rigctld/TS-2000/FlexCAT dialects) for external apps; desktop integration, needs a home | unconverted |
 | `core/ClientComp.h` | 13 | universal — Client-side TX dynamics DSP (compressor/limiter/drive/phase rotator + GR meters); radio-agnostic engine DSP. | unconverted |
@@ -104,7 +104,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/LpMeterConnection.h` | 4 | peripheral(lp100a) — Direct serial/ser2net client for the TelePost LP-100A digital vector RF wattmeter — a standalone RS-232 instrument with no FlexRadio awareness at all, same precedent as core/AcomConnection.h and core/SpeConnection.h. Poll-only (the meter never pushes), and the transport is commonly shared with other polling clients, so the poll loop is gated rather than free-running. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam. See docs/architecture/lp-100a-wattmeter-design.md. | unconverted |
 | `core/LpMeterProtocol.h` | 1 | peripheral(lp100a) — TelePost LP-100A serial protocol codec for a standalone external wattmeter. Accessory wire code outside the radio-family seam. | unconverted |
 | `core/MacMicPermission.h` | 1 | ui-support — macOS mic permission dialog at app startup; OS permission plumbing, no radio state — belongs in the client app | unconverted |
-| `core/MaidenheadLocator.h` | 5 | ui-support — Header-only Maidenhead grid/lat-lon/distance/bearing math; stateless shared utility, not a protocol surface | unconverted |
+| `core/MaidenheadLocator.h` | 6 | ui-support — Header-only Maidenhead grid/lat-lon/distance/bearing math; stateless shared utility, not a protocol surface | unconverted |
 | `core/MemoryCsvCompat.h` | 1 | vendor(flex) — SmartSDR memory-CSV import/export codec (exact 22-col format); Flex ecosystem interchange, not core protocol. | unconverted |
 | `core/MemoryFieldValues.h` | 3 | mixed(flex) — Canonical memory-channel value lists + sanitizers; concepts universal, wire forms mirror FlexLib protocol | unconverted |
 | `core/MicInputLevel.h` | 1 | universal — Pure policy over a capture device's system input level: whether it can be read, raised and what to propose. No radio family in it. | unconverted |
@@ -140,7 +140,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/PotaClient.h` | 2 | universal — POTA spot poller (api.pota.app) emitting DxSpot frequency/mode spots; radio-agnostic spot feature, no vendor ties. | unconverted |
 | `core/ProfileTransfer.h` | 1 | vendor(flex) — SmartSDR profile package preparation and staged ZIP validation; typed file-transfer requests delegate Flex wire negotiation to the backend. | unconverted |
 | `core/PropForecastClient.h` | 3 | ui-support — Web client fetching NOAA SWPC/hamqsl propagation data for dashboards; no radio state, external integration | unconverted |
-| `core/PskReporterClient.h` | 1 | ui-support — pskreporter.info HTTP/MQTT fetcher for reception reports of our call; external service feed for a map dialog, no radio state | unconverted |
+| `core/PskReporterClient.h` | 3 | ui-support — pskreporter.info HTTP/MQTT fetcher for reception reports of our call; external service feed for a map dialog, no radio state | unconverted |
 | `core/QrzLookupSettings.h` | 1 | ui-support — QRZ credential/settings holder (keychain-backed); client-side settings plumbing, not radio state. | unconverted |
 | `core/QsoRecorder.h` | 1 | universal — QSO WAV recorder gated by MOX using canonical slice freq/mode + audio streams; no vendor protocol ties. | unconverted |
 | `core/QsoRecordingSettings.h` | 1 | ui-support — Client-side persistence for the QSO recorder's processed-RX choice (one nested AppSettings object, Principle V); no radio state. | unconverted |
@@ -195,7 +195,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/ThemeManager.h` | 223 | ui-support — Qt token-based theming singleton (colors/fonts/QSS, theme files, editor hooks) — pure client GUI plumbing, no radio state. | unconverted |
 | `core/ThreadCpuRing.h` | 2 | ui-support — Short host-thread CPU history used by Runtime Monitor peak and sparkline presentation. Diagnostic UI support, not radio state. | unconverted |
 | `core/TimeFrameVoter.h` | 1 | universal — Shared AetherClock time-frame types plus confidence-weighted cross-frame bit voting over a sliding window. Map-agnostic pure DSP/logic — no Qt, no GUI, no vendor ties. | unconverted |
-| `core/TxKeyingMarker.h` | 20 | ui-support — QWidget property marker guarding TX-keying controls from the automation bridge; GUI-shell plumbing, no radio state. | unconverted |
+| `core/TxKeyingMarker.h` | 21 | ui-support — QWidget property marker guarding TX-keying controls from the automation bridge; GUI-shell plumbing, no radio state. | unconverted |
 | `core/TxOffDelaySettings.h` | 2 | ui-support — Client-side persistence for the phone-mode TX off delay (one nested AppSettings object, Principle V). The radio interlock stores key-on delays only, so there is no radio-owned value to defer to; no wire commands or vendor coupling. | unconverted |
 | `core/TxProcessingOwnerView.h` | 2 | universal — The same owner policy asked for the microphone and for TCI voice, for the operator surfaces (TX proc applet, P/CW Source line, EQ applet, AetherTX window). Pure; no family knowledge. | unconverted |
 | `core/TxProcessingPolicy.h` | 1 | universal — Who runs each transmit voice function (off, the radio's modulator, or the AetherTX strip): a pure, family-neutral policy over strip facts and the operator's wishes. Any backend whose modulator has voice stages of its own uses it unchanged. | unconverted |
@@ -298,21 +298,42 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/FlexWaveformModel.h` | 2 | vendor(flex) — Flex waveform/WFP status mirror with typed management intents; the backend encodes commands. | unconverted |
 | `models/Ft8AlertPlayer.h` | 2 | ui-support — FT8/FT4 alert sounds: plays short built-in tones on the desktop's audio output; no radio state. | unconverted |
 | `models/Ft8Alerts.h` | 2 | ui-support — FT8/FT4 alert rules (My Call, CQ, new DXCC ...) deciding which decode sounds an alert; presentation of decodes, no radio state. | unconverted |
+| `models/Ft8CabrilloLog.h` | 2 | universal — The FT8/FT4 contest log and its Cabrillo export: a file beside the ADIF log; radio-agnostic. | unconverted |
+| `models/Ft8CodecInfo.h` | 1 | universal — What a decoder program with wsjt-codec's interface says it can do (asked by running it briefly); decoder support, no radio state. | unconverted |
+| `models/Ft8Contest.h` | 1 | universal — The FT8/FT4 contests' names, exchanges and logging rules (WSJT-X's); radio-agnostic. | unconverted |
 | `models/Ft8DecodeFilter.h` | 2 | universal — WSJT-X decode filters (hide, show-only, CQ only, ignore lists) applied to decoded messages; radio-agnostic. | unconverted |
 | `models/Ft8FalseDecodeFilter.h` | 1 | universal — WSJT-X false-decode checks (ALLCALL7, callsign sanity) on jt9 output; radio-agnostic. | unconverted |
-| `models/Ft8FrequencyList.h` | 2 | universal — FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties. | unconverted |
+| `models/Ft8FrequencyList.h` | 3 | universal — FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties. | unconverted |
 | `models/Ft8Highlighter.h` | 3 | ui-support — Colors decodes by WSJT-X's highlight rules for the tables, waterfall labels and map; presentation, no radio state. | unconverted |
 | `models/Ft8Jt9Version.h` | 2 | universal — Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state. | unconverted |
+| `models/Ft8KeyMap.h` | 1 | ui-support — The FT8/FT4 window's keyboard commands (WSJT-X's): a key in, a command out; no radio state. | unconverted |
+| `models/Ft8Log.h` | 3 | universal — The ADIF record of a QSO, the tool's log file and what the Log QSO window starts with (WSJT-X's rules); radio-agnostic. | unconverted |
+| `models/Ft8LogSecrets.h` | 2 | ui-support — The Cloudlog API key and the eQSL password of the FT8/FT4 window, in the system keychain; no radio state. | unconverted |
+| `models/Ft8LogUploads.h` | 2 | ui-support — Sends a logged QSO to Cloudlog or Wavelog and eQSL.cc; an outbound service, no radio state. | unconverted |
 | `models/Ft8LotwUsers.h` | 2 | ui-support — The LoTW users list (download and lookup) for highlighting; external reference data, no radio state. | unconverted |
 | `models/Ft8MapSelection.h` | 1 | ui-support — Which stations the FT8/FT4 map shows (time span, highlighted or CQs only); presentation, no radio state. | unconverted |
-| `models/Ft8Message.h` | 2 | universal — Parses FT8/FT4 message text (calls, grids, reports, CQ forms); radio-agnostic protocol logic. | unconverted |
-| `models/Ft8Mode.h` | 1 | universal — FT8 and FT4 mode facts (slot length, samples, names); radio-agnostic. | unconverted |
+| `models/Ft8Message.h` | 3 | universal — Parses FT8/FT4 message text (calls, grids, reports, CQ forms); radio-agnostic protocol logic. | unconverted |
+| `models/Ft8Mode.h` | 2 | universal — FT8 and FT4 mode facts (slot length, samples, names); radio-agnostic. | unconverted |
+| `models/Ft8PowerMemory.h` | 1 | ui-support — The FT8/FT4 window's Pwr slider value per band, for transmit and for Tune; an audio level, no radio state. | unconverted |
+| `models/Ft8PskReporterSpotter.h` | 1 | ui-support — Reports the stations the FT8/FT4 window decoded to PSK Reporter; an outbound service, no radio state. | unconverted |
+| `models/Ft8QsoGen.h` | 1 | universal — Makes a QSO's standard FT8/FT4 messages from the calls, grid and report; radio-agnostic. | unconverted |
+| `models/Ft8QsoLogger.h` | 1 | universal — What happens when a QSO is logged: the log files, worked-before and the UDP messages; no radio state. | unconverted |
+| `models/Ft8QsoSequencer.h` | 2 | universal — The FT8/FT4 QSO sequencer: decodes and operator actions in, the next message and requests to enable or stop transmit out. It keys nothing itself; no radio state. | unconverted |
 | `models/Ft8ReceiveModel.h` | 4 | universal — The FT8/FT4 receive model: cuts receive audio into UTC slots, hands them to a decoder (Ft8Decoder), and saves and replays slots. Receive audio arrives through DecoderAudioModel; no transmit path. | unconverted |
 | `models/Ft8ReplayFile.h` | 1 | universal — Reads saved slot .wav files for replay through jt9; radio-agnostic. | unconverted |
+| `models/Ft8Respond.h` | 2 | universal — The CQ response choices (None, First, Max Dist, Max dB, Min dB, New Ones); radio-agnostic. | unconverted |
 | `models/Ft8RxPaneRule.h` | 1 | ui-support — Which decodes the RX/QSO pane shows; presentation, no radio state. | unconverted |
 | `models/Ft8Saver.h` | 2 | universal — Writes ALL.TXT and the slot .wav files, and removes old ones; radio-agnostic record keeping. | unconverted |
-| `models/Ft8ToolConfig.h` | 3 | ui-support — The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state. | unconverted |
+| `models/Ft8StdMessages.h` | 1 | universal — FT8/FT4 message text rules (standard and compound calls, free text); radio-agnostic protocol logic. | unconverted |
+| `models/Ft8ToolConfig.h` | 6 | ui-support — The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state. | unconverted |
+| `models/Ft8TxController.h` | 5 | universal — Keys FT8/FT4 overs and Tune. Reaches the radio only through RadioModel's generated-transmit route and TxController, as the WSPR beacon does; no wire commands of its own. | unconverted |
+| `models/Ft8TxEncoder.h` | 1 | universal — Message text to FT8/FT4 channel symbols, or why it can't be sent; radio-agnostic. | unconverted |
+| `models/Ft8TxLevel.h` | 1 | universal — The Pwr slider's attenuation as an audio level; radio-agnostic. | unconverted |
+| `models/Ft8TxTiming.h` | 1 | universal — When an FT8/FT4 over keys and unkeys in its UTC slot, and the Tx watchdog; pure time arithmetic. | unconverted |
+| `models/Ft8UdpMessages.h` | 1 | universal — The WSJT-X UDP message layouts as bytes; no sockets, radio-agnostic. | unconverted |
+| `models/Ft8UdpServer.h` | 2 | ui-support — The FT8/FT4 window as a WSJT-X UDP client for GridTracker, JTAlert and the like; decodes out, a few window requests in, no radio state. | unconverted |
 | `models/Ft8WsjtxCredit.h` | 1 | ui-support — WSJT-X's copyright notice and the short credit shown in the FT8/FT4 window; text only. | unconverted |
+| `models/Ft8WsjtxImport.h` | 1 | ui-support — Which settings of a WSJT-X.ini the FT8/FT4 tool's settings window can take over; reads a copy of that file, no radio state. | unconverted |
 | `models/GreenHeronModel.h` | 1 | peripheral(greenheron) — Green Heron "Everyware" client — antenna switches and rotator on one connection to a standalone accessory served by a PC-side Everyware server over direct TCP (default port 10000), reached by an operator-entered address with no discovery and no radio awareness at all; works with any radio or none. Same precedent as models/AntennaGeniusModel.h and core/AcomConnection.h. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam. Protocol determined by observing traffic on the wire (Principle IV); see docs/green-heron-everyware.md. | unconverted |
 | `models/HfGatewayModemModel.h` | 1 | universal — Receive-only external modem status, monitoring and configuration for AetherModem. The model owns the host-port client and exposes no radio or transmit control. | unconverted |
 | `models/Kat500Model.h` | 4 | peripheral(elecraft) — Typed model facade for the independent Elecraft KAT500 serial/raw-TCP tuner, with confirmed operating/configuration state and bounded maintenance operations. No radio-family wire or carrier commands are exposed to GUI. | unconverted |

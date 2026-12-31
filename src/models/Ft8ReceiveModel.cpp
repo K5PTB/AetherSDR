@@ -5,6 +5,8 @@
 
 #include "BandSettings.h"
 #include "DecoderAudioModel.h"
+#include "Ft8Contest.h"
+#include "Ft8CodecDecoder.h"
 #include "Ft8Jt9Decoder.h"
 #include "Ft8Message.h"
 #include "Ft8ReplayFile.h"
@@ -120,8 +122,12 @@ struct Ft8ReceiveModel::Impl {
     RadioModel& radio;
     std::unique_ptr<DecoderAudioModel> audio;
     QPointer<SliceModel> slice;
+    QString sessionGrid;   // a UDP Location request
 
     std::unique_ptr<Ft8Decoder> decoder;
+    bool ownDecoder = true;                 // made here, by the chosen program; a test brings its own
+    bool codec = false;                     // it is an Ft8CodecDecoder
+    std::function<Ft8QsoState()> qsoSource;
     bool running = false;
 
     std::unique_ptr<Resampler> resampler;   // 24 kHz -> 12 kHz
@@ -144,6 +150,8 @@ struct Ft8ReceiveModel::Impl {
     QString band;
     double passStart = 0.0;    // seconds into its slot when the running pass began
 
+    // The transmit engine has asked the radio to key (setTxActive): the slot is ours.
+    bool txActive = false;
     // A replay of saved slot files (File > Open). While it is on, the live audio is not
     // decoded; each file is fed through ingest() as if its slot had just been heard.
     struct Replay {
@@ -223,6 +231,7 @@ struct Ft8ReceiveModel::Impl {
 Ft8ReceiveModel::Ft8ReceiveModel(RadioModel& radio, std::unique_ptr<Ft8Decoder> decoder, QObject* parent)
     : QObject(parent), m(std::make_unique<Impl>(radio))
 {
+    m->ownDecoder = !decoder;
     m->decoder = decoder ? std::move(decoder) : std::make_unique<Ft8Jt9Decoder>();
     qRegisterMetaType<Ft8Decode>();
     Impl& d = *m;
@@ -238,15 +247,7 @@ Ft8ReceiveModel::Ft8ReceiveModel(RadioModel& radio, std::unique_ptr<Ft8Decoder> 
         qCInfo(lcFt8) << "audio route status" << int(m->audio->routeStatus())
                          << "(0 inactive, 1 shared RX mix, 2 DAX unavailable, 3 DAX/native)";
     });
-    connect(d.decoder.get(), &Ft8Decoder::problem, this, &Ft8ReceiveModel::statusChanged);
-    connect(d.decoder.get(), &Ft8Decoder::runningChanged, this, &Ft8ReceiveModel::onDecoderRunning);
-    connect(d.decoder.get(), &Ft8Decoder::passStarted, this, [this](const Ft8DecoderSlot& slot, int) {
-        m->passStart = double(m->clockMs() - slot.startMs) / 1000.0;
-        emit decodingChanged(true);
-    });
-    connect(d.decoder.get(), &Ft8Decoder::decoded, this, &Ft8ReceiveModel::onDecoded);
-    connect(d.decoder.get(), &Ft8Decoder::passFinished, this, &Ft8ReceiveModel::onPassFinished);
-    connect(d.decoder.get(), &Ft8Decoder::idle, this, &Ft8ReceiveModel::onDecoderIdle);
+    connectDecoder();
     d.decoder->setSettings(decoderSettings());
     d.cleanupTimer = new QTimer(this);
     d.cleanupTimer->setInterval(kDayMs);
@@ -261,6 +262,20 @@ Ft8ReceiveModel::~Ft8ReceiveModel()
 {
     stop();
     m->audio.reset();
+}
+
+void Ft8ReceiveModel::connectDecoder()
+{
+    Impl& d = *m;
+    connect(d.decoder.get(), &Ft8Decoder::problem, this, &Ft8ReceiveModel::statusChanged);
+    connect(d.decoder.get(), &Ft8Decoder::runningChanged, this, &Ft8ReceiveModel::onDecoderRunning);
+    connect(d.decoder.get(), &Ft8Decoder::passStarted, this, [this](const Ft8DecoderSlot& slot, int) {
+        m->passStart = double(m->clockMs() - slot.startMs) / 1000.0;
+        emit decodingChanged(true);
+    });
+    connect(d.decoder.get(), &Ft8Decoder::decoded, this, &Ft8ReceiveModel::onDecoded);
+    connect(d.decoder.get(), &Ft8Decoder::passFinished, this, &Ft8ReceiveModel::onPassFinished);
+    connect(d.decoder.get(), &Ft8Decoder::idle, this, &Ft8ReceiveModel::onDecoderIdle);
 }
 
 bool Ft8ReceiveModel::isRunning() const { return m->running; }
@@ -284,6 +299,11 @@ Ft8DecoderSettings Ft8ReceiveModel::decoderSettings() const
     s.highHz = c.waterfall.endHz;
     s.myCall = myCall();
     s.myGrid = myGrid();
+    s.expectedExchange = Ft8Contest::nexpDecode(Ft8Contest::activity(c.contest));
+    if (ft8Hound(c.contest, Ft8ModeInfo::fromName(c.decoder.mode))) {
+        s.expectedExchange = kFt8HoundId;                                         // mainwindow.cpp:5495
+        if (!c.contest.houndRxAll) s.highHz = std::min(s.highHz, 1000);           // 5437: the Fox is below, other Hounds above
+    }
     s.multithread = c.decoder.multithread;
     return s;
 }
@@ -339,14 +359,42 @@ void Ft8ReceiveModel::blockLevel(const qint16* x, int n, float* pxDb, float* pxM
     *pxMaxDb = peak > 0 ? float(20.0 * std::log10(double(peak))) : 0.0f;
 }
 
+void Ft8ReceiveModel::setQsoSource(std::function<Ft8QsoState()> source)
+{
+    m->qsoSource = std::move(source);
+    m->decoder->setQsoSource(m->qsoSource);
+}
+
 bool Ft8ReceiveModel::isTransmitting() const { return m->radio.transmitModel().isTransmitting(); }
+bool Ft8ReceiveModel::isRadioConnected() const { return m->radio.isConnected(); }
+
+// The radio reports its transmit state a few hundred ms after the key, and a late start (up to 75% into
+// the slot) can key close to the first decode stage; the engine's own request is the earlier word.
+// Once set, the slot in progress is skipped (skipSlot stays set to the slot's end), and so is the next one
+// if it is still on when that slot starts, exactly as for a radio-reported transmission.
+void Ft8ReceiveModel::setTxActive(bool on)
+{
+    m->txActive = on;
+    // Keyed at a slot start, the audio is still 50-80 ms into the slot before, which was heard whole: only the slot
+    // the clock is in is marked here; a new one is marked when its first audio arrives while txActive (onAudio).
+    if (on && m->clockMs() < m->slotStartMs + Ft8ModeInfo::slotMs(m->mode)) m->markSkip(QStringLiteral("transmitting"));
+}
+
+bool Ft8ReceiveModel::isTxActive() const { return m->txActive; }
 
 QString Ft8ReceiveModel::myCall() const { return m->config.station.myCall; }
 
 bool Ft8ReceiveModel::isDecoding() const { return m->decoder->isBusy(); }
 
+void Ft8ReceiveModel::setSessionGrid(const QString& grid)
+{
+    m->sessionGrid = grid.trimmed();
+    m->decoder->setSettings(decoderSettings());
+}
+
 QString Ft8ReceiveModel::myGrid() const
 {
+    if (!m->sessionGrid.isEmpty()) return m->sessionGrid.left(6).toUpper();
     QString grid;
     if (m->config.station.autoGrid) grid = m->radio.gpsGrid().trimmed();
     if (grid.isEmpty()) grid = m->config.station.myGrid;
@@ -368,6 +416,15 @@ QString Ft8ReceiveModel::jt9Path() const
 
 bool Ft8ReceiveModel::start()
 {
+    // jt9 and wsjt-codec's interface need different drivers. The program changes only here, as the settings say.
+    const bool codec = !ft8IsJt9(m->config.decoder.jt9Path);
+    if (m->ownDecoder && codec != m->codec && !m->running) {
+        if (codec) m->decoder = std::make_unique<Ft8CodecDecoder>();
+        else m->decoder = std::make_unique<Ft8Jt9Decoder>();
+        m->codec = codec;
+        connectDecoder();
+        m->decoder->setQsoSource(m->qsoSource);
+    }
     m->decoder->setSettings(decoderSettings());
     return m->decoder->start();
 }
@@ -490,7 +547,7 @@ void Ft8ReceiveModel::ingest(const float* out, int n, qint64 captureMs, qint64 p
         if (replayed) { d.seen.clear(); }
         d.decoder->beginSlot({d.slotStartMs, d.mode, d.dialMhz, d.band, replayed});
         const bool late = !replayed && heard.late;
-        const bool tx = d.radio.transmitModel().isTransmitting();
+        const bool tx = d.txActive || d.radio.transmitModel().isTransmitting();
         d.skipSlot = late || tx;
         if (d.skipSlot) d.decoder->dropSlot();
         // A replayed slot's audio is not the receive stream's: it is never saved as a .wav.
@@ -520,7 +577,7 @@ void Ft8ReceiveModel::ingest(const float* out, int n, qint64 captureMs, qint64 p
         }
         emit slotStarted(d.nutc, d.band, d.dialMhz, !d.skipSlot);
     }
-    if (d.radio.transmitModel().isTransmitting()) d.markSkip(QStringLiteral("transmitting"));
+    if (d.txActive || d.radio.transmitModel().isTransmitting()) d.markSkip(QStringLiteral("transmitting"));
 
     const int take = std::min(n, Ft8ModeInfo::slotSamples(d.mode) - d.kin);
     for (int i = 0; i < take; ++i) {
@@ -624,6 +681,18 @@ void Ft8ReceiveModel::saveDecode(const Ft8Decode& decode)
     });
 }
 
+void Ft8ReceiveModel::saveTransmitted(const QString& message, int txHz, double dialMhz)
+{
+    Impl& d = *m;
+    const qint64 now = nowMs();   // the wall clock: a replay never transmits
+    const QString name = Ft8Saver::allTxtFileName(d.config.saving.allTxt, now);
+    if (name.isEmpty() || message.trimmed().isEmpty()) return;
+    queueWrite([dir = Ft8Saver::allTxtDir(d.config.saving), name,
+                line = Ft8Saver::allTxtTxLine(now, dialMhz, txHz, message.trimmed(), Ft8ModeInfo::name(d.mode))] {
+        return Ft8Saver::appendLine(dir, name, line);
+    });
+}
+
 void Ft8ReceiveModel::onDecoded(const Ft8DecoderSlot& slot, int pass, const Ft8DecodedMessage& message)
 {
     // Passes are serialized. A late pass still belongs to its original slot.
@@ -676,7 +745,7 @@ bool Ft8ReceiveModel::startReplay(const QStringList& files, QString* error)
     if (!d.running) return refuse(tr("FT8 is not running: close and reopen the window to start decoding"));
     if (d.replay.active()) return refuse(tr("a replay is already running"));
     if (files.isEmpty()) return refuse(tr("no files to replay"));
-    if (d.radio.transmitModel().isTransmitting()) return refuse(tr("transmitting"));
+    if (d.txActive || d.radio.transmitModel().isTransmitting()) return refuse(tr("transmitting"));
     for (const QString& f : files) {
         qint64 ms = 0;
         if (!Ft8Replay::parseName(QFileInfo(f).fileName(), &ms))

@@ -63,6 +63,7 @@ public:
     void setCityLightsVisible(bool visible);
     void setCityLightsImage(const QImage& image, const QRectF& bounds);
     void setBasemapDarkEnabled(bool enabled);
+    void setMarkerDoubleClickEnabled(bool enabled) { m_markerDoubleClick = enabled; }   // as MapView's
     void setBasemapBrightness(int percent);
     void setCityLightsBrightness(int percent);
     void setCityLightsFaintLights(int percent);
@@ -95,6 +96,7 @@ signals:
     // As in MapView. Clicks beside the globe do not count.
     void mapClicked(double lat, double lon);
     void mapDoubleClicked();
+    void markerDoubleClicked(const GlobeMapView::Marker& marker);
     void rendererUnavailable(const QString& reason);
     void weatherRadarProvidersChanged(int providers);
     void weatherRadarFrameLoaded(const QDateTime& frameTime);
@@ -301,6 +303,7 @@ private:
     QVector<Marker> m_markers;
     QVector<ProjectedMarker> m_projectedMarkers;
     int m_hoverMarker{-1};
+    bool m_markerDoubleClick{false};
     bool m_pathsVisible{true};
     bool m_basemapDarkEnabled{false};
     int m_basemapBrightness{100};

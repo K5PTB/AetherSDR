@@ -459,6 +459,15 @@ bool MapView::eventFilter(QObject* watched, QEvent* event)
             }
             // Viewport pixels → scene/projection coordinates for the hit test.
             showHoverTooltip(m_map->geoView()->mapToScene(me->pos()));
+        } else if (event->type() == QEvent::MouseButtonDblClick && m_markerDoubleClick
+                   && event->spontaneous() && m_markerBatch != nullptr) {
+            const auto* me = static_cast<QMouseEvent*>(event);
+            const int index = me->button() == Qt::LeftButton
+                ? m_markerBatch->markerAt(m_map->geoView()->mapToScene(me->pos())) : -1;
+            if (index >= 0) {
+                emit markerDoubleClicked(m_markerBatch->marker(index));
+                return true;
+            }
         } else if (event->type() == QEvent::Leave) {
             m_hoverMarkerIndex = -1;
             m_hoverCard->hide();

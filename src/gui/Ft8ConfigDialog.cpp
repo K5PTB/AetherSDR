@@ -6,22 +6,30 @@
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
 #include "Ft8ConfigStyle.h"
+#include "Ft8ImportDialog.h"
 #include "FramelessResizer.h"
 #include "ModemChrome.h"
 #include "core/AppSettings.h"
 #include "core/CtyDatParser.h"
 #include "core/DxccColorProvider.h"
 #include "core/ThemeManager.h"
+#include "models/Ft8Contest.h"
 #include "models/Ft8AlertPlayer.h"
 #include "models/Ft8Alerts.h"
 #include "models/Ft8DecodeFilter.h"
 #include "models/Ft8FrequencyList.h"
 #include "models/Ft8Highlighter.h"
 #include "models/Ft8ReceiveModel.h"
+#include "models/Ft8CodecInfo.h"
 #include "models/Ft8Jt9Version.h"
+#include "models/Ft8LogSecrets.h"
+#include "models/Ft8LogUploads.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8Message.h"
+#include "models/Ft8Respond.h"
 #include "models/Ft8Saver.h"
+#include "models/Ft8TxEncoder.h"
+#include "models/Ft8UdpServer.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -31,6 +39,7 @@
 #include <QFormLayout>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -39,13 +48,16 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHostAddress>
 #include <QIcon>
 #include <QLabel>
+#include <QSignalBlocker>
 #include <QPainter>
 #include <QPixmap>
 #include <QLineEdit>
 #include <QLocale>
 #include <QListWidget>
+#include <QNetworkInterface>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
@@ -284,7 +296,7 @@ bool gridOk(const QString& g)
 Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& radioCall,
                                  const QString& gpsGrid, QWidget* parent,
                                  DxccColorProvider* dxcc, Ft8LotwUsers* lotw, const CtyDatParser* cty,
-                                 Ft8AlertPlayer* alertPlayer)
+                                 Ft8AlertPlayer* alertPlayer, Ft8LogSecrets* secrets)
     : CanonWindow(QStringLiteral("FT8/FT4 Settings"), parent)
     , m_result(current)
     , m_original(current)
@@ -294,6 +306,7 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& ra
     , m_lotw(lotw)
     , m_cty(cty ? cty : (dxcc ? dxcc->ctyParser() : nullptr))
     , m_alertPlayer(alertPlayer)
+    , m_secrets(secrets)
 {
     setObjectName(QStringLiteral("Ft8ConfigDialog"));
     setAccessibleName(tr("FT8/FT4 Settings"));
@@ -349,6 +362,7 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& ra
         if (!item || item->data(0, Qt::UserRole).isNull()) return;
         m_pages->setCurrentIndex(item->data(0, Qt::UserRole).toInt());
         m_pageTitle->setText(item->data(0, Qt::UserRole + 2).toString());
+        if (item == m_loggingPage && m_secrets) m_secrets->whenLoaded(this, [this] { fillSecrets(); });
     });
     connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {
         const QString needle = text.trimmed().toLower();
@@ -375,6 +389,11 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& ra
     buildPages();
 
     auto* buttons = new QHBoxLayout;
+    auto* import = plainButton(tr("Import from WSJT-X..."));
+    import->setObjectName(QStringLiteral("ft8CfgImport"));
+    import->setToolTip(tr("Choose settings from WSJT-X's own. Nothing changes until you press OK here."));
+    connect(import, &QPushButton::clicked, this, [this] { openImport(); });
+    buttons->addWidget(import);
     buttons->addStretch(1);
     auto* cancel = plainButton(tr("Cancel"));
     cancel->setObjectName(QStringLiteral("ft8CfgCancel"));
@@ -386,6 +405,60 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& ra
     layout->addLayout(buttons);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);   // Escape does the same
     connect(ok, &QPushButton::clicked, this, &Ft8ConfigDialog::onOk);
+}
+
+// The pages again, from `c`. Their controls belong to them; the secrets typed so far and the page shown stay.
+void Ft8ConfigDialog::rebuildPages(const Ft8ToolConfig& c)
+{
+    m_result = c;
+    const QString shown = m_pageTitle->text();
+    const bool filled = m_cloudKey->isEnabled();
+    const QString key = m_cloudKey->text(), password = m_eqslPassword->text();
+    m_nav->clear();
+    m_firstMatch = nullptr;
+    m_filterHl.clear();
+    m_hideContinents.clear();
+    m_alertCategories.clear();
+    while (QWidget* page = m_pages->widget(0)) delete page;
+    buildPages();
+    if (filled) {
+        fillSecrets();
+        m_cloudKey->setText(key);
+        m_eqslPassword->setText(password);
+    }
+    const auto pages = m_nav->findItems(shown, Qt::MatchExactly | Qt::MatchRecursive);
+    if (!pages.isEmpty()) m_nav->setCurrentItem(pages.first());
+    // A search hides pages of the list: the new list again.
+    auto* search = findChild<QLineEdit*>(QStringLiteral("ft8CfgSearch"));
+    emit search->textChanged(search->text());
+}
+
+void Ft8ConfigDialog::openImport(const QString& path)
+{
+    m_freqError->clear();
+    Ft8ToolConfig now;
+    QString tableError;
+    if (!gather(&now, &tableError)) {
+        fail(m_frequenciesPage, m_freqError, tableError, m_freqTable);
+        return;
+    }
+    now.normalize();
+    auto* dialog = new Ft8ImportDialog(now, m_secrets != nullptr, path.isEmpty() ? Ft8WsjtxImport::defaultPath() : path, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    connect(dialog, &QDialog::accepted, this, [this, dialog, now] {
+        Ft8ToolConfig c = now;
+        const Ft8WsjtxImport::Secrets secrets = Ft8WsjtxImport::apply(c, dialog->chosen());
+        c.normalize();
+        rebuildPages(c);
+        if (!secrets.cloudlogApiKey && !secrets.eqslPassword) return;
+        m_secrets->whenLoaded(this, [this, secrets] {
+            fillSecrets();
+            if (secrets.cloudlogApiKey) m_cloudKey->setText(*secrets.cloudlogApiKey);
+            if (secrets.eqslPassword) m_eqslPassword->setText(*secrets.eqslPassword);
+        });
+    });
+    dialog->show();
 }
 
 // Builds every page and the navigation from m_result.
@@ -426,11 +499,24 @@ void Ft8ConfigDialog::buildPages()
                            QStringLiteral("alert audio sound tone voice test new dxcc grid continent zone wanted my call cq"),
                            buildAlertsPage());
     m_frequenciesPage = addPage(operating, tr("Frequencies"),
-                                QStringLiteral("frequency frequencies band mode working reset defaults"),
+                                QStringLiteral("frequency frequencies band mode working antenna station information reset defaults"),
                                 buildFrequenciesPage());
+    addPage(operating, tr("Transmit"),
+            QStringLiteral("transmit tx watchdog tune sequencing delay power monitor last used frequency"),
+            buildTransmitPage());
+    addPage(operating, tr("Tx Macros"), QStringLiteral("macro message free text tx5 73"), buildMacrosPage());
+    m_contestPage = addPage(operating, tr("Special Operating Activity"),
+                            QStringLiteral("special activity contest field day roundup na vhf eu vhf ww digi arrl digi cabrillo exchange serial name hound fox dxpedition"),
+                            buildContestPage());
     m_savingPage = addPage(reporting, tr("Saving"),
                            QStringLiteral("save saving wav audio all.txt directory folder files remove split yearly monthly"),
                            buildSavingPage());
+    m_loggingPage = addPage(reporting, tr("Logging"),
+                            QStringLiteral("log qso adif cloudlog wavelog eqsl upload n1mm udp prompt automatically contest op call operator grid zz00 comments"),
+                            buildLoggingPage());
+    m_networkPage = addPage(reporting, tr("Network Services"),
+                            QStringLiteral("network services udp server port multicast ttl interface accept requests notify gridtracker jtalert psk reporter"),
+                            buildNetworkPage());
 
     m_nav->expandAll();
     m_nav->setCurrentItem(m_stationPage);
@@ -491,7 +577,7 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     QVBoxLayout* v = nullptr;
     QGroupBox* decode = makeGroup(tr("Decode"), &v);
     auto* row = new QHBoxLayout;
-    m_depth = new QButtonGroup(this);
+    m_depth = new QButtonGroup(decode);
     const char* names[] = {"Fast", "Normal", "Deep"};
     for (int i = 0; i < 3; ++i) {
         auto* r = new QRadioButton(tr(names[i]));
@@ -525,6 +611,13 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
                                    "(Alt+click still does)."));
     m_disableClicks->setChecked(m_result.decoder.disableWaterfallClicks);
     v->addWidget(m_disableClicks);
+    m_labelDoubleClick = new QCheckBox(tr("Double-click a callsign on the waterfall or a station on the map to call it"));
+    m_labelDoubleClick->setObjectName(QStringLiteral("ft8CfgLabelDoubleClick"));
+    m_labelDoubleClick->setToolTip(tr("As a double-click on its Band activity line: DX Call, the messages and the offsets; "
+                                      "Enable TX only if \"Double-click on call sets Tx enable\" is on. "
+                                      "Not while clicks on the waterfall are disabled."));
+    m_labelDoubleClick->setChecked(m_result.decoder.labelDoubleClick);
+    v->addWidget(m_labelDoubleClick);
     v->addWidget(hint(tr("WSJT-X: Decode menu")));
 
     QVBoxLayout* pv = nullptr;
@@ -536,8 +629,10 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     auto* browse = plainButton(tr("Browse..."));
     browse->setObjectName(QStringLiteral("ft8CfgJt9Browse"));
     connect(browse, &QPushButton::clicked, this, [this] {
-        const QString f = QFileDialog::getOpenFileName(this, tr("jt9 program"), m_jt9Path->text());
-        if (!f.isEmpty()) m_jt9Path->setText(f);
+        const QString f = QFileDialog::getOpenFileName(this, tr("Decoder program"), m_jt9Path->text());
+        if (f.isEmpty()) return;
+        m_jt9Path->setText(f);
+        emit m_jt9Path->editingFinished();
     });
     m_jt9Version = new QLabel;
     m_jt9Version->setObjectName(QStringLiteral("ft8CfgJt9Version"));
@@ -608,11 +703,24 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
     // The jt9 in use: the typed path, else the platform default. Its WSJT-X release gates the group:
     // below 3.0.2, or unknown, the options are disabled and a stored "on" stays as it is.
     const auto syncMt = [this](const Ft8Jt9Version& v) {
+        QString jt9 = m_jt9Path->text().trimmed();
+        if (jt9.isEmpty()) jt9 = Ft8ReceiveModel::defaultJt9Path();
+        const bool isJt9 = ft8IsJt9(jt9);
+        const Ft8CodecInfo codec = isJt9 ? Ft8CodecInfo() : Ft8CodecInfo::known(jt9);
         const QString release = v.valid() ? tr("WSJT-X %1").arg(v.text()) : tr("WSJT-X version not known");
         m_jt9Version->setText(v.supported() ? release
                                             : tr("%1: not supported (use WSJT-X %2)").arg(release, Ft8Jt9Version::supportedText()));
-        const bool allowed = v.supportsMultithread();
+        if (!isJt9) {
+            QStringList can;
+            if (codec.decodes(Ft8Mode::Ft8)) can.append(QStringLiteral("FT8"));
+            if (codec.decodes(Ft8Mode::Ft4)) can.append(QStringLiteral("FT4"));
+            m_jt9Version->setText(!codec.valid() ? tr("Not a decoder the FT8 window knows")
+                                  : codec.streams ? tr("%1 (%2)").arg(codec.text(), can.join(QStringLiteral(", ")))
+                                  : tr("%1 (%2), no early decodes").arg(codec.text(), can.join(QStringLiteral(", "))));
+        }
+        const bool allowed = isJt9 ? v.supportsMultithread() : codec.multithread;
         const QString why = allowed ? QString()
+            : !isJt9 ? tr("This decoder has no multithreaded FT8 decoder")
             : v.valid() ? tr("Needs WSJT-X 3.0.2; this jt9 is %1").arg(v.text())
                         : tr("Needs WSJT-X 3.0.2; this jt9's version could not be read");
         const bool on = m_mtEnabled->isChecked();
@@ -638,6 +746,16 @@ QWidget* Ft8ConfigDialog::buildDecoderPage()
         const QFileInfo file(jt9);
         const QString name = file.fileName().toLower();
         syncMt({});
+        if (file.isFile() && !ft8IsJt9(jt9)) {
+            // A program that isn't jt9 is run to ask what it is. The answer is kept: syncMt reads it.
+            auto* asked = new QFutureWatcher<Ft8CodecInfo>(this);
+            connect(asked, &QFutureWatcher<Ft8CodecInfo>::finished, this, [this, asked, input, syncMt] {
+                asked->deleteLater();
+                if (input == m_jt9Path->text().trimmed()) { syncMt({}); }
+            });
+            asked->setFuture(QtConcurrent::run([jt9] { return Ft8CodecInfo::detect(jt9); }));
+            return;
+        }
         if (!file.isFile() || (name != QLatin1String("jt9") && name != QLatin1String("jt9.exe"))) { return; }
         auto* watcher = new QFutureWatcher<Ft8Jt9Version>(this);
         connect(watcher, &QFutureWatcher<Ft8Jt9Version>::finished, this, [this, watcher, input, syncMt] {
@@ -686,6 +804,9 @@ QWidget* Ft8ConfigDialog::buildDecodeListsPage()
     for (QWidget* w : {static_cast<QWidget*>(m_showDxcc), static_cast<QWidget*>(m_insertBlank),
                        static_cast<QWidget*>(m_detailedBlank), static_cast<QWidget*>(m_fromTop)})
         v->addWidget(w);
+    m_txToRxPane = check("ft8CfgTxToRxPane", tr("Tx messages to Rx frequency window"), d.txToRxPane,
+                         tr("Each message sent is shown in the Rx Frequency pane, in the Transmitted message color."));
+    v->addWidget(m_txToRxPane);
     for (QWidget* w : {static_cast<QWidget*>(m_principalPrefix), static_cast<QWidget*>(m_dxccAll),
                        static_cast<QWidget*>(m_miles)})
         v->addWidget(w);
@@ -879,6 +1000,12 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
     adifPath->setPlaceholderText(tr("No ADIF log chosen: every New rule reads as new"));
     lv->addWidget(formRow(tr("ADIF log:"), adifPath));
     lv->addWidget(hint(tr("Chosen in Settings > SpotHub... > Display (the log the spot colors use).")));
+    m_addToAppLog = new QCheckBox(tr("Add QSOs logged here to this ADIF log"));
+    m_addToAppLog->setObjectName(QStringLiteral("ft8CfgAddToAppLog"));
+    m_addToAppLog->setChecked(m_result.logging.addToAppLog);
+    m_addToAppLog->setToolTip(tr("Not in WSJT-X. Keeps the highlights and the spot colors current without exporting your log "
+                                 "again. A QSO always goes to this window's own log (wsjtx_log.adi) as well."));
+    lv->addWidget(m_addToAppLog);
     auto* logRow = new QHBoxLayout;
     auto* rescan = plainButton(tr("Rescan ADIF Log"));
     rescan->setObjectName(QStringLiteral("ft8CfgRescan"));
@@ -892,8 +1019,8 @@ QWidget* Ft8ConfigDialog::buildColorsPage()
             logStatus->setText(tr("%1 QSOs / %2 entities").arg(qsos).arg(entities));
         };
         showCounts(m_dxcc->qsoCount(), m_dxcc->entityCount());
-        connect(m_dxcc, &DxccColorProvider::importStarted, this, [logStatus] { logStatus->setText(tr("Updating...")); });
-        connect(m_dxcc, &DxccColorProvider::importFinished, this, showCounts);
+        connect(m_dxcc, &DxccColorProvider::importStarted, logStatus, [logStatus] { logStatus->setText(tr("Updating...")); });
+        connect(m_dxcc, &DxccColorProvider::importFinished, logStatus, showCounts);
         connect(rescan, &QPushButton::clicked, this, [this, adifPath, logStatus] {
             if (adifPath->text().isEmpty()) {
                 logStatus->setText(tr("Choose a log in Settings > SpotHub... > Display first."));
@@ -1105,6 +1232,11 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
     m_twoDays = check("ft8CfgTwoDays",
                       tr("Quick filters: \"worked today and yesterday\" instead of \"worked today\" (UTC)"), f.twoDays);
     lv->addWidget(m_twoDays);
+    m_forWaitAndPounce = check("ft8CfgFiltersForWait", tr("Use filters for Wait and Pounce, CQ: First, etc. only"),
+                               f.forWaitAndPounceOnly,
+                               tr("A filtered decode stays in the Band activity list, the map and the waterfall; "
+                                  "the filters only keep it out of CQ: First, Max Dist, Max dB, Min dB and pounce."));
+    lv->addWidget(m_forWaitAndPounce);
 
     QVBoxLayout* tv = nullptr;
     QGroupBox* territories = makeGroup(tr("Territories 1-4"), &tv);
@@ -1195,7 +1327,18 @@ QWidget* Ft8ConfigDialog::buildFiltersPage()
     m_ignoreList = makeListEditor("ft8CfgIgnoreList", tr("Ignore List"), f.ignoreList).list;
     iv->addWidget(m_ignoreList->parentWidget());
 
-    return scrollPage({lists, territories, show, hide, highlight, ignore});
+    QVBoxLayout* nv = nullptr;
+    QGroupBox* ignoreStations = makeGroup(tr("Ignore stations"), &nv);
+    nv->addWidget(hint(tr("A station that matches is never picked by CQ: First, Max Dist, Max dB, Min dB, New Ones "
+                          "or pounce. It stays on screen (Hide stations above is the other way to lose it).")));
+    m_ignoreWorkedBand = check("ft8CfgIgnoreWorkedBand", tr("worked before on band"), f.ignoreWorkedBand,
+                               tr("Only while Enable Tx or pounce is on, as in WSJT-X. From the ADIF log."));
+    m_ignoreWorkedToday = check("ft8CfgIgnoreWorkedToday", tr("worked today or yesterday"), f.ignoreWorkedToday,
+                                tr("Today; with the quick filter above also yesterday. UTC dates of the ADIF log."));
+    m_ignoreIgnored = check("ft8CfgIgnoreIgnored", tr("from the Ignore List"), f.ignoreIgnored);
+    for (QCheckBox* c : {m_ignoreWorkedBand, m_ignoreWorkedToday, m_ignoreIgnored}) nv->addWidget(c);
+
+    return scrollPage({lists, territories, show, hide, highlight, ignore, ignoreStations});
 }
 
 // RECEIVE > Alerts. The categories are WSJT-X's (Configuration.ui), and the checks and the Wanted
@@ -1293,6 +1436,7 @@ QWidget* Ft8ConfigDialog::buildWaterfallPage()
 
 namespace {
 
+enum StationColumn { ColBand, ColAntenna };
 enum FrequencyColumn { ColMode, ColFrequency, ColRegion, ColDescription, ColSource, ColStart, ColEnd,
                        ColPreferred, ColFrequencyCount };
 
@@ -1438,7 +1582,44 @@ QWidget* Ft8ConfigDialog::buildFrequenciesPage()
         applyFrequencyFilter();
     });
 
-    return scrollPage({working});
+    QVBoxLayout* sv = nullptr;
+    QGroupBox* stationBox = makeGroup(tr("Station Information"), &sv);
+    sv->addWidget(hint(tr("The antenna in use on each band, for your reports to PSK Reporter.")));
+    m_stationTable = makeEditTable("ft8CfgStationTable", {tr("Band"), tr("Antenna description")});
+    m_stationTable->setMinimumHeight(140);
+    m_stationTable->setColumnWidth(ColBand, 100);
+    for (const Ft8StationItem& st : m_result.frequencies.stations) addStationRow(st);
+    sv->addWidget(m_stationTable);
+    auto* stationButtons = new QHBoxLayout;
+    QPushButton* addStation = plainButton(tr("Add"));
+    addStation->setObjectName(QStringLiteral("ft8CfgStationAdd"));
+    QPushButton* delStation = plainButton(tr("Delete"));
+    delStation->setObjectName(QStringLiteral("ft8CfgStationDelete"));
+    stationButtons->addWidget(addStation);
+    stationButtons->addWidget(delStation);
+    stationButtons->addStretch(1);
+    sv->addLayout(stationButtons);
+    connect(addStation, &QPushButton::clicked, this, [this] {
+        addStationRow({QStringLiteral("20m"), QString()});
+        const int row = m_stationTable->rowCount() - 1;
+        m_stationTable->setCurrentCell(row, ColAntenna);
+        m_stationTable->editItem(m_stationTable->item(row, ColAntenna));
+    });
+    connect(delStation, &QPushButton::clicked, this, [this] {
+        for (int row : rowsToDelete(m_stationTable)) m_stationTable->removeRow(row);
+    });
+
+    return scrollPage({working, stationBox});
+}
+
+void Ft8ConfigDialog::addStationRow(const Ft8StationItem& item)
+{
+    const int row = m_stationTable->rowCount();
+    m_stationTable->insertRow(row);
+    QStringList bands = Ft8FrequencyList::bandNames();
+    if (!item.band.isEmpty() && !bands.contains(item.band)) bands.prepend(item.band);   // kept as stored
+    m_stationTable->setCellWidget(row, ColBand, tableCombo(bands, item.band));
+    m_stationTable->setItem(row, ColAntenna, new QTableWidgetItem(item.antenna));
 }
 
 void Ft8ConfigDialog::addFrequencyRow(const Ft8FrequencyItem& item)
@@ -1467,6 +1648,339 @@ void Ft8ConfigDialog::applyFrequencyFilter()
         const auto* combo = qobject_cast<QComboBox*>(m_freqTable->cellWidget(r, ColMode));
         m_freqTable->setRowHidden(r, !mode.isEmpty() && combo && combo->currentText() != mode);
     }
+}
+
+// REPORTING > Network Services. The UDP Server group is WSJT-X's (Configuration.ui): the address
+// and port of a program such as GridTracker or JTAlert, and what it may ask of us. The outgoing
+// interfaces and the hop count matter only for a multicast address, so they follow it.
+// WSJT-X's Settings > Reporting > Logging (Configuration.ui).
+QWidget* Ft8ConfigDialog::buildLoggingPage()
+{
+    const Ft8ToolConfig::Logging& lg = m_result.logging;
+    const auto check = [](const QString& text, const char* object, bool on, const QString& tip) {
+        auto* c = new QCheckBox(text);
+        c->setObjectName(QLatin1String(object));
+        c->setChecked(on);
+        c->setToolTip(tip);
+        return c;
+    };
+
+    QVBoxLayout* v = nullptr;
+    QGroupBox* log = makeGroup(tr("Logging"), &v);
+    m_promptLog = check(tr("Prompt me to log QSO"), "ft8CfgLogPrompt", lg.promptToLog,
+                        tr("A completed QSO opens the Log QSO window."));
+    m_autoLog = check(tr("Log automatically"), "ft8CfgLogAuto", lg.autoLog,
+                      tr("A completed QSO is logged at once, without the Log QSO window."));
+    m_contestingOnly = check(tr("Contesting only"), "ft8CfgLogContestingOnly", lg.contestingOnly,
+                             tr("Log automatically in a contest only. Any other completed QSO opens the Log QSO window."));
+    auto* autoRow = new QWidget;
+    auto* ar = new QHBoxLayout(autoRow);
+    ar->setContentsMargins(0, 0, 0, 0);
+    ar->addWidget(m_autoLog);
+    ar->addWidget(m_contestingOnly);
+    ar->addStretch(1);
+    v->addWidget(m_promptLog);
+    v->addWidget(autoRow);
+    // One or the other, or neither (Configuration.cpp:4545-4556).
+    connect(m_promptLog, &QCheckBox::toggled, this, [this](bool on) { if (on) m_autoLog->setChecked(false); });
+    connect(m_autoLog, &QCheckBox::toggled, this, [this](bool on) {
+        if (on) m_promptLog->setChecked(false);
+        m_contestingOnly->setEnabled(on);
+    });
+    m_contestingOnly->setEnabled(lg.autoLog);
+    m_opCall = new QLineEdit(lg.opCall);
+    m_opCall->setObjectName(QStringLiteral("ft8CfgLogOpCall"));
+    m_opCall->setToolTip(tr("The operator's callsign, if it is not the station's."));
+    v->addWidget(formRow(tr("Op Call:"), m_opCall));
+    m_dbComments = check(tr("dB reports to comments"), "ft8CfgLogDbComments", lg.reportInComments,
+                         tr("The mode and both reports go in the comments."));
+    m_contestComments = check(tr("Special operating activity to comments"), "ft8CfgLogContestComments", lg.contestInComments,
+                              tr("In a contest, its name goes in the comments. Not with \"dB reports to comments\" or "
+                                 "retained comments."));
+    m_log4 = check(tr("Log 4-digit grids"), "ft8CfgLog4", lg.log4DigitGrids, tr("A 6-digit grid is shortened."));
+    m_zz00 = check(tr("Fill missing grids with 'ZZ00'"), "ft8CfgLogZz00", lg.zz00,
+                   tr("Logs 'ZZ00' when the other station sent no grid."));
+    for (QCheckBox* c : {m_dbComments, m_contestComments, m_log4, m_zz00}) v->addWidget(c);
+    v->addWidget(hint(tr("QSOs are appended to wsjtx_log.adi in the folder ALL.TXT is in (Saving page), "
+                         "never to WSJT-X's own log.")));
+
+    const auto edit = [](const char* object, const QString& text, const QString& tip) {
+        auto* e = new QLineEdit(text);
+        e->setObjectName(QLatin1String(object));
+        e->setMinimumWidth(260);
+        e->setToolTip(tip);
+        return e;
+    };
+    const auto secret = [this, &edit](const char* object) {
+        auto* e = edit(object, QString(), !m_secrets ? tr("Not available here")
+                                          : m_secrets->isPersistent() ? tr("Kept in the system keychain, not in the settings.")
+                                                                      : tr("Kept until AetherSDR closes: this build has no keychain."));
+        e->setEchoMode(QLineEdit::Password);
+        e->setEnabled(false);   // until fillSecrets
+        return e;
+    };
+
+    QVBoxLayout* cv = nullptr;
+    QGroupBox* cloud = makeGroup(tr("Upload QSOs to Cloudlog or Wavelog"), &cv);
+    m_cloudEnabled = check(tr("Upload each logged QSO"), "ft8CfgCloudlog", lg.cloudlog, tr("As soon as it is logged."));
+    cv->addWidget(m_cloudEnabled);
+    m_cloudUrl = edit("ft8CfgCloudlogUrl", lg.cloudlogUrl,
+                      tr("The address of your Cloudlog or Wavelog, for example https://log.example.org. With http:// the API "
+                         "key can be read on the way."));
+    cv->addWidget(formRow(tr("API URL:"), m_cloudUrl));
+    m_cloudKey = secret("ft8CfgCloudlogKey");
+    cv->addWidget(formRow(tr("API Key:"), m_cloudKey));
+    m_cloudStation = new QSpinBox;
+    m_cloudStation->setObjectName(QStringLiteral("ft8CfgCloudlogStation"));
+    m_cloudStation->setRange(0, 99999);
+    m_cloudStation->setValue(lg.cloudlogStationId);
+    cv->addWidget(formRow(tr("Station ID:"), m_cloudStation));
+    m_cloudTest = plainButton(tr("Test API Key"));
+    m_cloudTest->setObjectName(QStringLiteral("ft8CfgCloudlogTest"));
+    m_cloudTest->setEnabled(false);
+    m_cloudResult = new QLabel;
+    m_cloudResult->setObjectName(QStringLiteral("ft8CfgCloudlogResult"));
+    auto* testRow = new QHBoxLayout;
+    testRow->addWidget(m_cloudTest);
+    testRow->addWidget(m_cloudResult, 1);
+    cv->addLayout(testRow);
+    auto* tester = new Ft8LogUploads(m_cloudTest);
+    connect(m_cloudTest, &QPushButton::clicked, this, [this, tester] {
+        m_cloudTest->setEnabled(false);
+        m_cloudResult->setText(tr("Testing..."));
+        tester->testCloudlog(m_cloudUrl->text(), m_cloudKey->text(), this, [this](bool, const QString& text) {
+            m_cloudTest->setEnabled(true);
+            m_cloudResult->setText(text);
+        });
+    });
+    for (QLineEdit* e : {m_cloudUrl, m_cloudKey})
+        connect(e, &QLineEdit::textEdited, this, [this] { m_cloudResult->clear(); });
+
+    QVBoxLayout* ev = nullptr;
+    QGroupBox* eqsl = makeGroup(tr("Upload QSOs to eQSL.cc"), &ev);
+    m_eqslEnabled = check(tr("Upload each logged QSO"), "ft8CfgEqsl", lg.eqsl, tr("As soon as it is logged."));
+    ev->addWidget(m_eqslEnabled);
+    m_eqslUser = edit("ft8CfgEqslUser", lg.eqslUser, QString());
+    ev->addWidget(formRow(tr("Username:"), m_eqslUser));
+    m_eqslPassword = secret("ft8CfgEqslPassword");
+    ev->addWidget(formRow(tr("Password:"), m_eqslPassword));
+    m_eqslNick = edit("ft8CfgEqslNick", lg.eqslNick, tr("The QTH nickname in your eQSL profile."));
+    ev->addWidget(formRow(tr("QTH:"), m_eqslNick));
+
+    QVBoxLayout* nv = nullptr;
+    QGroupBox* n1mm = makeGroup(tr("Secondary UDP Server (deprecated)"), &nv);
+    m_n1mmEnabled = check(tr("Enable logged contact ADIF broadcast"), "ft8CfgN1mm", lg.n1mm,
+                          tr("Sends each logged QSO as ADIF to the address and port below."));
+    nv->addWidget(m_n1mmEnabled);
+    m_n1mmServer = new QLineEdit(lg.n1mmServer);
+    m_n1mmServer->setObjectName(QStringLiteral("ft8CfgN1mmServer"));
+    nv->addWidget(formRow(tr("Server IP address:"), m_n1mmServer));
+    m_n1mmPort = new QSpinBox;
+    m_n1mmPort->setObjectName(QStringLiteral("ft8CfgN1mmPort"));
+    m_n1mmPort->setRange(0, 65534);
+    m_n1mmPort->setValue(lg.n1mmPort);
+    m_n1mmPort->setToolTip(tr("2333 for N1MM Logger+. 0 sends nothing."));
+    nv->addWidget(formRow(tr("Server port number:"), m_n1mmPort));
+    m_loggingError = errorLabel("ft8CfgLoggingError");
+    nv->addWidget(m_loggingError);
+    return scrollPage({log, cloud, eqsl, n1mm});
+}
+
+void Ft8ConfigDialog::fillSecrets()
+{
+    if (m_cloudKey->isEnabled()) return;   // filled: what was typed since stays
+    m_cloudKey->setText(m_secrets->cloudlogApiKey());
+    m_eqslPassword->setText(m_secrets->eqslPassword());
+    for (QWidget* w : {static_cast<QWidget*>(m_cloudKey), static_cast<QWidget*>(m_eqslPassword), static_cast<QWidget*>(m_cloudTest)})
+        w->setEnabled(true);
+}
+
+QWidget* Ft8ConfigDialog::buildNetworkPage()
+{
+    const Ft8ToolConfig::Network& nw = m_result.network;
+
+    QVBoxLayout* uv = nullptr;
+    QGroupBox* udp = makeGroup(tr("UDP Server"), &uv);
+    m_udpServer = new QLineEdit(nw.udpServer);
+    m_udpServer->setObjectName(QStringLiteral("ft8CfgUdpServer"));
+    m_udpServer->setMinimumWidth(260);
+    m_udpServer->setPlaceholderText(QStringLiteral("127.0.0.1"));
+    m_udpServer->setToolTip(tr("Hostname or IPv4 address of the program that receives the decodes. "
+                               "A multicast group such as 224.0.0.1 reaches every program listening on it."));
+    uv->addWidget(formRow(tr("UDP Server:"), m_udpServer));
+    m_udpPort = new QSpinBox;
+    m_udpPort->setObjectName(QStringLiteral("ft8CfgUdpPort"));
+    m_udpPort->setRange(0, 65534);
+    m_udpPort->setValue(nw.udpPort);
+    m_udpPort->setToolTip(tr("The service port of the UDP server. If this is zero no updates will be sent."));
+    uv->addWidget(formRow(tr("UDP Server port number:"), m_udpPort));
+
+    m_udpInterfaces = new QListWidget;
+    m_udpInterfaces->setObjectName(QStringLiteral("ft8CfgUdpInterfaces"));
+    m_udpInterfaces->setMaximumHeight(96);
+    m_udpInterfaces->setToolTip(tr("The interfaces a multicast group is sent on. None checked: the loopback interface."));
+    QStringList shown;
+    for (const QNetworkInterface& i : QNetworkInterface::allInterfaces()) {
+        const auto need = QNetworkInterface::IsUp | QNetworkInterface::CanMulticast;
+        if ((i.flags() & need) != need) continue;
+        auto* item = new QListWidgetItem(i.humanReadableName() == i.name() ? i.name()
+                                                                           : QStringLiteral("%1 (%2)").arg(i.humanReadableName(), i.name()));
+        item->setData(Qt::UserRole, i.name());
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setCheckState(nw.udpInterfaces.contains(i.name()) ? Qt::Checked : Qt::Unchecked);
+        m_udpInterfaces->addItem(item);
+        shown.append(i.name());
+    }
+    // A chosen interface that is not up now stays chosen (and listed, so it can be unchecked).
+    for (const QString& name : nw.udpInterfaces) {
+        if (shown.contains(name)) continue;
+        auto* item = new QListWidgetItem(tr("%1 (not available now)").arg(name));
+        item->setData(Qt::UserRole, name);
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setCheckState(Qt::Checked);
+        m_udpInterfaces->addItem(item);
+    }
+    uv->addWidget(formRow(tr("Outgoing interfaces:"), m_udpInterfaces));
+    m_udpTtl = new QSpinBox;
+    m_udpTtl->setObjectName(QStringLiteral("ft8CfgUdpTtl"));
+    m_udpTtl->setRange(0, 255);
+    m_udpTtl->setValue(nw.udpTtl);
+    m_udpTtl->setToolTip(tr("The number of router hops multicast datagrams may make. Almost everyone "
+                            "should set this to 1 to keep outgoing multicast traffic within the local subnet."));
+    uv->addWidget(formRow(tr("Multicast TTL:"), m_udpTtl));
+
+    m_acceptUdp = new QCheckBox(tr("Accept UDP requests"));
+    m_acceptUdp->setObjectName(QStringLiteral("ft8CfgUdpAccept"));
+    m_acceptUdp->setChecked(nw.acceptRequests);
+    m_acceptUdp->setToolTip(tr("Let a program that receives the decodes ask for them again, clear the lists, highlight a "
+                               "callsign, change your grid for this session, and set the mode and the receive offset. "
+                               "Requests are taken only from this computer (a loopback server), from the server host, or, "
+                               "with a multicast group, from this computer's own network."));
+    uv->addWidget(m_acceptUdp);
+    m_notifyUdp = new QCheckBox(tr("Notify on accepted UDP request"));
+    m_notifyUdp->setObjectName(QStringLiteral("ft8CfgUdpNotify"));
+    m_notifyUdp->setChecked(nw.notify);
+    m_notifyUdp->setToolTip(tr("Bring the FT8/FT4 window forward when a Configure request is accepted."));
+    uv->addWidget(m_notifyUdp);
+    m_restoreUdp = new QCheckBox(tr("Accepted UDP request restores window"));
+    m_restoreUdp->setObjectName(QStringLiteral("ft8CfgUdpRestore"));
+    m_restoreUdp->setChecked(nw.restoreWindow);
+    m_restoreUdp->setToolTip(tr("Restore the FT8/FT4 window from minimized when a Configure request is accepted."));
+    uv->addWidget(m_restoreUdp);
+    uv->addWidget(hint(tr("The window sends as \"%1\" while it is decoding: a Heartbeat, the Status, each decode "
+                          "that Band activity shows, and Close when it stops. To feed AetherSDR's own WSJT-X "
+                          "spot listener, set the server to the group it listens on (224.0.0.1 by default).")
+                          .arg(Ft8UdpServer::defaultId())));
+    m_networkError = errorLabel("ft8CfgNetworkError");
+    uv->addWidget(m_networkError);
+    connect(m_udpServer, &QLineEdit::textChanged, this, &Ft8ConfigDialog::syncNetworkControls);
+    connect(m_acceptUdp, &QCheckBox::toggled, this, &Ft8ConfigDialog::syncNetworkControls);
+    syncNetworkControls();
+
+    QVBoxLayout* pv = nullptr;
+    QGroupBox* psk = makeGroup(tr("PSK Reporter"), &pv);
+    m_pskEnabled = new QCheckBox(tr("Enable PSK Reporter Spotting"));
+    m_pskEnabled->setObjectName(QStringLiteral("ft8CfgPskEnabled"));
+    m_pskEnabled->setChecked(m_result.pskReporter.enabled);
+    m_pskEnabled->setToolTip(tr("Report each station you decode to PSK Reporter (pskreporter.info), as WSJT-X does: "
+                                "a station that sent its grid, or is calling CQ. Needs My Call and My Grid. "
+                                "Reports are sent in a batch every two minutes while the window decodes."));
+    pv->addWidget(m_pskEnabled);
+    m_pskTcp = new QCheckBox(tr("Use TCP/IP connection"));
+    m_pskTcp->setObjectName(QStringLiteral("ft8CfgPskTcp"));
+    m_pskTcp->setChecked(m_result.pskReporter.tcp);
+    m_pskTcp->setToolTip(tr("Send the reports over TCP instead of UDP, for a network that blocks UDP."));
+    pv->addWidget(m_pskTcp);
+    // The hidden host and port are kept as they were.
+    m_pskHost = m_result.pskReporter.host;
+    m_pskPort = m_result.pskReporter.port;
+    return scrollPage({udp, psk});
+}
+
+// WSJT-X's Settings > Advanced > Special operating activity, for the contests that are here.
+QWidget* Ft8ConfigDialog::buildContestPage()
+{
+    const Ft8ToolConfig::Contest& k = m_result.contest;
+    QVBoxLayout* v = nullptr;
+    QGroupBox* activity = makeGroup(tr("Activity"), &v);
+    m_activity = new QButtonGroup(activity);
+    const auto radio = [&](int id, const QString& text) {
+        auto* r = new QRadioButton(text);
+        r->setObjectName(QStringLiteral("ft8CfgActivity%1").arg(id));
+        m_activity->addButton(r, id);
+        v->addWidget(r);
+        return r;
+    };
+    radio(0, tr("None"));
+    for (Ft8SpecOp op : Ft8Contest::all()) radio(int(op), Ft8Contest::pageName(op));
+    radio(kFt8HoundId, tr("Hound"))->setToolTip(tr("To call a DXpedition that uses FT8's Fox and Hound mode. Not for SuperFox: use WSJT-X for that."));
+    QAbstractButton* chosen = m_activity->button(k.enabled ? k.selected : 0);
+    (chosen ? chosen : m_activity->button(0))->setChecked(true);
+    v->addWidget(hint(tr("A contest changes the CQ, the exchange in Tx2 and Tx3, and what is logged. Its log and the "
+                         "Cabrillo export are in the FT8 window's File menu. Hound is for FT8 only.")));
+    m_contestNote = errorLabel("ft8CfgContestNote");
+    v->addWidget(m_contestNote);
+
+    const auto edit = [](const char* object, const QString& text, const QString& sample, const QString& tip) {
+        auto* e = new QLineEdit(text);
+        e->setObjectName(QLatin1String(object));
+        e->setMinimumWidth(140);
+        e->setPlaceholderText(sample);
+        e->setToolTip(tip);
+        return e;
+    };
+    QVBoxLayout* ev = nullptr;
+    QGroupBox* exchanges = makeGroup(tr("Exchange"), &ev);
+    m_fdExchange = edit("ft8CfgFdExchange", k.fieldDayExchange, QStringLiteral("6A SNJ"),
+                        tr("The number of transmitters, the class, and the ARRL or RAC section, or DX."));
+    ev->addWidget(formRow(tr("Field Day:"), m_fdExchange));
+    m_rttyExchange = edit("ft8CfgRttyExchange", k.rttyExchange, QStringLiteral("NJ"),
+                          tr("Your US state or Canadian province. DX sends a serial number, which the FT8 window shows as Tx#."));
+    ev->addWidget(formRow(tr("FT Roundup:"), m_rttyExchange));
+    m_contestError = errorLabel("ft8CfgContestError");
+    ev->addWidget(m_contestError);
+
+    QVBoxLayout* nv = nullptr;
+    QGroupBox* name = makeGroup(tr("Contest name"), &nv);
+    m_ownContestName = new QCheckBox(tr("CQ with individual contest name"));
+    m_ownContestName->setObjectName(QStringLiteral("ft8CfgOwnContestName"));
+    m_ownContestName->setChecked(k.individualContestName);
+    m_ownContestName->setToolTip(tr("The name below follows CQ and goes in the comments, in place of the activity's own."));
+    nv->addWidget(m_ownContestName);
+    m_contestName = edit("ft8CfgContestName", k.contestName, QString(), tr("One to four letters."));
+    m_contestName->setMaxLength(4);
+    m_contestName->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[A-Za-z]{0,4}")), m_contestName));
+    nv->addWidget(formRow(tr("Name:"), m_contestName));
+
+    connect(m_activity, &QButtonGroup::idToggled, this, &Ft8ConfigDialog::syncContestControls);
+    connect(m_ownContestName, &QCheckBox::toggled, this, &Ft8ConfigDialog::syncContestControls);
+    connect(m_myGrid, &QLineEdit::textChanged, this, &Ft8ConfigDialog::syncContestControls);
+    syncContestControls();
+    return scrollPage({activity, exchanges, name});
+}
+
+// check_visibility (Configuration.cpp:4640-4690).
+void Ft8ConfigDialog::syncContestControls()
+{
+    const auto op = Ft8SpecOp(m_activity->checkedId());
+    m_fdExchange->setEnabled(op == Ft8SpecOp::FieldDay);
+    m_rttyExchange->setEnabled(op == Ft8SpecOp::Rtty);
+    const bool contest = Ft8Contest::fromId(m_activity->checkedId()) != Ft8SpecOp::None;
+    m_ownContestName->setEnabled(contest);
+    m_contestName->setEnabled(contest && m_ownContestName->isChecked());
+    m_contestNote->setText(op == Ft8SpecOp::EuVhf && m_myGrid->text().trimmed().size() < 6   // mainwindow.cpp:3670
+                               ? tr("EU VHF messages need your 6-character grid (Station page).") : QString());
+}
+
+// The interfaces and the hop count are for a multicast group; the two window options need requests.
+void Ft8ConfigDialog::syncNetworkControls()
+{
+    const QHostAddress address(m_udpServer->text().trimmed());
+    const bool multicast = address.isNull() || address.isMulticast();   // a host name might resolve to one
+    m_udpInterfaces->setEnabled(multicast);
+    m_udpTtl->setEnabled(multicast);
+    m_notifyUdp->setEnabled(m_acceptUdp->isChecked());
+    m_restoreUdp->setEnabled(m_acceptUdp->isChecked());
 }
 
 bool Ft8ConfigDialog::readFrequencies(QList<Ft8FrequencyItem>* out, QString* error) const
@@ -1500,6 +2014,256 @@ bool Ft8ConfigDialog::readFrequencies(QList<Ft8FrequencyItem>* out, QString* err
     return true;
 }
 
+QWidget* Ft8ConfigDialog::buildTransmitPage()
+{
+    using Tx = Ft8ToolConfig::Transmit;
+    const Tx& t = m_result.transmit;
+    auto check = [](const QString& text, const char* object, bool on, const QString& tip = QString()) {
+        auto* c = new QCheckBox(text);
+        c->setObjectName(QLatin1String(object));
+        c->setChecked(on);
+        if (!tip.isEmpty()) c->setToolTip(tip);
+        return c;
+    };
+
+    QList<QWidget*> parts;
+    QVBoxLayout* v = nullptr;
+    QGroupBox* box = makeGroup(tr("Behavior"), &v);
+
+    m_txWatchdog = new QSpinBox;
+    m_txWatchdog->setObjectName(QStringLiteral("ft8CfgTxWatchdog"));
+    m_txWatchdog->setRange(0, 99);
+    m_txWatchdog->setSpecialValueText(tr("Disabled"));
+    m_txWatchdog->setSuffix(tr(" minutes"));
+    m_txWatchdog->setValue(t.watchdogMinutes);
+    m_txWatchdog->setToolTip(tr("Minutes without a key or click in the FT8 window before Enable Tx is turned off"));
+    v->addWidget(formRow(tr("Tx watchdog:"), m_txWatchdog));
+
+    m_tuneWatchdog = check(tr("Tune watchdog"), "ft8CfgTuneWatchdog", t.tuneWatchdog,
+                           tr("Tune stops by itself after this many seconds"));
+    m_tuneWatchdogS = new QSpinBox;
+    m_tuneWatchdogS->setObjectName(QStringLiteral("ft8CfgTuneWatchdogS"));
+    m_tuneWatchdogS->setRange(1, 300);
+    m_tuneWatchdogS->setSuffix(tr(" s"));
+    m_tuneWatchdogS->setValue(t.tuneWatchdogS);
+    m_tuneWatchdogS->setEnabled(t.tuneWatchdog);
+    connect(m_tuneWatchdog, &QCheckBox::toggled, m_tuneWatchdogS, &QWidget::setEnabled);
+    auto* tuneRow = new QWidget;
+    auto* th = new QHBoxLayout(tuneRow);
+    th->setContentsMargins(0, 0, 0, 0);
+    th->addWidget(m_tuneWatchdog);
+    th->addWidget(m_tuneWatchdogS);
+    th->addStretch(1);
+    v->addWidget(tuneRow);
+
+    m_disableAfter73 = check(tr("Disable Tx after sending 73"), "ft8CfgDisableAfter73", t.disableTxAfter73);
+    m_quickCall = check(tr("Double-click on call sets Tx enable"), "ft8CfgQuickCall", t.quickCall);
+    m_forceCall1st = check(tr("Calling CQ forces Call 1st"), "ft8CfgForceCall1st", t.forceCall1st);
+    m_allowTxQsy = check(tr("Allow Tx frequency changes while transmitting"), "ft8CfgAllowTxQsy", t.allowTxQsy,
+                         tr("The Tx offset can be moved while transmitting. The change takes effect at the next over: "
+                            "an over in progress is not retuned."));
+    for (QCheckBox* c : {m_disableAfter73, m_quickCall, m_forceCall1st, m_allowTxQsy}) v->addWidget(c);
+
+    m_monitorLast = check(tr("Monitor returns to last used frequency"), "ft8CfgMonitorLast", t.monitorLastUsed,
+                          tr("Opening the window tunes the slice back to the dial frequency the FT8 window last used (and sets DIGU)"));
+    v->addWidget(m_monitorLast);
+    m_rxToTx = check(tr("Set Rx frequency to Tx frequency after QSO"), "ft8CfgRxToTx", t.rxToTxAfterQso);
+    m_clearDxCall = check(tr("Clear DX Call after QSO"), "ft8CfgClearDxCall", t.clearDxCall);
+    m_clearDxGrid = check(tr("Clear DX Grid after QSO"), "ft8CfgClearDxGrid", t.clearDxGrid);
+    for (QCheckBox* c : {m_rxToTx, m_clearDxCall, m_clearDxGrid}) {
+        c->setToolTip(tr("When the QSO is logged"));
+        v->addWidget(c);
+    }
+    m_waitFeatures = check(tr("Enable Wait features"), "ft8CfgWaitFeatures", t.waitFeatures,
+                           tr("The Reply, Pounce and DX Call (Wait & Call) buttons. Each waits only once you press "
+                              "it: Reply answers the DX Call station when it calls you while Enable Tx is off, once, "
+                              "and lapses after the Tx watchdog's minutes. Nothing else turns Enable Tx on from a decode."));
+    v->addWidget(m_waitFeatures);
+    m_progressRed = check(tr("Turn progress bar red while transmitting"), "ft8CfgProgressRed", t.progressRed);
+    m_altBindings = check(tr("Alternate F1-F6 bindings"), "ft8CfgAltBindings", t.alternateBindings,
+                          tr("F1 to F5 press Enable Tx and send Tx6, Tx2 to Tx5; F6 steps the respond box"));
+    for (QCheckBox* c : {m_progressRed, m_altBindings}) v->addWidget(c);
+    parts.append(box);
+
+    // Four choices of the FT8 window: the same setting, saved live from there.
+    box = makeGroup(tr("Sequencing"), &v);
+    m_seqAuto = check(tr("Auto"), "ft8CfgSeqAuto", t.autoSeq);
+    m_seqRespond = new QComboBox;
+    m_seqRespond->setObjectName(QStringLiteral("ft8CfgSeqRespond"));
+    for (int i = 0; i < kFt8RespondCount; ++i) m_seqRespond->addItem(ft8RespondText(ft8RespondFromIndex(i)));
+    m_seqRespond->setCurrentIndex(qBound(0, t.respondCq, kFt8RespondCount - 1));
+    m_seqRespond->setToolTip(tr("What to do with CQs and with callers while you call CQ (WSJT-X's respond box). "
+                                "First and New Ones answer the first caller; Max Dist, Max dB and Min dB pick among "
+                                "all of them. With Pounce, New Ones answers a new DXCC or a new call on the band."));
+    m_seqHold = check(tr("Hold TX"), "ft8CfgSeqHold", t.holdTxFreq);
+    m_seqTxFirst = check(tr("TX even"), "ft8CfgSeqTxFirst", t.txFirst);
+    v->addWidget(m_seqAuto);
+    v->addWidget(formRow(tr("Respond:"), m_seqRespond));
+    for (QCheckBox* c : {m_seqHold, m_seqTxFirst}) v->addWidget(c);
+    v->addWidget(hint(tr("The same choices as the buttons of the FT8 window. The respond box needs Auto there. With TX even off, you "
+                         "transmit in the odd slots.")));
+    parts.append(box);
+
+    // What a QSO sends, so that it needs none of the Tx rows of the FT8 window.
+    box = makeGroup(tr("Messages"), &v);
+    m_skipTx1 = check(tr("Skip Tx1: answer a CQ with the report"), "ft8CfgSkipTx1", t.skipTx1,
+                      tr("Leaves out your grid. A callsign that needs Tx1 to be understood sends it anyway."));
+    v->addWidget(m_skipTx1);
+    m_tx4 = new QComboBox;
+    m_tx4->setObjectName(QStringLiteral("ft8CfgTx4"));
+    m_tx4->addItems({QStringLiteral("RRR"), QStringLiteral("RR73")});
+    m_tx4->setCurrentIndex(t.sendRR73 ? 1 : 0);
+    m_tx4->setToolTip(tr("RR73 ends the QSO one message sooner. FT4 always sends RR73."));
+    v->addWidget(formRow(tr("Tx4:"), m_tx4));
+    m_tx5Choice = new QComboBox;
+    m_tx5Choice->setObjectName(QStringLiteral("ft8CfgTx5"));
+    m_tx5Choice->setToolTip(tr("The sign-off. The Tx Macros page adds to this list: a macro of at most 13 characters with the "
+                               "word 73 in it, which is how Auto knows the QSO is over. Contests send 73."));
+    fillTx5Choice(t.macros, t.tx5Text);
+    v->addWidget(formRow(tr("Tx5:"), m_tx5Choice));
+    m_cqWords = new QLineEdit(t.cqWords.join(QLatin1Char(' ')));
+    m_cqWords->setObjectName(QStringLiteral("ft8CfgCqWords"));
+    m_cqWords->setToolTip(tr("What the field beside Call CQ offers, separated by spaces: 1 to 4 letters or 3 digits each. A word "
+                             "typed in the field is added."));
+    v->addWidget(formRow(tr("CQ field offers:"), m_cqWords));
+    parts.append(box);
+
+    box = makeGroup(tr("Tx delay"), &v);
+    m_txDelay = new QDoubleSpinBox;
+    m_txDelay->setObjectName(QStringLiteral("ft8CfgTxDelay"));
+    m_txDelay->setRange(0.0, 0.5);
+    m_txDelay->setDecimals(1);
+    m_txDelay->setSingleStep(0.1);
+    m_txDelay->setSuffix(tr(" s"));
+    m_txDelay->setValue(t.txDelayS);
+    m_txDelay->setToolTip(tr("Minimum delay between assertion of PTT and start of Tx audio"));
+    v->addWidget(formRow(tr("Tx delay:"), m_txDelay));
+    parts.append(box);
+
+    // The Pwr slider's memory: Configuration.cpp:2678-2679. The slider is in the FT8 window.
+    box = makeGroup(tr("Remember power settings by band"), &v);
+    m_pwrTxMemory = check(tr("Transmit"), "ft8CfgPwrTxMemory", t.pwrBandTxMemory,
+                          tr("Each band keeps its own Pwr slider value for transmitting; a band change restores it"));
+    m_pwrTuneMemory = check(tr("Tune"), "ft8CfgPwrTuneMemory", t.pwrBandTuneMemory,
+                            tr("Each band keeps its own Pwr slider value for Tune; Tune loads it and gives the "
+                               "transmit value back when it ends"));
+    for (QCheckBox* c : {m_pwrTxMemory, m_pwrTuneMemory}) v->addWidget(c);
+    parts.append(box);
+    return scrollPage(parts);
+}
+
+// WSJT-X's Tx Macros page: the list that fills Tx5's drop-down (Configuration.cpp:2509, default
+// "TNX 73 GL"), edited with Add, Delete and the arrows. One that would not go out as written is marked, and kept
+// (WSJT-X keeps it too).
+QWidget* Ft8ConfigDialog::buildMacrosPage()
+{
+    QVBoxLayout* v = nullptr;
+    QGroupBox* box = makeGroup(tr("Tx Macros"), &v);
+    m_macros = new QListWidget;
+    m_macros->setObjectName(QStringLiteral("ft8CfgMacros"));
+    m_macros->setMinimumHeight(180);
+    for (const QString& m : m_result.transmit.macros) {
+        auto* item = new QListWidgetItem(m, m_macros);
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+    }
+    v->addWidget(m_macros);
+    auto* row = new QHBoxLayout;
+    auto* add = plainButton(tr("Add"));
+    add->setObjectName(QStringLiteral("ft8CfgMacroAdd"));
+    auto* del = plainButton(tr("Delete"));
+    del->setObjectName(QStringLiteral("ft8CfgMacroDelete"));
+    auto* up = plainButton(tr("Move up"));
+    up->setObjectName(QStringLiteral("ft8CfgMacroUp"));
+    auto* down = plainButton(tr("Move down"));
+    down->setObjectName(QStringLiteral("ft8CfgMacroDown"));
+    for (QPushButton* b : {add, del, up, down}) row->addWidget(b);
+    row->addStretch(1);
+    v->addLayout(row);
+    m_macrosNote = hint(QString());
+    m_macrosNote->setObjectName(QStringLiteral("ft8CfgMacrosNote"));
+    v->addWidget(hint(tr("A macro is free text of at most 13 characters from 0-9 A-Z + - . / ? and space. "
+                         "One that would not go out as written is marked, and kept.")));
+    v->addWidget(m_macrosNote);
+
+    connect(m_macros, &QListWidget::itemChanged, this, [this](QListWidgetItem* item) {
+        const QString up = item->text().toUpper();
+        if (up != item->text()) {
+            QSignalBlocker block(m_macros);
+            item->setText(up);
+        }
+        checkMacros();
+    });
+    connect(add, &QPushButton::clicked, this, [this] {
+        auto* item = new QListWidgetItem(QString(), m_macros);
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+        m_macros->setCurrentItem(item);
+        m_macros->editItem(item);
+    });
+    connect(del, &QPushButton::clicked, this, [this] {
+        delete m_macros->takeItem(m_macros->currentRow());
+        checkMacros();
+    });
+    auto move = [this](int delta) {
+        const int r = m_macros->currentRow();
+        const int to = r + delta;
+        if (r < 0 || to < 0 || to >= m_macros->count()) return;
+        QListWidgetItem* item = m_macros->takeItem(r);
+        m_macros->insertItem(to, item);
+        m_macros->setCurrentRow(to);
+        checkMacros();
+    };
+    connect(up, &QPushButton::clicked, this, [move] { move(-1); });
+    connect(down, &QPushButton::clicked, this, [move] { move(1); });
+    checkMacros();
+    return scrollPage({box});
+}
+
+QStringList Ft8ConfigDialog::macroTexts() const
+{
+    QStringList out;
+    for (int i = 0; i < m_macros->count(); ++i) {
+        const QString t = m_macros->item(i)->text().trimmed().toUpper();
+        if (!t.isEmpty()) out.append(t);
+    }
+    return out;
+}
+
+// Tx5: a plain 73, or a macro that can stand in for it.
+void Ft8ConfigDialog::fillTx5Choice(const QStringList& macros, const QString& current)
+{
+    m_tx5Choice->clear();
+    m_tx5Choice->addItem(QStringLiteral("73"), QString());
+    for (const QString& m : macros) {
+        const QString text = Ft8ToolConfig::Transmit::signOffText(m);
+        if (!text.isEmpty() && m_tx5Choice->findData(text) < 0) m_tx5Choice->addItem(text, text);
+    }
+    m_tx5Choice->setCurrentIndex(std::max(m_tx5Choice->findData(current), 0));   // its macro is gone: 73
+}
+
+// Marks the macros that would not be sent as written: longer than 13 characters, or with one that free text can't carry.
+void Ft8ConfigDialog::checkMacros()
+{
+    const Ft8Mode mode = Ft8ModeInfo::fromName(m_result.decoder.mode);
+    int bad = 0;
+    if (m_tx5Choice) fillTx5Choice(macroTexts(), m_tx5Choice->currentData().toString());
+    const QSignalBlocker block(m_macros);
+    for (int i = 0; i < m_macros->count(); ++i) {
+        QListWidgetItem* item = m_macros->item(i);
+        const bool empty = item->text().trimmed().isEmpty();
+        const Ft8TxEncoding e = Ft8TxEncoder::encode(mode, item->text());
+        if (e.ok || empty) {
+            item->setData(Qt::ForegroundRole, QVariant());
+            item->setToolTip(QString());
+        } else {
+            ++bad;
+            item->setForeground(ThemeManager::instance().color(QStringLiteral("color.accent.warning")));
+            item->setToolTip(tr("Would not go out as written: %1").arg(e.error));
+        }
+    }
+    m_macrosNote->setText(bad == 0 ? QString()
+                                   : tr("%n macro(s) would not go out as written (marked). They are kept.", nullptr, bad));
+}
+
 // WSJT-X's Save menu (None / Save decoded / Save all, Remove saved files after 30 days, the
 // ALL.TXT split) and its Save Directory (mainwindow.ui, Configuration.ui). The directories are
 // ours: an empty field means the default under the app's data location.
@@ -1510,7 +2274,7 @@ QWidget* Ft8ConfigDialog::buildSavingPage()
 
     QVBoxLayout* v = nullptr;
     QGroupBox* save = makeGroup(tr("Save"), &v);
-    m_saveWav = new QButtonGroup(this);
+    m_saveWav = new QButtonGroup(save);
     auto* wavRow = new QHBoxLayout;
     const struct { const char* name; const char* object; Saving::Wav id; } wavs[] = {
         {"None", "ft8CfgSaveNone", Saving::Wav::None},
@@ -1536,7 +2300,7 @@ QWidget* Ft8ConfigDialog::buildSavingPage()
 
     QVBoxLayout* av = nullptr;
     QGroupBox* allTxt = makeGroup(tr("ALL.TXT"), &av);
-    m_allTxt = new QButtonGroup(this);
+    m_allTxt = new QButtonGroup(allTxt);
     auto* allRow = new QHBoxLayout;
     const struct { const char* name; const char* object; Saving::AllTxt id; } splits[] = {
         {"Don't split", "ft8CfgAllTxtNoSplit", Saving::AllTxt::NoSplit},
@@ -1644,11 +2408,83 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
 
     Ft8ToolConfig c = m_result;
     c.frequencies.list = frequencies;
+    c.frequencies.stations.clear();
+    for (int r = 0; r < m_stationTable->rowCount(); ++r) {
+        c.frequencies.stations.append({qobject_cast<QComboBox*>(m_stationTable->cellWidget(r, ColBand))->currentText(),
+                                       m_stationTable->item(r, ColAntenna)->text()});
+    }
+    Ft8ToolConfig::Transmit& tx = c.transmit;
+    tx.monitorLastUsed = m_monitorLast->isChecked();
+    tx.rxToTxAfterQso = m_rxToTx->isChecked();
+    tx.clearDxCall = m_clearDxCall->isChecked();
+    tx.clearDxGrid = m_clearDxGrid->isChecked();
+    Ft8ToolConfig::Logging& lg = c.logging;
+    lg.addToAppLog = m_addToAppLog->isChecked();
+    lg.promptToLog = m_promptLog->isChecked();
+    lg.autoLog = m_autoLog->isChecked();
+    lg.contestingOnly = m_contestingOnly->isChecked();
+    lg.opCall = m_opCall->text();
+    lg.reportInComments = m_dbComments->isChecked();
+    lg.contestInComments = m_contestComments->isChecked();
+    lg.log4DigitGrids = m_log4->isChecked();
+    lg.zz00 = m_zz00->isChecked();
+    lg.cloudlog = m_cloudEnabled->isChecked();
+    lg.cloudlogUrl = m_cloudUrl->text();
+    lg.cloudlogStationId = m_cloudStation->value();
+    lg.eqsl = m_eqslEnabled->isChecked();
+    lg.eqslUser = m_eqslUser->text();
+    lg.eqslNick = m_eqslNick->text();
+    lg.n1mm = m_n1mmEnabled->isChecked();
+    lg.n1mmServer = m_n1mmServer->text();
+    lg.n1mmPort = m_n1mmPort->value();
+    Ft8ToolConfig::Contest& ct = c.contest;
+    ct.enabled = m_activity->checkedId() > 0;
+    if (ct.enabled) ct.selected = m_activity->checkedId();   // else the last one stays, as in WSJT-X
+    ct.fieldDayExchange = m_fdExchange->text();
+    ct.rttyExchange = m_rttyExchange->text();
+    ct.individualContestName = m_ownContestName->isChecked();
+    ct.contestName = m_contestName->text();
+    tx.watchdogMinutes = m_txWatchdog->value();
+    tx.tuneWatchdog = m_tuneWatchdog->isChecked();
+    tx.tuneWatchdogS = m_tuneWatchdogS->value();
+    tx.disableTxAfter73 = m_disableAfter73->isChecked();
+    tx.quickCall = m_quickCall->isChecked();
+    tx.forceCall1st = m_forceCall1st->isChecked();
+    tx.allowTxQsy = m_allowTxQsy->isChecked();
+    tx.progressRed = m_progressRed->isChecked();
+    tx.alternateBindings = m_altBindings->isChecked();
+    tx.txDelayS = m_txDelay->value();
+    tx.pwrBandTxMemory = m_pwrTxMemory->isChecked();
+    tx.pwrBandTuneMemory = m_pwrTuneMemory->isChecked();
+    tx.autoSeq = m_seqAuto->isChecked();
+    tx.respondCq = m_seqRespond->currentIndex();
+    tx.waitFeatures = m_waitFeatures->isChecked();
+    tx.holdTxFreq = m_seqHold->isChecked();
+    tx.txFirst = m_seqTxFirst->isChecked();
+    tx.macros = macroTexts();
+    tx.skipTx1 = m_skipTx1->isChecked();
+    tx.sendRR73 = m_tx4->currentIndex() == 1;
+    tx.tx5Text = m_tx5Choice->currentData().toString();
+    tx.cqWords = m_cqWords->text().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     c.saving.wav = Ft8ToolConfig::Saving::Wav(m_saveWav->checkedId());
     c.saving.removeOld = m_removeOld->isChecked();
     c.saving.allTxt = Ft8ToolConfig::Saving::AllTxt(m_allTxt->checkedId());
     c.saving.saveDir = m_saveDir->text();
     c.saving.allTxtDir = m_allTxtDir->text();
+    c.network.udpServer = m_udpServer->text().trimmed();
+    c.network.udpPort = m_udpPort->value();
+    c.network.udpInterfaces.clear();
+    for (int i = 0; i < m_udpInterfaces->count(); ++i)
+        if (m_udpInterfaces->item(i)->checkState() == Qt::Checked)
+            c.network.udpInterfaces.append(m_udpInterfaces->item(i)->data(Qt::UserRole).toString());
+    c.network.udpTtl = m_udpTtl->value();
+    c.network.acceptRequests = m_acceptUdp->isChecked();
+    c.network.notify = m_notifyUdp->isChecked();
+    c.network.restoreWindow = m_restoreUdp->isChecked();
+    c.pskReporter.enabled = m_pskEnabled->isChecked();
+    c.pskReporter.tcp = m_pskTcp->isChecked();
+    c.pskReporter.host = m_pskHost;
+    c.pskReporter.port = m_pskPort;
     c.alerts.enabled = m_alertsEnabled->isChecked();
     c.alerts.categories.clear();
     for (auto it = m_alertCategories.cbegin(); it != m_alertCategories.cend(); ++it)
@@ -1665,6 +2501,7 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
     c.waterfall.endHz = m_endHz->value();
     c.decoder.rxOffsetHz = m_rxOffset->value();
     c.decoder.disableWaterfallClicks = m_disableClicks->isChecked();
+    c.decoder.labelDoubleClick = m_labelDoubleClick->isChecked();
     c.decoder.hideAp = m_hideAp->isChecked();
     c.decoder.multithread.enabled = m_mtEnabled->isChecked();
     c.decoder.multithread.threads = m_mtThreads->currentIndex();
@@ -1690,6 +2527,10 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
         fl.hideTerritory[i] = m_hideTerritory[i]->isChecked();
     }
     fl.cqOnly = m_cqOnly->isChecked();
+    fl.forWaitAndPounceOnly = m_forWaitAndPounce->isChecked();
+    fl.ignoreWorkedBand = m_ignoreWorkedBand->isChecked();
+    fl.ignoreWorkedToday = m_ignoreWorkedToday->isChecked();
+    fl.ignoreIgnored = m_ignoreIgnored->isChecked();
     fl.hideWorkedBand = m_hideWorkedBand->isChecked();
     fl.hideWorkedToday = m_hideWorkedToday->isChecked();
     fl.hideIgnored = m_hideIgnored->isChecked();
@@ -1716,6 +2557,7 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
     d.showAzimuth = m_showAzimuth->isChecked();
     d.eraseOnBandChange = m_eraseOnBand->isChecked();
     d.alternateErase = m_alternateErase->isChecked();
+    d.txToRxPane = m_txToRxPane->isChecked();
     d.fontFamily = m_fontFamily;
     d.fontPt = m_fontPt;
     *out = c;
@@ -1724,7 +2566,8 @@ bool Ft8ConfigDialog::gather(Ft8ToolConfig* out, QString* tableError) const
 
 void Ft8ConfigDialog::onOk()
 {
-    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError}) e->clear();
+    for (QLabel* e : {m_callError, m_gridError, m_rangeError, m_freqError, m_saveError, m_networkError,
+                      m_loggingError, m_contestError}) e->clear();
 
     const QString call = m_myCall->text().trimmed().toUpper();
     const QString grid = m_myGrid->text().trimmed().toUpper();
@@ -1749,6 +2592,42 @@ void Ft8ConfigDialog::onOk()
         }
     }
 
+    // The UDP server: an address or a host name, empty for none; never the IPv4 broadcast address
+    // (WSJT-X: "IPv4 broadcast not supported").
+    // Configuration.cpp:3380-3420: the exchange the contest sends, when it is one of these.
+    if (m_activity->checkedId() == int(Ft8SpecOp::FieldDay)
+        && !Ft8Contest::validFieldDayExchange(Ft8Contest::normalizeFieldDayExchange(m_fdExchange->text().trimmed()))) {
+        fail(m_contestPage, m_contestError, tr("A Field Day exchange is like 6A SNJ: transmitters, class and section"), m_fdExchange);
+        return;
+    }
+    if (m_activity->checkedId() == int(Ft8SpecOp::Rtty) && !Ft8Contest::validRttyExchange(m_rttyExchange->text().trimmed())) {
+        fail(m_contestPage, m_contestError, tr("An FT Roundup exchange is a state or province, like NJ, or DX for a serial number"),
+             m_rttyExchange);
+        return;
+    }
+    if (m_cloudEnabled->isChecked() && !Ft8LogUploads::validAddress(m_cloudUrl->text())) {
+        fail(m_loggingPage, m_loggingError, tr("Cloudlog's address must start with https:// or http://"), m_cloudUrl);
+        return;
+    }
+    if (m_n1mmEnabled->isChecked() && QHostAddress(m_n1mmServer->text().trimmed()).isNull()) {
+        fail(m_loggingPage, m_loggingError, tr("Not an IP address"), m_n1mmServer);
+        return;
+    }
+    const QString udpServer = m_udpServer->text().trimmed();
+    if (!udpServer.isEmpty()) {
+        static const QRegularExpression hostName(QStringLiteral(R"(^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$)"));
+        const QHostAddress address(udpServer);
+        if (address.isNull() && !hostName.match(udpServer).hasMatch()) {
+            fail(m_networkPage, m_networkError, tr("Not an address or a host name"), m_udpServer);
+            return;
+        }
+        if (address.isBroadcast()) {
+            fail(m_networkPage, m_networkError,
+                 tr("IPv4 broadcast is not supported: use the loopback address, a server address or a multicast group"),
+                 m_udpServer);
+            return;
+        }
+    }
     QString tableError;
     Ft8ToolConfig c;
     if (!gather(&c, &tableError)) {
@@ -1756,6 +2635,11 @@ void Ft8ConfigDialog::onOk()
         return;
     }
     c.normalize();
+    // The secrets go to the keychain, and only a change does. A field that was never filled is not one.
+    if (m_cloudKey->isEnabled() && m_cloudKey->text().trimmed() != m_secrets->cloudlogApiKey())
+        m_secrets->setCloudlogApiKey(m_cloudKey->text().trimmed());
+    if (m_eqslPassword->isEnabled() && m_eqslPassword->text() != m_secrets->eqslPassword())
+        m_secrets->setEqslPassword(m_eqslPassword->text());
     m_result = c;
     accept();
 }

@@ -11,6 +11,7 @@
 
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -50,6 +51,9 @@ struct Ft8ToolConfig {
         int rxGainDb = 0;
         // WSJT-X's "DisableClicksOnWaterfall" (default off): a click then does not set the Rx offset.
         bool disableWaterfallClicks = false;
+        // Ours, default off: a double-click on a waterfall callsign works that decode as a
+        // double-click on its Band activity row does (Enable TX as "Double-click on call sets Tx enable" says).
+        bool labelDoubleClick = false;
         // The Decode menu's multithreaded FT8 decoder and its parameters (WSJT-X's
         // defaults; needs jt9 3.0.2 or later). Ft8StageSchedule.h turns them into stages.
         Ft8MultithreadSettings multithread;
@@ -77,6 +81,7 @@ struct Ft8ToolConfig {
 
     // The map's live look controls (its Display panel).
     struct Map {
+        QString view = QStringLiteral("hear");   // "hear": stations decoded here; "heardBy": stations that reported my signal
         int ageMinutes = 2;                 // a station leaves this long after its last decode, 1-30; 0 = Live: the last slot only
         QString show = QStringLiteral("all");   // "all", "highlighted" (a color rule matched), "cq" (last message a CQ)
         bool labels = true;                 // callsign labels on the markers
@@ -104,6 +109,7 @@ struct Ft8ToolConfig {
         bool showAzimuth = false;          // "showAzimuth"
         bool eraseOnBandChange = false;    // "erase_BandActivity"
         bool alternateErase = true;        // "AlternateEraseButtonBehavior"
+        bool txToRxPane = true;            // "Tx2QSO": "Tx messages to Rx frequency window"
         QString fontFamily;                // "DecodedTextFont"; empty: the default monospace
         int fontPt = 0;                    // 0: the default size
         bool operator==(const Display&) const = default;
@@ -174,9 +180,18 @@ struct Ft8ToolConfig {
         std::array<bool, 4> hideTerritory{};         // "HideTerritory1-4"
         QStringList ignoreList;                      // WSJT-X's ignore.list file
         bool cqOnly = false;                         // "CQonly" (the Band Activity chip)
-        // "BypassFilters" (the BP chip): the filters below stop hiding decodes;
+        // "BypassFilters" (the BP chip): the filters below stop hiding decodes and stop keeping them out of the picks;
         // CQ only is not bypassed (mainwindow.cpp:2705, 8454).
         bool bypass = false;
+        // "FiltersForWaitAndPounceOnly" (Configuration.cpp:2649): a filtered decode stays on screen, and the
+        // filters only keep it out of the Wait and pounce picks (CQ: First and the others).
+        bool forWaitAndPounceOnly = false;
+        // The "Ignore" items of WSJT-X's Filters menu (mainwindow.cpp:1640-1642, 2975-3012): a station that
+        // is worked before on the band ("IgnoreB4", only while Enable Tx or pounce is on), worked today
+        // ("IgnoreToday") or on the Ignore List ("IgnoreIgnored") is never picked or answered by the picks.
+        bool ignoreWorkedBand = false;
+        bool ignoreWorkedToday = false;
+        bool ignoreIgnored = false;
         bool operator==(const Filters&) const = default;
 
         // The seven continents WSJT-X can hide, in its menu's order.
@@ -189,8 +204,59 @@ struct Ft8ToolConfig {
     // it equal again.
     struct Frequencies {
         QList<Ft8FrequencyItem> list = Ft8FrequencyList::defaults();
+        QList<Ft8StationItem> stations;   // Station Information; none by default
         bool operator==(const Frequencies&) const = default;
     } frequencies;
+
+    // The Transmit page, the Tx Macros page, and the main-window checkboxes WSJT-X persists.
+    // Stored defaults are WSJT-X v3.0.2's (Configuration.cpp:2486-2683, mainwindow.cpp:1714-1963).
+    struct Transmit {
+        bool monitorLastUsed = false;   // "MonitorLastUsed": Start tunes to the last dial used
+        qint64 lastDialHz = 0;          // the dial when the tool last stopped; 0: none yet
+        int watchdogMinutes = 6;        // "TxWatchdog" (:2625); 0 = Disabled
+        bool tuneWatchdog = true;       // "TuneWatchdog" (:2626)
+        int tuneWatchdogS = 90;         // "TuneWatchdogTime" (:2627)
+        bool disableTxAfter73 = true;   // "73TxDisable" (:2622)
+        bool quickCall = true;          // "QuickCall" (:2621): a double-click on a call enables Tx
+        bool forceCall1st = false;      // "ForceCallFirst" (:2623)
+        bool allowTxQsy = false;        // "TxQSYAllowed" (:2505)
+        bool progressRed = true;        // "ProgressBarRed" (:2506)
+        bool alternateBindings = false; // "AlternateBindings" (:2624)
+        double txDelayS = 0.2;          // "TxDelay" (:2486), 0 to 0.5 s
+        // The main window's own boxes (mainwindow.cpp:1714, 1885, 1548, 1723, 1901, 1963).
+        bool autoSeq = false;           // "AutoSeq"
+        // "RespondCQ" (mainwindow.cpp:1481, 1723): the respond combo, 0 "CQ: None", 1 "CQ: First", 2 "CQ: Max Dist",
+        // 3 "CQ: Max dB", 4 "CQ: Min dB"; ours, 5 "CQ: New Ones" (Ft8Respond).
+        int respondCq = 0;
+        bool waitFeatures = true;       // "WaitFeaturesEnabled" (Configuration.cpp:2633)
+        bool holdTxFreq = false;        // "HoldTxFreq"
+        bool txFirst = false;           // "TxFirst": Tx even/1st
+        bool rxToTxAfterQso = false;    // "set_RXtoTX": these three act when a QSO is logged
+        bool clearDxCall = false;       // "clear_DXcall": clears DX Call, and the messages made for it
+        bool clearDxGrid = false;       // "clear_DXgrid": clears DX Grid only
+        bool sendRR73 = false;          // "RR73"
+        int txOffsetHz = 1500;          // "TxFreq"
+        int serialNumber = 1;           // "SerialNumber": the next one a contest sends
+        QStringList macros = {QStringLiteral("TNX 73 GL")};   // "Macros" (:2509)
+        // Ours: what WSJT-X sets for one QSO in its Tx rows, kept here so a QSO needs none of them.
+        bool skipTx1 = false;           // start with the report (Tx2)
+        QString tx5Text;                // the sign-off made for each new station; empty: "<his> <mine> 73"
+        // What the CQ field offers. What it says is never kept: yesterday's POTA is not today's.
+        QStringList cqWords = {QStringLiteral("DX"), QStringLiteral("NA"), QStringLiteral("POTA"), QStringLiteral("SOTA")};
+        static constexpr int kMaxCqWords = 20;
+        // A free text that may stand in for Tx5: at most 13 characters, and one word of it is 73, by which Auto Seq knows
+        // that the QSO is over (without it Tx5 would go out until the watchdog). Anything else is empty.
+        static QString signOffText(const QString& text);
+        // The Pwr slider: "OutAttenuation" (mainwindow.cpp:1975), tenths of a dB, 0..450; and
+        // "Remember power settings by band" (Configuration.cpp:2678-2679) with its per-band tables
+        // ("pwrBandTxMemory", "pwrBandTuneMemory", mainwindow.cpp:1994-1995), keyed by band name.
+        int outAttenuation = 0;
+        bool pwrBandTxMemory = false;
+        bool pwrBandTuneMemory = false;
+        QMap<QString, int> pwrBandTxTable;
+        QMap<QString, int> pwrBandTuneTable;
+        bool operator==(const Transmit&) const = default;
+    } transmit;
 
     // The Saving page (WSJT-X's Save menu): the .wav of each slot, and ALL.TXT. Stored defaults
     // are WSJT-X v3.0.2's (mainwindow.cpp:1867-1870, 1832-1835): Save None, no cleanup,
@@ -207,6 +273,95 @@ struct Ft8ToolConfig {
         QString allTxtDir;                 // the ALL.TXT directory; empty: the default
         bool operator==(const Saving&) const = default;
     } saving;
+
+    // The Network Services page's UDP server (WSJT-X's Settings > Reporting > UDP Server).
+    // Stored defaults are WSJT-X v3.0.2's (Configuration.cpp:2663-2672): 127.0.0.1 port 2237, the
+    // loopback interface, a hop count of 1, requests not accepted. Set the server to a multicast
+    // group such as 224.0.0.1 to reach other listeners (and AetherSDR's own WSJT-X spot listener).
+    // The Logging page (WSJT-X's Reporting tab) and what the Log QSO window remembers.
+    struct Logging {
+        bool promptToLog = false;       // "PromptToLog" (:2608)
+        bool autoLog = true;            // "AutoLog" (:2609)
+        bool contestingOnly = true;     // "ContestingOnly" (:2610): log automatically in a contest only
+        QString opCall;                 // "OpCall" (:2662): the operator, when not the station call
+        bool reportInComments = false;  // "dBtoComments" (:2586)
+        bool contestInComments = false; // "specOptoComments" (:2587)
+        bool log4DigitGrids = false;    // "Log4digitGrids" (:2612)
+        bool zz00 = false;              // "ZZ00" (:2611): log ZZ00 for a missing grid
+        // Ours: a logged QSO also goes to the app's ADIF log (SpotHub > Display), which the spot colors and these
+        // highlights read, so it is current without exporting it again.
+        bool addToAppLog = true;
+        // The uploads. The API key and the password are in the keychain (Ft8LogSecrets), not here.
+        bool cloudlog = false;          // "CloudLog" (:2653): Cloudlog or Wavelog
+        QString cloudlogUrl;            // "CloudLogApiUrl" (:2654)
+        int cloudlogStationId = 1;      // "CloudLogStationID" (:2656)
+        bool eqsl = false;              // "EQSLSend" (:2503)
+        QString eqslUser;               // "EQSLUser" (:2500)
+        QString eqslNick;               // "EQSLNick" (:2502): the QTH nickname
+        bool n1mm = false;              // "BroadcastToN1MM" (:2669): the secondary UDP server
+        QString n1mmServer = QStringLiteral("127.0.0.1");   // "N1MMServer" (:2667): an address
+        int n1mmPort = 2333;            // "N1MMServerPort" (:2668)
+        // logqso.cpp's loadSettings and storeSettings: what is kept, and whether it is used again.
+        struct Remember {
+            bool saveTxPower = false;
+            bool saveComments = false;
+            bool savePropMode = false;
+            bool saveSatellite = false;
+            bool saveSatMode = false;
+            bool saveFreqRx = false;
+            QString txPower;
+            QString comments;
+            QString propMode;           // an ADIF id, "SAT"
+            QString satellite;
+            QString satMode;
+            QString freqRx;
+            bool operator==(const Remember&) const = default;
+        } remember;
+        bool operator==(const Logging&) const = default;
+    } logging;
+
+    // The Special Operating Activity page: the contests (WSJT-X's Settings > Advanced).
+    struct Contest {
+        bool enabled = false;                 // "SpecialOpActivity"
+        int selected = 1;                     // "SelectedActivity", WSJT-X's id (Ft8SpecOp). One not here is kept
+        QString fieldDayExchange;             // "Field_Day_Exchange": "6A SNJ"
+        QString rttyExchange;                 // "RTTY_Exchange": "NJ", or "DX" for a serial number
+        bool individualContestName = false;   // "Individual_Contest_Name": CQ <name>, and the comments
+        QString contestName;                  // "Contest_Name", at most 4 characters
+        // The Export Cabrillo window's memory (widgets/ExportCabrillo.cpp:27-56).
+        struct Cabrillo {
+            QString location, contest, callsign, categoryOperator, categoryTransmitter, categoryPower,
+                categoryAssisted, categoryBand, claimedScore, operators, club, name, address1, address2;
+            bool operator==(const Cabrillo&) const = default;
+        } cabrillo;
+        bool houndRxAll = false;              // "RxAll": a Hound decodes above 1000 Hz as well
+        bool operator==(const Contest&) const = default;
+    } contest;
+
+    struct Network {
+        QString udpServer = QStringLiteral("127.0.0.1");   // "UDPServer": an address or a host name; empty: off
+        int udpPort = 2237;                // "UDPServerPort": 0 sends nothing
+        QStringList udpInterfaces;         // "UDPInterface": outgoing interfaces for a multicast group; empty: loopback
+        int udpTtl = 1;                    // "UDPTTL": multicast hop count
+        bool acceptRequests = false;       // "AcceptUDPRequests"
+        bool notify = false;               // "udpWindowToFront": an accepted request brings the window forward
+        bool restoreWindow = false;        // "udpWindowRestore": ... and restores it when minimized
+        bool operator==(const Network&) const = default;
+    } network;
+
+    // The Network Services page's PSK Reporter group (WSJT-X's Settings > Reporting). Stored defaults
+    // are WSJT-X v3.0.2's (Configuration.cpp:2498-2499, PSKReporter.cpp:34-35): off, UDP, and
+    // report.pskreporter.info port 4739. The host and port have no control in the settings window: they
+    // exist so the tests can point the spotter at a localhost socket, and so a hand edit can too.
+    struct PskReporter {
+        static constexpr const char* kDefaultHost = "report.pskreporter.info";
+        static constexpr int kDefaultPort = 4739;
+        bool enabled = false;                          // "PSKReporter": spot decodes
+        bool tcp = false;                              // "PSKReporterTCPIP"
+        QString host = QLatin1String(kDefaultHost);    // hidden
+        int port = kDefaultPort;                       // hidden
+        bool operator==(const PskReporter&) const = default;
+    } pskReporter;
 
     // The Alerts page (WSJT-X's Settings > Alerts). Stored defaults are WSJT-X v3.0.2's
     // (Configuration.cpp:2686-2701): audio alerts off and every category off. `categories` holds

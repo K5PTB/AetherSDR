@@ -2,6 +2,7 @@
 // 2001-2026 by Joseph Taylor, K1JT, and other members of the WSJT Development Group.
 // WSJT-X's full copyright notice: src/models/Ft8WsjtxCredit.h.
 #include "Ft8FalseDecodeFilter.h"
+#include "Ft8CodecInfo.h"
 #include "Ft8Jt9Version.h"
 
 #include <QFile>
@@ -146,7 +147,10 @@ bool callsignCheck(const QString& line, const QString& allCall)
 
 QString Ft8FalseDecodeFilter::allCallPathFor(const QString& jt9Path)
 {
-    return ft8WsjtxDataDir(jt9Path) + QStringLiteral("/ALLCALL7.TXT");
+    const QString path = ft8WsjtxDataDir(jt9Path) + QStringLiteral("/ALLCALL7.TXT");
+    if (ft8IsJt9(jt9Path) || QFile::exists(path)) return path;
+    // Another decoder may come without the list: then an installed WSJT-X's.
+    return ft8WsjtxDataDir(ft8PickJt9(ft8DefaultJt9Candidates())) + QStringLiteral("/ALLCALL7.TXT");
 }
 
 bool Ft8FalseDecodeFilter::loadAllCallFor(const QString& jt9Path)

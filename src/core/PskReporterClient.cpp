@@ -210,7 +210,7 @@ void PskReporterClient::stop()
 
 void PskReporterClient::poll()
 {
-    if (m_fetchInFlight) {
+    if (m_fetchInFlight || m_offline) {
         return;
     }
     {
@@ -264,33 +264,11 @@ void PskReporterClient::poll()
     m_lastHttpError.clear();
 
     const QueryScope requestScope = httpQueryScope();
-    QUrlQuery query;
-    if (requestScope == QueryScope::Callsign) {
-        // Generic callsign matches both sent-by and received-by reports, as
-        // the public PSK Reporter map does.
-        query.addQueryItem(QStringLiteral("callsign"), m_callsign);
-        query.addQueryItem(QStringLiteral("rronly"), QStringLiteral("1"));
-        query.addQueryItem(QStringLiteral("noactive"), QStringLiteral("1"));
-    } else {
-        query.addQueryItem(QStringLiteral("rptlimit"),
-                           QString::number(kMaxSpots));
-    }
-    query.addQueryItem(QStringLiteral("appcontact"),
-                       QStringLiteral("ki6bcj@aethersdr.com"));
     const bool initial = m_lastSeqNo < 0;
     const int fetchDepth = m_lookbackSec;  // depth this query backfills
-    if (!initial) {
-        // Incremental: only records newer than the last sequence number.
-        query.addQueryItem(QStringLiteral("lastseqno"),
-                           QString::number(m_lastSeqNo));
-    } else {
-        // Initial fetch: backfill the full selected lookback window.
-        query.addQueryItem(QStringLiteral("flowStartSeconds"),
-                           QString::number(-fetchDepth));
-    }
 
     QUrl url{ QString::fromLatin1(kQueryUrl) };
-    url.setQuery(query);
+    url.setQuery(httpQuery());
     QNetworkRequest req{ url };
     req.setHeader(QNetworkRequest::UserAgentHeader,
                   QStringLiteral("AetherSDR/%1")
@@ -475,8 +453,50 @@ bool PskReporterClient::appendHttpResponseChunk(QByteArray& response,
     return true;
 }
 
+QUrlQuery PskReporterClient::httpQuery() const
+{
+    QUrlQuery query;
+    if (httpQueryScope() == QueryScope::Callsign) {
+        // Generic callsign matches both sent-by and received-by reports, as
+        // the public PSK Reporter map does.
+        query.addQueryItem(m_sentOnly ? QStringLiteral("senderCallsign")
+                                      : QStringLiteral("callsign"), m_callsign);
+        query.addQueryItem(QStringLiteral("rronly"), QStringLiteral("1"));
+        query.addQueryItem(QStringLiteral("noactive"), QStringLiteral("1"));
+    } else {
+        query.addQueryItem(QStringLiteral("rptlimit"),
+                           QString::number(kMaxSpots));
+    }
+    query.addQueryItem(QStringLiteral("appcontact"),
+                       QStringLiteral("ki6bcj@aethersdr.com"));
+    if (m_lastSeqNo >= 0) {
+        // Incremental: only records newer than the last sequence number.
+        query.addQueryItem(QStringLiteral("lastseqno"),
+                           QString::number(m_lastSeqNo));
+    } else {
+        // Initial fetch: backfill the full selected lookback window.
+        query.addQueryItem(QStringLiteral("flowStartSeconds"),
+                           QString::number(-m_lookbackSec));
+    }
+    return query;
+}
+
+// The feed's topic is .../band/mode/sender/receiver/...; it writes a callsign's
+// '/' as '.', a '/' being MQTT's own separator.
+QStringList PskReporterClient::mqttTopics() const
+{
+    QStringList topics = mqttTopics(m_callsign);   // the call as sender, then as receiver
+    if (m_sentOnly) {
+        topics.removeLast();
+    }
+    return topics;
+}
+
 PskReporterClient::QueryScope PskReporterClient::httpQueryScope() const
 {
+    if (m_sentOnly) {
+        return m_scope;
+    }
     // MQTT already supplies the selected callsign in real time. Use its one
     // HTTP backfill slot for the reusable all-stations snapshot so clearing
     // the map filter never has to wait another five minutes for global data.
@@ -710,6 +730,9 @@ QStringList PskReporterClient::mqttTopics(const QString& callsign)
 
 void PskReporterClient::startMqtt()
 {
+    if (m_offline) {
+        return;
+    }
 #ifdef HAVE_MQTT
     if (m_mqtt == nullptr) {
         m_mqtt = new MqttClient(this);
@@ -755,7 +778,7 @@ void PskReporterClient::startMqtt()
     if (m_httpPollingEnabled) {
         poll();
     }
-    m_mqtt->setSubscriptions(mqttTopics(m_callsign));
+    m_mqtt->setSubscriptions(mqttTopics());
     m_mqtt->connectToBroker(QString::fromLatin1(kMqttHost), kMqttPort,
                             {}, {}, /*useTls=*/false);
     m_mqttMsgWindow = 0;
@@ -812,6 +835,8 @@ void PskReporterClient::handleMqttMessage(const QString& topic,
     spot.snr = o.value(QLatin1String("rp")).toInt(-999);
     spot.flowStartSeconds =
         static_cast<qint64>(o.value(QLatin1String("t")).toDouble());
+    spot.txStartSeconds =
+        static_cast<qint64>(o.value(QLatin1String("t_tx")).toDouble());
     if (spot.receiverCallsign.isEmpty()) {
         return;
     }
@@ -897,7 +922,8 @@ QString PskReporterClient::cacheFilePath(QueryScope scope,
         : QString::fromLatin1(QCryptographicHash::hash(
               callsign.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
     return dir + QDir::separator()
-         + QStringLiteral("psk-reporter-spots-%1.json").arg(scopeKey);
+         + QStringLiteral("psk-reporter-spots-%1%2.json")
+               .arg(scopeKey, m_sentOnly ? QStringLiteral("-sent") : QString());
 }
 
 void PskReporterClient::loadCache()

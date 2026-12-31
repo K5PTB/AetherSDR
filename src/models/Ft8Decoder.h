@@ -7,6 +7,8 @@
 #include <QString>
 #include <QVector>
 
+#include <functional>
+
 namespace AetherSDR {
 
 // What a decode depends on. A change applies from the decoder's next pass; `program` and the
@@ -20,7 +22,18 @@ struct Ft8DecoderSettings {
     int     highHz = 4000;
     QString myCall;
     QString myGrid;
+    int     expectedExchange = 0;   // WSJT-X's nexp_decode: the contest exchange to try (Ft8Contest::nexpDecode)
     Ft8MultithreadSettings multithread;
+};
+
+// The QSO as it is now. A decoder can use it to get weaker messages out: from the station we work, or to us.
+struct Ft8QsoState {
+    QString dxCall;             // the DX Call box; may be empty
+    QString dxGrid;
+    int     progress = 0;       // Ft8QsoProgress, WSJT-X's order: 0 calling CQ ... 5 signing off
+    int     txOffsetHz = 1500;
+    qint64  lastTxMs = 0;       // UTC, ms: Enable Tx, Tune or an over was last on; 0 never
+    bool    searchBand = false; // look for dxCall on the whole band (multithreaded decoder)
 };
 
 // One slot of audio, as every signal about it names it.
@@ -60,6 +73,10 @@ public:
     virtual QString workingFolder() const = 0;  // of the current or last run; may be empty
 
     virtual void setSettings(const Ft8DecoderSettings& settings) = 0;
+    // Asked at the start of every pass, so that a pass never works with an earlier DX call. Without a source, or
+    // for a recorded slot, the decoder knows of no QSO.
+    using QsoSource = std::function<Ft8QsoState()>;
+    void setQsoSource(QsoSource source) { m_qsoSource = std::move(source); }
     // What the decoder makes of the stored multithread settings: off where it can't do it.
     virtual Ft8MultithreadSettings effectiveMultithread() const = 0;
     // When it looks at a slot, in seconds of audio.
@@ -79,6 +96,12 @@ signals:
     void decoded(const AetherSDR::Ft8DecoderSlot& slot, int pass, const AetherSDR::Ft8DecodedMessage& message);
     void passFinished(const AetherSDR::Ft8DecoderSlot& slot, int pass, int decodes, bool last);
     void idle();                                // a pass ended and none is waiting
+
+protected:
+    Ft8QsoState qsoState() const { return m_qsoSource ? m_qsoSource() : Ft8QsoState{}; }
+
+private:
+    QsoSource m_qsoSource;
 };
 
 } // namespace AetherSDR

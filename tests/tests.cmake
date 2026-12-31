@@ -9049,19 +9049,172 @@ target_include_directories(ft8_saver_test PRIVATE src)
 target_link_libraries(ft8_saver_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ft8_saver_test COMMAND ft8_saver_test)
 
+# FT8/FT4 working-frequencies list (Ft8FrequencyList): the seeding from WSJT-X's
+# default list, the region / mode / date filters, the band selector's order, labels.
+add_executable(ft8_frequency_list_test tests/ft8_frequency_list_test.cpp)
+target_include_directories(ft8_frequency_list_test PRIVATE src)
+target_link_libraries(ft8_frequency_list_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_frequency_list_test COMMAND ft8_frequency_list_test)
+
+# FT8/FT4 map station selection (Ft8MapSelection): the age-out and the Show filter. Header only.
+add_executable(ft8_map_selection_test tests/ft8_map_selection_test.cpp)
+target_include_directories(ft8_map_selection_test PRIVATE src)
+target_link_libraries(ft8_map_selection_test PRIVATE Qt6::Core)
+add_test(NAME ft8_map_selection_test COMMAND ft8_map_selection_test)
+
+# FT8/FT4 Rx Frequency pane rule (Ft8RxPaneRule): for us, or within 10 Hz of
+# the Rx offset. Pure, header only.
+add_executable(ft8_rx_pane_rule_test tests/ft8_rx_pane_rule_test.cpp)
+target_include_directories(ft8_rx_pane_rule_test PRIVATE src)
+target_link_libraries(ft8_rx_pane_rule_test PRIVATE Qt6::Core)
+add_test(NAME ft8_rx_pane_rule_test COMMAND ft8_rx_pane_rule_test)
+
+# FT8/FT4 waterfall (Ft8WaterfallWidget): a click maps to the audio offset.
+add_executable(ft8_waterfall_click_test
+    tests/ft8_waterfall_click_test.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_waterfall_click_test PRIVATE src)
+target_link_libraries(ft8_waterfall_click_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ft8_waterfall_click_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_waterfall_click_test COMMAND ft8_waterfall_click_test)
+set_tests_properties(ft8_waterfall_click_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
+# FT8/FT4 settings window (Ft8ConfigDialog) on CanonWindow: OK and Cancel,
+# validation, and the radio's suggestions.
+add_executable(ft8_config_dialog_test
+    tests/ft8_config_dialog_test.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8ImportDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_config_dialog_test PRIVATE src tests)
+target_link_libraries(ft8_config_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test)
+set_target_properties(ft8_config_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_config_dialog_test COMMAND ft8_config_dialog_test)
+set_tests_properties(ft8_config_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
+# FT8/FT4 tool: the decode stage schedule and the multithreaded decoder's parameter block
+# (WSJT-X 3.0.2 mainwindow.cpp). Pure header, no Qt objects.
+add_executable(ft8_stage_schedule_test tests/ft8_stage_schedule_test.cpp)
+target_include_directories(ft8_stage_schedule_test PRIVATE src)
+target_link_libraries(ft8_stage_schedule_test PRIVATE Qt6::Core)
+add_test(NAME ft8_stage_schedule_test COMMAND ft8_stage_schedule_test)
+
 # The control words jt9 is driven by, WSJT-X 3.0's and 3.2's. Pure header.
 add_executable(ft8_jt9_ipc_test tests/ft8_jt9_ipc_test.cpp)
 target_include_directories(ft8_jt9_ipc_test PRIVATE src)
 target_link_libraries(ft8_jt9_ipc_test PRIVATE Qt6::Core)
 add_test(NAME ft8_jt9_ipc_test COMMAND ft8_jt9_ipc_test)
 
-# FT8/FT4 window: it decodes while it is open, also across the switch to the globe, and only then.
+# The decoder on wsjt-codec's interface, against a stand-in (this program itself).
+add_executable(ft8_codec_decoder_test tests/ft8_codec_decoder_test.cpp)
+target_include_directories(ft8_codec_decoder_test PRIVATE src)
+target_link_libraries(ft8_codec_decoder_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_codec_decoder_test COMMAND ft8_codec_decoder_test)
+set_tests_properties(ft8_codec_decoder_test PROPERTIES TIMEOUT 60)
+
+# Which WSJT-X release a jt9 came from, and where a stock install keeps it.
+add_executable(ft8_jt9_version_test tests/ft8_jt9_version_test.cpp)
+target_include_directories(ft8_jt9_version_test PRIVATE src)
+target_link_libraries(ft8_jt9_version_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_jt9_version_test COMMAND ft8_jt9_version_test)
+
+# FT8/FT4 QSO controls: the panel against a stand-in engine, every way it can arm and every way it is disarmed.
+add_executable(ft8_qso_panel_test
+    tests/ft8_qso_panel_test.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8QrzCard.cpp
+)
+target_include_directories(ft8_qso_panel_test PRIVATE src)
+target_link_libraries(ft8_qso_panel_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ft8_qso_panel_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_qso_panel_test COMMAND ft8_qso_panel_test)
+set_tests_properties(ft8_qso_panel_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
+# The Pwr slider: its level, and the power remembered by band.
+add_executable(ft8_tx_level_test tests/ft8_tx_level_test.cpp)
+target_include_directories(ft8_tx_level_test PRIVATE src)
+target_link_libraries(ft8_tx_level_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_tx_level_test COMMAND ft8_tx_level_test)
+
+# FT8/FT4 logging: the ADIF record, the log file, and where a logged QSO goes.
+# The contests: their rules and messages, a QSO in each between two stations, and the contest log.
+add_executable(ft8_contest_test tests/ft8_contest_test.cpp)
+target_include_directories(ft8_contest_test PRIVATE src)
+target_link_libraries(ft8_contest_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_contest_test COMMAND ft8_contest_test)
+set_tests_properties(ft8_contest_test PROPERTIES TIMEOUT 60)
+
+# FT8 DXpedition mode: a Hound calling a Fox.
+add_executable(ft8_hound_test tests/ft8_hound_test.cpp)
+target_include_directories(ft8_hound_test PRIVATE src)
+target_link_libraries(ft8_hound_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_hound_test COMMAND ft8_hound_test)
+
+# FT8/FT4 tool: what a WSJT-X.ini offers to "Import from WSJT-X".
+add_executable(ft8_wsjtx_import_test tests/ft8_wsjtx_import_test.cpp)
+target_include_directories(ft8_wsjtx_import_test PRIVATE src tests)
+target_link_libraries(ft8_wsjtx_import_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+add_test(NAME ft8_wsjtx_import_test COMMAND ft8_wsjtx_import_test)
+set_tests_properties(ft8_wsjtx_import_test PROPERTIES TIMEOUT 60)
+
+add_executable(ft8_log_test tests/ft8_log_test.cpp)
+target_include_directories(ft8_log_test PRIVATE src)
+target_link_libraries(ft8_log_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME ft8_log_test COMMAND ft8_log_test)
+set_tests_properties(ft8_log_test PROPERTIES TIMEOUT 60)
+
+# The uploads of a logged QSO, against servers on 127.0.0.1 and a keychain in memory.
+add_executable(ft8_log_uploads_test tests/ft8_log_uploads_test.cpp)
+target_include_directories(ft8_log_uploads_test PRIVATE src tests)
+target_link_libraries(ft8_log_uploads_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME ft8_log_uploads_test COMMAND ft8_log_uploads_test)
+set_tests_properties(ft8_log_uploads_test PROPERTIES TIMEOUT 60)
+
+add_executable(ft8_log_qso_dialog_test
+    tests/ft8_log_qso_dialog_test.cpp
+    src/gui/Ft8LogQsoDialog.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_log_qso_dialog_test PRIVATE src tests)
+target_link_libraries(ft8_log_qso_dialog_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ft8_log_qso_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_log_qso_dialog_test COMMAND ft8_log_qso_dialog_test)
+set_tests_properties(ft8_log_qso_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
+# FT8/FT4 window: decodes in the panes, on the waterfall and on the map, from a stand-in decoder.
 add_executable(ft8_window_test
     tests/ft8_window_test.cpp
     src/gui/Ft8Window.cpp
     src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8CabrilloWindow.cpp
+    src/gui/Ft8LogQsoDialog.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8ImportDialog.cpp
     src/gui/map/MapProviderNetworkAccessManager.cpp
     src/gui/map/CityLightsItem.cpp
     src/gui/map/CityLightsSource.cpp
@@ -9096,13 +9249,63 @@ set_tests_properties(ft8_window_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 120)
 
+# The same window with its real transmit engine on a recorded radio connection: what keys and what stops it.
+add_executable(ft8_window_tx_test
+    tests/ft8_window_tx_test.cpp
+    src/gui/Ft8Window.cpp
+    src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8CabrilloWindow.cpp
+    src/gui/Ft8LogQsoDialog.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8QrzCard.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8ImportDialog.cpp
+    src/gui/map/MapProviderNetworkAccessManager.cpp
+    src/gui/map/CityLightsItem.cpp
+    src/gui/map/CityLightsSource.cpp
+    src/gui/map/OperaRadarNetwork.cpp
+    src/gui/map/LibreRadarNetwork.cpp
+    src/gui/map/RegionalRadarComposite.cpp
+    src/gui/map/WeatherRadarController.cpp
+    src/gui/map/WeatherRadarLegend.cpp
+    src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
+    src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
+    src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/map/WeatherRadarPlaybackItem.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_window_tx_test PRIVATE src tests)
+target_link_libraries(ft8_window_tx_test PRIVATE aetherdesktop_support qgeoview
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Test Qt6::OpenGL Qt6::OpenGLWidgets)
+target_compile_definitions(ft8_window_tx_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(AETHER_GPU_SPECTRUM)   # the map as the app has it: on macOS its first globe makes the native window anew
+    target_compile_definitions(ft8_window_tx_test PRIVATE AETHER_GPU_SPECTRUM)
+endif()
+set_target_properties(ft8_window_tx_test PROPERTIES AUTOMOC ON)
+add_test(NAME ft8_window_tx_test COMMAND ft8_window_tx_test)
+set_tests_properties(ft8_window_tx_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 120)
+
 # The FT8/FT4 window on given decodes, for tools/ft8-wsjtx-compare (see its README). Not in the default build.
 add_executable(ft8_window_driver EXCLUDE_FROM_ALL
     tools/ft8-wsjtx-compare/ft8_window_driver.cpp
     src/gui/Ft8Window.cpp
     src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8CabrilloWindow.cpp
+    src/gui/Ft8LogQsoDialog.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8QrzCard.cpp
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8ImportDialog.cpp
     src/gui/map/MapProviderNetworkAccessManager.cpp
     src/gui/map/CityLightsItem.cpp
     src/gui/map/CityLightsSource.cpp
@@ -9139,6 +9342,94 @@ add_test(NAME ft8_receive_model_test COMMAND ft8_receive_model_test)
 set_tests_properties(ft8_receive_model_test PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 300)
+
+# FT8/FT4 highlighting (Ft8Highlighter, Ft8LotwUsers): a case per rule, the
+# priority order, eligibility and options. No network.
+add_executable(ft8_highlighter_test tests/ft8_highlighter_test.cpp)
+target_include_directories(ft8_highlighter_test PRIVATE src)
+target_link_libraries(ft8_highlighter_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+add_test(NAME ft8_highlighter_test COMMAND ft8_highlighter_test)
+
+# FT8/FT4 Filters (Ft8DecodeFilter): every hide rule, always pass, show only,
+# calling station only, territories, CQ only and the highlight facts. Pure.
+add_executable(ft8_decode_filter_test tests/ft8_decode_filter_test.cpp)
+target_include_directories(ft8_decode_filter_test PRIVATE src)
+target_link_libraries(ft8_decode_filter_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_decode_filter_test COMMAND ft8_decode_filter_test)
+
+# FT8/FT4 "Reduce false decodes" rules (Ft8FalseDecodeFilter): each of WSJT-X's
+# rules and the ALLCALL7.TXT stage, on jt9 lines. Pure, no AppSettings.
+add_executable(ft8_false_decode_filter_test tests/ft8_false_decode_filter_test.cpp)
+target_include_directories(ft8_false_decode_filter_test PRIVATE src)
+target_link_libraries(ft8_false_decode_filter_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_false_decode_filter_test COMMAND ft8_false_decode_filter_test)
+
+# FT8/FT4 alerts (Ft8Alerts, Ft8AlertGate, Ft8AlertTones): the category of a message, the Wanted
+# list, the Ignore List mute, priority, one alert per decode stage, and the tones. Pure: no sound.
+add_executable(ft8_alerts_test tests/ft8_alerts_test.cpp)
+target_include_directories(ft8_alerts_test PRIVATE src)
+target_link_libraries(ft8_alerts_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+add_test(NAME ft8_alerts_test COMMAND ft8_alerts_test)
+
+# FT8/FT4 reporting: the WSJT-X UDP server and the PSK Reporter spotter. Loopback sockets only.
+add_executable(ft8_udp_test tests/ft8_udp_test.cpp)
+target_include_directories(ft8_udp_test PRIVATE src)
+target_link_libraries(ft8_udp_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Network)
+add_test(NAME ft8_udp_test COMMAND ft8_udp_test)
+add_executable(ft8_pskreporter_test tests/ft8_pskreporter_test.cpp)
+target_include_directories(ft8_pskreporter_test PRIVATE src)
+target_link_libraries(ft8_pskreporter_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Network)
+add_test(NAME ft8_pskreporter_test COMMAND ft8_pskreporter_test)
+
+# DxccColorProvider: what the FT8/FT4 window asks of the log is built on request, off the GUI thread.
+add_executable(dxcc_color_provider_test tests/dxcc_color_provider_test.cpp)
+target_include_directories(dxcc_color_provider_test PRIVATE src)
+target_link_libraries(dxcc_color_provider_test PRIVATE aethercore Qt6::Core Qt6::Gui)
+add_test(NAME dxcc_color_provider_test COMMAND dxcc_color_provider_test)
+
+# FT8/FT4 transmit: the packer, the tones and the waveform against WSJT-X's own output, and, with an installed
+# WSJT-X 3.0.0-3.0.2, against its decoder. Exit 77 (skipped) without one.
+add_executable(ft8_encoder_test tests/ft8_encoder_test.cpp)
+target_include_directories(ft8_encoder_test PRIVATE src)
+target_link_libraries(ft8_encoder_test PRIVATE aethercore Qt6::Core)
+target_compile_definitions(ft8_encoder_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME ft8_encoder_test COMMAND ft8_encoder_test)
+set_tests_properties(ft8_encoder_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# FT8/FT4 transmit: the messages of a QSO, the sequencer that chooses the next one, and what may turn Enable Tx on.
+add_executable(ft8_std_messages_test tests/ft8_std_messages_test.cpp)
+target_include_directories(ft8_std_messages_test PRIVATE src)
+target_link_libraries(ft8_std_messages_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_std_messages_test COMMAND ft8_std_messages_test)
+add_executable(ft8_qso_sequencer_test tests/ft8_qso_sequencer_test.cpp)
+target_include_directories(ft8_qso_sequencer_test PRIVATE src)
+target_link_libraries(ft8_qso_sequencer_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_qso_sequencer_test COMMAND ft8_qso_sequencer_test)
+add_executable(ft8_qso_respond_test tests/ft8_qso_respond_test.cpp)
+target_include_directories(ft8_qso_respond_test PRIVATE src)
+target_link_libraries(ft8_qso_respond_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_qso_respond_test COMMAND ft8_qso_respond_test)
+
+# FT8/FT4 transmit: when to key, the audio source on the generated-audio pump, and the controller that keys. Nothing
+# here reaches a radio: the controller drives the production RadioModel, FlexBackend and TxCoordinator, with a recorder
+# in place of the connection.
+add_executable(ft8_tx_timing_test tests/ft8_tx_timing_test.cpp)
+target_include_directories(ft8_tx_timing_test PRIVATE src tests)
+target_link_libraries(ft8_tx_timing_test PRIVATE Qt6::Core)
+add_test(NAME ft8_tx_timing_test COMMAND ft8_tx_timing_test)
+add_executable(ft8_tx_generator_test tests/ft8_tx_generator_test.cpp)
+target_include_directories(ft8_tx_generator_test PRIVATE src tests)
+target_link_libraries(ft8_tx_generator_test PRIVATE aethercore Qt6::Core)
+add_test(NAME ft8_tx_generator_test COMMAND ft8_tx_generator_test)
+add_executable(ft8_tx_controller_test tests/ft8_tx_controller_test.cpp)
+target_include_directories(ft8_tx_controller_test PRIVATE src tests)
+target_link_libraries(ft8_tx_controller_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME ft8_tx_controller_test COMMAND ft8_tx_controller_test)
+
+# Packs messages for tools/ft8-encoder (see its README). Not in the default build.
+add_executable(ft8_encode EXCLUDE_FROM_ALL tools/ft8-encoder/ft8_encode.cpp)
+target_include_directories(ft8_encode PRIVATE src)
+target_link_libraries(ft8_encode PRIVATE aethercore)
 
 # Recorded slots through the FT8 live receive path in real time, to compare WSJT-X releases
 # (tools/ft8-parity). Not a test and not in the default build.
@@ -14839,6 +15130,7 @@ set(AETHER_SETTINGS_CONSUMERS
     audio_control_routing_test
     dax_tx_backend_test
     dax_tx_ownership_test
+    ft8_tx_controller_test
     dax_tx_media_context_test
     dax_tx_applet_test
     bandstack_cat_controls_test

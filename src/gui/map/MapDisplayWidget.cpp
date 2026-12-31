@@ -59,6 +59,8 @@ MapDisplayWidget::MapDisplayWidget(QWidget* parent)
     connect(m_clickTimer, &QTimer::timeout, this,
             [this] { emit mapClicked(m_clickedPlace.lat, m_clickedPlace.lon); });
     connect(m_flatView, &MapView::mapDoubleClicked, m_clickTimer, &QTimer::stop);
+    connect(m_flatView, &MapView::markerDoubleClicked,
+            this, &MapDisplayWidget::markerDoubleClicked);
     m_weatherRadar = new WeatherRadarController(m_flatView, this);
     m_radarLegend = new WeatherRadarLegend(this);
     m_radarLegend->installEventFilter(this);
@@ -291,6 +293,15 @@ void MapDisplayWidget::setColoredMarkerLabels(bool colored, const QColor& homeLa
     m_flatView->setColoredMarkerLabels(colored, homeLabel);
 }
 
+void MapDisplayWidget::setMarkerDoubleClickEnabled(bool enabled)
+{
+    m_markerDoubleClick = enabled;
+    m_flatView->setMarkerDoubleClickEnabled(enabled);
+    if (m_globeView != nullptr) {
+        m_globeView->setMarkerDoubleClickEnabled(enabled);
+    }
+}
+
 void MapDisplayWidget::setBasemapDarkEnabled(bool enabled)
 {
     m_basemapDarkEnabled = enabled;
@@ -474,6 +485,9 @@ void MapDisplayWidget::ensureGlobeView()
     m_stack->addWidget(m_globeView);
     connect(m_globeView, &GlobeMapView::markerClicked,
             this, &MapDisplayWidget::markerClicked);
+    connect(m_globeView, &GlobeMapView::markerDoubleClicked,
+            this, &MapDisplayWidget::markerDoubleClicked);
+    m_globeView->setMarkerDoubleClickEnabled(m_markerDoubleClick);
     connect(m_globeView, &GlobeMapView::rendererUnavailable,
             this, &MapDisplayWidget::handleGlobeUnavailable);
     connect(m_globeView, &GlobeMapView::imageOverlayViewChanged,

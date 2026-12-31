@@ -7,6 +7,7 @@
 #include "DvkAvailabilityGate.h"
 #include "DvkPanel.h"
 #include "VoiceModeGate.h"
+#include "core/PskReporterClient.h"
 #include "core/ThemeManager.h"
 #include "models/BandSettings.h"
 #include "models/XvtrPolicy.h"
@@ -26,6 +27,7 @@
 #include "Ax25HfPacketDecodeDialog.h"
 #include "Ft8Window.h"
 #include "models/Ft8ReceiveModel.h"
+#include "models/Ft8TxController.h"
 #include "PskReporterMapDialog.h"
 #include "models/PathForecastLayerModel.h"
 #include "DaxApplet.h"
@@ -260,6 +262,12 @@ void MainWindow::showFt8Window()
     if (!m_ft8Window) {
         m_ft8Window = new Ft8Window(m_ft8Receive.get(), &m_dxccProvider, this);
         connect(m_ft8Window, &Ft8Window::tuneRequested, this, &MainWindow::tuneFt8Slice);
+        // The transmit engine. It keys only after the operator pressed Enable Tx, Tune or Tx now in that window.
+        m_ft8Tx = std::make_unique<Ft8TxController>(&m_radioModel, m_audio);
+        m_ft8Window->setTxController(m_ft8Tx.get());
+        m_ft8Window->setHeardByClient(new PskReporterClient(m_ft8Window));   // the map's Sent view
+        // A disconnect clears every arm at once, not at the window's next tick.
+        connect(&m_radioModel, &RadioModel::connectionStateChanged, m_ft8Window, &Ft8Window::refreshSlice);
     }
     m_ft8Window->refreshSlice();
     m_ft8Window->showAndActivate();

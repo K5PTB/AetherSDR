@@ -18,6 +18,7 @@
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QListWidget;
 class QTableWidget;
 class QLabel;
@@ -33,6 +34,7 @@ namespace AetherSDR {
 class CtyDatParser;
 class DxccColorProvider;
 class Ft8AlertPlayer;
+class Ft8LogSecrets;
 class Ft8LotwUsers;
 
 class Ft8ConfigDialog : public CanonWindow {
@@ -48,7 +50,8 @@ public:
     Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& radioCall,
                     const QString& gpsGrid, QWidget* parent = nullptr,
                     DxccColorProvider* dxcc = nullptr, Ft8LotwUsers* lotw = nullptr,
-                    const CtyDatParser* cty = nullptr, Ft8AlertPlayer* alertPlayer = nullptr);
+                    const CtyDatParser* cty = nullptr, Ft8AlertPlayer* alertPlayer = nullptr,
+                    Ft8LogSecrets* secrets = nullptr);
 
     // The input until OK has been accepted, then the edited, normalized result.
     Ft8ToolConfig config() const { return m_result; }
@@ -56,11 +59,16 @@ public:
     // Cancel (and Escape) leave config() at the input.
     void reject() override;
 
+    // "Import from WSJT-X..." (Ft8ImportDialog, shown window-modal): what is chosen there goes into the pages. A test
+    // gives the file; else it is WSJT-X's own.
+    void openImport(const QString& path = QString());
+
 private:
     void onOk();
     // Every control's value on top of m_result; false (and the reason) when a Frequencies cell cannot be read.
     bool gather(Ft8ToolConfig* out, QString* tableError) const;
     void buildPages();
+    void rebuildPages(const Ft8ToolConfig& c);
     bool fail(QTreeWidgetItem* page, QLabel* error, const QString& text, QWidget* field);
     QWidget* buildStationPage(const QString& radioCall, const QString& gpsGrid);
     QWidget* buildDecoderPage();
@@ -70,11 +78,21 @@ private:
     QWidget* buildFiltersPage();
     QWidget* buildAlertsPage();
     QWidget* buildFrequenciesPage();
+    QWidget* buildTransmitPage();
+    QWidget* buildMacrosPage();
+    void checkMacros();
+    QStringList macroTexts() const;
     QWidget* buildSavingPage();
     void addFrequencyRow(const Ft8FrequencyItem& item);
     void applyFrequencyFilter();
     // The table as a list; false (and the reason) when a cell cannot be read.
     bool readFrequencies(QList<Ft8FrequencyItem>* out, QString* error) const;
+    void addStationRow(const Ft8StationItem& item);
+    QWidget* buildLoggingPage();
+    QWidget* buildNetworkPage();
+    void syncNetworkControls();
+    QWidget* buildContestPage();
+    void syncContestControls();
     void updateTerritoryCounts();
     void showCountryNames();
     void syncFilterHighlights();
@@ -100,6 +118,9 @@ private:
     QTreeWidgetItem* m_colorsPage{nullptr};
     QTreeWidgetItem* m_filtersPage{nullptr};
     QTreeWidgetItem* m_alertsPage{nullptr};
+    QTreeWidgetItem* m_loggingPage{nullptr};
+    QTreeWidgetItem* m_contestPage{nullptr};
+    QTreeWidgetItem* m_networkPage{nullptr};
     QTreeWidgetItem* m_frequenciesPage{nullptr};
     QTreeWidgetItem* m_savingPage{nullptr};
 
@@ -113,6 +134,7 @@ private:
     QCheckBox* m_enableAp{nullptr};
     QSpinBox* m_rxOffset{nullptr};
     QCheckBox* m_disableClicks{nullptr};
+    QCheckBox* m_labelDoubleClick{nullptr};
     QLineEdit* m_jt9Path{nullptr};
     QLabel* m_jt9Version{nullptr};     // the WSJT-X release behind that jt9, read-only
     QSpinBox* m_startHz{nullptr};
@@ -140,6 +162,7 @@ private:
     QCheckBox* m_showAzimuth{nullptr};
     QCheckBox* m_eraseOnBand{nullptr};
     QCheckBox* m_alternateErase{nullptr};
+    QCheckBox* m_txToRxPane{nullptr};
     QPushButton* m_fontButton{nullptr};
     QLabel* m_fontLabel{nullptr};
     // Colors
@@ -165,6 +188,40 @@ private:
     QCheckBox* m_callingOnly{nullptr};
     QCheckBox* m_twoDays{nullptr};
     QCheckBox* m_cqOnly{nullptr};
+    QCheckBox* m_forWaitAndPounce{nullptr};
+    QCheckBox* m_ignoreWorkedBand{nullptr};
+    QCheckBox* m_ignoreWorkedToday{nullptr};
+    QCheckBox* m_ignoreIgnored{nullptr};
+    // Transmit
+    QSpinBox* m_txWatchdog{nullptr};
+    QCheckBox* m_tuneWatchdog{nullptr};
+    QSpinBox* m_tuneWatchdogS{nullptr};
+    QCheckBox* m_disableAfter73{nullptr};
+    QCheckBox* m_quickCall{nullptr};
+    QCheckBox* m_forceCall1st{nullptr};
+    QCheckBox* m_allowTxQsy{nullptr};
+    QCheckBox* m_monitorLast{nullptr};
+    QCheckBox* m_rxToTx{nullptr};
+    QCheckBox* m_clearDxCall{nullptr};
+    QCheckBox* m_clearDxGrid{nullptr};
+    QCheckBox* m_waitFeatures{nullptr};
+    QCheckBox* m_progressRed{nullptr};
+    QCheckBox* m_altBindings{nullptr};
+    QCheckBox* m_seqAuto{nullptr};
+    QCheckBox* m_skipTx1{nullptr};
+    QComboBox* m_tx4{nullptr};
+    QComboBox* m_tx5Choice{nullptr};
+    QLineEdit* m_cqWords{nullptr};
+    void fillTx5Choice(const QStringList& macros, const QString& current);
+    QComboBox* m_seqRespond{nullptr};
+    QCheckBox* m_seqHold{nullptr};
+    QCheckBox* m_seqTxFirst{nullptr};
+    QDoubleSpinBox* m_txDelay{nullptr};
+    QCheckBox* m_pwrTxMemory{nullptr};
+    QCheckBox* m_pwrTuneMemory{nullptr};
+    // Tx Macros
+    QListWidget* m_macros{nullptr};
+    QLabel* m_macrosNote{nullptr};
     QCheckBox* m_hideWorkedBand{nullptr};
     QCheckBox* m_hideWorkedToday{nullptr};
     QCheckBox* m_hideIgnored{nullptr};
@@ -184,6 +241,7 @@ private:
     // Frequencies
     QComboBox* m_freqFilter{nullptr};
     QTableWidget* m_freqTable{nullptr};
+    QTableWidget* m_stationTable{nullptr};
     QLabel* m_freqError{nullptr};
     // Saving
     QButtonGroup* m_saveWav{nullptr};      // ids are Saving::Wav
@@ -196,6 +254,53 @@ private:
     QFont m_font;
     QString m_fontFamily;
     int m_fontPt = 0;
+    // Network Services
+    QLineEdit* m_udpServer{nullptr};
+    QSpinBox* m_udpPort{nullptr};
+    QListWidget* m_udpInterfaces{nullptr};
+    QSpinBox* m_udpTtl{nullptr};
+    QCheckBox* m_acceptUdp{nullptr};
+    QCheckBox* m_notifyUdp{nullptr};
+    QCheckBox* m_restoreUdp{nullptr};
+    QCheckBox* m_pskEnabled{nullptr};
+    QCheckBox* m_pskTcp{nullptr};
+    QString m_pskHost;    // the hidden PSK Reporter host and port, passed through
+    int m_pskPort = 0;
+    QLabel* m_networkError{nullptr};
+
+    QCheckBox* m_addToAppLog{nullptr};
+    QCheckBox* m_promptLog{nullptr};
+    QCheckBox* m_autoLog{nullptr};
+    QCheckBox* m_contestingOnly{nullptr};
+    QCheckBox* m_contestComments{nullptr};
+    QButtonGroup* m_activity{nullptr};   // by Ft8SpecOp
+    QLineEdit* m_fdExchange{nullptr};
+    QLineEdit* m_rttyExchange{nullptr};
+    QCheckBox* m_ownContestName{nullptr};
+    QLineEdit* m_contestName{nullptr};
+    QLabel* m_contestNote{nullptr};
+    QLabel* m_contestError{nullptr};
+    QLineEdit* m_opCall{nullptr};
+    QCheckBox* m_dbComments{nullptr};
+    QCheckBox* m_log4{nullptr};
+    QCheckBox* m_zz00{nullptr};
+    // The secrets are read when the Logging page is first shown; until then their fields are off.
+    void fillSecrets();
+    Ft8LogSecrets* m_secrets{nullptr};
+    QCheckBox* m_cloudEnabled{nullptr};
+    QLineEdit* m_cloudUrl{nullptr};
+    QLineEdit* m_cloudKey{nullptr};
+    QSpinBox* m_cloudStation{nullptr};
+    QPushButton* m_cloudTest{nullptr};
+    QLabel* m_cloudResult{nullptr};
+    QCheckBox* m_eqslEnabled{nullptr};
+    QLineEdit* m_eqslUser{nullptr};
+    QLineEdit* m_eqslPassword{nullptr};
+    QLineEdit* m_eqslNick{nullptr};
+    QCheckBox* m_n1mmEnabled{nullptr};
+    QLineEdit* m_n1mmServer{nullptr};
+    QSpinBox* m_n1mmPort{nullptr};
+    QLabel* m_loggingError{nullptr};
 };
 
 } // namespace AetherSDR

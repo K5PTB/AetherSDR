@@ -4,6 +4,9 @@
 #include "Ft8ToolConfig.h"
 
 #include "core/AppSettings.h"
+#include "models/Ft8Contest.h"
+#include "models/Ft8Respond.h"
+#include "models/Ft8StdMessages.h"
 
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -12,11 +15,30 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace AetherSDR {
 
 namespace {
 
+// The Export Cabrillo window's fields, as they are stored.
+using CabrilloField = QString Ft8ToolConfig::Contest::Cabrillo::*;
+constexpr std::pair<const char*, CabrilloField> kCabrilloFields[] = {
+    {"location", &Ft8ToolConfig::Contest::Cabrillo::location},
+    {"contest", &Ft8ToolConfig::Contest::Cabrillo::contest},
+    {"callsign", &Ft8ToolConfig::Contest::Cabrillo::callsign},
+    {"categoryOperator", &Ft8ToolConfig::Contest::Cabrillo::categoryOperator},
+    {"categoryTransmitter", &Ft8ToolConfig::Contest::Cabrillo::categoryTransmitter},
+    {"categoryPower", &Ft8ToolConfig::Contest::Cabrillo::categoryPower},
+    {"categoryAssisted", &Ft8ToolConfig::Contest::Cabrillo::categoryAssisted},
+    {"categoryBand", &Ft8ToolConfig::Contest::Cabrillo::categoryBand},
+    {"claimedScore", &Ft8ToolConfig::Contest::Cabrillo::claimedScore},
+    {"operators", &Ft8ToolConfig::Contest::Cabrillo::operators},
+    {"club", &Ft8ToolConfig::Contest::Cabrillo::club},
+    {"name", &Ft8ToolConfig::Contest::Cabrillo::name},
+    {"address1", &Ft8ToolConfig::Contest::Cabrillo::address1},
+    {"address2", &Ft8ToolConfig::Contest::Cabrillo::address2},
+};
 const QStringList kPalettes = {
     QStringLiteral("default"), QStringLiteral("blue"),      QStringLiteral("fire"),
     QStringLiteral("glacier"), QStringLiteral("grayscale"), QStringLiteral("plasma"),
@@ -186,6 +208,13 @@ QString activeName(const QJsonObject& doc)
 }
 
 } // namespace
+
+QString Ft8ToolConfig::Transmit::signOffText(const QString& text)
+{
+    const QString t = text.simplified().toUpper();
+    static const QRegularExpression ok(QStringLiteral("^[0-9A-Z+./? -]{1,13}$"));
+    return ok.match(t).hasMatch() && t.split(QLatin1Char(' ')).contains(QLatin1String("73")) ? t : QString();
+}
 
 const QStringList& Ft8ToolConfig::Highlight::ruleKeys()
 {
@@ -361,7 +390,71 @@ void Ft8ToolConfig::normalize()
             if (sane && !fixed.contains(i)) fixed.append(i);
         }
         frequencies.list = fixed;
+        QList<Ft8StationItem> stations;
+        for (Ft8StationItem st : frequencies.stations) {
+            st.band = st.band.trimmed();
+            st.antenna = st.antenna.trimmed();
+            if (!st.band.isEmpty() && !stations.contains(st)) stations.append(st);
+        }
+        frequencies.stations = stations;
     }
+    transmit.serialNumber = std::clamp(transmit.serialNumber, 1, 4095);
+    contest.fieldDayExchange = Ft8Contest::normalizeFieldDayExchange(contest.fieldDayExchange.trimmed());
+    contest.rttyExchange = contest.rttyExchange.trimmed().toUpper();
+    contest.contestName = contest.contestName.trimmed().toUpper().left(4);
+    for (const auto& [key, field] : kCabrilloFields) contest.cabrillo.*field = (contest.cabrillo.*field).simplified();
+    logging.opCall = logging.opCall.trimmed().toUpper();
+    logging.cloudlogUrl = logging.cloudlogUrl.trimmed();
+    logging.cloudlogStationId = std::clamp(logging.cloudlogStationId, 0, 99999);
+    logging.eqslUser = logging.eqslUser.trimmed();
+    logging.eqslNick = logging.eqslNick.trimmed();
+    logging.n1mmServer = logging.n1mmServer.trimmed();
+    logging.n1mmPort = std::clamp(logging.n1mmPort, 0, 65534);   // WSJT-X's spin box maximum
+    logging.remember.txPower = logging.remember.txPower.trimmed();
+    logging.remember.freqRx = logging.remember.freqRx.trimmed();
+
+    network.udpServer = network.udpServer.trimmed();
+    network.udpPort = std::clamp(network.udpPort, 0, 65534);   // WSJT-X's spin box maximum
+    network.udpTtl = std::clamp(network.udpTtl, 0, 255);
+    QStringList interfaces;
+    for (const QString& name : network.udpInterfaces) {
+        const QString n = name.trimmed();
+        if (!n.isEmpty() && !interfaces.contains(n)) interfaces.append(n);
+    }
+    network.udpInterfaces = interfaces;
+    transmit.lastDialHz = std::max<qint64>(transmit.lastDialHz, 0);
+    {
+        Transmit& t = transmit;
+        t.watchdogMinutes = std::clamp(t.watchdogMinutes, 0, 99);   // the spin box: 0 is "Disabled"
+        t.tuneWatchdogS = std::clamp(t.tuneWatchdogS, 1, 300);      // WSJT-X allows 0, which stops Tune at once
+        t.txDelayS = std::clamp(std::round(t.txDelayS * 10.0) / 10.0, 0.0, 0.5);   // sbTxDelay: one decimal
+        t.txOffsetHz = std::clamp(t.txOffsetHz, waterfall.startHz, waterfall.endHz);
+        if (t.respondCq < 0 || t.respondCq >= kFt8RespondCount) t.respondCq = 0;
+        QStringList macros;
+        for (const QString& m : t.macros) {
+            const QString v = m.trimmed().toUpper();
+            if (!v.isEmpty()) macros.append(v);
+        }
+        t.macros = macros;
+        t.tx5Text = Transmit::signOffText(t.tx5Text);
+        QStringList words;
+        for (const QString& w : t.cqWords) {
+            const QString v = w.trimmed().toUpper();
+            if (!v.isEmpty() && ft8IsCqWord(v) && !words.contains(v) && words.size() < Transmit::kMaxCqWords) words.append(v);
+        }
+        t.cqWords = words;
+        t.outAttenuation = std::clamp(t.outAttenuation, 0, 450);   // the slider's range
+        for (QMap<QString, int>* table : {&t.pwrBandTxTable, &t.pwrBandTuneTable}) {
+            QMap<QString, int> kept;
+            for (auto it = table->cbegin(); it != table->cend(); ++it) {
+                if (!it.key().trimmed().isEmpty()) kept.insert(it.key().trimmed(), std::clamp(it.value(), 0, 450));
+            }
+            *table = kept;
+        }
+    }
+    pskReporter.host = pskReporter.host.trimmed();
+    if (pskReporter.host.isEmpty()) pskReporter.host = QLatin1String(PskReporter::kDefaultHost);
+    if (pskReporter.port < 1 || pskReporter.port > 65535) pskReporter.port = PskReporter::kDefaultPort;
     saving.saveDir = saving.saveDir.trimmed();
     saving.allTxtDir = saving.allTxtDir.trimmed();
 
@@ -400,6 +493,7 @@ void Ft8ToolConfig::normalize()
 
     map.ageMinutes = std::clamp(map.ageMinutes, 0, 30);   // 0: Live
     if (!kMapShows.contains(map.show)) map.show = QStringLiteral("all");
+    if (map.view != QLatin1String("heardBy")) map.view = QStringLiteral("hear");
     map.brightness = std::clamp(map.brightness, 20, 100);
 }
 
@@ -426,6 +520,7 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     c.decoder.rxGainDb = intOr(dc, "rxGainDb", c.decoder.rxGainDb);
     c.decoder.disableWaterfallClicks =
         boolOr(dc, "disableWaterfallClicks", c.decoder.disableWaterfallClicks);
+    c.decoder.labelDoubleClick = boolOr(dc, "labelDoubleClick", c.decoder.labelDoubleClick);
     {
         const QJsonObject m = dc.value(QStringLiteral("multithread")).toObject();
         Ft8MultithreadSettings& mt = c.decoder.multithread;
@@ -452,6 +547,7 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     d.showAzimuth = boolOr(dp, "showAzimuth", d.showAzimuth);
     d.eraseOnBandChange = boolOr(dp, "eraseOnBandChange", d.eraseOnBandChange);
     d.alternateErase = boolOr(dp, "alternateErase", d.alternateErase);
+    d.txToRxPane = boolOr(dp, "txToRxPane", d.txToRxPane);
     d.fontFamily = stringOr(dp, "fontFamily", d.fontFamily);
     d.fontPt = intOr(dp, "fontPt", d.fontPt);
 
@@ -489,6 +585,10 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     f.ignoreList = stringListOr(fl, "ignoreList");
     f.cqOnly = boolOr(fl, "cqOnly", f.cqOnly);
     f.bypass = boolOr(fl, "bypass", f.bypass);
+    f.forWaitAndPounceOnly = boolOr(fl, "forWaitAndPounceOnly", f.forWaitAndPounceOnly);
+    f.ignoreWorkedBand = boolOr(fl, "ignoreWorkedBand", f.ignoreWorkedBand);
+    f.ignoreWorkedToday = boolOr(fl, "ignoreWorkedToday", f.ignoreWorkedToday);
+    f.ignoreIgnored = boolOr(fl, "ignoreIgnored", f.ignoreIgnored);
 
     const QJsonObject fq = set.value(QStringLiteral("frequencies")).toObject();
     if (fq.value(QStringLiteral("list")).isArray()) {   // absent: WSJT-X's list
@@ -507,6 +607,10 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
             c.frequencies.list.append(i);
         }
     }
+    for (const QJsonValue& v : fq.value(QStringLiteral("stations")).toArray()) {
+        const QJsonObject o = v.toObject();
+        c.frequencies.stations.append({stringOr(o, "band", QString()), stringOr(o, "antenna", QString())});
+    }
 
     const QJsonObject sv = set.value(QStringLiteral("saving")).toObject();
     const QString wavMode = stringOr(sv, "wav", QString());
@@ -519,6 +623,119 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     else if (splitMode == QLatin1String("disabled")) c.saving.allTxt = Saving::AllTxt::Disabled;
     c.saving.saveDir = stringOr(sv, "saveDir", c.saving.saveDir);
     c.saving.allTxtDir = stringOr(sv, "allTxtDir", c.saving.allTxtDir);
+
+    {
+        const QJsonObject lg = set.value(QStringLiteral("logging")).toObject();
+        Logging& l = c.logging;
+        l.promptToLog = boolOr(lg, "promptToLog", l.promptToLog);
+        l.autoLog = boolOr(lg, "autoLog", l.autoLog);
+        l.contestingOnly = boolOr(lg, "contestingOnly", l.contestingOnly);
+        l.opCall = stringOr(lg, "opCall", l.opCall);
+        l.reportInComments = boolOr(lg, "reportInComments", l.reportInComments);
+        l.contestInComments = boolOr(lg, "contestInComments", l.contestInComments);
+        l.log4DigitGrids = boolOr(lg, "log4DigitGrids", l.log4DigitGrids);
+        l.zz00 = boolOr(lg, "zz00", l.zz00);
+        l.addToAppLog = boolOr(lg, "addToAppLog", l.addToAppLog);
+        l.cloudlog = boolOr(lg, "cloudlog", l.cloudlog);
+        l.cloudlogUrl = stringOr(lg, "cloudlogUrl", l.cloudlogUrl);
+        l.cloudlogStationId = intOr(lg, "cloudlogStationId", l.cloudlogStationId);
+        l.eqsl = boolOr(lg, "eqsl", l.eqsl);
+        l.eqslUser = stringOr(lg, "eqslUser", l.eqslUser);
+        l.eqslNick = stringOr(lg, "eqslNick", l.eqslNick);
+        l.n1mm = boolOr(lg, "n1mm", l.n1mm);
+        l.n1mmServer = stringOr(lg, "n1mmServer", l.n1mmServer);
+        l.n1mmPort = intOr(lg, "n1mmPort", l.n1mmPort);
+        const QJsonObject rm = lg.value(QStringLiteral("remember")).toObject();
+        Logging::Remember& r = l.remember;
+        r.saveTxPower = boolOr(rm, "saveTxPower", r.saveTxPower);
+        r.saveComments = boolOr(rm, "saveComments", r.saveComments);
+        r.savePropMode = boolOr(rm, "savePropMode", r.savePropMode);
+        r.saveSatellite = boolOr(rm, "saveSatellite", r.saveSatellite);
+        r.saveSatMode = boolOr(rm, "saveSatMode", r.saveSatMode);
+        r.saveFreqRx = boolOr(rm, "saveFreqRx", r.saveFreqRx);
+        r.txPower = stringOr(rm, "txPower", r.txPower);
+        r.comments = stringOr(rm, "comments", r.comments);
+        r.propMode = stringOr(rm, "propMode", r.propMode);
+        r.satellite = stringOr(rm, "satellite", r.satellite);
+        r.satMode = stringOr(rm, "satMode", r.satMode);
+        r.freqRx = stringOr(rm, "freqRx", r.freqRx);
+    }
+
+    const QJsonObject ct = set.value(QStringLiteral("contest")).toObject();
+    {
+        Contest& k = c.contest;
+        k.enabled = boolOr(ct, "enabled", k.enabled);
+        k.selected = intOr(ct, "selected", k.selected);
+        k.fieldDayExchange = stringOr(ct, "fieldDayExchange", k.fieldDayExchange);
+        k.rttyExchange = stringOr(ct, "rttyExchange", k.rttyExchange);
+        k.individualContestName = boolOr(ct, "individualContestName", k.individualContestName);
+        k.contestName = stringOr(ct, "contestName", k.contestName);
+        k.houndRxAll = boolOr(ct, "houndRxAll", k.houndRxAll);
+        const QJsonObject cb = ct.value(QStringLiteral("cabrillo")).toObject();
+        for (const auto& [key, field] : kCabrilloFields) k.cabrillo.*field = stringOr(cb, key, k.cabrillo.*field);
+    }
+
+    const QJsonObject nw = set.value(QStringLiteral("network")).toObject();
+    c.network.udpServer = stringOr(nw, "udpServer", c.network.udpServer);
+    c.network.udpPort = intOr(nw, "udpPort", c.network.udpPort);
+    c.network.udpInterfaces.clear();
+    for (const QJsonValue& v : nw.value(QStringLiteral("udpInterfaces")).toArray())
+        if (v.isString()) c.network.udpInterfaces.append(v.toString());
+    c.network.udpTtl = intOr(nw, "udpTtl", c.network.udpTtl);
+    c.network.acceptRequests = boolOr(nw, "acceptRequests", c.network.acceptRequests);
+    c.network.notify = boolOr(nw, "notify", c.network.notify);
+    c.network.restoreWindow = boolOr(nw, "restoreWindow", c.network.restoreWindow);
+
+    const QJsonObject tx = set.value(QStringLiteral("transmit")).toObject();
+    c.transmit.monitorLastUsed = boolOr(tx, "monitorLastUsed", c.transmit.monitorLastUsed);
+    c.transmit.lastDialHz = int64Or(tx, "lastDialHz", c.transmit.lastDialHz);
+    {
+        Transmit& t = c.transmit;
+        t.watchdogMinutes = intOr(tx, "watchdogMinutes", t.watchdogMinutes);
+        t.tuneWatchdog = boolOr(tx, "tuneWatchdog", t.tuneWatchdog);
+        t.tuneWatchdogS = intOr(tx, "tuneWatchdogS", t.tuneWatchdogS);
+        t.disableTxAfter73 = boolOr(tx, "disableTxAfter73", t.disableTxAfter73);
+        t.quickCall = boolOr(tx, "quickCall", t.quickCall);
+        t.forceCall1st = boolOr(tx, "forceCall1st", t.forceCall1st);
+        t.allowTxQsy = boolOr(tx, "allowTxQsy", t.allowTxQsy);
+        t.progressRed = boolOr(tx, "progressRed", t.progressRed);
+        t.alternateBindings = boolOr(tx, "alternateBindings", t.alternateBindings);
+        t.txDelayS = doubleOr(tx, "txDelayS", t.txDelayS);
+        t.autoSeq = boolOr(tx, "autoSeq", t.autoSeq);
+        t.respondCq = intOr(tx, "respond", t.respondCq);
+        if (t.respondCq < 0 || t.respondCq >= kFt8RespondCount) t.respondCq = 0;     // not in the list: CQ: None
+        t.waitFeatures = boolOr(tx, "waitFeatures", t.waitFeatures);
+        t.holdTxFreq = boolOr(tx, "holdTxFreq", t.holdTxFreq);
+        t.txFirst = boolOr(tx, "txFirst", t.txFirst);
+        t.sendRR73 = boolOr(tx, "sendRR73", t.sendRR73);
+        t.rxToTxAfterQso = boolOr(tx, "rxToTxAfterQso", t.rxToTxAfterQso);
+        t.clearDxCall = boolOr(tx, "clearDxCall", t.clearDxCall);
+        t.clearDxGrid = boolOr(tx, "clearDxGrid", t.clearDxGrid);
+        t.txOffsetHz = intOr(tx, "txOffsetHz", t.txOffsetHz);
+        t.serialNumber = intOr(tx, "serialNumber", t.serialNumber);
+        t.outAttenuation = intOr(tx, "outAttenuation", t.outAttenuation);
+        t.pwrBandTxMemory = boolOr(tx, "pwrBandTxMemory", t.pwrBandTxMemory);
+        t.pwrBandTuneMemory = boolOr(tx, "pwrBandTuneMemory", t.pwrBandTuneMemory);
+        for (const auto& [key, table] : {std::pair{"pwrBandTxTable", &t.pwrBandTxTable},
+                                         std::pair{"pwrBandTuneTable", &t.pwrBandTuneTable}}) {
+            if (!tx.contains(QLatin1String(key))) continue;
+            table->clear();
+            const QJsonObject o = tx.value(QLatin1String(key)).toObject();
+            for (auto it = o.begin(); it != o.end(); ++it)
+                if (it.value().isDouble()) table->insert(it.key(), it.value().toInt());
+        }
+        // Absent: WSJT-X's one default macro. Present and empty: the operator deleted them all.
+        if (tx.contains(QLatin1String("macros"))) t.macros = stringListOr(tx, "macros");
+        t.skipTx1 = boolOr(tx, "skipTx1", t.skipTx1);
+        t.tx5Text = tx.value(QLatin1String("tx5Text")).toString(t.tx5Text);
+        if (tx.contains(QLatin1String("cqWords"))) t.cqWords = stringListOr(tx, "cqWords");
+    }
+
+    const QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();
+    c.pskReporter.enabled = boolOr(pr, "enabled", c.pskReporter.enabled);
+    c.pskReporter.tcp = boolOr(pr, "tcp", c.pskReporter.tcp);
+    c.pskReporter.host = stringOr(pr, "host", c.pskReporter.host);
+    c.pskReporter.port = intOr(pr, "port", c.pskReporter.port);
 
     const QJsonObject al = set.value(QStringLiteral("alerts")).toObject();
     c.alerts.enabled = boolOr(al, "enabled", c.alerts.enabled);
@@ -544,6 +761,7 @@ Ft8ToolConfig Ft8ToolConfig::fromDocument(const QJsonObject& doc)
     w.labelFontPx = intOr(wf, "labelFontPx", w.labelFontPx);
 
     const QJsonObject mp = set.value(QStringLiteral("map")).toObject();
+    c.map.view = stringOr(mp, "view", c.map.view);
     c.map.ageMinutes = intOr(mp, "ageMinutes", c.map.ageMinutes);
     c.map.show = stringOr(mp, "show", c.map.show);
     c.map.labels = boolOr(mp, "labels", c.map.labels);
@@ -588,6 +806,7 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     dc.insert(QStringLiteral("rxOffsetHz"), c.decoder.rxOffsetHz);
     dc.insert(QStringLiteral("rxGainDb"), c.decoder.rxGainDb);
     dc.insert(QStringLiteral("disableWaterfallClicks"), c.decoder.disableWaterfallClicks);
+    dc.insert(QStringLiteral("labelDoubleClick"), c.decoder.labelDoubleClick);
     {
         const Ft8MultithreadSettings& mt = c.decoder.multithread;
         QJsonObject m = dc.value(QStringLiteral("multithread")).toObject();   // keeps unknown keys
@@ -616,6 +835,7 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     dp.insert(QStringLiteral("showAzimuth"), d.showAzimuth);
     dp.insert(QStringLiteral("eraseOnBandChange"), d.eraseOnBandChange);
     dp.insert(QStringLiteral("alternateErase"), d.alternateErase);
+    dp.insert(QStringLiteral("txToRxPane"), d.txToRxPane);
     dp.insert(QStringLiteral("fontFamily"), d.fontFamily);
     dp.insert(QStringLiteral("fontPt"), d.fontPt);
     set.insert(QStringLiteral("display"), dp);
@@ -656,6 +876,10 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     fl.insert(QStringLiteral("ignoreList"), toJson(f.ignoreList));
     fl.insert(QStringLiteral("cqOnly"), f.cqOnly);
     fl.insert(QStringLiteral("bypass"), f.bypass);
+    fl.insert(QStringLiteral("forWaitAndPounceOnly"), f.forWaitAndPounceOnly);
+    fl.insert(QStringLiteral("ignoreWorkedBand"), f.ignoreWorkedBand);
+    fl.insert(QStringLiteral("ignoreWorkedToday"), f.ignoreWorkedToday);
+    fl.insert(QStringLiteral("ignoreIgnored"), f.ignoreIgnored);
     set.insert(QStringLiteral("filters"), fl);
 
     QJsonObject fq = set.value(QStringLiteral("frequencies")).toObject();
@@ -674,6 +898,10 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
                                     {QStringLiteral("preferred"), i.preferred}});
         fq.insert(QStringLiteral("list"), list);
     }
+    QJsonArray stations;
+    for (const Ft8StationItem& st : c.frequencies.stations)
+        stations.append(QJsonObject{{QStringLiteral("band"), st.band}, {QStringLiteral("antenna"), st.antenna}});
+    fq.insert(QStringLiteral("stations"), stations);
     set.insert(QStringLiteral("frequencies"), fq);
 
     QJsonObject sv = set.value(QStringLiteral("saving")).toObject();
@@ -688,6 +916,120 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     sv.insert(QStringLiteral("saveDir"), c.saving.saveDir);
     sv.insert(QStringLiteral("allTxtDir"), c.saving.allTxtDir);
     set.insert(QStringLiteral("saving"), sv);
+
+    {
+        const Logging& l = c.logging;
+        QJsonObject lg = set.value(QStringLiteral("logging")).toObject();
+        lg.insert(QStringLiteral("promptToLog"), l.promptToLog);
+        lg.insert(QStringLiteral("autoLog"), l.autoLog);
+        lg.insert(QStringLiteral("contestingOnly"), l.contestingOnly);
+        lg.insert(QStringLiteral("opCall"), l.opCall);
+        lg.insert(QStringLiteral("reportInComments"), l.reportInComments);
+        lg.insert(QStringLiteral("contestInComments"), l.contestInComments);
+        lg.insert(QStringLiteral("log4DigitGrids"), l.log4DigitGrids);
+        lg.insert(QStringLiteral("zz00"), l.zz00);
+        lg.insert(QStringLiteral("addToAppLog"), l.addToAppLog);
+        lg.insert(QStringLiteral("cloudlog"), l.cloudlog);
+        lg.insert(QStringLiteral("cloudlogUrl"), l.cloudlogUrl);
+        lg.insert(QStringLiteral("cloudlogStationId"), l.cloudlogStationId);
+        lg.insert(QStringLiteral("eqsl"), l.eqsl);
+        lg.insert(QStringLiteral("eqslUser"), l.eqslUser);
+        lg.insert(QStringLiteral("eqslNick"), l.eqslNick);
+        lg.insert(QStringLiteral("n1mm"), l.n1mm);
+        lg.insert(QStringLiteral("n1mmServer"), l.n1mmServer);
+        lg.insert(QStringLiteral("n1mmPort"), l.n1mmPort);
+        QJsonObject rm = lg.value(QStringLiteral("remember")).toObject();
+        const Logging::Remember& r = l.remember;
+        rm.insert(QStringLiteral("saveTxPower"), r.saveTxPower);
+        rm.insert(QStringLiteral("saveComments"), r.saveComments);
+        rm.insert(QStringLiteral("savePropMode"), r.savePropMode);
+        rm.insert(QStringLiteral("saveSatellite"), r.saveSatellite);
+        rm.insert(QStringLiteral("saveSatMode"), r.saveSatMode);
+        rm.insert(QStringLiteral("saveFreqRx"), r.saveFreqRx);
+        rm.insert(QStringLiteral("txPower"), r.txPower);
+        rm.insert(QStringLiteral("comments"), r.comments);
+        rm.insert(QStringLiteral("propMode"), r.propMode);
+        rm.insert(QStringLiteral("satellite"), r.satellite);
+        rm.insert(QStringLiteral("satMode"), r.satMode);
+        rm.insert(QStringLiteral("freqRx"), r.freqRx);
+        lg.insert(QStringLiteral("remember"), rm);
+        set.insert(QStringLiteral("logging"), lg);
+    }
+
+    {
+        const Contest& k = c.contest;
+        QJsonObject ct = set.value(QStringLiteral("contest")).toObject();
+        ct.insert(QStringLiteral("enabled"), k.enabled);
+        ct.insert(QStringLiteral("selected"), k.selected);
+        ct.insert(QStringLiteral("fieldDayExchange"), k.fieldDayExchange);
+        ct.insert(QStringLiteral("rttyExchange"), k.rttyExchange);
+        ct.insert(QStringLiteral("individualContestName"), k.individualContestName);
+        ct.insert(QStringLiteral("contestName"), k.contestName);
+        ct.insert(QStringLiteral("houndRxAll"), k.houndRxAll);
+        QJsonObject cb = ct.value(QStringLiteral("cabrillo")).toObject();
+        for (const auto& [key, field] : kCabrilloFields) cb.insert(QLatin1String(key), k.cabrillo.*field);
+        ct.insert(QStringLiteral("cabrillo"), cb);
+        set.insert(QStringLiteral("contest"), ct);
+    }
+
+    QJsonObject nw = set.value(QStringLiteral("network")).toObject();
+    nw.insert(QStringLiteral("udpServer"), c.network.udpServer);
+    nw.insert(QStringLiteral("udpPort"), c.network.udpPort);
+    nw.insert(QStringLiteral("udpInterfaces"), QJsonArray::fromStringList(c.network.udpInterfaces));
+    nw.insert(QStringLiteral("udpTtl"), c.network.udpTtl);
+    nw.insert(QStringLiteral("acceptRequests"), c.network.acceptRequests);
+    nw.insert(QStringLiteral("notify"), c.network.notify);
+    nw.insert(QStringLiteral("restoreWindow"), c.network.restoreWindow);
+    set.insert(QStringLiteral("network"), nw);
+
+    QJsonObject tx = set.value(QStringLiteral("transmit")).toObject();
+    tx.insert(QStringLiteral("monitorLastUsed"), c.transmit.monitorLastUsed);
+    tx.insert(QStringLiteral("lastDialHz"), double(c.transmit.lastDialHz));
+    {
+        const Transmit& t = c.transmit;
+        tx.insert(QStringLiteral("watchdogMinutes"), t.watchdogMinutes);
+        tx.insert(QStringLiteral("tuneWatchdog"), t.tuneWatchdog);
+        tx.insert(QStringLiteral("tuneWatchdogS"), t.tuneWatchdogS);
+        tx.insert(QStringLiteral("disableTxAfter73"), t.disableTxAfter73);
+        tx.insert(QStringLiteral("quickCall"), t.quickCall);
+        tx.insert(QStringLiteral("forceCall1st"), t.forceCall1st);
+        tx.insert(QStringLiteral("allowTxQsy"), t.allowTxQsy);
+        tx.insert(QStringLiteral("progressRed"), t.progressRed);
+        tx.insert(QStringLiteral("alternateBindings"), t.alternateBindings);
+        tx.insert(QStringLiteral("txDelayS"), t.txDelayS);
+        tx.insert(QStringLiteral("autoSeq"), t.autoSeq);
+        tx.insert(QStringLiteral("respond"), t.respondCq);
+        tx.insert(QStringLiteral("waitFeatures"), t.waitFeatures);
+        tx.insert(QStringLiteral("holdTxFreq"), t.holdTxFreq);
+        tx.insert(QStringLiteral("txFirst"), t.txFirst);
+        tx.insert(QStringLiteral("sendRR73"), t.sendRR73);
+        tx.insert(QStringLiteral("rxToTxAfterQso"), t.rxToTxAfterQso);
+        tx.insert(QStringLiteral("clearDxCall"), t.clearDxCall);
+        tx.insert(QStringLiteral("clearDxGrid"), t.clearDxGrid);
+        tx.insert(QStringLiteral("txOffsetHz"), t.txOffsetHz);
+        tx.insert(QStringLiteral("serialNumber"), t.serialNumber);
+        tx.insert(QStringLiteral("macros"), toJson(t.macros));
+        tx.insert(QStringLiteral("skipTx1"), t.skipTx1);
+        tx.insert(QStringLiteral("tx5Text"), t.tx5Text);
+        tx.insert(QStringLiteral("cqWords"), toJson(t.cqWords));
+        tx.insert(QStringLiteral("outAttenuation"), t.outAttenuation);
+        tx.insert(QStringLiteral("pwrBandTxMemory"), t.pwrBandTxMemory);
+        tx.insert(QStringLiteral("pwrBandTuneMemory"), t.pwrBandTuneMemory);
+        for (const auto& [key, table] : {std::pair{"pwrBandTxTable", &t.pwrBandTxTable},
+                                         std::pair{"pwrBandTuneTable", &t.pwrBandTuneTable}}) {
+            QJsonObject o;
+            for (auto it = table->cbegin(); it != table->cend(); ++it) o.insert(it.key(), it.value());
+            tx.insert(QLatin1String(key), o);
+        }
+    }
+    set.insert(QStringLiteral("transmit"), tx);
+
+    QJsonObject pr = set.value(QStringLiteral("pskReporter")).toObject();
+    pr.insert(QStringLiteral("enabled"), c.pskReporter.enabled);
+    pr.insert(QStringLiteral("tcp"), c.pskReporter.tcp);
+    pr.insert(QStringLiteral("host"), c.pskReporter.host);
+    pr.insert(QStringLiteral("port"), c.pskReporter.port);
+    set.insert(QStringLiteral("pskReporter"), pr);
 
     QJsonObject al = set.value(QStringLiteral("alerts")).toObject();
     al.insert(QStringLiteral("enabled"), c.alerts.enabled);
@@ -713,6 +1055,7 @@ QJsonObject Ft8ToolConfig::toDocument(const QJsonObject& existing, const Ft8Tool
     set.insert(QStringLiteral("waterfall"), wf);
 
     QJsonObject mp = set.value(QStringLiteral("map")).toObject();
+    mp.insert(QStringLiteral("view"), c.map.view);
     mp.insert(QStringLiteral("ageMinutes"), c.map.ageMinutes);
     mp.insert(QStringLiteral("show"), c.map.show);
     mp.insert(QStringLiteral("labels"), c.map.labels);

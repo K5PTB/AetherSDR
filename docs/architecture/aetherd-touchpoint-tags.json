@@ -1240,6 +1240,18 @@
   "split": "",
   "confidence": "medium"
  },
+ "models/Ft8CabrilloLog.h": {
+  "tag": "universal",
+  "note": "The FT8/FT4 contest log and its Cabrillo export: a file beside the ADIF log; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Contest.h": {
+  "tag": "universal",
+  "note": "The FT8/FT4 contests' names, exchanges and logging rules (WSJT-X's); radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8DecodeFilter.h": {
   "tag": "universal",
   "note": "WSJT-X decode filters (hide, show-only, CQ only, ignore lists) applied to decoded messages; radio-agnostic.",
@@ -1264,9 +1276,39 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8CodecInfo.h": {
+  "tag": "universal",
+  "note": "What a decoder program with wsjt-codec's interface says it can do (asked by running it briefly); decoder support, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8Jt9Version.h": {
   "tag": "universal",
   "note": "Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8KeyMap.h": {
+  "tag": "ui-support",
+  "note": "The FT8/FT4 window's keyboard commands (WSJT-X's): a key in, a command out; no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Log.h": {
+  "tag": "universal",
+  "note": "The ADIF record of a QSO, the tool's log file and what the Log QSO window starts with (WSJT-X's rules); radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8LogSecrets.h": {
+  "tag": "ui-support",
+  "note": "The Cloudlog API key and the eQSL password of the FT8/FT4 window, in the system keychain; no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8LogUploads.h": {
+  "tag": "ui-support",
+  "note": "Sends a logged QSO to Cloudlog or Wavelog and eQSL.cc; an outbound service, no radio state.",
   "split": "",
   "confidence": "high"
  },
@@ -1294,6 +1336,36 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8PowerMemory.h": {
+  "tag": "ui-support",
+  "note": "The FT8/FT4 window's Pwr slider value per band, for transmit and for Tune; an audio level, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8PskReporterSpotter.h": {
+  "tag": "ui-support",
+  "note": "Reports the stations the FT8/FT4 window decoded to PSK Reporter; an outbound service, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8QsoGen.h": {
+  "tag": "universal",
+  "note": "Makes a QSO's standard FT8/FT4 messages from the calls, grid and report; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8QsoLogger.h": {
+  "tag": "universal",
+  "note": "What happens when a QSO is logged: the log files, worked-before and the UDP messages; no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8QsoSequencer.h": {
+  "tag": "universal",
+  "note": "The FT8/FT4 QSO sequencer: decodes and operator actions in, the next message and requests to enable or stop transmit out. It keys nothing itself; no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8ReceiveModel.h": {
   "tag": "universal",
   "note": "The FT8/FT4 receive model: cuts receive audio into UTC slots, hands them to a decoder (Ft8Decoder), and saves and replays slots. Receive audio arrives through DecoderAudioModel; no transmit path.",
@@ -1303,6 +1375,12 @@
  "models/Ft8ReplayFile.h": {
   "tag": "universal",
   "note": "Reads saved slot .wav files for replay through jt9; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Respond.h": {
+  "tag": "universal",
+  "note": "The CQ response choices (None, First, Max Dist, Max dB, Min dB, New Ones); radio-agnostic.",
   "split": "",
   "confidence": "high"
  },
@@ -1318,15 +1396,63 @@
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8StdMessages.h": {
+  "tag": "universal",
+  "note": "FT8/FT4 message text rules (standard and compound calls, free text); radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8ToolConfig.h": {
   "tag": "ui-support",
   "note": "The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state.",
   "split": "",
   "confidence": "high"
  },
+ "models/Ft8TxController.h": {
+  "tag": "universal",
+  "note": "Keys FT8/FT4 overs and Tune. Reaches the radio only through RadioModel's generated-transmit route and TxController, as the WSPR beacon does; no wire commands of its own.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8TxEncoder.h": {
+  "tag": "universal",
+  "note": "Message text to FT8/FT4 channel symbols, or why it can't be sent; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8TxLevel.h": {
+  "tag": "universal",
+  "note": "The Pwr slider's attenuation as an audio level; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8TxTiming.h": {
+  "tag": "universal",
+  "note": "When an FT8/FT4 over keys and unkeys in its UTC slot, and the Tx watchdog; pure time arithmetic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8UdpMessages.h": {
+  "tag": "universal",
+  "note": "The WSJT-X UDP message layouts as bytes; no sockets, radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8UdpServer.h": {
+  "tag": "ui-support",
+  "note": "The FT8/FT4 window as a WSJT-X UDP client for GridTracker, JTAlert and the like; decodes out, a few window requests in, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Ft8WsjtxCredit.h": {
   "tag": "ui-support",
   "note": "WSJT-X's copyright notice and the short credit shown in the FT8/FT4 window; text only.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8WsjtxImport.h": {
+  "tag": "ui-support",
+  "note": "Which settings of a WSJT-X.ini the FT8/FT4 tool's settings window can take over; reads a copy of that file, no radio state.",
   "split": "",
   "confidence": "high"
  },

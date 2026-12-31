@@ -1377,6 +1377,7 @@ set(CORE_SOURCES
     src/core/ClientPhaseRotator.cpp
     src/core/ClientFinalLimiter.cpp
     src/core/ClientTxTestTone.cpp
+    src/core/Ft8TxGenerator.cpp
     src/core/WsprBeacon.cpp
     src/core/ClientQuindarTone.cpp
     src/core/QuindarLocalSink.cpp
@@ -1693,12 +1694,36 @@ set(MODEL_SOURCES
     src/models/Ft8FalseDecodeFilter.cpp
     src/models/Ft8DecodeFilter.cpp
     src/models/Ft8Highlighter.cpp
+    src/models/Ft4Encode.cpp
     src/models/Ft8Alerts.cpp
     src/models/Ft8AlertPlayer.cpp
     src/models/Ft8LotwUsers.cpp
+    src/models/Ft8PskReporterIpfix.cpp
+    src/models/Ft8PskReporterSpotter.cpp
+    src/models/Ft8UdpMessages.cpp
+    src/models/Ft8UdpServer.cpp
+    src/models/Ft8WsjtxImport.cpp
+    src/models/Ft8Pack77.cpp
+    src/models/Ft8CabrilloLog.cpp
+    src/models/Ft8Contest.cpp
+    src/models/Ft8Log.cpp
+    src/models/Ft8LogSecrets.cpp
+    src/models/Ft8LogUploads.cpp
+    src/models/Ft8PowerMemory.cpp
+    src/models/Ft8QsoGen.cpp
+    src/models/Ft8QsoLogger.cpp
+    src/models/Ft8QsoSequencer.cpp
+    src/models/Ft8StdMessages.cpp
+    src/models/Ft8TxController.cpp
+    src/models/Ft8TxEncoder.cpp
+    src/models/Ft8TxWaveform.cpp
     src/models/Ft8Saver.cpp
     src/models/Ft8ReplayFile.cpp
     src/models/Ft8Decoder.h
+    src/models/Ft8CodecDecoder.cpp
+    src/models/Ft8CodecDecoder.h
+    src/models/Ft8CodecInfo.cpp
+    src/models/Ft8CodecInfo.h
     src/models/Ft8Jt9Decoder.cpp
     src/models/Ft8Jt9Decoder.h
     src/models/Ft8Jt9Ipc.h
@@ -1888,7 +1913,12 @@ set(GUI_SOURCES
     src/gui/AprsMessagesDialog.cpp
     src/gui/Ft8Window.cpp
     src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8LogQsoDialog.cpp
+    src/gui/Ft8QsoPanel.cpp
+    src/gui/Ft8QrzCard.cpp
+    src/gui/Ft8CabrilloWindow.cpp
     src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8ImportDialog.cpp
     src/gui/Ft8WaterfallWidget.cpp
     src/gui/AprsSymbolIcons.cpp
     src/gui/FlexControlDialog.cpp

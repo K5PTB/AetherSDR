@@ -8,7 +8,11 @@
 #include "CanonScrollBarStyle.h"
 #include "CanonTableStyle.h"
 #include "FramelessResizer.h"
+#include "Ft8CabrilloWindow.h"
 #include "Ft8ConfigDialog.h"
+#include "Ft8LogQsoDialog.h"
+#include "Ft8QsoPanel.h"
+#include "KeyboardKeyingGuard.h"
 #include "Ft8InputMeter.h"
 #include "Ft8WaterfallWidget.h"
 #include "ModemChrome.h"
@@ -16,16 +20,24 @@
 #include "core/CtyDatParser.h"
 #include "core/DxccColorProvider.h"
 #include "core/MaidenheadLocator.h"
+#include "core/PskReporterClient.h"
 #include "core/ThemeManager.h"
 #include "map/MapDisplayWidget.h"
 #include "GuardedSlider.h"
 #include "models/BandSettings.h"
 #include "models/Ft8AlertPlayer.h"
+#include "models/Ft8CabrilloLog.h"
 #include "models/Ft8Jt9Version.h"
 #include "models/Ft8LotwUsers.h"
 #include "models/Ft8WsjtxCredit.h"
 #include "models/Ft8MapSelection.h"
+#include "models/Ft8LogSecrets.h"
+#include "models/Ft8LogUploads.h"
+#include "models/Ft8PskReporterSpotter.h"
+#include "models/Ft8QsoLogger.h"
+#include "models/Ft8TxController.h"
 #include "models/Ft8ReceiveModel.h"
+#include "models/Ft8UdpServer.h"
 #include "models/Ft8FrequencyList.h"
 #include "models/Ft8Message.h"
 #include "models/Ft8RxPaneRule.h"
@@ -37,10 +49,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUrl>
+#include <QMap>
+#include <QActionGroup>
 #include <QMenu>
 #include <QComboBox>
 #include <QKeyEvent>
 #include <QCheckBox>
+#include <QApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QFontMetrics>
@@ -56,10 +71,12 @@
 #include <QLabel>
 #include <QLoggingCategory>
 #include <QSlider>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QResizeEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStyledItemDelegate>
@@ -74,6 +91,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 Q_DECLARE_LOGGING_CATEGORY(lcFt8)
 
@@ -102,6 +120,10 @@ const char kActivityColsKey[] = "activityColumns";
 const char kRxColsKey[] = "rxColumns";
 const char kTopSplitKey[] = "topSplit";
 const char kPaneSplitKey[] = "paneSplit";
+// The same two with RX/QSO beside the waterfall: another arrangement, with shares of its own.
+const char kTopBesideSplitKey[] = "topSplitRxBeside";
+const char kPaneBesideSplitKey[] = "paneSplitRxBeside";
+const char kPanelsKey[] = "panels";
 
 QJsonObject savedLayout()
 {
@@ -116,8 +138,39 @@ void saveLayout(const QJsonObject& layout)
 }
 
 // A slot separator row in the Rx Frequency pane keeps its base text here.
-constexpr int kHeaderRole = Qt::UserRole;
+constexpr int kHeaderRole = Qt::UserRole + 2;
 constexpr double kMilesPerKm = 0.621371;
+
+// A decode row keeps its decode in its first cell (a UDP highlight's call and period) and, once a UDP highlight
+// recolored it, the color and weight it was drawn with, {foreground, bold}, to go back to when that is cleared
+// (WSJT-X's reset_selection).
+constexpr int kDecodeRole = Qt::UserRole;
+constexpr int kDrawnRole = Qt::UserRole + 1;
+
+// A decode as the QSO sequencer takes it. `standard` stays unset: jt9 does not say whether a line is a standard
+// message, so the sequencer works it out. One from a saved file can never turn Enable Tx on.
+Ft8SeqDecode seqDecode(const Ft8Decode& d, bool eligible)
+{
+    Ft8SeqDecode sd;
+    sd.message = d.message;
+    sd.snr = d.snr;
+    sd.dt = d.dt;
+    sd.hz = d.hz;
+    sd.slotSeconds = (d.slotStartMs / 1000) % 86400;
+    sd.eligible = eligible;
+    sd.simulated = d.replayed;
+    return sd;
+}
+
+// The decode a row keeps; false for a separator row and for a message of ours.
+bool rowDecode(const QTableWidget* table, int row, Ft8Decode* decode)
+{
+    const QTableWidgetItem* first = table->item(row, 0);
+    const QVariant v = first ? first->data(kDecodeRole) : QVariant();
+    if (!v.isValid()) return false;
+    *decode = v.value<Ft8Decode>();
+    return true;
+}
 
 QColor token(const char* name)
 {
@@ -185,6 +238,8 @@ static QString ft8Acknowledgments()
     return QObject::tr("User interface inspired by the FT8 page of the OpenX6X00 configurator.\n"
                        "Country data: cty.dat by Jim Reisert, AD1C (country-files.com).\n"
                        "LoTW user list: ARRL Logbook of The World.\n"
+                       "Reception reports: PSK Reporter (pskreporter.info), by Philip Gladstone, N1DQ; its live feed "
+                       "(mqtt.pskreporter.info), by Tom Fanning, M0LTE.\n"
                        "Map data %1 OpenStreetMap contributors.").arg(QChar(0x00A9));
 }
 
@@ -204,6 +259,57 @@ static void showAboutFt8(QWidget* window)
     box->setDefaultButton(box->addButton(QObject::tr("OK"), CanonMessageBox::Role::Accept));
     box->open();
 }
+
+// The bottom strip: two groups on one line, or on two when the window is too narrow for one.
+class WrappingStrip : public QWidget {
+public:
+    explicit WrappingStrip(QWidget* parent) : QWidget(parent)
+    {
+        m_lines = new QBoxLayout(QBoxLayout::LeftToRight, this);
+        m_lines->setContentsMargins(0, 0, 0, 0);
+        m_lines->setSpacing(kGap);
+        for (QHBoxLayout** group : {&m_first, &m_second}) {
+            *group = new QHBoxLayout;
+            (*group)->setSpacing(kGap);
+            m_lines->addLayout(*group, group == &m_first ? 1 : 0);
+        }
+    }
+    QHBoxLayout* first() const { return m_first; }
+    QHBoxLayout* second() const { return m_second; }
+    // As narrow as the wider group: the window may shrink to that, and the strip then takes a second line.
+    QSize minimumSizeHint() const override
+    {
+        return {std::max(m_first->minimumSize().width(), m_second->minimumSize().width()), m_lines->minimumSize().height()};
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QWidget::resizeEvent(event);
+        wrap();
+    }
+    bool event(QEvent* event) override
+    {
+        const bool done = QWidget::event(event);
+        if (event->type() == QEvent::LayoutRequest) wrap();   // the watchdog came or went
+        return done;
+    }
+
+private:
+    void wrap()
+    {
+        const bool two = width() < m_first->minimumSize().width() + kGap + m_second->minimumSize().width();
+        const auto direction = two ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+        if (m_lines->direction() == direction) return;
+        m_lines->setDirection(direction);
+        updateGeometry();
+    }
+
+    static constexpr int kGap = 10;
+    QBoxLayout* m_lines;
+    QHBoxLayout* m_first{nullptr};
+    QHBoxLayout* m_second{nullptr};
+};
 
 // The header's credit to WSJT-X, right-justified against the close button: one line, with WSJT-X's own copyright
 // notice in its tooltip, and in a message box on a click (as WSJT-X's Help > Copyright Notice shows it).
@@ -307,6 +413,8 @@ public:
     void setRunning(bool running) { m_running = running; update(); }
     void setStages(const QVector<double>& seconds) { m_stages = seconds; update(); }
     void setMode(Ft8Mode mode) { m_mode = mode; update(); }
+    // "Turn progress bar red while transmitting": the fill is the Tx color while this is on.
+    void setTransmitting(bool on) { if (on != m_transmitting) { m_transmitting = on; update(); } }
     // Saved files are being decoded: the clock says so instead of the live slot.
     void setReplay(const QString& text) { m_replay = text; update(); }
     QSize sizeHint() const override { return {255, 24}; }
@@ -326,7 +434,8 @@ protected:
         p.drawRoundedRect(bar, 4, 4);
         QRectF fill = bar;
         fill.setWidth(m_replay.isEmpty() ? bar.width() * s / slotS : 0.0);
-        p.setBrush(m_running ? token("color.canon.cyan") : token("color.canon.muted"));
+        p.setBrush(m_transmitting ? token("color.accent.danger")
+                                  : m_running ? token("color.canon.cyan") : token("color.canon.muted"));
         p.drawRoundedRect(fill, 4, 4);
         p.setPen(QPen(token("color.canon.ink"), 1));
         for (double stage : m_stages) {
@@ -351,6 +460,7 @@ protected:
 
 private:
     bool m_running = false;
+    bool m_transmitting = false;
     QString m_replay;
     Ft8Mode m_mode = Ft8Mode::Ft8;
     QVector<double> m_stages{11.8, 13.5, 14.4};
@@ -409,13 +519,31 @@ QToolButton[chip="true"] {
 QToolButton[chip="true"]:checked { color: {{color.canon.onAccent}}; background: {{color.canon.cyan}}; }
 QComboBox[compact="true"] { padding: 1px 6px; min-height: 0px; }
 QPushButton[compact="true"] { padding: 1px 6px; }
+/* The six Tx rows are compact (Ft8QsoPanel): less padding than the window's controls. */
+QLineEdit[compact="true"] { padding: 1px 6px; }
+/* Tx5 is an editable drop-down: its text field takes the combo's font, so the combo gets the Tx boxes' face. */
+QComboBox#ft8Tx5 { font-family: "SF Mono", "Menlo", "Consolas", monospace; font-size: 13px; }
+/* The respond box: its padding trimmed so the DX Call row ends where the big buttons do. */
+QComboBox[tight="true"] { padding: 1px 2px; }
+QSpinBox[compact="true"] { padding: 1px 16px 1px 6px; min-height: 0px; }   /* the right padding is the steppers' */
+/* The controls used most (Enable TX, Halt TX, Tune, the band and the mode): larger, bold. */
+QPushButton[big="true"], QComboBox[big="true"] { font-size: 15px; font-weight: 700; }
 /* A plain drop-down list, not the Mac's menu-style popup: under this sheet the Mac popup opened as a 7 px strip
    (only the current item could be seen). */
 QComboBox { combobox-popup: 0; }
 /* The dial is on none of the frequency list's entries: the band selector says "Other" in bold red (syncBandCombo). */
 QComboBox[offList="true"] { color: {{color.accent.danger}}; font-weight: 700; }
-/* File is a push button with a menu, like Settings beside it; no arrow. */
-QPushButton#ft8FileBtn::menu-indicator { image: none; width: 0px; }
+/* File and View are push buttons with a menu, like Settings beside them; no arrow. */
+QPushButton#ft8FileBtn::menu-indicator, QPushButton#ft8ViewBtn::menu-indicator { image: none; width: 0px; }
+QFrame#ft8QrzCard {
+    background: {{color.canon.nested}};
+    border: 1px solid {{color.canon.line}};
+    border-radius: 6px;
+}
+QLabel#ft8QrzName, QLabel#ft8QrzLocation, QLabel#ft8QrzGrid, QLabel#ft8QrzClass { color: {{color.canon.inkSoft}}; font-size: 12px; }
+QLabel#ft8QrzCall { color: {{color.canon.ink}}; font-size: 14px; font-weight: 700; }
+QLabel#ft8QrzCall:disabled { color: {{color.canon.muted}}; }
+QLabel#ft8QrzNote { color: {{color.canon.muted}}; font-size: 12px; }
 /* The Display popups (waterfall and map) and the menus are windows of their own, so the canon sheet's transparent
    descendants would let the window behind show through: each gets the raised panel back. */
 QFrame#ft8DisplayPanel, QFrame#ft8MapPanel {
@@ -453,6 +581,25 @@ QComboBox QAbstractItemView {
 QSplitter::handle { background: transparent; }
 QPushButton#ft8WsjtxCredit { border: none; background: transparent; padding: 0px; color: {{color.canon.inkSoft}}; font-size: 11px; }
 QPushButton#ft8Warning { border: none; color: {{color.canon.onAccent}}; background: {{color.accent.warning}}; border-radius: 9px; padding: 1px 8px; font-size: 12px; }
+/* Auto and Hold TX light up while on, in the chips' color: the chrome's amber is for the armed buttons (Pounce, Reply,
+   DX Call), which must stand out. */
+QPushButton#ft8AutoSeq:checked:enabled, QPushButton#ft8HoldTx:checked:enabled {
+    color: {{color.canon.onAccent}};
+    background: {{color.canon.cyan}};
+    border-color: {{color.canon.cyan}};
+}
+/* TX even / TX odd names one of two choices, neither of them "off": it does not light up. */
+QPushButton#ft8TxFirst:checked:enabled {
+    color: {{color.canon.cyan}};
+    background: {{color.canon.control}};
+    border-color: {{color.canon.lineHi}};
+}
+QPushButton#ft8TxFirst:checked:enabled:hover { border-color: {{color.canon.aqua}}; }
+QPushButton#ft8EnableTx:checked, QPushButton#ft8Tune:checked {
+    background: {{color.accent.danger}};
+    color: {{color.canon.onAccent}};
+}
+QLabel#ft8TxWatchdog[warn="true"] { color: {{color.canon.onAccent}}; background: {{color.accent.warning}}; border-radius: 4px; }
 QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
 )");
     });
@@ -503,6 +650,15 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_spanBtn->setText(tr("Near"));
     m_spanBtn->setToolTip(tr("Near: the stations around you. World: the whole map. Click to switch."));
     connect(m_spanBtn, &QToolButton::clicked, this, [this] { setMapNear(!m_mapNear); });
+    m_viewBtn = new QToolButton(bodyWidget());
+    m_viewBtn->setObjectName(QStringLiteral("ft8MapViewBtn"));
+    m_viewBtn->setProperty("chip", true);
+    m_viewBtn->setText(heardByView() ? tr("Sent") : tr("Heard"));
+    m_viewBtn->setToolTip(tr("Heard: the stations decoded here. Sent: the stations that reported my signal to PSK "
+                             "Reporter. Click to switch."));
+    connect(m_viewBtn, &QToolButton::clicked, this, [this] { setMapView(!heardByView()); });
+    connect(m_map, &MapDisplayWidget::markerDoubleClicked, this,
+            [this](const MapDisplayWidget::Marker& m) { onMapStationDoubleClicked(m.id); });
     m_mapDisplayBtn = new QToolButton(bodyWidget());
     m_mapDisplayBtn->setObjectName(QStringLiteral("ft8MapDisplayBtn"));
     m_mapDisplayBtn->setText(tr("Display"));
@@ -511,7 +667,8 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_mapPanel = buildMapPanel();
     connect(m_mapDisplayBtn, &QToolButton::clicked, this, &Ft8Window::showMapPanel);
     applyMapLook();
-    QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_spanBtn, m_mapDisplayBtn});
+    applyMapClicks();
+    QWidget* mapCard = makeCard(tr("Map"), &m_mapSub, m_map, {m_spanBtn, m_viewBtn, m_mapDisplayBtn});
 
     m_activity = makeTable(bodyWidget());
     m_clearChip = new QToolButton(bodyWidget());
@@ -547,7 +704,21 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         applyWaterfallConfig(cfg);   // from the next decode on, as WSJT-X's cbBypass (no redraw)
     });
     syncFilterChips();
-    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_cqChip, m_bpChip, m_clearChip});
+    m_rxAllChip = new QToolButton(bodyWidget());
+    m_rxAllChip->setObjectName(QStringLiteral("ft8RxAllChip"));
+    m_rxAllChip->setText(tr("Rx All"));
+    m_rxAllChip->setProperty("chip", true);
+    m_rxAllChip->setCheckable(true);
+    m_rxAllChip->setToolTip(tr("A Hound decodes below 1000 Hz only, where the Fox is. On: the other Hounds above it too."));
+    connect(m_rxAllChip, &QToolButton::toggled, this, [this](bool on) {
+        if (m_syncing) return;
+        Ft8ToolConfig cfg = m_model->config();
+        cfg.contest.houndRxAll = on;
+        m_model->setConfig(cfg);
+        saveSoon();
+    });
+    QWidget* activityCard = makeCard(tr("Band activity"), &m_activitySub, m_activity, {m_rxAllChip, m_cqChip, m_bpChip, m_clearChip});
+    m_activityCard = activityCard;
 
     m_qso = makeTable(bodyWidget());
     // The operator's column widths: a drag marks the table (the Message column stops following the pane) and
@@ -572,27 +743,43 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_qsoClearChip->setToolTip(tr("Erase the RX/QSO pane."));
     connect(m_qsoClearChip, &QToolButton::clicked, this, &Ft8Window::eraseQso);
     QWidget* qsoCard = makeCard(tr("RX/QSO"), &m_qsoSub, m_qso, {m_qsoClearChip});
+    m_nextTx = new QLabel(qsoCard);
+    m_nextTx->setObjectName(QStringLiteral("ft8NextTx"));
+    m_nextTx->setAccessibleName(tr("FT8 next transmission"));
+    m_nextTx->setTextFormat(Qt::PlainText);
+    m_nextTx->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);   // a long message never widens the window
+    m_nextTx->setMinimumHeight(m_nextTx->fontMetrics().height());        // nor does an empty line move the pane
+    qsoCard->layout()->addWidget(m_nextTx);
     updateRxSubtitle();
     m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
     m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
     connect(m_waterfall, &Ft8WaterfallWidget::rxOffsetClicked, this, &Ft8Window::onRxOffsetClicked);
+    // Shift-click or right-click: Tx only; Ctrl-click: both (CPlotter::mouseReleaseEvent). The Tx offset stays where
+    // it is while its box is disabled (setFreq4).
+    connect(m_waterfall, &Ft8WaterfallWidget::txOffsetClicked, this, [this](int hz) {
+        if (m_qsoPanel->txOffsetEditable()) m_qsoPanel->setTxOffset(hz);
+    });
+    connect(m_waterfall, &Ft8WaterfallWidget::rxTxOffsetClicked, this, [this](int hz) {
+        onRxOffsetClicked(hz);
+        if (m_qsoPanel->txOffsetEditable()) m_qsoPanel->setTxOffset(hz);
+    });
+    connect(m_waterfall, &Ft8WaterfallWidget::labelDoubleClicked, this, &Ft8Window::onLabelDoubleClicked);
     // Highlighting: the LoTW users list (cached, refreshed weekly) and the log color the decodes that arrive
     // after they change. As in WSJT-X (its Rescan only rereads the log), rows already shown keep their colors:
     // redrawing a few thousand rows held the event loop for 9-14 s on an M2 Mac.
     m_lotw = new Ft8LotwUsers(this);
     m_lotw->load(m_model->config().highlight.lotwUrl);
 
+    // Two rows of two; applyPanels() puts the map and RX/QSO in the second place of one row or the other.
+    m_waterfallCard = waterfallCard;
+    m_mapCard = mapCard;
+    m_qsoCard = qsoCard;
     auto* top = new QSplitter(Qt::Horizontal, bodyWidget());
     top->setObjectName(QStringLiteral("ft8TopSplit"));
     top->addWidget(waterfallCard);
-    top->addWidget(mapCard);
-    top->setStretchFactor(0, 3);
-    top->setStretchFactor(1, 2);
     auto* bottom = new QSplitter(Qt::Horizontal, bodyWidget());
+    bottom->setObjectName(QStringLiteral("ft8BottomSplit"));
     bottom->addWidget(activityCard);
-    bottom->addWidget(qsoCard);
-    bottom->setStretchFactor(0, 3);
-    bottom->setStretchFactor(1, 2);
     auto* panes = new QSplitter(Qt::Vertical, bodyWidget());
     panes->addWidget(top);
     panes->addWidget(bottom);
@@ -604,6 +791,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     }
     root->addWidget(panes, 1);
     m_topSplit = top;
+    m_bottomSplit = bottom;
     m_paneSplit = panes;
     m_splitTimer = new QTimer(this);
     m_splitTimer->setSingleShot(true);
@@ -612,10 +800,49 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     for (QSplitter* s : {top, panes})
         connect(s, &QSplitter::splitterMoved, m_splitTimer, qOverload<>(&QTimer::start));
 
+    // The QSO controls. MainWindow attaches the engine (setTxController); without one every transmit control is off.
+    m_qsoPanel = new Ft8QsoPanel(bodyWidget());
+    m_qsoPanel->setConfig(m_model->config(), m_model->myCall(), m_model->myGrid());
+    m_waterfall->setTxOffset(m_qsoPanel->txOffset());
+    root->addWidget(m_qsoPanel);
     buildStationControls();
+    buildViewMenu();
     root->addWidget(buildBottomStrip());
     m_activity->viewport()->installEventFilter(this);
     m_qso->viewport()->installEventFilter(this);
+    m_panels = Ft8Panels::fromJson(savedLayout().value(QLatin1String(kPanelsKey)).toObject());
+    applyPanels();
+    m_qsoPanel->useLookupService();
+    connect(m_qsoPanel, &Ft8QsoPanel::stateChanged, this, [this](const QString&, bool keyed) { showNextTx(keyed); });
+    connect(m_qsoPanel, &Ft8QsoPanel::sequencingChanged, this, &Ft8Window::onPanelSequencingChanged);
+    connect(m_qsoPanel, &Ft8QsoPanel::txOffsetChanged, this, &Ft8Window::onPanelTxOffset);
+    connect(m_qsoPanel, &Ft8QsoPanel::rxOffsetChanged, this, &Ft8Window::onPanelRxOffset);
+    connect(m_qsoPanel, &Ft8QsoPanel::engineSettingsChanged, this, &Ft8Window::pushTxSettings);
+    connect(m_qsoPanel, &Ft8QsoPanel::logQsoRequested, this, &Ft8Window::onLogQsoRequested);
+    connect(m_qsoPanel, &Ft8QsoPanel::settingsRequested, this, &Ft8Window::openSettings);
+    connect(m_qsoPanel, &Ft8QsoPanel::status, this, &Ft8Window::showWarning);
+    connect(m_qsoPanel, &Ft8QsoPanel::stateChanged, this,
+            [this](const QString& text, bool) { m_clock->setToolTip(text); });
+    // The QRZ card's country line needs no QRZ record: cty.dat has the country and the continent.
+    m_qsoPanel->setCountryLookup([this](const QString& call) {
+        const DxccEntity* e = m_cty ? m_cty->entityForCallsign(call) : nullptr;
+        return e ? std::make_pair(e->name, e->continent) : std::pair<QString, QString>();
+    });
+    // A double-click on a decode arms Tx while "Double-click on call sets Tx enable" is on, so the automation bridge
+    // gets the lists as keying controls.
+    for (QTableWidget* t : {m_activity, m_qso}) {
+        connect(t, &QTableWidget::cellDoubleClicked, this, [this, t](int row, int) { onDecodeDoubleClicked(t, row); });
+        Ft8QsoPanel::gateDecodeTable(
+            t, [this] { return m_model->config().transmit.quickCall; },
+            [this](QTableWidget* table, int row, const std::shared_ptr<TxController>& controller) {
+                onDecodeDoubleClicked(table, row, controller);
+            });
+    }
+    // Any key or click in this window is an operator action: it resets the Tx watchdog (mainwindow.cpp:4339-4346).
+    qApp->installEventFilter(this);
+    // Space (PTT) and the CW keys do not key the radio while this window is active. T (MOX) and the other shortcuts
+    // are the main window's own and never fire here.
+    setProperty(kBlocksKeyboardKeyingProperty, true);
     m_activity->setAccessibleName(tr("FT8 Band activity"));
     m_qso->setAccessibleName(tr("FT8 RX/QSO"));
     m_waterfall->setObjectName(QStringLiteral("ft8Waterfall"));
@@ -650,7 +877,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     connect(m_model, &Ft8ReceiveModel::spectrumLine, this, [this](qint64 utcMs, const QVector<float>& db) {
         // Paused while transmitting: what comes back then is our own signal. WSJT-X's waterfall
         // stops because no audio reaches it; here the line is dropped and the waterfall leaves the time out.
-        if (m_model->isTransmitting()) {
+        if (txBusy() || m_model->isTxActive()) {
             m_waterfall->pauseForTransmit();
             return;
         }
@@ -660,6 +887,52 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     // Worked before: the log is read again and indexed off this thread; decodes that arrive before it is
     // ready are judged against an empty log, as WSJT-X judges them while it reads its own.
     if (m_dxcc) m_dxcc->enableWorkedBefore();
+
+    m_model->setQsoSource([window = QPointer<Ft8Window>(this)] { return window ? window->qsoState() : Ft8QsoState{}; });
+
+    m_udp = new Ft8UdpServer(this);
+    m_udp->setConfig(m_model->config().network);
+    connect(m_udp, &Ft8UdpServer::clearRequested, this, &Ft8Window::onUdpClear);
+    connect(m_udp, &Ft8UdpServer::highlightRequested, this, &Ft8Window::onUdpHighlight);
+    connect(m_udp, &Ft8UdpServer::locationRequested, this, &Ft8Window::onUdpLocation);
+    connect(m_udp, &Ft8UdpServer::configureRequested, this, &Ft8Window::onUdpConfigure);
+    connect(m_udp, &Ft8UdpServer::replyRequested, this, &Ft8Window::onUdpReply);
+    connect(m_udp, &Ft8UdpServer::haltTxRequested, m_qsoPanel, &Ft8QsoPanel::onUdpHaltTx);
+    connect(m_udp, &Ft8UdpServer::freeTextRequested, this, &Ft8Window::onUdpFreeText);
+    connect(m_udp, &Ft8UdpServer::error, this, &Ft8Window::showWarning);
+    connect(m_model, &Ft8ReceiveModel::decodingChanged, this, &Ft8Window::sendUdpStatus);
+    m_psk = new Ft8PskReporterSpotter(this);
+    m_psk->setConfig(m_model->config().pskReporter);
+    const QString version = QCoreApplication::applicationVersion();
+    m_psk->setProgramInfo(QStringLiteral("AetherSDR %1 FT8 (jt9)").arg(version.isEmpty() ? QStringLiteral("dev") : version));
+    connect(m_psk, &Ft8PskReporterSpotter::error, this, &Ft8Window::showWarning);
+
+    m_logger = new Ft8QsoLogger(this);
+    m_logger->setUdp(m_udp);
+    m_contestLog = std::make_unique<Ft8CabrilloLog>();
+    m_logger->setContestLog(m_contestLog.get());
+    m_logger->setAppLogSource([] {
+        return AppSettings::instance().value(QStringLiteral("DxccAdifFilePath"), QString()).toString();
+    });
+    m_logger->setWorkedSink([this](const Ft8LogQso& q) {
+        if (!m_dxcc) return;
+        QsoRecord r;   // what AdifParser reads from the record
+        r.callsign = q.call;
+        r.band = q.band.toLower();
+        r.modeGroup = QStringLiteral("DATA");
+        r.mode = q.mode.toUpper();
+        r.gridsquare = q.grid.left(4);
+        r.qsoDate = q.on.toUTC().date();
+        m_dxcc->addQso(r);
+    });
+    connect(m_logger, &Ft8QsoLogger::warning, this, &Ft8Window::showWarning);
+    m_secrets = new Ft8LogSecrets(createDefaultKiwiSdrCredentialStore(), this);
+    connect(m_secrets, &Ft8LogSecrets::storeFailed, this, &Ft8Window::showWarning);
+    m_uploads = new Ft8LogUploads(this);
+    m_uploads->setSecrets(m_secrets);
+    connect(m_logger, &Ft8QsoLogger::logged, m_uploads, &Ft8LogUploads::upload);
+    connect(m_uploads, &Ft8LogUploads::failed, this, &Ft8Window::showWarning);
+    applyLogging();
 
     m_timer = new QTimer(this);
     m_timer->setInterval(250);
@@ -677,11 +950,348 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
 
 Ft8Window::~Ft8Window()
 {
+    if (m_txCtl) m_txCtl->shutdown();
+    // The panel goes after this destructor, with the other children: it must not use the port, nor call back here
+    // (MainWindow may have destroyed the model already).
+    m_qsoPanel->disconnect(this);
+    m_qsoPanel->setPort(nullptr);
     flushSave();
+}
+
+// ---- transmit -------------------------------------------------------------------
+
+void Ft8Window::setTxController(Ft8TxController* ctl)
+{
+    if (m_txCtl) {
+        m_txCtl->shutdown();
+        m_txCtl->disconnect(this);
+        m_txCtl->disconnect(m_qsoPanel);
+    }
+    auto port = ctl ? std::make_unique<Ft8TxControllerPort>(ctl) : nullptr;
+    m_qsoPanel->setPort(port.get());   // before the old port goes
+    m_txPort = std::move(port);
+    m_txCtl = ctl;
+    if (!ctl) return;
+    ctl->setMessageProvider([panel = QPointer<Ft8QsoPanel>(m_qsoPanel)] { return panel ? panel->nextMessage() : QString(); });
+    // The slot clock's tooltip has every status; the header warns of refusals and faults only.
+    connect(ctl, &Ft8TxController::statusChanged, this, [this](const QString& text, Ft8TxController::Level level) {
+        m_qsoPanel->onEngineStatus(text);
+        if (level == Ft8TxController::Level::Warning) showWarning(text);
+    });
+    connect(ctl, &Ft8TxController::enabledChanged, m_qsoPanel, &Ft8QsoPanel::onEnabledChanged);
+    connect(ctl, &Ft8TxController::tuningChanged, m_qsoPanel, &Ft8QsoPanel::onTuningChanged);
+    connect(ctl, &Ft8TxController::overStarted, this, [this](const QString& message, qint64 slotStartMs) {
+        noteTransmitted(message);
+        m_myOverSlotMs = slotStartMs;
+        if (heardByView()) refreshMap();   // Live: the reports of this over from now on
+        m_qsoPanel->onOverStarted(message);
+    });
+    connect(ctl, &Ft8TxController::overFinished, m_qsoPanel, [this](const QString&, bool) { m_qsoPanel->onOverFinished(); });
+    connect(ctl, &Ft8TxController::stopped, m_qsoPanel,
+            [this](const QString&, Ft8TxController::StopKind) { m_qsoPanel->onStopped(); });
+    const auto noteTx = [this] { m_lastTxMs = QDateTime::currentMSecsSinceEpoch(); };
+    connect(ctl, &Ft8TxController::enabledChanged, this, noteTx);
+    connect(ctl, &Ft8TxController::tuningChanged, this, noteTx);
+    connect(ctl, &Ft8TxController::transmittingChanged, this, noteTx);
+    // The decoder skips our Tx slots at once, not when the radio's own report arrives.
+    connect(ctl, &Ft8TxController::transmittingChanged, this, [this](bool on) { m_model->setTxActive(on); });
+    pushTxSettings();
+    tick();
+}
+
+// A message keyed (guiUpdate at PTT on, mainwindow.cpp:8185-8200): to ALL.TXT always, and to the Rx Frequency pane
+// with "Tx messages to Rx frequency window" (displayTransmittedText), in the "Transmitted message" color.
+void Ft8Window::noteTransmitted(const QString& message)
+{
+    const int txHz = m_qsoPanel->txOffset();
+    const SliceModel* slice = m_model->slice();
+    m_model->saveTransmitted(message, txHz, slice ? slice->frequency() : 0.0);
+    if (!m_model->config().display.txToRxPane) return;
+    const QString now = QDateTime::currentDateTimeUtc().toString(QStringLiteral("hh:mm:ss"));
+    const int row = addRow(m_qso, m_qso->rowCount(),
+                           {now, tr("Tx"), QString(), QString::number(txHz), message.trimmed(), QString(), QString(), QString()},
+                           QColor(), false);
+    Ft8Highlight hl;
+    for (const auto& rule : m_model->config().highlight.rules) {
+        if (rule.key != QLatin1String("tx") || !rule.enabled) continue;
+        hl.matched = true;
+        hl.key = rule.key;
+        hl.color = rule.color;
+    }
+    applyHighlight(m_qso, row, hl);
+    while (m_qso->rowCount() > kMaxQsoRows) m_qso->removeRow(0);
+}
+
+// What the engine reads at its next over, from the settings and the QSO panel.
+void Ft8Window::pushTxSettings()
+{
+    if (!m_txCtl) return;
+    const Ft8ToolConfig::Transmit& t = m_model->config().transmit;
+    Ft8TxController::Settings st = m_txCtl->settings();
+    st.mode = m_model->mode();
+    st.myCall = m_model->myCall();
+    st.txFreqHz = m_qsoPanel->txOffset();
+    st.txFirst = m_qsoPanel->txFirst();
+    st.outAttenuation = m_qsoPanel->outAttenuation();
+    st.txDelayS = t.txDelayS;
+    st.watchdogMinutes = t.watchdogMinutes;
+    st.tuneWatchdog = t.tuneWatchdog;
+    st.tuneWatchdogS = t.tuneWatchdogS;
+    m_txCtl->setSettings(st);
+}
+
+// The DX call, grid and QSO state let jt9 find weaker messages: to us, and from the station we work.
+Ft8QsoState Ft8Window::qsoState()
+{
+    const Ft8QsoSequencer& seq = m_qsoPanel->sequencer();
+    const bool enabled = m_txCtl && m_txCtl->isEnabled();
+    if (enabled || (m_txCtl && (m_txCtl->isTransmitting() || m_txCtl->isTuning())))
+        m_lastTxMs = QDateTime::currentMSecsSinceEpoch();   // all the time it is on (guiUpdate, mainwindow.cpp:7726)
+    Ft8QsoState q;
+    q.dxCall = seq.dxCall();
+    q.dxGrid = seq.dxGrid();
+    q.progress = int(seq.progress());
+    q.txOffsetHz = m_qsoPanel->txOffset();
+    q.lastTxMs = m_lastTxMs;
+    // Not for a station just logged, until the band changes (mainwindow.cpp:5591, 10631, 12121).
+    const SliceModel* slice = m_model->slice();
+    const bool logged = q.dxCall == m_loggedCall && slice
+        && BandSettings::bandForFrequency(slice->frequency()) == m_loggedBand;
+    q.searchBand = !enabled && !logged;
+    return q;
+}
+
+bool Ft8Window::txBusy() const
+{
+    return m_model->isTransmitting() || (m_txCtl && (m_txCtl->isTransmitting() || m_txCtl->isTuning()));
+}
+
+// The config as it is now, written after 500 ms of quiet.
+void Ft8Window::saveSoon()
+{
+    m_pendingSave = m_model->config();
+    m_saveTimer->start();
+}
+
+// The panel's persisted boxes and the Tx offset.
+void Ft8Window::onPanelSequencingChanged()
+{
+    Ft8ToolConfig cfg = m_model->config();
+    m_qsoPanel->collect(cfg.transmit);
+    m_model->setConfig(cfg);
+    saveSoon();
+}
+
+// The message that goes out next, under the RX/QSO pane. Empty on the air: the pane lists what is being sent, and what
+// follows waits for the answer.
+void Ft8Window::showNextTx(bool keyed)
+{
+    const QString next = keyed ? QString() : m_qsoPanel->nextMessage();
+    const bool on = m_qsoPanel->sequencer().txEnabled();
+    const QString text = next.isEmpty() ? QString() : on ? tr("Next: %1").arg(next) : tr("Next: %1 (TX is off)").arg(next);
+    if (m_nextTx->text() == text) return;
+    m_nextTx->setText(text);
+    m_nextTx->setToolTip(text);
+}
+
+void Ft8Window::onPanelTxOffset(int hz)
+{
+    m_waterfall->setTxOffset(hz);
+    onPanelSequencingChanged();
+    sendUdpStatus();
+}
+
+void Ft8Window::onPanelRxOffset(int hz)
+{
+    if (hz != m_model->config().decoder.rxOffsetHz) onRxOffsetClicked(hz);
+}
+
+void Ft8Window::onDecodeDoubleClicked(QTableWidget* table, int row)
+{
+    Ft8Decode d;
+    if (rowDecode(table, row, &d)) m_qsoPanel->onDecodeDoubleClicked(seqDecode(d, true), QGuiApplication::keyboardModifiers());
+}
+
+void Ft8Window::onDecodeDoubleClicked(QTableWidget* table, int row, const std::shared_ptr<TxController>& controller)
+{
+    Ft8Decode d;
+    if (rowDecode(table, row, &d)) m_qsoPanel->onDecodeDoubleClicked(seqDecode(d, true), Qt::NoModifier, controller);
+}
+
+// A callsign on the waterfall, double-clicked: the Band activity row it belongs to, by its slot, its offset and its
+// sender. The newest wins if a station was decoded twice.
+void Ft8Window::onLabelDoubleClicked(qint64 slotStartMs, const QString& call, int hz)
+{
+    Ft8Decode d;
+    for (int row = m_activity->rowCount() - 1; row >= 0; --row) {
+        if (rowDecode(m_activity, row, &d) && d.slotStartMs == slotStartMs && d.hz == hz
+            && Ft8Message::parse(d.message).from == call) {
+            onDecodeDoubleClicked(m_activity, row);
+            return;
+        }
+    }
+}
+
+// ---- logging --------------------------------------------------------------------
+
+// The log is beside ALL.TXT. The one in a newly chosen folder counts as worked before too.
+void Ft8Window::applyLogging()
+{
+    const QString before = m_logger->logPath();
+    m_logger->setConfig(m_model->config().logging);
+    m_uploads->setConfig(m_model->config().logging);
+    m_logger->setLogDir(Ft8Saver::allTxtDir(m_model->config().saving));
+    const QString contestPath = Ft8CabrilloLog::filePath(Ft8Saver::allTxtDir(m_model->config().saving));
+    if (m_contestLog->path() != contestPath) m_contestLog->setPath(contestPath);
+    updateContest();
+    if (m_dxcc && m_logger->logPath() != before) m_dxcc->loadOwnLog(m_logger->logPath());
+}
+
+// The fields as they start, with what the window retained from the QSO before.
+Ft8LogQso Ft8Window::logEntry(const WaitingQso& w) const
+{
+    return Ft8Log::initialQso(w.qso, w.mode, w.freqHz, w.band, m_model->myCall(), m_model->myGrid(), m_model->config().logging,
+                              m_model->config().contest);
+}
+
+void Ft8Window::onLogQsoRequested(const Ft8QsoComplete& complete, bool automatic)
+{
+    WaitingQso w{complete, Ft8ModeInfo::name(m_model->mode()), {}, 0, {}};
+    if (const SliceModel* s = m_model->slice()) {
+        w.band = BandSettings::bandForFrequency(s->frequency());
+        // The dial plus the Tx offset (mainwindow.cpp:10594).
+        w.freqHz = quint64(std::llround(s->frequency() * 1.0e6)) + quint64(std::max(complete.txFreq, 0));
+    }
+    if (automatic) {
+        w.error = logQso(logEntry(w), m_model->config().logging.remember);
+        if (w.error.isEmpty()) return;
+    }
+    // Asked for twice (the button, after the window opened by itself): the one window.
+    const auto same = [&w](const QString& call, const QString& band, const QString& mode) {
+        return call == w.qso.dxCall && band == w.band && mode == w.mode;
+    };
+    const bool asked = (m_logDialog && same(m_logDialog->initial().call, m_logDialog->initial().band, m_logDialog->initial().mode))
+                       || std::any_of(m_logQueue.cbegin(), m_logQueue.cend(),
+                                      [&](const WaitingQso& q) { return same(q.qso.dxCall, q.band, q.mode); });
+    // WSJT-X drops a QSO that ends while its window is open (logqso.cpp:216); here it waits its turn.
+    if (!asked) m_logQueue.append(w);
+    QTimer::singleShot(0, this, &Ft8Window::openLogDialog);
+}
+
+// Empty when it was logged. Then the "after QSO" settings act.
+QString Ft8Window::logQso(const Ft8LogQso& qso, const Ft8ToolConfig::Logging::Remember& remember)
+{
+    QString error;
+    if (!m_logger->log(qso, &error)) return error;
+    m_loggedCall = qso.call.trimmed().toUpper();
+    m_loggedBand = qso.band;
+    m_qsoPanel->finishQso(qso.call);
+    if (m_contestWindow) m_contestWindow->refresh();
+    if (remember != m_model->config().logging.remember) {
+        Ft8ToolConfig cfg = m_model->config();
+        cfg.logging.remember = remember;
+        m_model->setConfig(cfg);
+        saveSoon();
+    }
+    return {};
+}
+
+void Ft8Window::openLogDialog()
+{
+    if (m_logDialog) {
+        m_logDialog->raise();
+        return;
+    }
+    if (m_logQueue.isEmpty()) return;
+    const WaitingQso w = m_logQueue.takeFirst();
+    m_logDialog = new Ft8LogQsoDialog(
+        logEntry(w), m_model->config().logging.remember,
+        [this](const Ft8LogQso& q, const Ft8ToolConfig::Logging::Remember& r) { return logQso(q, r); }, w.error, this);
+    connect(m_logDialog, &QObject::destroyed, this, &Ft8Window::openLogDialog, Qt::QueuedConnection);
+    m_logDialog->show();
+    m_logDialog->raise();
+}
+
+// ---- the contest log ----------------------------------------------------------------
+
+Ft8SpecOp Ft8Window::contest() const { return Ft8Contest::activity(m_model->config().contest); }
+
+void Ft8Window::updateContest()
+{
+    const QString name = hound() ? tr("Hound") : Ft8Contest::shortName(contest());
+    m_contestChip->setText(name);
+    m_contestChip->setToolTip(tr("%1. Settings, Special Operating Activity, changes it.")
+                                  .arg(hound() ? name : Ft8Contest::pageName(contest())));
+    m_contestChip->setVisible(!name.isEmpty());
+    if (m_contestWindow) m_contestWindow->refresh();
+    m_syncing = true;
+    m_rxAllChip->setChecked(m_model->config().contest.houndRxAll);
+    m_syncing = false;
+    m_rxAllChip->setVisible(hound());
+}
+
+void Ft8Window::showContestLog()
+{
+    if (!m_contestWindow) m_contestWindow = new Ft8CabrilloWindow(m_contestLog.get(), this);
+    m_contestWindow->refresh();
+    m_contestWindow->show();
+    m_contestWindow->raise();
+}
+
+void Ft8Window::exportCabrillo()
+{
+    Ft8ToolConfig::Contest::Cabrillo header = m_model->config().contest.cabrillo;
+    if (header.callsign.isEmpty()) header.callsign = m_model->myCall();
+    Ft8CabrilloExportDialog dlg(header, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    Ft8ToolConfig cfg = m_model->config();
+    cfg.contest.cabrillo = dlg.header();
+    m_model->setConfig(cfg);
+    saveSoon();
+    const QString path = QFileDialog::getSaveFileName(this, tr("Save Cabrillo log"), Ft8Saver::allTxtDir(cfg.saving),
+                                                      tr("Cabrillo log (*.cbr *.log)"));
+    if (path.isEmpty()) return;
+    QString error;
+    if (m_contestLog->exportTo(path, m_model->config().contest.cabrillo, m_model->myCall(), &error)) error = tr("Cabrillo log saved: %1").arg(path);
+    showWarning(error);
+}
+
+void Ft8Window::resetContestLog()
+{
+    CanonMessageBox box(tr("Reset contest log"), tr("Start an empty contest log?"), this);
+    box.setInformativeText(tr("Do this before a new contest. The old log is kept beside it under another name, and the "
+                              "QSOs stay in the ADIF log."));
+    QPushButton* cancel = box.addButton(tr("Cancel"), CanonMessageBox::Role::Reject);
+    QPushButton* reset = box.addButton(tr("Reset"), CanonMessageBox::Role::Accept);
+    box.setDefaultButton(cancel);
+    box.exec();
+    if (box.clickedButton() != reset) return;
+    QString kept, error;
+    if (!m_contestLog->reset(QDateTime::currentDateTimeUtc(), &kept, &error)) {
+        showWarning(error);
+        return;
+    }
+    // The serial numbers start again; not with the exchange SCC, whose numbers aren't serials (11979).
+    if (m_model->config().contest.rttyExchange != QLatin1String("SCC")) m_qsoPanel->setSerialNumber(1);
+    if (m_contestWindow) m_contestWindow->refresh();
+    if (!kept.isEmpty()) showWarning(tr("The old contest log is kept: %1").arg(kept));
+}
+
+// WSJT-X's keyPressEvent (mainwindow.cpp:3833), for a key no control in the window took. Escape is Halt Tx here, not
+// Close.
+void Ft8Window::keyPressEvent(QKeyEvent* event)
+{
+    if (m_qsoPanel->handleKey(event)) {
+        event->accept();
+        return;
+    }
+    CanonWindow::keyPressEvent(event);
 }
 
 void Ft8Window::startMonitoringAtOpen()
 {
+    m_heardByOn = true;
+    syncHeardBy();
     if (m_model->isRunning()) {
         return;
     }
@@ -707,6 +1317,10 @@ bool Ft8Window::eventFilter(QObject* watched, QEvent* event)
         for (QTableWidget* t : {m_activity, m_qso})
             if (watched == t->viewport()) fitMessageColumn(t);
     }
+    if ((event->type() == QEvent::KeyPress || event->type() == QEvent::MouseButtonPress) && m_txPort) {
+        const auto* w = qobject_cast<QWidget*>(watched);
+        if (w && w->window() == this) m_txPort->noteOperatorAction();
+    }
     return CanonWindow::eventFilter(watched, event);
 }
 
@@ -730,13 +1344,17 @@ QWidget* Ft8Window::buildHeaderBar()
     m_warning = new WarningChip(bar);
     m_warning->setAccessibleName(tr("FT8 warning"));
     row->addWidget(m_warning);
+    m_contestChip = new QLabel(bar);   // labDXped (mainwindow.cpp:11111-11118)
+    m_contestChip->setObjectName(QStringLiteral("ft8ContestChip"));
+    m_contestChip->hide();
+    row->addWidget(m_contestChip);
     row->addStretch(1);
     row->addWidget(new WsjtxCreditButton(bar));   // right-justified, against the close button
     row->addSpacing(40);   // clear of the window's close button
     return bar;
 }
 
-// The band and the mode, File and Settings: the bottom strip's left end.
+// The band and the mode (the QSO panel places them), File and Settings (the bottom strip's left end).
 void Ft8Window::buildStationControls()
 {
     // The band selector: tunes the slice and sets DIGU.
@@ -762,7 +1380,7 @@ void Ft8Window::buildStationControls()
     m_fileBtn = new QPushButton(tr("File"), bodyWidget());
     m_fileBtn->setObjectName(QStringLiteral("ft8FileBtn"));
     m_fileBtn->setAutoDefault(false);
-    m_fileBtn->setToolTip(tr("Decode saved slot .wav files (WSJT-X's File > Open)."));
+    m_fileBtn->setToolTip(tr("Decode saved slot .wav files (WSJT-X's File > Open). Transmit is off meanwhile."));
     {
         auto* menu = new QMenu(m_fileBtn);
         menu->addAction(tr("Open..."), this, [this] { openReplayFile(false); });
@@ -776,6 +1394,12 @@ void Ft8Window::buildStationControls()
             QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
         });
         logDir->setObjectName(QStringLiteral("ft8OpenLogDir"));
+        // WSJT-X's View > Contest Log, and File's export and reset (mainwindow.cpp:4870, 11991, 11971).
+        menu->addSeparator();
+        menu->addAction(tr("Contest log..."), this, &Ft8Window::showContestLog)->setObjectName(QStringLiteral("ft8ContestLog"));
+        menu->addAction(tr("Export Cabrillo log..."), this, &Ft8Window::exportCabrillo)->setObjectName(QStringLiteral("ft8ExportCabrillo"));
+        menu->addAction(tr("Reset contest log..."), this, &Ft8Window::resetContestLog)->setObjectName(QStringLiteral("ft8ResetContestLog"));
+        menu->addSeparator();
         // jt9's scratch folder for the slot in progress (not WSJT-X's: it has no such item).
         m_outputAction = menu->addAction(tr("Show jt9 working folder"), this, [this] {
             if (!m_model->outputDir().isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(m_model->outputDir()));
@@ -798,27 +1422,31 @@ void Ft8Window::buildStationControls()
     m_settingsBtn->setToolTip(tr("My call and grid, decoder, waterfall range and the rest"));
     m_settingsBtn->setAccessibleName(tr("FT8 settings"));
     connect(m_settingsBtn, &QPushButton::clicked, this, &Ft8Window::openSettings);
-    for (QWidget* w : {static_cast<QWidget*>(m_fileBtn), static_cast<QWidget*>(m_settingsBtn)}) {
-        w->setProperty("compact", true);
-        w->setSizePolicy(QSizePolicy::Fixed, w->sizePolicy().verticalPolicy());
+    m_panelsBtn = new QPushButton(tr("View"), bodyWidget());
+    m_panelsBtn->setObjectName(QStringLiteral("ft8ViewBtn"));
+    m_panelsBtn->setAutoDefault(false);
+    m_panelsBtn->setToolTip(tr("Which panels are shown, and where"));
+    for (QPushButton* b : {m_fileBtn, m_panelsBtn, m_settingsBtn}) {
+        b->setProperty("compact", true);
+        b->setSizePolicy(QSizePolicy::Fixed, b->sizePolicy().verticalPolicy());
     }
+    m_qsoPanel->setStationControls(m_band, m_mode);
 }
 
-// The bottom strip, along the window's foot: the station controls at the left; the Rx gain, the input
-// level meter and the slot clock at the right.
+// The bottom strip, along the window's foot (two lines in a narrow window): File, View and Settings at the left; the Tx power, the Rx gain, the input
+// level meter, the slot clock and the Tx watchdog at the right. The power and the watchdog are the QSO panel's.
 QWidget* Ft8Window::buildBottomStrip()
 {
-    auto* strip = new QWidget(bodyWidget());
+    auto* strip = new WrappingStrip(bodyWidget());
     strip->setObjectName(QStringLiteral("ft8BottomStrip"));
-    auto* row = new QHBoxLayout(strip);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(10);
-    for (QWidget* w : {static_cast<QWidget*>(m_band), static_cast<QWidget*>(m_mode),
-                       static_cast<QWidget*>(m_fileBtn), static_cast<QWidget*>(m_settingsBtn)}) {
-        w->setParent(strip);
-        row->addWidget(w);
-    }
+    QHBoxLayout* row = strip->first();
+    row->addWidget(m_fileBtn);
+    row->addWidget(m_panelsBtn);
+    row->addWidget(m_settingsBtn);
     row->addStretch(1);
+    QWidget* pwr = m_qsoPanel->powerControl();
+    row->addWidget(pwr);
+    pwr->show();
     // Rx: the receive audio's gain, which sets the meter's level (ours; WSJT-X leaves it to the sound card, so a
     // Flex user moved the DAX slider, which this window's audio does not pass through). Right is more gain.
     {
@@ -847,6 +1475,7 @@ QWidget* Ft8Window::buildBottomStrip()
         showRxGain();
         connect(m_rxGain, &QSlider::valueChanged, this, &Ft8Window::onRxGainMoved);
     }
+    row = strip->second();
     m_meter = new Ft8InputMeter(strip);
     row->addWidget(m_meter);
     m_clock = new Ft8SlotClock(strip);
@@ -854,6 +1483,7 @@ QWidget* Ft8Window::buildBottomStrip()
     m_clock->setMode(m_model->mode());
     m_clock->setStages(m_model->stageSeconds());
     row->addWidget(m_clock);
+    row->addWidget(m_qsoPanel->watchdogLabel());   // hidden until the watchdog runs
     return strip;
 }
 
@@ -900,6 +1530,132 @@ constexpr int kMinShare = 150;
 constexpr int kMaxShare = 850;
 }
 
+// ---- the View menu --------------------------------------------------------------------------
+
+// Every panel is named. The three that are always shown are ticked and greyed, so that it is plain they can't be hidden.
+void Ft8Window::buildViewMenu()
+{
+    auto* menu = new QMenu(m_panelsBtn);
+    menu->setObjectName(QStringLiteral("ft8ViewMenu"));
+    menu->setToolTipsVisible(true);
+    const auto item = [&](const QString& text, const char* name) {
+        QAction* a = menu->addAction(text);
+        a->setObjectName(QLatin1String(name));
+        a->setCheckable(true);
+        a->setChecked(true);
+        return a;
+    };
+    for (const auto& [text, name] : {std::pair{tr("Waterfall"), "ft8ViewWaterfall"}, std::pair{tr("RX/QSO"), "ft8ViewRxQso"},
+                                     std::pair{tr("Controls"), "ft8ViewControls"}}) {
+        QAction* a = item(text, name);
+        a->setEnabled(false);
+        a->setToolTip(tr("Always shown"));
+    }
+    menu->addSeparator();
+    const auto choice = [&](const QString& text, const char* name, bool Ft8Panels::* field) {
+        QAction* a = item(text, name);
+        connect(a, &QAction::triggered, this, [this, field](bool on) {
+            Ft8Panels p = m_panels;
+            p.*field = on;
+            setPanels(p);
+        });
+        return a;
+    };
+    QAction* map = choice(tr("Map"), "ft8ViewMap", &Ft8Panels::map);
+    QAction* activity = choice(tr("Band activity"), "ft8ViewActivity", &Ft8Panels::activity);
+    QAction* qrz = choice(tr("QRZ card"), "ft8ViewQrz", &Ft8Panels::qrz);
+    QAction* txRows = choice(tr("Tx1 to Tx6"), "ft8ViewTxRows", &Ft8Panels::txRows);
+    menu->addSeparator();
+    auto* place = new QActionGroup(menu);
+    QAction* below = item(tr("RX/QSO below the waterfall"), "ft8ViewRxBelow");
+    QAction* beside = item(tr("RX/QSO beside the waterfall"), "ft8ViewRxBeside");
+    beside->setChecked(false);   // a group doesn't clear a tick that was there before it: both would stay
+    for (QAction* a : {below, beside}) {
+        place->addAction(a);
+        connect(a, &QAction::triggered, this, [this, a, beside] {
+            Ft8Panels p = m_panels;
+            p.rxBeside = a == beside;
+            setPanels(p);
+        });
+    }
+    menu->addSeparator();
+    QAction* reset = menu->addAction(tr("Reset layout"), this, &Ft8Window::resetLayout);
+    reset->setObjectName(QStringLiteral("ft8ViewReset"));
+    reset->setToolTip(tr("The panels, their sizes and the column widths as they came"));
+    // What each says now. One that is needed whatever the operator chose is ticked and greyed, and says why.
+    connect(menu, &QMenu::aboutToShow, this, [=, this] {
+        map->setChecked(m_panels.map);
+        activity->setChecked(m_panels.activity);
+        qrz->setChecked(m_panels.qrz);
+        const bool forced = m_qsoPanel->txRowsForced();
+        txRows->setChecked(m_panels.txRows || forced);
+        txRows->setEnabled(!forced);
+        txRows->setToolTip(forced ? tr("Shown while Auto is off") : QString());
+        (m_panels.rxBeside ? beside : below)->setChecked(true);
+    });
+    m_panelsBtn->setMenu(menu);
+}
+
+void Ft8Window::setPanels(const Ft8Panels& panels)
+{
+    if (panels == m_panels) return;
+    if (m_splitRestored) saveSplitters();   // the shares of the arrangement left
+    m_panels = panels;
+    QJsonObject layout = savedLayout();
+    layout.insert(QLatin1String(kPanelsKey), m_panels.toJson());
+    saveLayout(layout);
+    applyPanels();
+    if (m_splitRestored) QTimer::singleShot(0, this, &Ft8Window::applySplitters);   // once the panes have their sizes
+}
+
+void Ft8Window::applyPanels()
+{
+    if (!m_bottomSplit || !m_qsoPanel) return;   // not built yet
+    QWidget* besideWaterfall = m_panels.rxBeside ? m_qsoCard : m_mapCard;
+    QWidget* belowWaterfall = m_panels.rxBeside ? m_mapCard : m_qsoCard;
+    if (m_topSplit->indexOf(besideWaterfall) != 1 || m_bottomSplit->indexOf(belowWaterfall) != 1) {
+        m_topSplit->insertWidget(1, besideWaterfall);
+        m_bottomSplit->insertWidget(1, belowWaterfall);
+        for (QSplitter* s : {m_topSplit, m_bottomSplit}) {
+            s->setStretchFactor(0, 3);
+            s->setStretchFactor(1, 2);
+        }
+    }
+    m_mapCard->setVisible(m_panels.map);
+    m_activityCard->setVisible(m_panels.activity);
+    m_qsoCard->setVisible(true);
+    m_bottomSplit->setVisible(m_panels.activity || !m_panels.rxBeside || m_panels.map);
+    m_qsoPanel->setTxRowsWanted(m_panels.txRows);
+    m_qsoPanel->setQrzShown(m_panels.qrz);
+    applyLabelClicks();
+}
+
+// Without Band activity the callsigns on the waterfall are what there is to double-click, whatever the setting says.
+void Ft8Window::applyLabelClicks()
+{
+    m_waterfall->setLabelDoubleClickEnabled(m_model->config().decoder.labelDoubleClick || m_activityCard->isHidden());
+}
+
+void Ft8Window::resetLayout()
+{
+    m_splitTimer->stop();
+    m_colTimer->stop();
+    m_panels = {};
+    saveLayout({});
+    applyPanels();
+    for (QTableWidget* t : {m_activity, m_qso}) {
+        applyColumnWidths(t);
+        fitMessageColumn(t);
+    }
+    const auto share = [](QSplitter* s, int first, int second) {
+        const int total = s->orientation() == Qt::Horizontal ? s->width() : s->height();
+        s->setSizes({total * first / (first + second), total * second / (first + second)});
+    };
+    share(m_topSplit, 3, 2);
+    share(m_bottomSplit, 3, 2);
+    share(m_paneSplit, 1, 1);
+}
+
 void Ft8Window::showEvent(QShowEvent* event)
 {
     CanonWindow::showEvent(event);
@@ -912,17 +1668,28 @@ void Ft8Window::restoreSplitters()
 {
     if (m_splitRestored) return;
     m_splitRestored = true;
-    const auto apply = [layout = savedLayout()](QSplitter* s, const char* key) {
-        const int share = layout.value(QLatin1String(key)).toInt();
+    applySplitters();
+}
+
+void Ft8Window::applySplitters()
+{
+    const auto apply = [layout = savedLayout()](QSplitter* s, const char* key, int unsaved) {
+        const int share = layout.value(QLatin1String(key)).toInt(unsaved);
         if (share <= 0) return;   // nothing saved: the stretch factors' layout stands
+        if (s->count() < 2 || s->widget(0)->isHidden() || s->widget(1)->isHidden()) return;   // one pane has it all
         const QList<int> now = s->sizes();
         const int total = now.value(0) + now.value(1);
         if (total <= 0) return;
         const int first = total * std::clamp(share, kMinShare, kMaxShare) / 1000;
         s->setSizes({first, total - first});
     };
-    apply(m_topSplit, kTopSplitKey);
-    apply(m_paneSplit, kPaneSplitKey);
+    if (m_panels.rxBeside) {
+        apply(m_topSplit, kTopBesideSplitKey, 600);
+        apply(m_paneSplit, kPaneBesideSplitKey, 500);
+    } else {
+        apply(m_topSplit, kTopSplitKey, 0);
+        apply(m_paneSplit, kPaneSplitKey, 0);
+    }
 }
 
 void Ft8Window::saveSplitters()
@@ -931,13 +1698,14 @@ void Ft8Window::saveSplitters()
     if (!m_splitRestored) return;   // never write the constructed layout over the saved one
     QJsonObject layout = savedLayout();
     const auto store = [&layout](QSplitter* s, const char* key) {
+        if (s->count() < 2 || s->widget(0)->isHidden() || s->widget(1)->isHidden()) return;   // no share to keep
         const QList<int> now = s->sizes();
         const int total = now.value(0) + now.value(1);
         if (total <= 0) return;
         layout.insert(QLatin1String(key), std::clamp(now.value(0) * 1000 / total, kMinShare, kMaxShare));
     };
-    store(m_topSplit, kTopSplitKey);
-    store(m_paneSplit, kPaneSplitKey);
+    store(m_topSplit, m_panels.rxBeside ? kTopBesideSplitKey : kTopSplitKey);
+    store(m_paneSplit, m_panels.rxBeside ? kPaneBesideSplitKey : kPaneSplitKey);
     saveLayout(layout);
 }
 
@@ -952,7 +1720,13 @@ void Ft8Window::hideEvent(QHideEvent* event)
     // window anew, as it does for the map's first globe: it hides the window
     // without one, and shows it again at once.
     if (!event->spontaneous() && testAttribute(Qt::WA_WState_Created)) {
+        // Transmit first: halted and disabled, and no arm is left to key the radio with the window gone.
+        if (m_txCtl) m_txCtl->shutdown();
+        m_qsoPanel->dropArms();
+        m_qsoPanel->clearCqWord();   // yesterday's "POTA" must not go out today
         m_model->stop();
+        m_heardByOn = false;
+        if (m_heardByClient) m_heardByClient->stop();
     }
 }
 
@@ -973,8 +1747,22 @@ void Ft8Window::tick()
     m_waterfall->setBand(s ? BandSettings::bandForFrequency(s->frequency()) : QString());   // each slot's band label
     m_myCall = Ft8Message::baseCall(m_model->myCall());
     if (m_homeGrid != m_model->myGrid()) { applyMyGrid(); }
+    if (m_txCtl) m_txCtl->setSlice(s);
+    const bool connected = m_model->isRadioConnected();
+    m_qsoPanel->setTxAvailable(s && connected, connected ? tr("No active slice") : tr("Not connected to a radio"));
+    if (s) m_qsoPanel->setBand(BandSettings::bandForFrequency(s->frequency()));   // the power memory by band
+    m_qsoPanel->onClockTick();
+    m_qsoPanel->refreshState();
+    m_clock->setTransmitting(m_txCtl && (m_txCtl->isTransmitting() || m_txCtl->isTuning())
+                             && m_model->config().transmit.progressRed);
     m_clock->update();
+    // Without My Call nothing can be sent: the header says so while it has nothing else to say.
+    if (m_txCtl && m_myCall.isEmpty() && warningText().isEmpty())
+        showWarning(tr("My Call is not set: enter your callsign in Settings before transmitting"));
+    syncHeardBy();
+    if (std::exchange(m_heardByNew, false) && m_heardByClient) readHeardBy(m_heardByClient->spots());
     if (currentMapBand() != m_mapBand) refreshMap();   // the band changed: its stations at once
+    sendUdpStatus();
 }
 
 void Ft8Window::applyMyGrid()
@@ -992,9 +1780,11 @@ void Ft8Window::applyMyGrid()
 void Ft8Window::openSettings()
 {
     Ft8ConfigDialog dlg(m_model->config(), m_model->radioCallsign(), m_model->radioGpsGrid(), this, m_dxcc, m_lotw,
-                        nullptr, m_alertPlayer);
+                        nullptr, m_alertPlayer, m_secrets);
     if (dlg.exec() != QDialog::Accepted) return;
-    const Ft8ToolConfig cfg = dlg.config();
+    Ft8ToolConfig cfg = dlg.config();
+    // Only an import changes the mode there. It then goes the Mode box's way, below, once the band list is the new one.
+    const QString mode = std::exchange(cfg.decoder.mode, m_model->config().decoder.mode);
     cfg.save();
     applyWaterfallConfig(cfg);
     applyDisplayConfig();                    // the Decode Lists and Display settings
@@ -1004,7 +1794,15 @@ void Ft8Window::openSettings()
     m_saveTimer->stop();                     // the whole config is on disk now
     m_myCall = Ft8Message::baseCall(m_model->myCall());
     applyMyGrid();
+    m_qsoPanel->setConfig(m_model->config(), m_model->myCall(), m_model->myGrid());   // Transmit, Tx Macros
+    m_waterfall->setTxOffset(m_qsoPanel->txOffset());
+    pushTxSettings();                        // a new call halts transmit
     rebuildBandCombo();                      // the Frequencies page and the IARU region
+    m_udp->setConfig(m_model->config().network);
+    applyLogging();
+    m_psk->setConfig(m_model->config().pskReporter);
+    updatePskStation(m_lastBand);            // a new call, grid or antenna
+    switchMode(mode);
     tick();
 }
 
@@ -1022,7 +1820,7 @@ void Ft8Window::onModeActivated(int)
 bool Ft8Window::switchMode(const QString& name)
 {
     if (name == m_model->config().decoder.mode) return true;
-    if (ControlsLock::isLocked() || m_model->isTransmitting()) {   // WSJT-X disables the Mode menu while transmitting
+    if (ControlsLock::isLocked() || txBusy()) {   // WSJT-X disables the Mode menu while transmitting
         m_mode->setCurrentText(m_model->config().decoder.mode);
         return false;
     }
@@ -1034,19 +1832,28 @@ bool Ft8Window::switchMode(const QString& name)
     m_pendingSave = m_model->config();
     m_saveTimer->start();
     applyMode();
-    if (!s || m_model->isTransmitting()) return true;
+    if (!s || txBusy()) return true;
     const int entry = Ft8FrequencyList::bestInBand(m_bandEntries, qint64(std::llround(s->frequency() * 1.0e6)));
     if (entry < 0) return true;
     requestRetune(double(m_bandEntries[entry].hz) / 1.0e6);
     return true;
 }
 
-// The one place the window asks for a retune.
+// The one place the window asks for a retune. An armed Enable Tx survives it while the old Tx signal is still inside
+// the new waterfall (the engine is told the new dial). A "blind" QSY, which would leave it outside, halts transmit
+// (band_changed, mainwindow.cpp:12090-12100). A dial moved anywhere else stops the session at its next key.
 void Ft8Window::requestRetune(double mhz)
 {
+    const SliceModel* s = m_model->slice();
+    const double oldMhz = s ? s->frequency() : 0.0;
     m_bandPendingMhz = mhz;
     m_bandPendingMs = QDateTime::currentMSecsSinceEpoch();
     emit tuneRequested(mhz, QStringLiteral("DIGU"));
+    if (!m_txCtl || oldMhz <= 0.0) return;
+    const Ft8ToolConfig::Waterfall& w = m_model->config().waterfall;
+    const bool wasEnabled = m_txCtl->isEnabled();
+    if (!m_txCtl->windowRetuned(oldMhz, mhz, w.startHz, w.endHz - w.startHz) && wasEnabled && !m_txCtl->isEnabled())
+        showWarning(tr("Tx disabled: the new frequency leaves the Tx offset outside the waterfall"));
 }
 
 // Everything that follows the mode: the slot clock, the waterfall's slots and the
@@ -1057,7 +1864,12 @@ void Ft8Window::applyMode()
     m_clock->setMode(mode);
     m_clock->setStages(m_model->stageSeconds());
     m_waterfall->setMode(mode);
+    m_qsoPanel->setConfig(m_model->config(), m_model->myCall(), m_model->myGrid());   // FT4: RR73, 7.5 s slots
+    updateContest();                                                                  // Hound is FT8's
+    pushTxSettings();                                                                 // a new mode halts transmit
+    if (heardByView()) refreshMap();   // the reports are those of one mode
     rebuildBandCombo();
+    sendUdpStatus();
 }
 
 void Ft8Window::rebuildBandCombo()
@@ -1085,7 +1897,8 @@ void Ft8Window::rebuildBandCombo()
 // The entry the slice's dial is on, or "Other". Off while transmitting.
 void Ft8Window::syncBandCombo(SliceModel* slice)
 {
-    const QString reason = !slice ? tr("No active slice") : m_model->isTransmitting()
+    if (m_model->isRunning() && slice) rememberDial();
+    const QString reason = !slice ? tr("No active slice") : txBusy()
         ? tr("Cannot tune while transmitting") : slice->isLocked() ? tr("Unlock the slice to tune")
         : !slice->modeList().isEmpty() && !slice->modeList().contains(QStringLiteral("DIGU"))
         ? tr("DIGU is unavailable on this slice") : QString();
@@ -1133,7 +1946,7 @@ void Ft8Window::onBandActivated(int index)
     SliceModel* s = m_model->slice();
     const int entry = data.isValid() ? data.toInt() : -1;
     // Ignored while transmitting, and with no slice; the selector snaps back.
-    if (ControlsLock::isLocked() || entry < 0 || entry >= m_bandEntries.size() || !s || m_model->isTransmitting()) {
+    if (ControlsLock::isLocked() || entry < 0 || entry >= m_bandEntries.size() || !s || txBusy()) {
         syncBandCombo(s);
         return;
     }
@@ -1143,7 +1956,23 @@ void Ft8Window::onBandActivated(int index)
 void Ft8Window::startMonitoring()
 {
     showWarning(QString());   // a new start: what it finds wrong is shown afresh
+    // "Monitor returns to last used frequency" (on_monitorButton_clicked).
+    const Ft8ToolConfig::Transmit& t = m_model->config().transmit;
+    if (t.monitorLastUsed && t.lastDialHz > 0 && m_model->slice() && !txBusy()) requestRetune(double(t.lastDialHz) / 1.0e6);
     m_model->start();
+}
+
+// While decoding, the dial in use is the one the next start returns to (m_lastMonitoredFrequency,
+// mainwindow.cpp:12523). Not while a tune is on its way: the slice is still on the old dial.
+void Ft8Window::rememberDial()
+{
+    const SliceModel* s = m_model->slice();
+    const qint64 hz = s ? qint64(std::llround(s->frequency() * 1.0e6)) : 0;
+    if (hz <= 0 || hz == m_model->config().transmit.lastDialHz || m_bandPendingMhz > 0) return;
+    Ft8ToolConfig cfg = m_model->config();
+    cfg.transmit.lastDialHz = hz;
+    m_model->setConfig(cfg);
+    saveSoon();
 }
 
 // ---- the waterfall's live look controls -----------------------------------------
@@ -1347,10 +2176,12 @@ void Ft8Window::applyWaterfallConfig(const Ft8ToolConfig& cfg)
     m_waterfall->setConfig(m_model->config().waterfall);
     m_waterfall->setRxOffset(m_model->config().decoder.rxOffsetHz);
     m_waterfall->setClicksEnabled(!m_model->config().decoder.disableWaterfallClicks);
+    applyLabelClicks();
+    applyMapClicks();
+    m_qsoPanel->setRxOffset(m_model->config().decoder.rxOffsetHz);
     updateRxSubtitle();
     syncDisplayControls();
-    m_pendingSave = m_model->config();
-    m_saveTimer->start();
+    saveSoon();
 }
 
 // A click on the waterfall sets the Rx offset now; the save waits like the
@@ -1513,6 +2344,175 @@ void Ft8Window::setMapBandWithoutSlice(const QString& band)
     if (currentMapBand() != m_mapBand) refreshMap();
 }
 
+bool Ft8Window::heardByView() const
+{
+    return m_model->config().map.view == QLatin1String("heardBy");
+}
+
+void Ft8Window::setMapView(bool heardBy)
+{
+    Ft8ToolConfig cfg = m_model->config();
+    cfg.map.view = heardBy ? QStringLiteral("heardBy") : QStringLiteral("hear");
+    m_model->setConfig(cfg);
+    saveSoon();
+    m_viewBtn->setText(heardBy ? tr("Sent") : tr("Heard"));
+    applyMapClicks();
+    refreshMap();
+}
+
+// One option for the waterfall's callsigns and the map's stations. A station in the Sent view has no decode here to
+// answer.
+void Ft8Window::applyMapClicks()
+{
+    const Ft8ToolConfig::Decoder& d = m_model->config().decoder;
+    m_map->setMarkerDoubleClickEnabled(d.labelDoubleClick && !d.disableWaterfallClicks && !heardByView());
+}
+
+// As a double-click on the Band activity line of the station's last decode.
+void Ft8Window::onMapStationDoubleClicked(const QString& call)
+{
+    const auto it = m_stations.constFind(call);
+    if (it != m_stations.cend()) m_qsoPanel->onDecodeDoubleClicked(seqDecode(it->decode, true), QGuiApplication::keyboardModifiers());
+}
+
+// ---- the Sent view: who reported my signal ------------------------------------------
+
+void Ft8Window::setHeardByClient(PskReporterClient* client)
+{
+    if (m_heardByClient) {
+        m_heardByClient->stop();
+        m_heardByClient->disconnect(this);
+    }
+    m_heardByClient = client;
+    if (!client) return;
+    client->setSentReportsOnly(true);
+    client->setLookbackSeconds(30 * 60);   // the longest "Stations stay"
+    // The live feed sends its reports one by one, in bursts: they are read at the next tick.
+    connect(client, &PskReporterClient::spotsUpdated, this, [this] { m_heardByNew = true; });
+    connect(client, &PskReporterClient::statusChanged, this, [this](const QString& text) {
+        m_heardByStatus = text;
+        if (heardByView()) m_mapSub->setToolTip(text);
+    });
+    syncHeardBy();
+}
+
+void Ft8Window::syncHeardBy()
+{
+    if (!m_heardByClient || !m_heardByOn) return;
+    if (!m_panels.map) {   // nobody sees the reports
+        if (m_heardByClient->isRunning()) m_heardByClient->stop();
+        return;
+    }
+    const QString call = m_model->myCall().trimmed().toUpper();
+    if (m_heardByClient->isRunning() && m_heardByClient->callsign() == call) return;
+    if (call.isEmpty()) {
+        // Without a call the client would ask for everyone's reports.
+        if (m_heardByClient->isRunning()) {
+            m_heardByClient->stop();
+            readHeardBy({});
+        }
+        return;
+    }
+    m_heardByClient->stop();
+    m_heardByClient->setCallsign(call);
+#ifdef HAVE_MQTT
+    m_heardByClient->start(PskReporterClient::kLiveMqtt);
+#else
+    m_heardByClient->start(PskReporterClient::kMinPollMs);
+#endif
+    m_heardByNew = true;
+}
+
+// The band, the mode and the age are applied when the map is drawn, so a change of those needs no new report.
+void Ft8Window::readHeardBy(const QVector<PskReporterSpot>& spots)
+{
+    // The hover card guesses whether its text is HTML, and a receiver's name is whatever its owner typed.
+    static const QRegularExpression notInACall(QStringLiteral("[^A-Z0-9/_.-]"));
+    const QString mine = m_model->myCall().trimmed().toUpper();
+    m_heardBy.clear();
+    for (const PskReporterSpot& sp : spots) {
+        HeardByReport r;
+        r.call = sp.receiverCallsign.toUpper().remove(notInACall).left(20);
+        if (mine.isEmpty() || r.call.isEmpty() || sp.senderCallsign.trimmed().toUpper() != mine
+            || !MaidenheadLocator::toLatLon(sp.receiverLocator, r.lat, r.lon)) {
+            continue;
+        }
+        r.mode = sp.mode.trimmed().toUpper();
+        r.freqHz = sp.frequencyHz;
+        r.snr = sp.snr;
+        r.heardS = sp.flowStartSeconds;
+        r.overS = sp.txStartSeconds > 0 ? sp.txStartSeconds : sp.flowStartSeconds;
+        m_heardBy.append(r);
+    }
+    if (heardByView()) refreshMap();
+}
+
+// The path from my station to a marker, in the marker's color.
+static void addPath(MapDisplayWidget::Marker& marker, bool on, double fromLat, double fromLon)
+{
+    marker.pathEnabled = on;
+    if (!on) return;
+    marker.hasPathOrigin = true;
+    marker.pathFromLat = fromLat;
+    marker.pathFromLon = fromLon;
+}
+
+// One marker for each station that reported my signal on this band and in this mode, colored by its report.
+void Ft8Window::refreshHeardByMap()
+{
+    const Ft8ToolConfig::Map& mapCfg = m_model->config().map;
+    const bool live = mapCfg.ageMinutes == 0;
+    const qint64 oldestS = QDateTime::currentSecsSinceEpoch() - qint64(mapCfg.ageMinutes) * 60;
+    const double slotLenS = double(Ft8ModeInfo::slotMs(m_model->mode())) / 1000.0;
+    const QString mode = Ft8ModeInfo::name(m_model->mode());
+    m_mapBand = currentMapBand();
+
+    QMap<QString, HeardByReport> latest;
+    for (const HeardByReport& r : m_heardBy) {
+        if (m_mapBand.isEmpty() || BandSettings::bandForFrequency(double(r.freqHz) / 1.0e6) != m_mapBand || r.mode != mode)
+            continue;
+        if (live ? !Ft8MapSelection::ofMyOver(r.overS, m_myOverSlotMs / 1000, slotLenS) : r.heardS < oldestS) continue;
+        const auto have = latest.constFind(r.call);
+        if (have == latest.cend() || r.heardS >= have->heardS) latest.insert(r.call, r);
+    }
+
+    QVector<MapDisplayWidget::Marker> markers;
+    for (const HeardByReport& r : std::as_const(latest)) {
+        MapDisplayWidget::Marker mk;
+        mk.id = r.call;
+        mk.lat = r.lat;
+        mk.lon = r.lon;
+        mk.label = mapCfg.labels ? r.call : QString();
+        mk.tooltip = tr("%1  %2\nheard me on %3 MHz at %4 UTC")
+                         .arg(r.call, r.snr == -999 ? tr("SNR not reported") : tr("%1 dB").arg(r.snr),
+                              QString::number(double(r.freqHz) / 1.0e6, 'f', 3),
+                              QDateTime::fromSecsSinceEpoch(r.heardS, QTimeZone::UTC).toString(QStringLiteral("hh:mm")));
+        mk.color = token(Ft8MapSelection::snrToken(r.snr));
+        addPath(mk, mapCfg.paths && m_haveHome, m_homeLat, m_homeLon);
+        markers.append(mk);
+    }
+    m_map->setMarkers(markers);
+    const auto color = [](int snr) { return token(Ft8MapSelection::snrToken(snr)); };
+    setMapLegend({{tr("0 dB or better"), color(0)},
+                  {tr("-1 to -10 dB"), color(-10)},
+                  {tr("-11 to -15 dB"), color(-15)},
+                  {tr("-16 to -20 dB"), color(-20)},
+                  {tr("below -20 dB"), color(-21)}});
+    m_mapSub->setToolTip(m_heardByStatus);
+    if (m_model->myCall().trimmed().isEmpty()) {
+        m_mapSub->setText(tr("My Call is not set"));
+        return;
+    }
+    setMapSubtitle(int(markers.size()), live, mapCfg.ageMinutes);
+}
+
+void Ft8Window::setMapLegend(const QVector<QPair<QString, QColor>>& legend)
+{
+    if (legend == m_legend) return;
+    m_legend = legend;
+    m_map->setLegend(legend);
+}
+
 void Ft8Window::setMapSubtitle(int stations, bool live, int ageMinutes)
 {
     const QString count = stations == 1 ? tr("1 station") : tr("%1 stations").arg(stations);
@@ -1529,6 +2529,11 @@ void Ft8Window::setMapNear(bool near)
 
 void Ft8Window::refreshMap()
 {
+    if (heardByView()) {
+        refreshHeardByMap();
+        return;
+    }
+    m_mapSub->setToolTip(QString());
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const Ft8ToolConfig::Map& mapCfg = m_model->config().map;
     QVector<MapDisplayWidget::Marker> markers;
@@ -1554,9 +2559,11 @@ void Ft8Window::refreshMap()
         MapDisplayWidget::Marker mk;
         mk.lat = it->lat;
         mk.lon = it->lon;
+        mk.id = it.key();
         mk.label = mapCfg.labels ? it.key() : QString();   // without it, the tooltip names the station
-        const QString rule = it->priority == Station::kNoRule ? QString() : Ft8ToolConfig::Highlight::ruleName(it->rule);
-        mk.tooltip = (mapCfg.labels ? QString() : it.key() + QStringLiteral("  ")) + Ft8WaterfallWidget::snrText(it->snr) + QStringLiteral(" dB")
+        const QString rule = it->priority == Station::kNoRule ? QString()
+            : it->rule == Ft8Highlighter::kExternalKey ? tr("UDP highlight") : Ft8ToolConfig::Highlight::ruleName(it->rule);
+        mk.tooltip = (mapCfg.labels ? QString() : it.key() + QStringLiteral("  ")) + Ft8WaterfallWidget::snrText(it->decode.snr) + QStringLiteral(" dB")
                      + (rule.isEmpty() ? QString() : QStringLiteral("  ") + rule);
         mk.color = mapMarkerColor(it->color);
         if (it->priority == Station::kNoRule) {
@@ -1565,21 +2572,13 @@ void Ft8Window::refreshMap()
             seen.append(it->rule);
             legend.append({rule, mk.color});
         }
-        mk.pathEnabled = mapCfg.paths && m_haveHome;   // in the highlight color: the marker's
-        if (mk.pathEnabled) {
-            mk.hasPathOrigin = true;
-            mk.pathFromLat = m_homeLat;
-            mk.pathFromLon = m_homeLon;
-        }
+        addPath(mk, mapCfg.paths && m_haveHome, m_homeLat, m_homeLon);
         markers.append(mk);
         ++it;
     }
     m_map->setMarkers(markers);
     if (anyOther || legend.isEmpty()) legend.prepend({tr("Other"), plain});
-    if (legend != m_legend) {
-        m_legend = legend;
-        m_map->setLegend(legend);
-    }
+    setMapLegend(legend);
     setMapSubtitle(int(markers.size()), live, mapCfg.ageMinutes);
 }
 
@@ -1593,6 +2592,16 @@ void Ft8Window::onRunningChanged(bool running)
 {
     m_clock->setRunning(running);
     m_clock->setStages(m_model->stageSeconds());
+    // Heartbeat and Status when decoding starts; Close, and the spots still queued, when it stops.
+    if (running) {
+        sendUdpStatus();
+        m_udp->start();
+        updatePskStation(m_lastBand);
+        m_psk->start();
+    } else {
+        m_udp->stop();
+        m_psk->stop();
+    }
 }
 
 void Ft8Window::onSlotStarted(int slotUtc, const QString& band, double dialMhz, bool decoding)
@@ -1601,6 +2610,10 @@ void Ft8Window::onSlotStarted(int slotUtc, const QString& band, double dialMhz, 
     refreshSlice();
     refreshMap();   // ages stations out
     if (!band.isEmpty()) {
+        if (band != m_lastBand) {
+            m_psk->flush();   // WSJT-X sends the queued spots before a band change
+            updatePskStation(band);
+        }
         if (m_model->config().display.eraseOnBandChange && !m_lastBand.isEmpty() && band != m_lastBand) {
             eraseActivityTable();
             eraseQso();
@@ -1710,6 +2723,8 @@ void Ft8Window::onDecoded(const Ft8Decode& d)
     m_fdr.noteShown(d.raw, fdr);
     // ALL.TXT, as WSJT-X writes it: before the display filters.
     m_model->saveDecode(d);
+    if (!hound()) m_psk->addDecode(d, d.mode);   // every decode, shown or not, but a Hound's (7431)
+    m_lastDecodeSlotMs = std::max(m_lastDecodeSlotMs, d.slotStartMs);
     const Ft8Message msg = Ft8Message::parse(d.message);
     const bool toMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.to) == m_myCall;
     const bool fromMe = !m_myCall.isEmpty() && Ft8Message::baseCall(msg.from) == m_myCall;
@@ -1718,11 +2733,16 @@ void Ft8Window::onDecoded(const Ft8Decode& d)
     const Ft8Highlight hl = highlightFor(d);
     const bool hide = filteredOut(d);
 
+    // The sequencer sees every live decode, in jt9's order. One from a saved file is history: it cannot start a QSO.
+    if (!d.replayed) m_qsoPanel->onDecode(sequencerDecode(d));
+
     // Band activity: under the decode's own slot (the last pass finishes after the next slot has begun).
     if (!hide) {
         const int row = addRow(m_activity, endOfSlot(d.slotUtc), cells, QColor(), false,
                                !m_model->config().display.decodesFromTop);
         applyHighlight(m_activity, row, hl);
+        m_activity->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
+        m_udp->postDecode(d);   // what Band activity shows is what a UDP server hears
         trimActivity();
         keepTopSlotInView();
         auto hit = m_headers.find(d.slotUtc);
@@ -1730,11 +2750,16 @@ void Ft8Window::onDecoded(const Ft8Decode& d)
     }
 
     // The Rx Frequency pane: WSJT-X's rule (for us, or within 10 Hz of the Rx offset), and what I sent.
-    // Of the filters only the three lists apply to it.
+    // Of the filters only the three lists apply to it. While Wait & Pounce is on, only messages of
+    // mine are added (mainwindow.cpp:7365).
+    const Ft8QsoSequencer& seq = m_qsoPanel->sequencer();
+    const bool quiet = seq.pounce();
     if (!listDropped(d)
-        && (fromMe || Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz))) {
+        && (fromMe || (!quiet && Ft8RxPaneRule::shows(d.message, m_model->myCall(), d.hz, m_model->config().decoder.rxOffsetHz, hound())))) {
         addQsoHeader(d);
-        applyHighlight(m_qso, addRow(m_qso, m_qso->rowCount(), cells, QColor(), false), hl);
+        const int row = addRow(m_qso, m_qso->rowCount(), cells, QColor(), false);
+        applyHighlight(m_qso, row, hl);
+        m_qso->item(row, 0)->setData(kDecodeRole, QVariant::fromValue(d));
         while (m_qso->rowCount() > kMaxQsoRows) m_qso->removeRow(0);
         if (toMe) {
             m_qsoLastFrom = msg.from;
@@ -1791,8 +2816,8 @@ void Ft8Window::noteDecode(const Ft8Decode& d, const Ft8Message& msg, const Ft8H
         st->color = QColor(hl.color);
     }
     st->heardMs = d.slotStartMs;
+    st->decode = d;
     st->cq = msg.cq;
-    st->snr = d.snr;
     st->band = BandSettings::bandForFrequency(d.dialMhz);
 }
 
@@ -2009,6 +3034,8 @@ Ft8HighlightContext Ft8Window::highlightContext(const Ft8Decode& d) const
     ctx.workedBeforeRules = cfg.display.showDxcc;
     ctx.filters = &cfg.filters;
     ctx.today = QDateTime::currentDateTimeUtc().date();   // the log's QSO dates are UTC
+    ctx.external = &m_external;
+    ctx.slotStartMs = d.slotStartMs;
     ctx.modeGroup = d.mode.toUpper();   // the decode's own mode, FT8 or FT4 (Highlight by Mode, as WSJT-X)
     return ctx;
 }
@@ -2042,25 +3069,55 @@ Ft8FilterContext Ft8Window::filterContext(const Ft8Decode& d) const
 }
 
 // The Filters page's verdict on one decode: kept out of Band activity, the map and the waterfall labels. "CQ only"
-// is the chip's display filter, which Bypass doesn't switch off.
+// is the chip's display filter, which Bypass doesn't switch off. "Use filters for Wait and Pounce only" leaves every
+// other filter to the picks, and the decode on screen (mainwindow.cpp:2706, 6523, 6893).
 bool Ft8Window::filteredOut(const Ft8Decode& d) const
 {
     const Ft8ToolConfig& cfg = m_model->config();
     if (cfg.filters.cqOnly && !Ft8DecodeFilter::isCqMessage(d.message, cfg.highlight.also73)) return true;
+    if (cfg.filters.forWaitAndPounceOnly) return false;
     // The ALLCALL7 check hides whatever Bypass says (mainwindow.cpp:6307, 6315).
+    if (cfg.filters.bypass) return m_fdr.callsignCheckFails(d.raw, fdrContext(d));
+    return filteredForPicks(d);
+}
+
+// What the automatic picks (CQ: First and the others, Wait & Pounce) must not answer: every filter but the
+// CQ only chip, which only decides what is shown.
+bool Ft8Window::filteredForPicks(const Ft8Decode& d) const
+{
     if (m_fdr.callsignCheckFails(d.raw, fdrContext(d))) return true;
-    if (cfg.filters.bypass) return false;
-    Ft8ToolConfig::Filters f = cfg.filters;
-    f.cqOnly = false;   // judged above
+    Ft8ToolConfig::Filters f = m_model->config().filters;
+    f.cqOnly = false;
     return Ft8DecodeFilter::hidden(d.message, f, filterContext(d));
 }
 
-// A hide / show-only list hit without Bypass: WSJT-X drops the decode (mainwindow.cpp:6522, 6551, 6671, 6700
-// `return`), so it is not in the Rx Frequency pane either.
+// A decode as the sequencer takes it, with what the Filters page, the Ignore items, the log and the colors say of it.
+Ft8SeqDecode Ft8Window::sequencerDecode(const Ft8Decode& d) const
+{
+    const Ft8ToolConfig& cfg = m_model->config();
+    Ft8ToolConfig::Filters f = cfg.filters;
+    f.cqOnly = false;
+    const Ft8FilterContext ctx = filterContext(d);
+    Ft8SeqDecode sd = seqDecode(d, !filteredForPicks(d));
+    sd.listFiltered = Ft8DecodeFilter::hiddenByLists(d.message, f, ctx);
+    sd.listDropped = listDropped(d);
+    const QSet<QString> keys = Ft8DecodeFilter::highlightKeys(d.message, f, ctx);
+    sd.ignored = (f.ignoreIgnored && keys.contains(QStringLiteral("ignored")))
+                 || (f.ignoreWorkedToday && keys.contains(QStringLiteral("workedToday")));
+    // Bypass also lifts "Ignore worked before on band" (mainwindow.cpp:3008, 6832).
+    sd.ignoredWorkedBand = f.ignoreWorkedBand && !f.bypass && keys.contains(QStringLiteral("workedBand"));
+    const Ft8Message msg = Ft8Message::parse(d.message);
+    sd.loggedBefore = m_dxcc && msg.hasSender() && m_dxcc->workedBefore().callWorked(msg.from, QString(), QString());
+    if (msg.cq || (cfg.highlight.also73 && Ft8QsoSequencer::is73Message(d.message))) sd.highlightKey = highlightFor(d).key;
+    return sd;
+}
+
+// A hide / show-only list hit with neither Bypass nor "Use filters for Wait and Pounce only": WSJT-X drops the decode
+// (mainwindow.cpp:6522, 6551, 6671, 6700 `return`), so it is not in the Rx Frequency pane either.
 bool Ft8Window::listDropped(const Ft8Decode& d) const
 {
     const Ft8ToolConfig::Filters& f = m_model->config().filters;
-    if (f.bypass) return false;
+    if (f.bypass || f.forWaitAndPounceOnly) return false;
     return Ft8DecodeFilter::hiddenByLists(d.message, f, filterContext(d));
 }
 
@@ -2069,6 +3126,7 @@ Ft8FalseDecodeFilter::Context Ft8Window::fdrContext(const Ft8Decode& d) const
     Ft8FalseDecodeFilter::Context c;
     c.reduceFalseDecodes = m_model->config().decoder.reduceFalseDecodes;
     c.mode = Ft8ModeInfo::fromName(d.mode);
+    c.specOpNone = contest() == Ft8SpecOp::None && !hound();
     const Ft8MultithreadSettings mt = m_model->effectiveMultithread();
     c.multithread = c.mode == Ft8Mode::Ft8 && mt.enabled;
     c.multithreadEarly = c.multithread && mt.decoderStart < 2;   // 2-Stage, 3-Stage (Ft8StageSchedule)
@@ -2120,6 +3178,7 @@ void Ft8Window::eraseActivityTable()
     m_headers.clear();
     m_topSlot = -1;
     m_activitySub->clear();
+    m_udp->postClear();
 }
 
 // The Clear chip's Band activity erase also drops what the map and the
@@ -2173,13 +3232,17 @@ bool Ft8Window::replayFiles(const QString& path, bool all, QString* error)
     QString why;
     const QStringList files = Ft8Replay::filesFor(path, all, &why);
     if (files.isEmpty()) return refuse(why);
+    if (txBusy() || (m_txCtl && m_txCtl->isEnabled())) return refuse(tr("Halt Tx first"));
     if (!m_model->startReplay(files, &why)) return refuse(why);
     return true;
 }
 
-// The model started or finished a replay: the slot clock says "Replay".
+// The model started or finished a replay: the slot clock says "Replay", and transmit is refused while it runs, so an
+// old decode can never start a QSO.
 void Ft8Window::onReplayChanged(bool on, const QString& text)
 {
+    m_qsoPanel->setReplaying(on);
+    if (m_txCtl) m_txCtl->setBlocked(on ? tr("Replaying files") : QString());
     m_clock->setReplay(on ? (text.isEmpty() ? tr("Replay") : text) : QString());
     if (on) showWarning(text);
 }
@@ -2199,6 +3262,148 @@ void Ft8Window::openReplayFolder()
     if (path.isEmpty()) return;
     QString error;
     if (!replayFiles(path, true, &error)) showWarning(tr("Cannot replay: %1").arg(error));
+}
+
+// ---- reporting ------------------------------------------------------------------
+
+// The server sends a Status only when it differs from the last one, so this is called wherever it might.
+void Ft8Window::sendUdpStatus()
+{
+    Ft8Udp::StatusFields s;
+    if (SliceModel* slice = m_model->slice()) s.dialHz = quint64(std::llround(slice->frequency() * 1.0e6));
+    s.mode = s.txMode = Ft8ModeInfo::name(m_model->mode());
+    s.decoding = m_model->isDecoding();
+    s.rxDf = quint32(std::max(m_model->config().decoder.rxOffsetHz, 0));
+    s.txDf = quint32(std::max(m_qsoPanel->txOffset(), 0));
+    s.dxCall = m_qsoPanel->sequencer().dxCall();
+    s.dxGrid = m_qsoPanel->sequencer().dxGrid();
+    if (m_txCtl) {
+        s.txEnabled = m_txCtl->isEnabled();
+        s.transmitting = m_txCtl->isTransmitting();
+        s.txMessage = m_txCtl->currentMessage();
+    }
+    s.specialOp = hound() ? quint8(kFt8HoundId) : quint8(contest());
+    s.deCall = m_model->myCall();
+    s.deGrid = m_model->myGrid();
+    m_udp->setStatus(s);
+}
+
+// 0 Band activity, 1 Rx Frequency, 2 both (mainwindow.cpp:667).
+void Ft8Window::onUdpClear(int window)
+{
+    if (window == 0 || window == 2) eraseActivity();
+    if (window == 1 || window == 2) eraseQso();
+}
+
+// A rule above all others (Ft8Highlighter) for the decodes that arrive; the rows shown that have the call are
+// recolored too, as WSJT-X's highlight_callsign does (displaytext.cpp:822).
+void Ft8Window::onUdpHighlight(const QString& call, const QColor& background, const QColor& foreground,
+                               bool lastPeriodOnly)
+{
+    Ft8Highlighter::applyExternal(m_external, call, background, foreground, lastPeriodOnly, m_lastDecodeSlotMs);
+    recolorCall(call, lastPeriodOnly);
+}
+
+// The rows of both lists whose message has the call as a word, or <call>. Every other row keeps its color.
+void Ft8Window::recolorCall(const QString& call, bool lastPeriodOnly)
+{
+    if (call.trimmed().isEmpty()) return;
+    for (QTableWidget* table : {m_activity, m_qso}) {
+        for (int r = 0; r < table->rowCount(); ++r) {
+            QTableWidgetItem* lead = table->item(r, 0);
+            Ft8Decode d;
+            if (!rowDecode(table, r, &d)) continue;
+            if (lastPeriodOnly && d.slotStartMs != m_lastDecodeSlotMs) continue;
+            const QStringList words = d.message.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            if (std::none_of(words.begin(), words.end(),
+                             [&](const QString& w) { return w == call || Ft8Message::bareCall(w) == call; })) continue;
+            if (!lead->data(kDrawnRole).isValid())
+                lead->setData(kDrawnRole, QVariantList{lead->data(Qt::ForegroundRole), lead->font().bold()});
+            const Ft8Highlight hl = highlightFor(d);
+            if (hl.external) {
+                applyHighlight(table, r, hl);
+                continue;
+            }
+            // Cleared: the row as it was drawn, not as today's rules would draw it.
+            const QVariantList drawn = lead->data(kDrawnRole).toList();
+            for (int c = 0; c < table->columnCount(); ++c) {
+                QTableWidgetItem* item = table->item(r, c);
+                if (!item) continue;
+                item->setData(Qt::ForegroundRole, drawn.value(0));
+                QFont f = item->font();
+                f.setBold(drawn.value(1).toBool());
+                item->setFont(f);
+            }
+        }
+    }
+}
+
+void Ft8Window::onUdpLocation(const QString& grid)
+{
+    m_model->setSessionGrid(grid);
+    applyMyGrid();
+    updatePskStation(m_lastBand);
+    tick();
+}
+
+// replyToCQ (mainwindow.cpp:13279-13333): the decode the request names must be one of Band activity's rows. Then the
+// window does what a double-click on that row does; whether it arms Tx is "Double-click on call sets Tx enable".
+void Ft8Window::onUdpReply(const Ft8Udp::Request& r)
+{
+    Ft8Decode d;
+    for (int row = m_activity->rowCount() - 1; row >= 0; --row) {
+        if (!rowDecode(m_activity, row, &d) || !Ft8UdpServer::replyMatches(r, d)) continue;
+        bringForward();
+        m_qsoPanel->onUdpReply(seqDecode(d, true), Qt::KeyboardModifiers(quint32(r.replyModifiers) << 24));
+        sendUdpStatus();
+        return;
+    }
+    qCInfo(lcFt8) << "UDP Reply ignored, decode not found:" << r.replyMessage;
+}
+
+void Ft8Window::onUdpFreeText(const QString& text, bool send)
+{
+    m_qsoPanel->onUdpFreeText(text, send);
+    QApplication::alert(this);
+}
+
+// remote_configure (mainwindow.cpp:15373-15455) as FT8 and FT4 have it.
+void Ft8Window::onUdpConfigure(const Ft8Udp::Request& r)
+{
+    if (r.cfgMode == QLatin1String("FT8") || r.cfgMode == QLatin1String("FT4")) {
+        switchMode(r.cfgMode);
+    } else if (!r.cfgMode.isEmpty()) {
+        qCInfo(lcFt8) << "UDP Configure: mode" << r.cfgMode << "is not available here, ignored";
+    }
+    if (r.cfgRxDf != Ft8Udp::kNotApplicable) onRxOffsetClicked(int(std::min<quint32>(r.cfgRxDf, 5000)));
+    m_qsoPanel->onUdpConfigure(r.cfgDxCall, r.cfgDxGrid, r.cfgGenerateMessages);
+    bringForward();
+    sendUdpStatus();
+}
+
+// "Notify on accepted UDP request" and "Accepted UDP request restores window", for a Reply and a Configure
+// (mainwindow.cpp:13303-13311, 15443-15453).
+void Ft8Window::bringForward()
+{
+    const Ft8ToolConfig::Network& nw = m_model->config().network;
+    if (nw.notify) {
+        show();
+        raise();
+        activateWindow();
+    }
+    if (nw.restoreWindow && isMinimized()) {
+        showNormal();
+        raise();
+    }
+    QApplication::alert(this);
+}
+
+// WSJT-X's pskSetLocal: my call and grid, and the antenna in Station Information for the band.
+void Ft8Window::updatePskStation(const QString& band)
+{
+    m_psk->setLocalStation(m_model->myCall(), m_model->myGrid(),
+                           Ft8PskReporterSpotter::antennaForBand(m_model->config().frequencies.stations, band),
+                           QStringLiteral("N/A (AetherSDR)"));
 }
 
 } // namespace AetherSDR

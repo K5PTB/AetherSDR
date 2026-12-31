@@ -2576,8 +2576,15 @@ void PskReporterMapDialog::updateBeaconState()
         return;
     }
     m_beaconContext = m_radioModel->captureDaxTxMedia(request);
-    QMetaObject::invokeMethod(m_audioEngine, [audio = m_audioEngine, context = m_beaconContext] {
-        if (audio) { audio->startWsprPump(context); }
+    QMetaObject::invokeMethod(m_audioEngine, [audio = m_audioEngine, context = m_beaconContext, self,
+                                              generation = m_beaconGeneration] {
+        if (!audio || audio->startWsprPump(context)) { return; }
+        // Keyed with nothing to send: another generated source has the pump.
+        QMetaObject::invokeMethod(qApp, [self, generation] {
+            if (self && self->m_beaconTransmitting && self->m_beaconGeneration == generation) {
+                self->stopBeacon(self->tr("Stopped: the transmit audio is in use"));
+            }
+        }, Qt::QueuedConnection);
     }, Qt::QueuedConnection);
     m_beaconTransmitting = true;
     m_beaconButton->setText(tr("Stop"));
