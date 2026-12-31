@@ -237,7 +237,8 @@ commands. Create a new instance to restart discovery.
   - `declaredBands`, each with `name`, `lowHz`, and `highHz`;
   - `sliceFrequencyControl` with `authority` (`radio`, `engine`, `unknown`),
     `minimumHz` and `maximumHz`; zero bounds mean unavailable, not unlimited;
-  - `canTransmit`, `maximumTransmitWatts`, `hasTuner`, `hasAmplifier`;
+  - `canTransmit`, `maximumTransmitWatts` (null when the radio transmits but its
+    rating is not known, as behind a TCI server), `hasTuner`, `hasAmplifier`;
   - `extensions`, containing namespace names only, never extension payloads.
   - Optional `receiveModeControl`, `receiveFilterControl`, `receiveAudioControl`,
     `receivePanCenterControl`, `receivePanBandwidthControl`,

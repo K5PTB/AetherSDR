@@ -350,6 +350,96 @@ int main(int argc, char** argv)
         check(inherited.isEnabled() && !explicitlyDisabled.isEnabled(),
               "restriction restoration distinguishes inherited and explicit disablement");
     }
+    // Receive-control lock: a backend sentence with %1 for the control's name.
+    {
+        const QString lockSentence = QStringLiteral("Pair with the radio to enable %1");
+        const QString lockText = QStringLiteral("Pair with the radio to enable RF gain");
+        RadioCapabilities lockedCaps;
+        lockedCaps.receiveControlsLockedReason = lockSentence;
+        RadioCapabilities modeCaps;   // NR unsupported in FM
+        modeCaps.receiveDspControl = ReceiveDspControl{
+            {QStringLiteral("USB")}, {ReceiveDspControl::Feature::Nr}};
+        RadioCapabilities bothCaps = modeCaps;
+        bothCaps.receiveControlsLockedReason = lockSentence;
+        const QString help = QStringLiteral("RF gain help");
+        const QString description = QStringLiteral("RF gain slider");
+        const auto modeOk = [](bool, const RadioCapabilities& caps) {
+            return !caps.receiveDspControl || caps.receiveDspControl->supports(
+                ReceiveDspControl::Feature::Nr, QStringLiteral("FM"));
+        };
+        const auto text = [](const QPushButton& b) {
+            return b.toolTip() == b.accessibleDescription() ? b.toolTip() : QString();
+        };
+
+        ControlAvailabilityRegistry lockReg(model);
+        QPushButton lockOnly(QStringLiteral("RF"));
+        lockOnly.setToolTip(help);
+        lockOnly.setAccessibleDescription(description);
+        lockReg.registerReceiveLock(&lockOnly, QStringLiteral("RF gain"));
+        check(lockOnly.isEnabled() && lockOnly.toolTip() == help,
+              "receive lock does nothing while the backend does not lock");
+        emit model.capabilitiesChanged(true, lockedCaps);
+        check(!lockOnly.isEnabled() && text(lockOnly) == lockText,
+              "locked receive control is greyed with the composed reason on both channels");
+        emit model.capabilitiesChanged(true, {});
+        check(lockOnly.isEnabled() && lockOnly.toolTip() == help
+                  && lockOnly.accessibleDescription() == description,
+              "lifting the lock restores enabled state, tooltip and description");
+        emit model.capabilitiesChanged(true, lockedCaps);
+        emit model.capabilitiesChanged(false, lockedCaps);
+        check(lockOnly.isEnabled() && lockOnly.toolTip() == help,
+              "disconnect lifts the lock");
+
+        // Two restrictions on one widget, in both registration orders.
+        for (const bool lockFirst : {true, false}) {
+            QPushButton both(QStringLiteral("NR"));
+            both.setToolTip(help);
+            both.setAccessibleDescription(description);
+            ControlAvailabilityRegistry stack(model);
+            if (lockFirst) {
+                stack.registerReceiveLock(&both, QStringLiteral("RF gain"));
+                stack.registerRestriction(&both, reason, modeOk);
+            } else {
+                stack.registerRestriction(&both, reason, modeOk);
+                stack.registerReceiveLock(&both, QStringLiteral("RF gain"));
+            }
+            emit model.capabilitiesChanged(true, bothCaps);
+            check(!both.isEnabled() && text(both) == lockText,
+                  "lock reason is shown while both restrictions hold");
+            emit model.capabilitiesChanged(true, modeCaps);
+            check(!both.isEnabled() && text(both) == reason,
+                  "mode restriction still holds after the lock lifts");
+            emit model.capabilitiesChanged(true, bothCaps);
+            emit model.capabilitiesChanged(true, lockedCaps);
+            check(!both.isEnabled() && text(both) == lockText,
+                  "lock still holds after the mode restriction lifts");
+            emit model.capabilitiesChanged(true, {});
+            check(both.isEnabled() && both.toolTip() == help
+                      && both.accessibleDescription() == description,
+                  "lifting both restores the widget's own state");
+        }
+
+        // A widget already under registerWidget() keeps its own text on release.
+        QPushButton widgetEntry(QStringLiteral("SQL"));
+        widgetEntry.setToolTip(help);
+        bool offered = true;
+        ControlAvailabilityRegistry folded(model);
+        folded.registerWidget(&widgetEntry, reason,
+            [&offered](bool, const RadioCapabilities&) { return offered; });
+        folded.registerReceiveLock(&widgetEntry, QStringLiteral("RF gain"));
+        emit model.capabilitiesChanged(true, lockedCaps);
+        check(!widgetEntry.isEnabled() && widgetEntry.toolTip() == lockText
+                  && folded.stateOf(&widgetEntry) == ControlAvailability::Unavailable,
+              "lock on a registerWidget control greys it with the lock reason");
+        emit model.capabilitiesChanged(true, {});
+        check(widgetEntry.isEnabled() && widgetEntry.toolTip() == help,
+              "lifting the lock returns a registerWidget control to its own text");
+        offered = false;
+        emit model.capabilitiesChanged(true, lockedCaps);
+        emit model.capabilitiesChanged(true, {});
+        check(!widgetEntry.isEnabled() && widgetEntry.toolTip() == reason,
+              "the control's own unavailability returns when the lock lifts");
+    }
     {
         bool engaged = false;
         QLabel label(QStringLiteral("Availability text"));

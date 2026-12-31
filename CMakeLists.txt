@@ -1312,6 +1312,12 @@ set(CORE_SOURCES
     src/core/backends/icom/IcomCivBackend_DualReceiver.cpp
     src/core/backends/icom/IcomSettings.cpp  # owned config, "Icom" root key (Principle V)
     src/core/backends/icom/IcomCredentials.cpp # password -> keychain, NEVER settings
+    # TCI servers (family "tci", docs/tci-client-backend.md): the codec builds everywhere;
+    # the link and the backend need Qt WebSockets.
+    src/core/backends/tci/TciClientProtocol.cpp
+    # Xiegu X6200 on OpenX6X00 firmware (family "x6200", docs/x6200-backend-design.md):
+    # the codecs are socket-free and build everywhere; the links and backend need Qt WebSockets.
+    src/core/backends/xiegu/OpenX6Protocol.cpp
     # Remote aetherd engines (family "aetherd", docs/aetherd-remote-backend.md):
     # the socket-free pieces build everywhere; the backend needs Qt WebSockets.
     src/core/backends/aetherd/RemoteEngineCredentials.cpp
@@ -1463,6 +1469,7 @@ set(CORE_SOURCES
     src/core/TciIoWorker.cpp
     src/core/TciClient.h
     src/core/TciServer.cpp
+    src/core/TciOwnListeners.cpp
     src/models/DaxReceiveModel.cpp
     src/core/TciRxConverter.cpp
     src/core/TciIqDecimator.cpp
@@ -1833,6 +1840,7 @@ set(GUI_SOURCES
     src/gui/AudioDeviceChangeDialog.cpp
     src/gui/WfmDeviceDialog.cpp
     src/gui/ConnectionPanel.cpp
+    src/gui/X6200PairingPanel.cpp
     src/gui/ClientDisconnectDialog.cpp
     src/gui/ConnectedStationsDialog.cpp
     src/gui/PanadapterMessageOverlay.cpp
@@ -3346,7 +3354,13 @@ if(Qt6WebSockets_FOUND)
         src/core/FreeDvClient.cpp
         src/core/control/RemoteControlServer.cpp  # aetherd network listener (aetherd-remote-clients.md)
         src/core/backends/aetherd/RemoteEngineBackend.cpp  # family "aetherd" (aetherd-remote-backend.md)
+        src/core/backends/tci/TciTransport.cpp      # family "tci": the WebSocket
+        src/core/backends/tci/TciClientLink.cpp     # family "tci": the session over it
+        src/core/backends/tci/TciClientBackend.cpp  # family "tci" (tci-client-backend.md)
         src/core/backends/aetherd/RemoteEnginePairing.cpp  # pairing.complete over wss://, code-pinned
+        src/core/backends/xiegu/X6200PanelLink.cpp  # family "x6200": Panel socket (state, S-meter, spectrum)
+        src/core/backends/xiegu/X6200Backend.cpp    # family "x6200" (x6200-backend-design.md)
+        src/core/backends/xiegu/X6200Credentials.cpp  # family "x6200": Panel pairing token (keychain)
     )
     target_sources(AetherSDR PRIVATE
         src/gui/FreeDvReporterDialog.cpp

@@ -1,5 +1,6 @@
 #include "CwxPanel.h"
 #include "ControlAvailabilityRegistry.h"
+#include "CapabilityGrey.h"
 #include "core/AppSettings.h"
 #include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
 #include "core/TxKeyingMarker.h"
@@ -323,7 +324,10 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
     m_speedSpin->setValue(20);
     m_speedSpin->setFixedWidth(50);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_speedSpin, "QSpinBox { background: {{color.background.1}}; color: {{color.text.primary}}; border: 1px solid {{color.background.2}}; "
-        "border-radius: 2px; font-size: 11px; padding: 2px; }");
+        "border-radius: 2px; font-size: 11px; padding: 2px; }"
+        // Greyed where the radio owns its CW speed (setSpeedOffered): the
+        // stylesheet's own colour would otherwise make it look live.
+        "QSpinBox:disabled { color: {{color.text.disabled}}; }");
     barLayout->addWidget(m_speedSpin);
 
     // Own row: the panel is a fixed 250 px, too narrow for a fourth bar button.
@@ -559,8 +563,10 @@ void CwxPanel::setModel(CwxModel* model)
             m_practiceBtn->setChecked(on);
         }
         applyPracticeTint(on);
+        applyTransmitLock();
     });
     applyPracticeTint(m_model->practiceMode());
+    applyTransmitLock();
 
     connect(m_model, &CwxModel::charSent, this, &CwxPanel::onCharSent);
     connect(m_model, &CwxModel::speedChanged, this, &CwxPanel::onSpeedChanged);
@@ -986,6 +992,27 @@ int CwxPanel::historyBubbleCount() const
         if (dynamic_cast<CwxBubble*>(child)) ++n;
     }
     return n;
+}
+
+void CwxPanel::setSpeedOffered(bool offered, const QString& reason)
+{
+    AetherSDR::setCapabilityGrey(m_speedSpin, !offered, reason);
+}
+
+void CwxPanel::setTransmitLockedReason(const QString& sentence)
+{
+    m_transmitLock = sentence;
+    applyTransmitLock();
+}
+
+void CwxPanel::applyTransmitLock()
+{
+    const bool locked = !m_transmitLock.isEmpty() && !(m_model && m_model->practiceMode());
+    const QString reason = locked ? m_transmitLock.arg(tr("CW text")) : QString();
+    for (QWidget* w : {static_cast<QWidget*>(m_textEdit), static_cast<QWidget*>(m_sendBtn),
+                       static_cast<QWidget*>(m_liveBtn)}) {
+        AetherSDR::setCapabilityGrey(w, locked, reason);
+    }
 }
 
 void CwxPanel::setShortcutsEnabled(bool enabled)

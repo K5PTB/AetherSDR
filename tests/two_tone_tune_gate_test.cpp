@@ -27,6 +27,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QMenu>
+#include <QPushButton>
+#include <QSlider>
 
 #include <cstdio>
 #include <memory>
@@ -287,6 +289,94 @@ static void registryKeyingCases()
           "registry: another radio's controller is consumed with no call");
 }
 
+// X6200 controls sweep: the Tune button and Tune power are greyed with the reason when
+// the radio gives AetherSDR no tune carrier, combined with the button's own availability.
+static QPushButton* tuneButton(TxApplet& applet)
+{
+    for (QPushButton* b : applet.findChildren<QPushButton*>()) {
+        if (b->accessibleName() == QLatin1String("Tune")) return b;
+    }
+    return nullptr;
+}
+
+static void clientTuneCases()
+{
+    const QString reason = QStringLiteral("Use TUNE on the radio: AetherSDR cannot start a tune carrier on this radio");
+    Fixture f(true, true);
+    TxApplet applet;
+    applet.setRadioModel(&f.radio);
+    applet.setTransmitModel(&f.radio.transmitModel());
+    QPushButton* tune = tuneButton(applet);
+    QSlider* power = nullptr;
+    for (QSlider* s : applet.findChildren<QSlider*>()) {
+        if (s->accessibleName() == QLatin1String("Tune power")) power = s;
+    }
+    check(tune && power, "client tune: Tune button and Tune power found");
+    if (!tune || !power) return;
+    const QString ownTip = tune->toolTip();
+    check(tune->isEnabled() && power->isEnabled(), "client tune: enabled by default");
+
+    applet.setClientTuneOffered(false, reason);
+    check(!tune->isEnabled() && tune->toolTip() == reason && tune->accessibleDescription() == reason,
+          "client tune: Tune greyed with the reason on both channels");
+    // TUNE power has its own record: a radio may offer TUNE at a power set on the
+    // radio itself (the X6200), so TUNE alone does not grey it.
+    check(power->isEnabled(), "client tune: Tune power keeps its own gate");
+    const QString powerReason = QStringLiteral("This radio's TUNE power is set on the radio itself");
+    applet.setTunePowerOffered(false, powerReason);
+    check(!power->isEnabled() && power->accessibleDescription() == powerReason,
+          "tune power: greyed with its reason");
+    applet.setClientTuneOffered(true, QString());
+    check(tune->isEnabled() && !power->isEnabled(), "tune power: stays greyed while TUNE is offered");
+    applet.setClientTuneOffered(false, reason);
+    applet.setTunePowerOffered(true, QString());
+
+    // The model's own unavailability still applies once the radio offers a tune.
+    f.radio.transmitModel().setTuneAvailable(false);
+    applet.setClientTuneOffered(true, QString());
+    check(!tune->isEnabled() && tune->toolTip() != reason && tune->toolTip() != ownTip,
+          "client tune: offered again, the button's own unavailable state returns");
+    check(power->isEnabled() && power->accessibleDescription() != powerReason,
+          "tune power: restored");
+    f.radio.transmitModel().setTuneAvailable(true);
+    applet.setClientTuneOffered(false, reason);
+    check(!tune->isEnabled() && tune->toolTip() == reason, "client tune: greyed again");
+    applet.setClientTuneOffered(true, QString());
+    check(tune->isEnabled() && tune->toolTip() == ownTip, "client tune: restored to its own state");
+}
+
+// A radio that transmits only once paired (the X6200): MOX and RF power greyed with
+// the lock's sentence, each naming itself, and restored as they were.
+static void transmitLockCases()
+{
+    const QString sentence = QStringLiteral("Pair with the radio to enable %1");
+    Fixture f(true, true);
+    TxApplet applet;
+    applet.setRadioModel(&f.radio);
+    applet.setTransmitModel(&f.radio.transmitModel());
+    QPushButton* mox = nullptr;
+    for (QPushButton* b : applet.findChildren<QPushButton*>()) {
+        if (b->accessibleName() == QLatin1String("MOX transmit")) mox = b;
+    }
+    QSlider* power = nullptr;
+    for (QSlider* s : applet.findChildren<QSlider*>()) {
+        if (s->accessibleName() == QLatin1String("RF power")) power = s;
+    }
+    check(mox && power, "transmit lock: MOX and RF power found");
+    if (!mox || !power) return;
+    const QString moxTip = mox->toolTip();
+    check(mox->isEnabled() && power->isEnabled(), "transmit lock: live by default");
+    applet.setTransmitLockedReason(sentence);
+    check(!mox->isEnabled() && mox->toolTip() == QStringLiteral("Pair with the radio to enable MOX")
+              && mox->accessibleDescription() == mox->toolTip(),
+          "transmit lock: MOX greyed with its reason on both channels");
+    check(!power->isEnabled() && power->toolTip() == QStringLiteral("Pair with the radio to enable RF power"),
+          "transmit lock: RF power greyed with its reason");
+    applet.setTransmitLockedReason(QString());
+    check(mox->isEnabled() && mox->toolTip() == moxTip && power->isEnabled(),
+          "transmit lock: restored when paired");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("two-tone-tune-gate-test"));
@@ -299,6 +389,8 @@ int main(int argc, char** argv)
     predicateCases();
     midiCases();
     registryKeyingCases();
+    clientTuneCases();
+    transmitLockCases();
 
     std::printf("two_tone_tune_gate_test: %s\n", g_failures == 0 ? "PASS" : "FAIL");
     return g_failures == 0 ? 0 : 1;

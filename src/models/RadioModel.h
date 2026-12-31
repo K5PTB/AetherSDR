@@ -1306,6 +1306,9 @@ public:
                                    QObject* replyContext = nullptr,
                                    const RadioControlCompletion& completion = {},
                                    std::optional<RadioControlSession> expectedSession = {});
+    // The TX button: AetherSDR's transmit switch where the radio has one
+    // (RadioCapabilities::operatorTxSwitch), else the choice of the TX slice.
+    void toggleSliceTransmit(SliceModel* slice);
     ReceiveDispatch requestFullDuplex(bool enabled, QObject* replyContext = nullptr,
                                       const RadioControlCompletion& completion = {});
     ReceiveDispatch requestSliceInventoryRefresh(std::optional<RadioControlSession> expectedSession = {});
@@ -2309,7 +2312,8 @@ private:
 
     // aetherd Gap A (HL2 Phase 1c): the minimal backend-selection seam. Returns
     // the IRadioBackend for `family` ("flex" default, "hl2" for Hermes-Lite 2,
-    // "icom" for Icom networked radios, "sim" for demo mode).
+    // "icom" for Icom networked radios, "x6200" for a Xiegu X6200 on OpenX6X00,
+    // "sim" for demo mode).
     // Replaces the hard-wired make_unique<FlexBackend>; a fuller step-3 registry
     // supersedes it later. Flex-specific construction wiring (command sinks,
     // PanadapterStream access) stays behind a dynamic_cast adapter
@@ -2434,6 +2438,10 @@ public:
     // and every pan COMMAND was refused by a backend that could not resolve the
     // model's id. A round-trip assertion is the cheapest thing that fails when
     // half of a two-way mapping goes missing.
+    QString localPttInterlockMessageForTest(TransmitModel::PttSource source) const
+    {
+        return localPttInterlockMessage(source);
+    }
     int panIndexForBackendIdForTest(const QString& backendPanId)
     {
         return neutralPanIndexFor(backendPanId);

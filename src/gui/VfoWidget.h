@@ -472,6 +472,7 @@ private:
 
     SliceModel*    m_slice{nullptr};
     TransmitModel* m_txModel{nullptr};
+    void toggleTransmit();         // the TX badge, painted or not
     RadioModel*    m_radioModel{nullptr};
     ControlAvailabilityRegistry* m_filterAvailability{nullptr};
     std::optional<ReceiveFilterControl> m_receiveFilterControl;
@@ -910,6 +911,7 @@ private:
     bool         m_mnModeOk{true};
     // RIT/XIT tab
     QList<QWidget*> m_ritControls;
+    QList<QWidget*> m_xitControls;
     QPushButton* m_ritBtn{nullptr};
     QPushButton* m_xitBtn{nullptr};
     ScrollableLabel* m_ritLabel{nullptr};

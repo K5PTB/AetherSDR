@@ -8045,6 +8045,22 @@ void SpectrumWidget::setKiwiSdrConnectionOverlay(bool visible,
     upsertOverlayMessage(std::move(message));
 }
 
+void SpectrumWidget::setNoSpectrumNotice(const QString& reason)
+{
+    const QString id = QStringLiteral("radio.no-spectrum");
+    if (reason.isEmpty()) {
+        removeOverlayMessage(id);
+        return;
+    }
+    PanadapterOverlayMessage message;
+    message.id = id;
+    message.title = tr("No spectrum from this radio");
+    message.detail = reason;
+    // Dismissible: raised once per connect, and a KiwiSDR may fill this pan.
+    message.dismissible = true;
+    upsertOverlayMessage(std::move(message));
+}
+
 void SpectrumWidget::upsertOverlayMessage(PanadapterOverlayMessage message)
 {
     if (!m_panadapterMessageOverlay) {

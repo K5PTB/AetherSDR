@@ -18,6 +18,7 @@
 #include "FrequencyEntryParser.h"
 #include "GuardedSlider.h"
 #include "SquelchSlider.h"
+#include "DisplaySquelchRouting.h"
 #include "CenterMarkSlider.h"
 #include "ComboStyle.h"
 #include "ModeFamily.h"
@@ -519,7 +520,8 @@ void RxApplet::buildUI()
             " padding: 0px; margin: 0px; }"
             "QPushButton:hover { background: {{color.background.3}}; }");
         connect(m_txBadge, &QPushButton::clicked, this, [this] {
-            if (m_slice) m_slice->setTxSlice(!m_slice->isTxSlice());
+            if (m_slice && m_radioModel) { m_radioModel->toggleSliceTransmit(m_slice); }
+            else if (m_slice) { m_slice->setTxSlice(!m_slice->isTxSlice()); }
         });
         m_freqRow->addWidget(m_txBadge);
         m_freqRow->addSpacing(4);
@@ -1409,7 +1411,7 @@ void RxApplet::applySqlModeVisuals()
             // user's chosen manual threshold. Kiwi replacement receive has
             // its own visible squelch state, independent of the Flex cache.
             m_sqlSlider->setValue(sqlManualLevel());
-            m_sqlSlider->setEnabled(m_sqlBtn->isEnabled());
+            m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled());
             m_sqlSlider->setToolTip(usingExternalReceiveSquelch()
                 ? QStringLiteral("Kiwi SQL threshold (0-99, mapped to a "
                                  "signed dB offset from the receiver noise "
@@ -1425,7 +1427,7 @@ void RxApplet::applySqlModeVisuals()
             const int margin = std::clamp(
                 autoSqlMarginDb(), 5, 20);
             m_sqlSlider->setValue(margin);
-            m_sqlSlider->setEnabled(m_sqlBtn->isEnabled());
+            m_sqlSlider->setEnabled(DisplaySquelchRouting::squelchLevelOffered(m_radioModel) && m_sqlBtn->isEnabled());
             m_sqlSlider->setToolTip(
                 "Auto SQL margin (5–20 dB). dB above the measured noise "
                 "floor where the squelch gate opens.");
@@ -2258,12 +2260,54 @@ void RxApplet::setRadioModel(RadioModel* radioModel)
                 return rxAntennaFieldAvailable(connected, caps, m_slice, virtualAntennas,
                     m_radioModel && m_radioModel->hasStationAntennas());
             });
-        m_filterAvailability->registerRestriction(m_ritContainer,
-            tr("Receive incremental tuning is unavailable in this mode"),
+        // A radio with one antenna port and no port list (the X6200): nothing to
+        // pick, unless a Kiwi receiver or a station switch is on offer. Greyed
+        // here instead of refused on click (AntennaChoiceGate.h).
+        m_filterAvailability->registerRestriction(m_rxAntBtn,
+            tr("This radio has one antenna port"),
             [this](bool connected, const RadioCapabilities& caps) {
-                return !connected || !caps.receiveDspControl
-                    || (m_slice && caps.receiveDspControl->supports(
-                        ReceiveDspControl::Feature::Rit, m_slice->mode()));
+                const bool virtualAntennas = m_kiwiSdrManager
+                    && !m_kiwiSdrManager->virtualAntennaTokens().isEmpty();
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::AntennaSelection)
+                    || virtualAntennas || (m_radioModel && m_radioModel->hasStationAntennas());
+            });
+        m_filterAvailability->registerRestriction(m_txAntBtn,
+            tr("This radio has one antenna port"),
+            [this](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::AntennaSelection)
+                    || (m_radioModel && m_radioModel->hasStationAntennas());
+            });
+        // Each RIT control, not the row's container: the greyed colour and the
+        // reason are set on the widget itself, so a disabled container leaves
+        // its buttons looking live with no reason on hover.
+        for (QWidget* widget : {static_cast<QWidget*>(m_ritOnBtn), static_cast<QWidget*>(m_ritZero),
+                                static_cast<QWidget*>(m_ritMinus), static_cast<QWidget*>(m_ritLabel),
+                                static_cast<QWidget*>(m_ritPlus)}) {
+            m_filterAvailability->registerRestriction(widget,
+                tr("Receive incremental tuning is unavailable in this mode"),
+                [this](bool connected, const RadioCapabilities& caps) {
+                    return !connected || !caps.receiveDspControl
+                        || (m_slice && caps.receiveDspControl->supports(
+                            ReceiveDspControl::Feature::Rit, m_slice->mode()));
+                });
+            // Greyed while the backend locks its controls (X6200 unpaired: it only listens).
+            m_filterAvailability->registerReceiveLock(widget, tr("RIT"));
+        }
+        m_filterAvailability->registerReceiveLock(m_lockBtn, tr("the VFO lock"));
+        // Controls the radio does not offer to AetherSDR (X6200 controls sweep).
+        for (QWidget* widget : {static_cast<QWidget*>(m_xitOnBtn), static_cast<QWidget*>(m_xitZero),
+                                static_cast<QWidget*>(m_xitMinus), static_cast<QWidget*>(m_xitLabel),
+                                static_cast<QWidget*>(m_xitPlus)}) {
+            m_filterAvailability->registerRestriction(widget,
+                tr("XIT is not available on this radio from AetherSDR"),
+                [](bool connected, const RadioCapabilities& caps) {
+                    return !connected || caps.offers(RadioCapabilities::OptionalControl::Xit);
+                });
+        }
+        m_filterAvailability->registerRestriction(m_txBadge,
+            tr("This radio's only slice always transmits"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.offers(RadioCapabilities::OptionalControl::TxSliceSelection);
             });
         m_filterAvailability->registerWidget(m_autoAgcTButton,
             tr("Auto AGC-T requires a connected supported radio, an enabled license, and confirmed slice status"),
@@ -2291,6 +2335,18 @@ void RxApplet::setRadioModel(RadioModel* radioModel)
                 return supportsSquelch(connected, caps) && m_sqlMode != SqlMode::Off;
             },
             [this] { return m_sqlMode != SqlMode::Off; });
+        m_filterAvailability->registerReceiveLock(m_sqlBtn, tr("squelch"));
+        m_filterAvailability->registerReceiveLock(m_sqlSlider, tr("squelch"));
+        m_filterAvailability->registerRestriction(m_sqlBtn,
+            tr("This radio does not offer its squelch to AetherSDR"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || !caps.squelchControl || caps.squelchControl->enable;
+            });
+        m_filterAvailability->registerRestriction(m_sqlSlider,
+            tr("This radio's squelch level is set on the radio itself"),
+            [](bool connected, const RadioCapabilities& caps) {
+                return !connected || !caps.squelchControl || caps.squelchControl->level;
+            });
         m_filterAvailability->registerWidget(m_filterPassband,
             tr("Receive filter adjustment is unavailable in this mode"),
             [this](bool, const RadioCapabilities& caps) {
