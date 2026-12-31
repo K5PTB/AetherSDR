@@ -1106,14 +1106,14 @@ void uploadSettings()
     store->values = {{QString::fromLatin1(Ft8LogSecrets::kCloudlogKey), QStringLiteral("old-key")}};
     Ft8LogSecrets secrets{store};
     {
-        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, nullptr, &secrets);
         Ft8Fake::settle(50);
         check(store->operations.isEmpty() && !find<QLineEdit>(d, "ft8CfgCloudlogKey")->isEnabled(), "the keychain is not read before the Logging page is opened");
         find<QPushButton>(d, "ft8CfgOk")->click();
         check(d.result() == QDialog::Accepted && store->values.size() == 1 && store->operations.isEmpty(), "...and OK without it changes no secret");
     }
     {
-        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+        Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, nullptr, &secrets);
         openPage(d, "Logging");
         auto* key = find<QLineEdit>(d, "ft8CfgCloudlogKey");
         auto* password = find<QLineEdit>(d, "ft8CfgEqslPassword");
@@ -1147,7 +1147,7 @@ void typedSecretsStay()
 {
     auto store = std::make_shared<Ft8Fake::MemoryStore>();
     Ft8LogSecrets secrets{store};
-    Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+    Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, nullptr, &secrets);
     openPage(d, "Logging");
     find<QLineEdit>(d, "ft8CfgCloudlogKey")->setText(QStringLiteral("typed"));
     openPage(d, "Station");
@@ -1171,7 +1171,7 @@ void importFromWsjtx()
                      {QString::fromLatin1(Ft8LogSecrets::kEqslKey), QStringLiteral("old-password")}};
     Ft8LogSecrets secrets{store};
 
-    Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, &secrets);
+    Ft8ConfigDialog d(configured(), QString(), QString(), nullptr, nullptr, nullptr, nullptr, nullptr, &secrets);
     openPage(d, "Transmit");
     find<QCheckBox>(d, "ft8CfgEnableAp")->setChecked(true);
     find<QLineEdit>(d, "ft8CfgMyGrid")->setText(QStringLiteral("fn42"));

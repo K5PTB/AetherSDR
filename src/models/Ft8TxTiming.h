@@ -32,6 +32,8 @@ constexpr qint64 audioStartMs(Ft8Mode mode) { return mode == Ft8Mode::Ft4 ? 300 
 constexpr qint64 overMs(Ft8Mode mode) { return mode == Ft8Mode::Ft4 ? 5040 : 12640; }
 // mainwindow.cpp:8578, ptt0Timer.start(200): PTT drops this long after the audio ends.
 constexpr qint64 tailHoldMs() { return 200; }
+// POTA build only: over a TCI server the audio reaches the air up to 0.35 s late, so PTT is held longer there.
+constexpr qint64 tailHoldMs(bool tciRadio) { return tciRadio ? 400 : tailHoldMs(); }
 // mainwindow.cpp:7805: a start later than this fraction of the slot is not made.
 constexpr double kMaxLateFraction = 0.75;
 // mainwindow.cpp:12444-12445: the PTT-to-audio delay, the Tx delay setting for FT8 and 20 ms for FT4.

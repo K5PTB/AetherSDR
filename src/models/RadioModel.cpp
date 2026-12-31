@@ -5988,7 +5988,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
     if (QThread::currentThread() != thread()) {
         return false;
     }
-    if (tx && (source == TransmitModel::PttSource::Dax || source == TransmitModel::PttSource::Wspr)) {
+    if (tx && (source == TransmitModel::PttSource::Dax || TransmitModel::isGeneratedPttSource(source))) {
         // A recording, packet or a program's audio would be replaced by the room.
         if (const QString why = micOnlyModeRefusal(); !why.isEmpty()) {
             emitInterlockNotification(why, QStringLiteral("mic-only-mode"), txSlice()->panId());

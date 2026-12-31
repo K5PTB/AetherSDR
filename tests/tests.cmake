@@ -9272,6 +9272,7 @@ add_executable(ft8_window_tx_test
     src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
     src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
     src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/PathForecastPathItem.cpp src/gui/map/PathForecastRoute.cpp
     src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
     src/gui/map/WeatherRadarPlaybackItem.cpp
     $<TARGET_OBJECTS:aether_test_canon_window>
@@ -10801,6 +10802,17 @@ if(Qt6WebSockets_FOUND)
     set_target_properties(tci_client_backend_test PROPERTIES AUTOMOC ON)
     add_test(NAME tci_client_backend_test COMMAND tci_client_backend_test)
     set_tests_properties(tci_client_backend_test PROPERTIES TIMEOUT 120)
+    # FT8/FT4 overs in real time over a stand-in TCI server on 127.0.0.1 (POTA build only).
+    add_executable(ft8_tci_over_test tests/ft8_tci_over_test.cpp)
+    target_include_directories(ft8_tci_over_test PRIVATE src tests)
+    target_link_libraries(ft8_tci_over_test PRIVATE
+        aethercore Qt6::Core Qt6::Network Qt6::WebSockets Qt6::Test)
+    foreach(over "ft4;digu" "ft4;usb" "ft8;digu" "ft8;usb")
+        list(GET over 0 over_mode)
+        list(GET over 1 over_start)
+        add_test(NAME ft8_tci_over_${over_mode}_${over_start}_test COMMAND ft8_tci_over_test ${over_mode} ${over_start})
+        set_tests_properties(ft8_tci_over_${over_mode}_${over_start}_test PROPERTIES TIMEOUT 90)
+    endforeach()
     # Socket-owning test: the Xiegu X6200 backend (family "x6200", M1 view-only)
     # against a fake Panel and a fake TCI QWebSocketServer on 127.0.0.1 and
     # EPHEMERAL ports; nothing leaves the machine. The silent connect, the Icom

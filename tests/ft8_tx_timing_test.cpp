@@ -31,6 +31,8 @@ void constants()
           "the audio starts 500 ms (FT8) / 300 ms (FT4) into the slot");
     check(overMs(Ft8Mode::Ft8) == 12640 && overMs(Ft8Mode::Ft4) == 5040, "over lengths 12.64 s and 5.04 s");
     check(tailHoldMs() == 200, "PTT drops 200 ms after the audio (ptt0Timer.start(200))");
+    check(tailHoldMs(false) == 200 && tailHoldMs(true) == 400, "a TCI radio holds PTT 400 ms after the audio, the others 200");
+    static_assert(audioStartMs(Ft8Mode::Ft4) + overMs(Ft8Mode::Ft4) + tailHoldMs(true) + 1000 < 7500, "FT4 unkeys well before the next slot");
     // mainwindow.cpp:12444-12445
     check(txDelayMs(Ft8Mode::Ft8, 0.2) == 200 && txDelayMs(Ft8Mode::Ft8, 0.0) == 0
               && txDelayMs(Ft8Mode::Ft8, 0.35) == 350 && txDelayMs(Ft8Mode::Ft8, -1.0) == 0,

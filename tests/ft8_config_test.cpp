@@ -76,7 +76,7 @@ int testHighlight()
     for (int i = F; i < 25; ++i)
         if (H::isFilterRule(h.rules[i].key)) return fail("WSJT-X's 16 follow the Filters menu rules");
     if (h.byMode || h.includeWae || h.onlyFields || !h.also73 || h.allFromStation || h.lotwDays != 365
-        || h.lotwUrl != "http://lotw.arrl.org/lotw-user-activity.csv")
+        || h.lotwUrl != "https://lotw.arrl.org/lotw-user-activity.csv")
         return fail("highlight option defaults");
     if (h.rules[F].key != "myCall" || h.rules[F].color != "#ff6666" || !h.rules[F].enabled)
         return fail("Default 1: My Call first of WSJT-X's rules, background ff6666");

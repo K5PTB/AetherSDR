@@ -924,8 +924,10 @@ void Ft8TxController::monitorOver(qint64 nowMs)
         return;
     }
     if (generator->isComplete() && m_tailEndsMs == 0) {
-        // PTT drops 200 ms after the audio ends (stopTx, mainwindow.cpp:8578).
-        m_tailEndsMs = nowMs + Ft8TxTiming::tailHoldMs();
+        // PTT drops 200 ms after the audio ends (stopTx, mainwindow.cpp:8578); 400 ms on a TCI radio. The operator's
+        // transmit switch is what only the TCI layer declares.
+        const bool tciRadio = m_radio->backendCapabilities().operatorTxSwitch.has_value();
+        m_tailEndsMs = nowMs + Ft8TxTiming::tailHoldMs(tciRadio);
     }
     if (m_tailEndsMs != 0 && nowMs >= m_tailEndsMs) {
         endOver(tr("Complete"), Outcome::Completed);
