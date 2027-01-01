@@ -228,6 +228,7 @@ void Ft8QsoPanel::build()
     m_pounce->setEnabled(false);
     // Call CQ: Tx6 with what the field says ("CQ POTA K5PTB EM13"), and Enable Tx.
     m_callCq = plainButton(tr("Call CQ"), "ft8CallCq", this);
+    m_callCq->setCheckable(true);   // lit from the click to the end of the QSO (refreshState)
     m_callCq->setToolTip(tr("Call CQ: sends Tx6 in your next Tx slot and turns Enable TX on."));
     m_cqField = new QComboBox(this);
     m_cqField->setObjectName(QStringLiteral("ft8CqField"));
@@ -406,7 +407,10 @@ void Ft8QsoPanel::build()
     connect(m_pounce, &QPushButton::clicked, this, &Ft8QsoPanel::onPounceClicked);
     connect(m_waitCall, &QPushButton::clicked, this, &Ft8QsoPanel::onWaitCallClicked);
     connect(m_reply, &QPushButton::clicked, this, &Ft8QsoPanel::onReplyClicked);
-    connect(m_callCq, &QPushButton::clicked, this, [this] { callCq(nullptr); });
+    connect(m_callCq, &QPushButton::clicked, this, [this] {
+        callCq(nullptr);
+        m_callCq->setChecked(m_cqArmed);   // a click never just toggles it
+    });
     connect(m_cqField, &QComboBox::textActivated, this, [this] { applyCqField(); });
     connect(m_cqField->lineEdit(), &QLineEdit::editingFinished, this, [this] { applyCqField(); });
     connect(m_cqField->lineEdit(), &QLineEdit::textEdited, this, [this](const QString& t) {
@@ -800,6 +804,9 @@ void Ft8QsoPanel::refreshState()
         m_enable->setChecked(m_port->isEnabled());
         m_tune->setChecked(m_port->isTuning());
     }
+    // Enable Tx goes off as the closing 73 starts: the light stays on until that is sent.
+    if (!m_port || !(m_port->isEnabled() || m_port->isTransmitting())) m_cqArmed = false;
+    m_callCq->setChecked(m_cqArmed);
 }
 
 void Ft8QsoPanel::onEngineStatus(const QString& text)
@@ -930,6 +937,8 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
         qCInfo(lcFt8Qso) << "QSO complete:" << u.qsoComplete->dxCall << u.qsoComplete->dxGrid
                          << "sent" << u.qsoComplete->rptSent << "rcvd" << u.qsoComplete->rptRcvd;
         emit qsoComplete(*u.qsoComplete);
+        // One click of Call CQ is one QSO, with Auto off too: the next CQ takes another click.
+        if (m_cqArmed && m_port && m_port->isEnabled()) setEnabledTx(false, nullptr);
     }
     // A call the sequencer set (a pick, a clear) is looked up at once; one still being typed waits for its timer.
     updateLookup(m_seq.dxCall() != m_typedCall);
@@ -1619,7 +1628,7 @@ void Ft8QsoPanel::refreshCqRow(bool usable, const QString& why)
                          : !hasCq      ? tr("Enter your grid in Settings to call CQ")
                          : !good       ? tr("The field takes 1 to 4 letters or 3 digits")
                                        : tr("Call CQ: sends Tx6 in your next Tx slot and turns Enable TX on. The box below "
-                                            "says who is answered."));
+                                            "says who is answered. Lit until the QSO is over; then click again for the next."));
 }
 
 // The field's word goes into Tx6 when the operator is done with it, never letter by letter: an armed CQ must not go out
@@ -1651,12 +1660,20 @@ void Ft8QsoPanel::callCq(const std::shared_ptr<TxController>& controller)
     applyCqField();
     if (!m_callCq->isEnabled()) return;
     // Calling already: a second click must not restart the CQ on the air.
-    if (m_port->isEnabled() && m_seq.ntx() == 6 && (!m_overActive || m_overMessage == m_seq.txMessage())) return;
+    if (m_port->isEnabled() && m_seq.ntx() == 6 && (!m_overActive || m_overMessage == m_seq.txMessage())) {
+        m_cqArmed = true;
+        m_callCq->setChecked(true);
+        return;
+    }
     Ft8SeqUpdate u = m_seq.onEnableTx(true);
     u.enableTx = u.disableTx = false;
     startEnable(controller);
     applyUpdate(u);
-    if (m_port->isEnabled()) selectNext(6, true);
+    if (m_port->isEnabled()) {
+        m_cqArmed = true;
+        selectNext(6, true);
+    }
+    refreshState();
 }
 
 void Ft8QsoPanel::onClockTick()
