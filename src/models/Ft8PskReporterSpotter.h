@@ -86,6 +86,8 @@ signals:
     void error(const QString& text);
 
 private:
+    static constexpr int kCloseTimeoutMs = 5000;
+
     void connectSocket();
     void closeSocket();
     void send(bool residue);
@@ -96,6 +98,7 @@ private:
     QTimer* m_timer = nullptr;
     QAbstractSocket* m_socket = nullptr;
     bool m_running = false;
+    bool m_errorShown = false;   // this outage has been reported
     Ft8PskIpfix::Receiver m_receiver;
     QQueue<Ft8PskIpfix::Spot> m_spots;
     QHash<QString, qint64> m_cache;     // call -> seconds when last queued

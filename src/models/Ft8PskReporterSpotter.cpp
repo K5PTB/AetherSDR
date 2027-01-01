@@ -14,6 +14,8 @@
 #include <QTimer>
 #include <QUdpSocket>
 
+#include <utility>
+
 Q_DECLARE_LOGGING_CATEGORY(lcFt8)
 
 namespace AetherSDR {
@@ -95,12 +97,17 @@ void Ft8PskReporterSpotter::connectSocket()
     }
     connect(m_socket, &QAbstractSocket::errorOccurred, this, [this](QAbstractSocket::SocketError e) {
         if (e == QAbstractSocket::RemoteHostClosedError || e == QAbstractSocket::TemporaryError) return;
-        if (m_socket) {
-            qCWarning(lcFt8) << "PSK Reporter socket error:" << m_socket->errorString();
-            emit error(tr("PSK Reporter: %1").arg(m_socket->errorString()));
-        }
         m_spots.clear();
+        if (!m_socket) return;
+        const QString text = m_socket->errorString();
+        qCWarning(lcFt8) << "PSK Reporter socket error:" << text;
+        // Once per outage: each send tries to connect again.
+        if (!m_errorShown) {
+            m_errorShown = true;
+            emit error(tr("PSK Reporter: %1").arg(text));
+        }
     });
+    connect(m_socket, &QAbstractSocket::connected, this, [this] { m_errorShown = false; });
     // A UDP socket "connects" to the host so write() can be used, as WSJT-X does.
     m_socket->connectToHost(m_config.host, quint16(m_config.port), QAbstractSocket::WriteOnly);
     m_nextSendMs = now() + qint64(kSendIntervalS) * 1000;
@@ -111,10 +118,19 @@ void Ft8PskReporterSpotter::connectSocket()
 void Ft8PskReporterSpotter::closeSocket()
 {
     if (!m_socket) return;
-    m_socket->disconnect(this);
-    m_socket->abort();
-    delete m_socket;
-    m_socket = nullptr;
+    QAbstractSocket* old = std::exchange(m_socket, nullptr);
+    old->disconnect(this);
+    old->setParent(nullptr);
+    // A TCP socket still has the last reports in its buffer: close it, as WSJT-X does, and let it finish.
+    if (old->state() == QAbstractSocket::ConnectedState && old->socketType() == QAbstractSocket::TcpSocket) {
+        connect(old, &QAbstractSocket::disconnected, old, &QObject::deleteLater);
+        QTimer::singleShot(kCloseTimeoutMs, old, &QObject::deleteLater);   // the server is gone
+        old->flush();
+        old->disconnectFromHost();
+        return;
+    }
+    old->abort();
+    old->deleteLater();
 }
 
 std::optional<Ft8PskIpfix::Spot> Ft8PskReporterSpotter::spotFor(const Ft8Decode& d, const QString& mode,
@@ -197,6 +213,12 @@ void Ft8PskReporterSpotter::poll()
         if (!m_config.tcp) m_sendDescriptors = 3;   // the collector may have restarted and lost them
     }
     if (t >= m_nextSendMs) {
+        // No network when it started, or the connection dropped: connect again, and send at the next interval
+        // (WSJT-X's check_connection).
+        if (m_socket->state() == QAbstractSocket::UnconnectedState) {
+            connectSocket();
+            return;
+        }
         m_nextSendMs = t + qint64(kSendIntervalS) * 1000;
         send(false);
     }

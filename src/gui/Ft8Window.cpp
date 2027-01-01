@@ -89,7 +89,6 @@ QString highlightName(const QString& key)
     return key == Ft8Highlighter::kExternalKey ? Ft8Window::tr("UDP highlight") : Ft8ToolConfig::Highlight::ruleName(key);
 }
 
-
 constexpr int kMaxActivityRows = 3000;
 constexpr int kMaxQsoRows = 500;
 constexpr double kNearSpanDeg = 40.0;
@@ -2301,6 +2300,7 @@ void Ft8Window::recolorCall(const QString& call, bool lastPeriodOnly)
             if (!v.isValid()) continue;
             const Ft8Decode d = v.value<Ft8Decode>();
             if (lastPeriodOnly && d.slotStartMs != m_lastDecodeSlotMs) continue;
+            if (!d.message.contains(call)) continue;   // most rows: a program may send dozens of these a period
             const QStringList words = d.message.split(QLatin1Char(' '), Qt::SkipEmptyParts);
             if (std::none_of(words.begin(), words.end(),
                              [&](const QString& w) { return w == call || Ft8Message::bareCall(w) == call; })) continue;
