@@ -279,7 +279,10 @@ private:
     // Call was cleared between QSOs.
     void setProgress(Ft8QsoProgress p)
     {
-        if (p == Ft8QsoProgress::Replying || p == Ft8QsoProgress::Report) m_qsoLogged = false;
+        // So does a caller who opens with a report, skipping the grid: from Calling straight to RogerReport.
+        if (p == Ft8QsoProgress::Replying || p == Ft8QsoProgress::Report
+            || (p == Ft8QsoProgress::RogerReport && m_progress == Ft8QsoProgress::Calling))
+            m_qsoLogged = false;
         m_progress = p;
     }
     void setDateTimeQso(int n);            // set_dateTimeQSO, 8627-8647

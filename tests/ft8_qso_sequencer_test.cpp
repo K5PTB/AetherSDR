@@ -115,6 +115,26 @@ void testEveryQsoOfASessionIsReported()
         CHECK(u.qsoComplete.has_value(), "our 73 starts: this QSO is reported too");
         CHECK_TEXT(u.qsoComplete->dxCall, call);
     }
+
+    // 4 and 5: we call CQ; they open with a report, no grid (2027-01-01: W4USH and K6JO were never offered for the log).
+    for (const char* call : {"W4USH", "K6JO"}) {
+        r.seq.onSelectTx(6, true);
+        r.seq.onEnableTx(true);
+        over();
+        u = r.seq.onDecode(dec(QStringLiteral("K5PTB %1 +10").arg(QLatin1String(call)), 22, 2612, slot += 15));
+        CHECK(u.ntx == 3 && u.progress == P::RogerReport, "a report to our CQ: Tx3");
+        CHECK(!over().qsoComplete, "not complete when our R+report starts");
+        u = r.seq.onDecode(dec(QStringLiteral("K5PTB %1 RR73").arg(QLatin1String(call)), 23, 2611, slot += 15));
+        CHECK(u.ntx == 5, "their RR73: Tx5");
+        u = over();
+        CHECK(u.qsoComplete.has_value(), "our 73 starts: a QSO opened with a report is reported too");
+        if (u.qsoComplete) {
+            CHECK_TEXT(u.qsoComplete->dxCall, call);
+            CHECK_TEXT(u.qsoComplete->rptSent, "+22");
+            CHECK_TEXT(u.qsoComplete->rptRcvd, "+10");
+        }
+        CHECK(!over().qsoComplete, "...once");
+    }
 }
 
 // WSJT-X 9098-9102 (grid -> Tx2), 9164 ff (report, R+report, RR73), 8106-8143
