@@ -5,6 +5,12 @@
 #include <cstring>
 
 namespace AetherSDR {
+namespace {
+// A pause in the hand-overs longer than this is audio that was never sent, not a late delivery: a
+// backend that mutes receive while it transmits numbers its samples on as if nothing was missing.
+constexpr double kPauseMs = 2000;
+} // namespace
+
 bool DecoderPcmAdapter::selectRoute(RouteLane lane, int key)
 {
     if (key < 0 || (lane != RouteLane::NativeSlice && lane != RouteLane::Dax
@@ -92,9 +98,17 @@ std::optional<DecoderPcmBlock> DecoderPcmAdapter::accept(const PcmFrame& frame)
     }
     *destination = Pin{m_route, frame.epochLease(), false};
 
+    // The last offset is always the frame before this one (see below), so the difference is the time
+    // between the two hand-overs beyond this frame's own length.
+    const auto paused = [&] {
+        if (m_anchorOffsets.empty()) return false;
+        const quint64 end = frame.firstSample() + static_cast<quint64>(frame.frameCount());
+        const double relMs = double(end - m_segmentFirstInputSample) * 1000.0 / stream.format.sampleRateHz;
+        return double(frame.producedSteadyMs()) - relMs - m_anchorOffsets.back().offsetMs > kPauseMs;
+    };
     const bool discontinuity = !m_segmentSource.current()
         || m_segmentSource.stream() != stream || frame.discontinuity()
-        || frame.firstSample() != m_inputEndSample;
+        || frame.firstSample() != m_inputEndSample || paused();
     if (discontinuity) {
         reset();
         m_segmentSource = frame.epochLease();

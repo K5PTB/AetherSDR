@@ -553,6 +553,23 @@ void captureTime()
     check(after && after->discontinuity && after->captureMs == kT0 + 4990,
           "capture: a discontinuity re-anchors on its own stamp");
 
+    // Receive muted for an FT8 over (13.7 s), the samples numbered on and no discontinuity flagged, as
+    // the TCI backend does: the first block after it is dated by its own stamp, not 13.7 s early.
+    PcmProducer over;
+    over.start(PcmPurpose::Slice, 4, {24000, PcmLayout::Mono}, 19, 22);
+    DecoderPcmAdapter muted;
+    muted.selectRoute(Lane::NativeSlice, 4);
+    bool exact = true;
+    int breaks = 0;
+    for (int i = 0; i < 400; ++i) {
+        const qint64 heard = kT0 + 10 * i + (i >= 100 ? 13700 : 0) + (i >= 300 ? 13700 : 0);
+        const auto block = muted.accept(*over.produce(tenMs, std::nullopt, false, heard + 10));
+        exact = exact && block && block->captureMs == heard;
+        if (block && block->discontinuity) ++breaks;
+    }
+    check(exact, "capture: audio after a muted transmission is dated right from its first block");
+    check(breaks == 3, "capture: each muted transmission is one discontinuity");
+
     // 48 kHz input: the output sample carries the audio of 48 kHz frame (2k - delay), so the stamp of
     // a block is the time of that frame, group delay included.
     PcmProducer wide;
