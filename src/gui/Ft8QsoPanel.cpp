@@ -228,7 +228,7 @@ void Ft8QsoPanel::build()
     m_pounce->setEnabled(false);
     // Call CQ: Tx6 with what the field says ("CQ POTA K5PTB EM13"), and Enable Tx.
     m_callCq = plainButton(tr("Call CQ"), "ft8CallCq", this);
-    m_callCq->setCheckable(true);   // lit from the click to the end of the QSO (refreshState)
+    m_callCq->setCheckable(true);   // lit from the click to the last message of the QSO (refreshState)
     m_callCq->setToolTip(tr("Call CQ: sends Tx6 in your next Tx slot and turns Enable TX on."));
     m_cqField = new QComboBox(this);
     m_cqField->setObjectName(QStringLiteral("ft8CqField"));
@@ -299,7 +299,7 @@ void Ft8QsoPanel::build()
     m_watchdog->setParent(m_pwrBox);     // out of the way in a standalone panel; the window moves it
     // A column whose rows all end at one right edge: the band and mode (row 0, setStationControls); the buttons used most,
     // larger; how you transmit; then the three ways to a QSO, each a button with what it works from beside it: Call CQ
-    // and who it is for, Wait & Call and the station (with Reply), Pounce and how to choose among the CQs.
+    // and who it is for, Pounce and how to choose among the CQs, Wait & Call and the station (with Reply).
     for (QPushButton* b : {m_enable, m_halt, m_tune}) {
         b->setProperty("big", true);
         b->setAttribute(Qt::WA_LayoutUsesWidgetRect);   // fixed: their width at the window's smallest (refitToFonts)
@@ -308,8 +308,8 @@ void Ft8QsoPanel::build()
     addLeftRow(2, {m_tune});
     addLeftRow(3, {m_autoSeq, m_hold, m_txFirst});
     addLeftRow(4, {m_callCq, m_cqField});
-    addLeftRow(5, {m_waitCall, m_dxCall, m_reply});
-    addLeftRow(6, {m_pounce, m_respond});
+    addLeftRow(5, {m_pounce, m_respond});
+    addLeftRow(6, {m_waitCall, m_dxCall, m_reply});
     // The TX and RX offsets and the report have no box on screen: the waterfall's markers show and set the offsets, and
     // the report is the decoder's. The boxes are kept, hidden, as the DX Grid's is: they hold the values.
     for (QSpinBox* box : {m_txOffset, m_rxOffset, m_report}) box->hide();
@@ -787,8 +787,12 @@ QString Ft8QsoPanel::stateText() const
 
 void Ft8QsoPanel::refreshState()
 {
-    // Enable Tx goes off as the closing 73 starts: Call CQ's light stays on until that is sent.
-    if (!m_port || !(m_port->isEnabled() || m_port->isTransmitting())) m_cqArmed = false;
+    // Enable Tx goes off as the closing 73 or RR73 starts, and the lights with it.
+    if (!m_port || !m_port->isEnabled()) m_cqArmed = m_pounceArmed = false;
+    {
+        SyncGuard guard(m_syncing);
+        m_pounce->setChecked(pounceLit());
+    }
     applyUsable();
     const bool keyed = m_port && (m_port->isTransmitting() || m_port->isTuning());
     // The engine's own status says why it stopped or refused; it stays until the state changes.
@@ -925,6 +929,8 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
     }
     if (u.enableTx) {
         startEnable();
+        // A CQ that Pounce picked. The sequencer stops looking 3 s later; the light stays for the QSO.
+        if (m_decodeDriven && m_seq.pounce() && m_port && m_port->isEnabled()) m_pounceArmed = true;
     }
     if (u.restartTx && !u.haltTx && m_port && m_port->isTransmitting()) {
         // After this update has run to its end, as WSJT-X's guiUpdate picks m_restart up on its next tick: the
@@ -938,10 +944,7 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
                          << "sent" << u.qsoComplete->rptSent << "rcvd" << u.qsoComplete->rptRcvd;
         emit qsoComplete(*u.qsoComplete);
         // One click of Call CQ is one QSO, with Auto off too: the next CQ takes another click.
-        if (m_cqArmed && m_port && m_port->isEnabled()) {
-            setEnabledTx(false, nullptr);
-            m_cqArmed = true;             // lit until the 73 is sent (refreshState)
-        }
+        if (m_cqArmed && m_port && m_port->isEnabled()) setEnabledTx(false, nullptr);
     }
     // A call the sequencer set (a pick, a clear) is looked up at once; one still being typed waits for its timer.
     updateLookup(m_seq.dxCall() != m_typedCall);
@@ -1026,7 +1029,7 @@ void Ft8QsoPanel::setEnabledTx(bool on, const std::shared_ptr<TxController>& con
     } else if (m_port) {
         m_port->disableTx();
         setEnableChecked(false);
-        m_cqArmed = false;                // at once, an over on the air or not
+        m_cqArmed = m_pounceArmed = false;
     }
     applyUpdate(u);
 }
@@ -1534,7 +1537,7 @@ void Ft8QsoPanel::onRespondChanged()
 void Ft8QsoPanel::syncWaitButtons(const Ft8SeqUpdate& u)
 {
     SyncGuard guard(m_syncing);
-    m_pounce->setChecked(u.pounce);
+    m_pounce->setChecked(u.pounce || m_pounceArmed);
     m_waitCall->setChecked(u.waitCall);
     refreshReplyButton(u);
     if (!u.pounce && !u.waitCall && !u.reply) {
@@ -1564,9 +1567,9 @@ void Ft8QsoPanel::setPounce(bool on, const std::shared_ptr<TxController>& contro
     if (on) {
         setProgramController(fromBridge ? controller : nullptr, fromBridge && !controller);
     }
-    const bool was = m_seq.pounce();
-    applyUpdate(was != on ? m_seq.onPounceToggle() : m_seq.state());
-    // Off while it is lit, just after it picked a CQ: the answer it armed is off too.
+    const bool was = pounceLit();
+    applyUpdate(m_seq.pounce() != on ? m_seq.onPounceToggle() : m_seq.state());
+    // Off while it is lit for the QSO it picked: that is off too.
     if (was && !on && m_port && m_port->isEnabled()) setEnabledTx(false, nullptr);
 }
 
@@ -1635,7 +1638,7 @@ void Ft8QsoPanel::refreshCqRow(bool usable, const QString& why)
                          : !hasCq      ? tr("Enter your grid in Settings to call CQ")
                          : !good       ? tr("The field takes 1 to 4 letters or 3 digits")
                                        : tr("Call CQ: sends Tx6 in your next Tx slot and turns Enable TX on. The box below "
-                                            "says who is answered. Lit until the QSO is over; a click while it is lit turns it off."));
+                                            "says who is answered. Lit until the last message of the QSO starts; a click while it is lit turns it off."));
 }
 
 // The field's word goes into Tx6 when the operator is done with it, never letter by letter: an armed CQ must not go out
@@ -1685,6 +1688,7 @@ void Ft8QsoPanel::callCq(const std::shared_ptr<TxController>& controller)
     applyUpdate(u);
     if (m_port->isEnabled()) {
         m_cqArmed = true;
+        m_pounceArmed = false;
         selectNext(6, true);
     }
     refreshState();
