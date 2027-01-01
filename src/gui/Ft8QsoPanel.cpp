@@ -408,8 +408,8 @@ void Ft8QsoPanel::build()
     connect(m_waitCall, &QPushButton::clicked, this, &Ft8QsoPanel::onWaitCallClicked);
     connect(m_reply, &QPushButton::clicked, this, &Ft8QsoPanel::onReplyClicked);
     connect(m_callCq, &QPushButton::clicked, this, [this] {
-        callCq(nullptr);
-        m_callCq->setChecked(m_cqArmed);   // a click never just toggles it
+        clickCallCq(nullptr);
+        m_callCq->setChecked(m_cqArmed);   // refused: it springs back
     });
     connect(m_cqField, &QComboBox::textActivated, this, [this] { applyCqField(); });
     connect(m_cqField->lineEdit(), &QLineEdit::editingFinished, this, [this] { applyCqField(); });
@@ -533,7 +533,7 @@ void Ft8QsoPanel::markKeyingControls()
             if (action != QLatin1String("click") || !controller) {
                 return {};
             }
-            return [this, controller] { callCq(controller); };
+            return [this, controller] { clickCallCq(controller); };
         });
     for (int i = 0; i < 6; ++i) {
         const int n = i + 1;
@@ -787,6 +787,8 @@ QString Ft8QsoPanel::stateText() const
 
 void Ft8QsoPanel::refreshState()
 {
+    // Enable Tx goes off as the closing 73 starts: Call CQ's light stays on until that is sent.
+    if (!m_port || !(m_port->isEnabled() || m_port->isTransmitting())) m_cqArmed = false;
     applyUsable();
     const bool keyed = m_port && (m_port->isTransmitting() || m_port->isTuning());
     // The engine's own status says why it stopped or refused; it stays until the state changes.
@@ -804,8 +806,6 @@ void Ft8QsoPanel::refreshState()
         m_enable->setChecked(m_port->isEnabled());
         m_tune->setChecked(m_port->isTuning());
     }
-    // Enable Tx goes off as the closing 73 starts: the light stays on until that is sent.
-    if (!m_port || !(m_port->isEnabled() || m_port->isTransmitting())) m_cqArmed = false;
     m_callCq->setChecked(m_cqArmed);
 }
 
@@ -938,7 +938,10 @@ void Ft8QsoPanel::applyUpdate(const Ft8SeqUpdate& u)
                          << "sent" << u.qsoComplete->rptSent << "rcvd" << u.qsoComplete->rptRcvd;
         emit qsoComplete(*u.qsoComplete);
         // One click of Call CQ is one QSO, with Auto off too: the next CQ takes another click.
-        if (m_cqArmed && m_port && m_port->isEnabled()) setEnabledTx(false, nullptr);
+        if (m_cqArmed && m_port && m_port->isEnabled()) {
+            setEnabledTx(false, nullptr);
+            m_cqArmed = true;             // lit until the 73 is sent (refreshState)
+        }
     }
     // A call the sequencer set (a pick, a clear) is looked up at once; one still being typed waits for its timer.
     updateLookup(m_seq.dxCall() != m_typedCall);
@@ -1023,6 +1026,7 @@ void Ft8QsoPanel::setEnabledTx(bool on, const std::shared_ptr<TxController>& con
     } else if (m_port) {
         m_port->disableTx();
         setEnableChecked(false);
+        m_cqArmed = false;                // at once, an over on the air or not
     }
     applyUpdate(u);
 }
@@ -1560,7 +1564,10 @@ void Ft8QsoPanel::setPounce(bool on, const std::shared_ptr<TxController>& contro
     if (on) {
         setProgramController(fromBridge ? controller : nullptr, fromBridge && !controller);
     }
-    applyUpdate(m_seq.pounce() != on ? m_seq.onPounceToggle() : m_seq.state());
+    const bool was = m_seq.pounce();
+    applyUpdate(was != on ? m_seq.onPounceToggle() : m_seq.state());
+    // Off while it is lit, just after it picked a CQ: the answer it armed is off too.
+    if (was && !on && m_port && m_port->isEnabled()) setEnabledTx(false, nullptr);
 }
 
 void Ft8QsoPanel::onReplyClicked(bool on)
@@ -1623,12 +1630,12 @@ void Ft8QsoPanel::refreshCqRow(bool usable, const QString& why)
     const bool hasCq = !m_seq.txSet().tx[5].isEmpty();        // no grid, no CQ
     m_cqField->setEnabled(wordAllowed);
     m_cqField->setToolTip(wordAllowed ? cqFieldTip() : tr("Your callsign leaves no room for a word after CQ"));
-    m_callCq->setEnabled(usable && good && hasCq);
+    m_callCq->setEnabled(m_cqArmed || (usable && good && hasCq));   // lit, a click turns it off
     m_callCq->setToolTip(!usable       ? why
                          : !hasCq      ? tr("Enter your grid in Settings to call CQ")
                          : !good       ? tr("The field takes 1 to 4 letters or 3 digits")
                                        : tr("Call CQ: sends Tx6 in your next Tx slot and turns Enable TX on. The box below "
-                                            "says who is answered. Lit until the QSO is over; then click again for the next."));
+                                            "says who is answered. Lit until the QSO is over; a click while it is lit turns it off."));
 }
 
 // The field's word goes into Tx6 when the operator is done with it, never letter by letter: an armed CQ must not go out
@@ -1652,6 +1659,13 @@ void Ft8QsoPanel::clearCqWord()
 {
     m_cqField->setEditText(QString());
     applyCqField();
+}
+
+// The button: a click while it is lit turns Enable Tx off, as a click on Enable Tx does.
+void Ft8QsoPanel::clickCallCq(const std::shared_ptr<TxController>& controller)
+{
+    if (m_cqArmed) setEnabledTx(false, nullptr);
+    else callCq(controller);
 }
 
 // Tx6 now, with Enable Tx: what the alternate F1 does. `controller` is the automation bridge's.

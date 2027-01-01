@@ -252,6 +252,7 @@ private:
     void refreshCqRow(bool usable, const QString& why);
     void applyCqField();
     void callCq(const std::shared_ptr<TxController>& controller);
+    void clickCallCq(const std::shared_ptr<TxController>& controller);   // lit: off, else callCq
     void setWaitCall(bool on, const std::shared_ptr<TxController>& controller, bool fromBridge);
     void setProgramController(const std::shared_ptr<TxController>& controller, bool receiveOnly);
     void syncWaitButtons(const Ft8SeqUpdate& u);
