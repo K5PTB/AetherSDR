@@ -19,12 +19,12 @@
 #include <QHash>
 #include <QHostAddress>
 #include <QNetworkAddressEntry>
+#include <QNetworkInterface>
 #include <QList>
 #include <QObject>
 #include <QQueue>
 #include <QString>
 
-class QNetworkInterface;
 class QTimer;
 class QUdpSocket;
 
@@ -104,6 +104,7 @@ private:
     void handle(const QByteArray& datagram);
     void replay();
     QList<QNetworkInterface> outgoingInterfaces() const;
+    void refreshInterfaces();
 
     QString m_id;
     QString m_version;
@@ -121,6 +122,10 @@ private:
     Ft8Udp::StatusFields m_status;
     bool m_haveStatus = false;
     QByteArray m_lastStatus;
+    // For a multicast server, as they were at the last heartbeat: listing them for every datagram would be slow.
+    QList<QNetworkInterface> m_outgoing;
+    QList<QNetworkAddressEntry> m_localAddresses;
+    static constexpr int kMaxIgnoredSenders = 64;
     QHash<QString, qint64> m_ignoredLogged;   // sender -> when its last "ignored" line was logged
     QList<Ft8Udp::DecodeFields> m_decodes;
 };

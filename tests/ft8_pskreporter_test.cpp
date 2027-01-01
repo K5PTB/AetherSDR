@@ -478,7 +478,28 @@ void tcp()
     s.poll();
     settle(100);
     check(conn->readAll().isEmpty(), "TCP: the templates are sent once, so an empty queue sends nothing");
+
+    // The server drops the connection: the next send connects again, and the spots waiting go out after it.
+    conn->abort();
+    settle(50);
+    s.addDecode(decode("CQ K1ABC FN42"), "FT8");
+    nowMs += 121'000;
+    s.poll();
+    check(waitFor([&] { return server.hasPendingConnections(); }), "TCP: it connects again after a drop");
+    conn = server.nextPendingConnection();
+    settle(50);
+    nowMs += 121'000;
+    s.poll();
+    data.clear();
+    check(conn && waitFor([&] { settle(10); data += conn->readAll(); return data.size() >= 16 && parse(data).ok; })
+              && parse(data).spotRecords.size() == 1, "TCP: the spot queued during the outage is sent");
+
+    // Stopping sends the last batch before it closes.
+    s.addDecode(decode("CQ W1AW FN31"), "FT8");
     s.stop();
+    data.clear();
+    check(conn && waitFor([&] { settle(10); data += conn->readAll(); return data.size() >= 16 && parse(data).ok; }),
+          "TCP: the last batch arrives when the window closes");
 }
 
 void configChange()

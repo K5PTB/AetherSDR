@@ -10,11 +10,11 @@
 #include <QHostInfo>
 #include <QLoggingCategory>
 #include <QNetworkDatagram>
-#include <QNetworkInterface>
 #include <QTimer>
 #include <QUdpSocket>
 
 #include <algorithm>
+#include <utility>
 
 Q_DECLARE_LOGGING_CATEGORY(lcFt8)
 
@@ -65,8 +65,10 @@ void Ft8UdpServer::setConfig(const Ft8ToolConfig::Network& config)
         m_decodes = kept;
         return;
     }
-    if (m_socket && m_server.isMulticast())
+    if (m_socket && m_server.isMulticast()) {
         m_socket->setSocketOption(QAbstractSocket::MulticastTtlOption, m_config.udpTtl);
+        refreshInterfaces();
+    }
 }
 
 bool Ft8UdpServer::start()
@@ -164,6 +166,7 @@ void Ft8UdpServer::closeSocket()
 
 void Ft8UdpServer::sendHeartbeat()
 {
+    refreshInterfaces();
     // Heartbeats always go out, even when identical (MessageClient::impl::heartbeat).
     send(Ft8Udp::heartbeat(m_id, m_schema, m_version, m_revision));
 }
@@ -196,11 +199,20 @@ QList<QNetworkInterface> Ft8UdpServer::outgoingInterfaces() const
     return out;
 }
 
+void Ft8UdpServer::refreshInterfaces()
+{
+    m_outgoing.clear();
+    m_localAddresses.clear();
+    if (!m_server.isMulticast()) return;
+    m_outgoing = outgoingInterfaces();
+    for (const QNetworkInterface& i : QNetworkInterface::allInterfaces()) m_localAddresses += i.addressEntries();
+}
+
 void Ft8UdpServer::sendNow(const QByteArray& datagram)
 {
     if (!m_socket || m_server.isNull()) return;
     if (m_server.isMulticast()) {
-        for (const QNetworkInterface& i : outgoingInterfaces()) {
+        for (const QNetworkInterface& i : std::as_const(m_outgoing)) {
             m_socket->setMulticastInterface(i);
             m_socket->writeDatagram(datagram, m_server, quint16(m_config.udpPort));
         }
@@ -313,16 +325,13 @@ void Ft8UdpServer::receive(const QByteArray& datagram, const QHostAddress& sende
     // reported reads with no sender, about one per message sent (by all signs the ICMP "port unreachable" each send
     // provokes): the log filled with "UDP datagram from  ignored" several times a second.
     if (sender.isNull()) return;
-    QList<QNetworkAddressEntry> local;
-    if (m_server.isMulticast()) {   // this machine's addresses and subnets, as they are now
-        for (const QNetworkInterface& i : QNetworkInterface::allInterfaces()) local += i.addressEntries();
-    }
-    if (!senderAllowed(m_server, sender, local)) {
+    if (!senderAllowed(m_server, sender, m_localAddresses)) {
         // Once a minute per sender: a program on the network that keeps sending must not flood the log.
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         const QString who = sender.toString();
         const auto last = m_ignoredLogged.constFind(who);
         if (last == m_ignoredLogged.cend() || now - *last >= 60000) {
+            if (m_ignoredLogged.size() >= kMaxIgnoredSenders) m_ignoredLogged.clear();   // forged senders: bounded
             m_ignoredLogged.insert(who, now);
             qCInfo(lcFt8).noquote() << "UDP datagram from" << who
                                        << "ignored: not this machine, the server or this network (logged once a minute)";
