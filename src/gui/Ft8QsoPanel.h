@@ -341,7 +341,8 @@ private:
     QPushButton* m_reply{nullptr};       // Wait & Reply, armed only by this button (RFC #8044 condition 2)
     QPushButton* m_pounce{nullptr};      // WSJT-X's right-click on Enable Tx, as a button (and the right-click too)
     QPushButton* m_waitCall{nullptr};    // WSJT-X's DX Call button: Wait & Call
-    QPushButton* m_callCq{nullptr};      // Tx6 and Enable Tx
+    QPushButton* m_callCq{nullptr};      // Tx6 and Enable Tx; lit while m_cqArmed
+    bool m_cqArmed{false};               // Call CQ was clicked, and its QSO is not over yet
     QComboBox* m_cqField{nullptr};       // who the CQ is for
     QPushButton* m_hold{nullptr};
     QPushButton* m_txFirst{nullptr};     // checked: the even slots

@@ -1577,6 +1577,61 @@ void contests()
     check(!serial->isVisible() && r.tx(6) == QLatin1String("CQ W5XYZ EM10"), "without the contest everything is as before");
 }
 
+// Call CQ is lit from the click to the end of its QSO, and then off: no second CQ by itself.
+void callCqLight()
+{
+    const auto lit = [](Rig& r) { return r.w<QPushButton>("ft8CallCq")->isChecked(); };
+    const auto over = [](Rig& r) { r.overStarts(); r.overEnds(); };
+    {
+        Ft8ToolConfig c = config();
+        c.transmit.respondCq = int(Ft8Respond::First);
+        Rig r(c);
+        check(!lit(r), "Call CQ is dark at first");
+        r.w<QPushButton>("ft8CallCq")->click();
+        check(lit(r), "a click lights it");
+        r.w<QPushButton>("ft8CallCq")->click();
+        check(lit(r) && r.enable()->isChecked(), "a second click does not put it out");
+        over(r);
+        check(lit(r) && r.next() == 6, "nobody answered: still lit, the CQ goes out again");
+        over(r);
+        r.panel.onDecode(dec(QStringLiteral("W5XYZ W1AW -10"), -5, 1200, 60));
+        check(lit(r) && r.next() == 3, "a caller: lit through the QSO");
+        over(r);
+        r.panel.onDecode(dec(QStringLiteral("W5XYZ W1AW RR73"), -5, 1200, 90));
+        check(lit(r) && r.next() == 5, "(their RR73)");
+        r.overStarts();
+        check(lit(r) && !r.enable()->isChecked(), "lit while our 73 goes out");
+        r.overEnds();
+        check(!lit(r) && !r.port.enabled, "dark after it, and Enable Tx is off: no CQ by itself");
+        r.panel.onDecode(dec(QStringLiteral("W5XYZ K1ABC FN42"), -5, 1300, 120));
+        check(!lit(r) && !r.port.enabled, "the next caller waits for the operator");
+        r.w<QPushButton>("ft8CallCq")->click();
+        check(lit(r) && r.next() == 6, "a new click calls again");
+        r.w<QPushButton>("ft8HaltTx")->click();
+        check(!lit(r), "Halt puts it out");
+        r.port.refuse = true;
+        r.w<QPushButton>("ft8CallCq")->click();
+        check(!lit(r), "refused: dark");
+        r.port.refuse = false;
+        r.enable()->click();
+        check(r.enable()->isChecked() && !lit(r), "Enable Tx alone does not light it");
+    }
+    {   // Auto off: the operator picks each message, and the end of the QSO still disarms
+        Ft8ToolConfig c = config();
+        c.transmit.autoSeq = false;
+        c.transmit.disableTxAfter73 = false;
+        Rig r(c);
+        r.w<QPushButton>("ft8CallCq")->click();
+        over(r);
+        r.panel.onDecodeDoubleClicked(dec(QStringLiteral("W5XYZ W1AW -10"), -5, 1200, 60), Qt::NoModifier);
+        over(r);
+        r.panel.onDecodeDoubleClicked(dec(QStringLiteral("W5XYZ W1AW RR73"), -5, 1200, 90), Qt::NoModifier);
+        check(lit(r) && r.next() == 5 && r.port.enabled, "(Auto off, our 73 is next)");
+        over(r);
+        check(!lit(r) && !r.port.enabled, "Auto off: the end of the QSO disarms too");
+    }
+}
+
 // The field beside Call CQ, as an operator leaves it: typed, then Return.
 void typeCq(Rig& r, const QString& word)
 {
@@ -1728,6 +1783,7 @@ int main(int argc, char** argv)
     houndControls();
     everyStopClearsEveryArm();
     callCq();
+    callCqLight();
     messageSettings();
     qrmStopSaysWhy();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");
