@@ -454,6 +454,23 @@ void labels()
     check(r.w<QLineEdit>("ft8DxCall")->text() == QLatin1String("N5OTH") && r.engine->isEnabled(), "a waterfall callsign works its own decode");
 }
 
+// A radio that sends no audio while it transmits (TCI): the waterfall stops for the over, no black rows.
+void waterfallStopsForSilentOver()
+{
+    Rig r;
+    auto* waterfall = r.w<Ft8WaterfallWidget>("ft8Waterfall");
+    const QVector<float> line(500, -60.0f);
+    const qint64 t0 = r.clock - r.clock % 15000;
+    for (int i = 0; i <= 10; ++i) emit r.model->spectrumLine(t0 + i * 160, line);
+    const qint64 last = t0 + 1600;
+    r.radio.transmitModel().setTransmitting(true);
+    r.radio.transmitModel().setTransmitting(false);
+    emit r.model->spectrumLine(last + 13700, line);
+    check(waterfall->shownMs(last) <= 320, "an over without audio takes no room on the waterfall");
+    emit r.model->spectrumLine(last + 13700 + 1600, line);
+    check(waterfall->shownMs(last) >= 1600, "...and a gap in receive still does");
+}
+
 // The control panel as the window's sheet draws it, at its smallest and larger.
 void controlsLayout()
 {
@@ -580,6 +597,7 @@ int main(int argc, char** argv)
     refusedNetworkRequests(peer);
     picks();
     labels();
+    waterfallStopsForSilentOver();
     size();
     controlsLayout();
     nextTransmission();
