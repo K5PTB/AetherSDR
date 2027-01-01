@@ -61,6 +61,12 @@ public:
     void setSliceMode(int sliceId, const QString& mode) override;
     void setSliceFilter(int sliceId, int lowHz, int highHz) override;
     void setSliceAgc(int sliceId, const QString& mode, int thresholdDb) override;
+    // The view of the empty pan is the client's own: a width zooms it, a centre is dropped (it
+    // stays on the dial), and neither is ever sent or retunes.
+    ReceiveDispatch requestPanDisplay(const QString& panId, const QString& clientHandle,
+                                      const PanDisplayRequest& request,
+                                      const RadioControlCompletion& completion = {},
+                                      const RadioControlFence& current = {}) override;
     void setPanCenter(const QString& panId, double hz, PanCenterIntent intent) override;
     ReceiveDispatch requestSliceControl(int sliceId, const SliceControlRequest& request) override;
     // NB, NR, ANF and the manual notch, on and off. TCI has no level for them, and the notch's
@@ -164,6 +170,7 @@ private:
     const TciTransportFactory m_transports;
     Phase m_phase = Phase::Idle;
     bool m_connected = false;
+    double m_viewHz = 48000.0;                 // the empty pan's width; kept over a reconnect
     QPointer<TciClientLink> m_link;
     QTimer m_connectTimer;
     ServerState m_server;
