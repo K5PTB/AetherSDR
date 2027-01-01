@@ -1213,6 +1213,8 @@ void waitFeatures()
                   && r.panel.nextMessage() == QLatin1String("W1AW W5XYZ EM10"),
               "DX Call and Tx1 are set");
         check(pounce->isChecked(), "Pounce stays up for the 3 s window");
+        pounce->click();
+        check(!pounce->isChecked() && !r.port.enabled && !r.enable()->isChecked(), "a click while it is lit turns it off, and the answer it armed");
     }
     {   // a right-click on Enable Tx is the same Pounce toggle (mainwindow.cpp:10228)
         Rig r;
@@ -1590,7 +1592,9 @@ void callCqLight()
         r.w<QPushButton>("ft8CallCq")->click();
         check(lit(r), "a click lights it");
         r.w<QPushButton>("ft8CallCq")->click();
-        check(lit(r) && r.enable()->isChecked(), "a second click does not put it out");
+        check(!lit(r) && !r.enable()->isChecked() && !r.port.enabled, "a second click turns it off, and Enable Tx with it");
+        r.w<QPushButton>("ft8CallCq")->click();
+        check(lit(r) && r.port.enabled, "a third calls again");
         over(r);
         check(lit(r) && r.next() == 6, "nobody answered: still lit, the CQ goes out again");
         over(r);
@@ -1609,6 +1613,15 @@ void callCqLight()
         check(lit(r) && r.next() == 6, "a new click calls again");
         r.w<QPushButton>("ft8HaltTx")->click();
         check(!lit(r), "Halt puts it out");
+        r.w<QPushButton>("ft8CallCq")->click();
+        r.enable()->click();
+        check(!lit(r) && !r.port.enabled, "Enable Tx off puts it out");
+        r.w<QPushButton>("ft8CallCq")->click();
+        r.overStarts();
+        r.enable()->click();
+        check(!lit(r), "...at once, with the CQ still on the air");
+        r.overEnds();
+        check(!lit(r), "...and it stays out");
         r.port.refuse = true;
         r.w<QPushButton>("ft8CallCq")->click();
         check(!lit(r), "refused: dark");
@@ -1627,7 +1640,9 @@ void callCqLight()
         over(r);
         r.panel.onDecodeDoubleClicked(dec(QStringLiteral("W5XYZ W1AW RR73"), -5, 1200, 90), Qt::NoModifier);
         check(lit(r) && r.next() == 5 && r.port.enabled, "(Auto off, our 73 is next)");
-        over(r);
+        r.overStarts();
+        check(lit(r) && !r.port.enabled, "Auto off: lit while our 73 goes out");
+        r.overEnds();
         check(!lit(r) && !r.port.enabled, "Auto off: the end of the QSO disarms too");
     }
 }
@@ -1659,7 +1674,8 @@ void callCq()
         r.port.restarts = 0;
         call->click();
         QCoreApplication::processEvents();
-        check(r.port.enableCalls == 1 && r.port.restarts == 0, "a second click while the CQ is on the air changes nothing");
+        check(r.port.enableCalls == 1 && r.port.restarts == 0 && r.port.haltCalls == 0 && !r.port.enabled && r.port.transmitting,
+              "a second click while the CQ is on the air turns Enable Tx off; the over runs out");
     }
     {   // the word
         Rig r;
@@ -1671,6 +1687,10 @@ void callCq()
         check(r.tx(6) == QLatin1String("CQ POTA W5XYZ EM10"), "...but not letter by letter: an armed CQ keeps the old word while one is typed");
         r.w<QPushButton>("ft8CallCq")->click();
         check(r.panel.nextMessage() == QLatin1String("CQ DX W5XYZ EM10"), "Call CQ takes what the field says");
+        typeCq(r, QStringLiteral("12"));
+        check(r.w<QPushButton>("ft8CallCq")->isEnabled(), "lit, it can be turned off whatever the field says");
+        r.w<QPushButton>("ft8CallCq")->click();
+        check(!r.port.enabled && !r.w<QPushButton>("ft8CallCq")->isChecked(), "...and a click does");
         for (const char* bad : {"12", "A1", "K5"}) {
             typeCq(r, QString::fromLatin1(bad));
             check(r.tx(6) == QLatin1String("CQ DX W5XYZ EM10") && !r.w<QPushButton>("ft8CallCq")->isEnabled(),
