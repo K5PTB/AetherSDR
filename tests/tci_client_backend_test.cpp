@@ -249,6 +249,47 @@ private slots:
         QCOMPARE(r.received.size(), 1);
     }
 
+    // The empty pan zooms as a view only: centred on the dial, nothing sent.
+    void theEmptyPanZoomsWithoutTheServer()
+    {
+        Session r(kTcid);
+        QSignalSpy pans(&r.backend, &IRadioBackend::panCenterBandwidthChanged);
+        QSignalSpy limits(&r.backend, &IRadioBackend::panBandwidthLimitsChanged);
+        QVERIFY(r.connectNow());
+        QTest::qWait(100);
+        QCOMPARE(limits.count(), 1);
+        QCOMPARE(limits.last().at(2).toDouble(), 4.0);
+        QVERIFY(r.backend.capabilities().panDisplayControl->localSpan);
+        QVERIFY(r.backend.capabilities().panDisplayControl->declaresSpan());
+        const double dial = pans.last().at(1).toDouble();
+        QCOMPARE(pans.last().at(2).toDouble(), 0.048);
+        const auto sent = r.received;
+        const QString pan = pans.last().at(0).toString();
+        const auto ask = [&](std::optional<double> centre, std::optional<double> width) {
+            PanGeometryRequest g;
+            g.centerMhz = centre;
+            g.bandwidthMhz = width;
+            pans.clear();
+            QCOMPARE(r.backend.requestPanDisplay(pan, {}, {PanDisplayField::Geometry, g}), ReceiveDispatch::Dispatched);
+            QTRY_COMPARE(pans.count(), 1);
+            QCOMPARE(pans.last().at(1).toDouble(), dial);
+        };
+        ask({}, 0.35);
+        QCOMPARE(pans.last().at(2).toDouble(), 0.35);
+        ask(dial + 0.1, 0.5);                  // a zoom at the pointer
+        QCOMPARE(pans.last().at(2).toDouble(), 0.5);
+        ask(dial + 0.1, {});                   // a drag
+        QCOMPARE(pans.last().at(2).toDouble(), 0.5);
+        ask({}, 50.0);
+        QCOMPARE(pans.last().at(2).toDouble(), 4.0);
+        QTest::qWait(100);
+        QCOMPARE(r.received, sent);
+        // The width stays when the radio is retuned; on a low band it ends at 0 Hz.
+        r.say("vfo:0,0,1000000;");
+        QTRY_COMPARE(pans.last().at(1).toDouble(), 1.0);
+        QCOMPARE(pans.last().at(2).toDouble(), 2.0);
+    }
+
     // The operator transmits at the radio: a new frequency would move the transmitter, and
     // some servers go on sending receive audio.
     void nothingIsSetWhileTheRadioTransmits()

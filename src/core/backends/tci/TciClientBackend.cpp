@@ -20,7 +20,9 @@ namespace {
 
 // TCI 2.1 has a spectrum only as raw IQ, which neither known server sends. The pan is the
 // slice's place on screen, this wide, and stays empty.
-constexpr double kPanSpanMhz = 0.048;
+// A view with nothing behind it can be any width: from a few signals to the whole of a band.
+constexpr double kViewMinHz = 5000.0;
+constexpr double kViewMaxHz = 4.0e6;
 constexpr double kPanFloorDbm = -130.0;
 constexpr double kPanCeilingDbm = -30.0;
 
@@ -291,8 +293,12 @@ RadioCapabilities TciClientBackend::capabilities() const
         c.radioSetupControl = mute ? RadioSetupControl{{RadioSetupField::LineoutGain, RadioSetupField::LineoutMute}}
                                    : RadioSetupControl{{RadioSetupField::LineoutGain}};
     }
-    // An empty record: nothing about the pan can be set.
-    c.panDisplayControl = PanDisplayControl{};
+    // Only the width of the client's own view (requestPanDisplay); nothing about it reaches the server.
+    PanDisplayControl display;
+    display.fields = {PanDisplayField::Geometry};
+    display.geometry = {PanGeometryComponent::Bandwidth};
+    display.localSpan = true;
+    c.panDisplayControl = display;
     c.radioOwnsDbmScale = false;
     c.panAmplitude = PanAmplitudeModel{/*calibratedDbm*/ false, /*binsAbsolute*/ false,
                                        /*clientPersistsDbmRange*/ false};
@@ -493,6 +499,10 @@ void TciClientBackend::completeConnect()
     emit connected();
     emit capabilitiesChanged();
     publishPan();
+    // A layer that brings a spectrum has its own limits.
+    if (capabilities().panWithoutSpectrum) {
+        emit panBandwidthLimitsChanged(panId(), kViewMinHz / 1.0e6, kViewMaxHz / 1.0e6);
+    }
     emit panRangeChanged(panId(), kPanFloorDbm, kPanCeilingDbm);
 
     const auto define = [this](int index, const char* source, const char* name, const char* unit,
@@ -795,7 +805,9 @@ QStringList TciClientBackend::offeredModes() const
 void TciClientBackend::publishPan()
 {
     if (!m_connected || !m_server.freq) { return; }
-    emit panCenterBandwidthChanged(panId(), static_cast<double>(*m_server.freq) / 1.0e6, kPanSpanMhz);
+    const auto dial = static_cast<double>(*m_server.freq);
+    // Never below 0 Hz: a wide view on a low band is narrower until the dial moves up.
+    emit panCenterBandwidthChanged(panId(), dial / 1.0e6, std::min(m_viewHz, 2.0 * dial) / 1.0e6);
 }
 
 // Each of these is the undo of what the UI shows, so while a request is still open they say
@@ -1025,6 +1037,26 @@ void TciClientBackend::setSliceAgc(int, const QString& mode, int)
         return;
     }
     m_agcReq.ask(mode, m_settleMs);
+}
+
+ReceiveDispatch TciClientBackend::requestPanDisplay(const QString& pan, const QString& clientHandle,
+                                                    const PanDisplayRequest& request,
+                                                    const RadioControlCompletion& completion,
+                                                    const RadioControlFence& current)
+{
+    if (request.field != PanDisplayField::Geometry) {
+        return IRadioBackend::requestPanDisplay(pan, clientHandle, request, completion, current);
+    }
+    if (!m_connected || pan != panId() || !request.valid() || (current && !current())) {
+        return ReceiveDispatch::Unsupported;
+    }
+    // A zoom at the pointer brings a centre too; the view stays on the dial.
+    if (const auto& width = std::get<PanGeometryRequest>(request.value).bandwidthMhz) {
+        m_viewHz = std::clamp(*width * 1.0e6, kViewMinHz, kViewMaxHz);
+    }
+    // After RadioModel's own optimistic write, which has the centre that was asked for.
+    QMetaObject::invokeMethod(this, [this] { publishPan(); }, Qt::QueuedConnection);
+    return ReceiveDispatch::Dispatched;
 }
 
 void TciClientBackend::setPanCenter(const QString&, double, PanCenterIntent)
