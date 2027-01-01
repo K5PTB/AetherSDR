@@ -843,7 +843,7 @@ void controlsLayout()
         row({"ft8WaitCall", "ft8DxCall", "ft8Reply"});
         row({"ft8Pounce", "ft8Respond"});
         int above = -1;
-        for (const char* name : {"ft8BandCombo", "ft8EnableTx", "ft8Tune", "ft8AutoSeq", "ft8CallCq", "ft8WaitCall", "ft8Pounce"}) {
+        for (const char* name : {"ft8BandCombo", "ft8EnableTx", "ft8Tune", "ft8AutoSeq", "ft8CallCq", "ft8Pounce", "ft8WaitCall"}) {
             check(box(name).left() == enable.left() && box(name).top() > above && (above < 0 || box(name).top() - above <= 12),
                   "the rows start at one left edge, the band and mode first, with no empty rows between");
             above = box(name).bottom();
@@ -858,7 +858,7 @@ void controlsLayout()
         }();
         check(odd == box("ft8TxFirst"), "TX even and TX odd take the same room");
         const QRect card = box("ft8QrzCard");
-        check(card.top() == box("ft8BandCombo").top() && card.bottom() == box("ft8Respond").bottom(), "the QRZ card is as tall as the controls");
+        check(card.top() == box("ft8BandCombo").top() && card.bottom() == std::max(box("ft8DxCall").bottom(), box("ft8WaitCall").bottom()), "the QRZ card is as tall as the controls");
         for (const char* name : {"ft8TxOffset", "ft8RxOffset", "ft8Report"})
             check(!r.w<QWidget>(name)->isVisible(), "the offsets and the report have no box");
     }

@@ -343,7 +343,11 @@ private:
     QPushButton* m_pounce{nullptr};      // WSJT-X's right-click on Enable Tx, as a button (and the right-click too)
     QPushButton* m_waitCall{nullptr};    // WSJT-X's DX Call button: Wait & Call
     QPushButton* m_callCq{nullptr};      // Tx6 and Enable Tx; lit while m_cqArmed
-    bool m_cqArmed{false};               // Call CQ was clicked, and its QSO is not over yet
+    // Call CQ was clicked, or Pounce picked a CQ: its button is lit until Enable Tx goes off, which is as the last
+    // message of the QSO starts. So the operator sees that it stops after this one.
+    bool m_cqArmed{false};
+    bool m_pounceArmed{false};
+    bool pounceLit() const { return m_seq.pounce() || m_pounceArmed; }   // still looking, or in the QSO it picked
     QComboBox* m_cqField{nullptr};       // who the CQ is for
     QPushButton* m_hold{nullptr};
     QPushButton* m_txFirst{nullptr};     // checked: the even slots

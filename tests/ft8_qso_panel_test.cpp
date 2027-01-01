@@ -1579,7 +1579,7 @@ void contests()
     check(!serial->isVisible() && r.tx(6) == QLatin1String("CQ W5XYZ EM10"), "without the contest everything is as before");
 }
 
-// Call CQ is lit from the click to the end of its QSO, and then off: no second CQ by itself.
+// Call CQ is lit from the click to the start of its QSO's last message, and then off: no second CQ by itself. Pounce too.
 void callCqLight()
 {
     const auto lit = [](Rig& r) { return r.w<QPushButton>("ft8CallCq")->isChecked(); };
@@ -1604,9 +1604,9 @@ void callCqLight()
         r.panel.onDecode(dec(QStringLiteral("W5XYZ W1AW RR73"), -5, 1200, 90));
         check(lit(r) && r.next() == 5, "(their RR73)");
         r.overStarts();
-        check(lit(r) && !r.enable()->isChecked(), "lit while our 73 goes out");
+        check(!lit(r) && !r.enable()->isChecked() && r.port.transmitting, "dark as our 73 starts: it stops after this");
         r.overEnds();
-        check(!lit(r) && !r.port.enabled, "dark after it, and Enable Tx is off: no CQ by itself");
+        check(!lit(r) && !r.port.enabled, "...and after it: no CQ by itself");
         r.panel.onDecode(dec(QStringLiteral("W5XYZ K1ABC FN42"), -5, 1300, 120));
         check(!lit(r) && !r.port.enabled, "the next caller waits for the operator");
         r.w<QPushButton>("ft8CallCq")->click();
@@ -1641,9 +1641,50 @@ void callCqLight()
         r.panel.onDecodeDoubleClicked(dec(QStringLiteral("W5XYZ W1AW RR73"), -5, 1200, 90), Qt::NoModifier);
         check(lit(r) && r.next() == 5 && r.port.enabled, "(Auto off, our 73 is next)");
         r.overStarts();
-        check(lit(r) && !r.port.enabled, "Auto off: lit while our 73 goes out");
+        check(!lit(r) && !r.port.enabled && r.port.haltCalls == 0, "Auto off: dark as our 73 starts, and it is sent");
         r.overEnds();
         check(!lit(r) && !r.port.enabled, "Auto off: the end of the QSO disarms too");
+    }
+    {   // Pounce: lit while it looks and through the QSO it picked
+        Ft8ToolConfig c = config();
+        c.transmit.respondCq = int(Ft8Respond::First);
+        Rig r(c);
+        QDateTime now(QDate(2027, 1, 1), QTime(18, 0, 12), QTimeZone::utc());
+        r.panel.sequencer().setClock([&now] { return now; });
+        auto* pounce = r.w<QPushButton>("ft8Pounce");
+        int slot = 60;
+        const auto pick = [&] {
+            pounce->click();
+            check(pounce->isChecked() && !r.port.enabled, "Pounce waits, lit");
+            r.panel.onDecode(dec(QStringLiteral("CQ W1AW FN31"), -5, 1200, slot += 300));
+            check(pounce->isChecked() && r.port.enabled && r.next() == 1, "it picked a CQ");
+            now = now.addSecs(10);
+            r.panel.onClockTick();
+            check(pounce->isChecked() && !r.panel.sequencer().pounce(), "it looks no further, and stays lit for the QSO");
+        };
+        pick();
+        over(r);
+        r.panel.onDecode(dec(QStringLiteral("W5XYZ W1AW -10"), -5, 1200, 90));
+        over(r);
+        r.panel.onDecode(dec(QStringLiteral("W5XYZ W1AW RR73"), -5, 1200, 120));
+        check(pounce->isChecked() && r.next() == 5, "(their RR73)");
+        r.overStarts();
+        check(!pounce->isChecked() && !r.port.enabled && r.port.transmitting, "dark as our 73 starts");
+        r.overEnds();
+        now = now.addSecs(60);
+        r.panel.onDecode(dec(QStringLiteral("CQ K1ABC FN42"), -5, 1300, 150));
+        check(!pounce->isChecked() && !r.port.enabled, "the next CQ waits for the operator");
+        pick();
+        pounce->click();
+        check(!pounce->isChecked() && !r.port.enabled, "a click in the QSO turns it off, and Enable Tx with it");
+        pick();
+        r.w<QPushButton>("ft8HaltTx")->click();
+        check(!pounce->isChecked(), "Halt puts it out");
+        pounce->click();
+        r.w<QPushButton>("ft8CallCq")->click();
+        now = now.addSecs(10);
+        r.panel.onClockTick();
+        check(lit(r) && !pounce->isChecked(), "Call CQ takes over from a waiting Pounce");
     }
 }
 
