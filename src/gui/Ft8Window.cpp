@@ -883,6 +883,10 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
         }
         m_waterfall->addLine(utcMs, db, Ft8ReceiveModel::kSpecBinHz);
     });
+    // A radio that sends no audio while it transmits (TCI) brings no line to pause on: pause at the key.
+    connect(m_model, &Ft8ReceiveModel::transmittingChanged, this, [this](bool on) {
+        if (on) m_waterfall->pauseForTransmit();
+    });
 
     // Worked before: the log is read again and indexed off this thread; decodes that arrive before it is
     // ready are judged against an empty log, as WSJT-X judges them while it reads its own.
