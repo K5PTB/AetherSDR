@@ -308,7 +308,7 @@ private slots:
         QCOMPARE(r.transmit(&TransmitDelta::mox).value(), true);
 
         r.backend.submitTxAudio(int16Stereo(300, 16384), 24000, TxAudioSource::Microphone, auth.context);
-        QCOMPARE(r.backend.finishTxAudio(auth.context), 13);
+        QCOMPARE(r.backend.finishTxAudio(auth.context), 13 + TciClientBackend::kTxServerTailMs);
         r.socket->sendBinaryMessage(askFrame(512));
         QTRY_COMPARE(r.binary.size(), 1);
         const auto f = parseAudio(r.binary.first());

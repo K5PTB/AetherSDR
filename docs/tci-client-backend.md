@@ -38,6 +38,9 @@ server starts from the same port: a connection to it is refused (`TciOwnListener
   (`TX_CHRONO`). `trx:0,true` alone may be the operator at the radio. Without one in 2 s the
   key is withdrawn.
 - An unkey is never gated, and goes out before the socket closes.
+- At the end of generated audio, `finishTxAudio()` gives the audio still queued here plus an
+  allowance for the server: 220 ms and the last round trip (150 ms at most), so 620 ms in
+  all at most. The producer keeps PTT for that long; a stop or an abort does not wait.
 - When the link is lost, no unkey can reach the radio: only the server can stop it, and the
   operator is told to check. tcid unkeys at once when the connection closes, and when the
   client falls silent after 2.0 to 3.0 s (measured with a simulated radio, 60 runs,

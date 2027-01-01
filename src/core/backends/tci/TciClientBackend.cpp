@@ -1453,7 +1453,9 @@ void TciClientBackend::submitTxAudio(const QByteArray& int16Stereo, int sampleRa
 int TciClientBackend::finishTxAudio(const TxCoordinator::Context& context)
 {
     if (!m_txIntent || !m_txAudioContext || !m_txAudioContext->sameContext(context)) { return 0; }
-    return static_cast<int>((m_txBuf.size() * 1000 + kSampleRateHz - 1) / kSampleRateHz);
+    const int queuedMs = static_cast<int>((m_txBuf.size() * 1000 + kSampleRateHz - 1) / kSampleRateHz);
+    // Only the normal end of generated audio waits for this; setKeying(false) never does.
+    return queuedMs + kTxServerTailMs + std::clamp(m_lastRttMs, 0, kTxNetworkTailMaxMs);
 }
 
 void TciClientBackend::onTxRequested(const TxRequest& request)

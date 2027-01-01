@@ -69,6 +69,12 @@ public:
     static constexpr int kCwQueueMax = 1000;            // characters waiting at the server
     // Transmit audio waiting to be asked for: 250 ms at 24 kHz, the oldest dropped.
     static constexpr std::size_t kTxBufferMaxSamples = 6000;
+    // What a server still has to play once the last of that is sent, for finishTxAudio. From
+    // the servers' code, not measured: tcid up to about 220 ms (its next ask, two packets and
+    // its 50 ms buffer, the sound device), OpenX6X00 about 120 ms. A slow network adds its
+    // last round trip, up to the limit.
+    static constexpr int kTxServerTailMs = 220;
+    static constexpr int kTxNetworkTailMaxMs = 150;
     static constexpr int kSensorMs = 100;
     // A radio's own SWR protection ends a transmission and says so only on its screen. An
     // over it ends after this many readings in a row this high is told as most likely that.
