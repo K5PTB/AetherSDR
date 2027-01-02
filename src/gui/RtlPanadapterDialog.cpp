@@ -1,6 +1,7 @@
 #include "RtlPanadapterDialog.h"
 
 #include "core/RadioDiscovery.h"
+#include "core/RtlIfOutputs.h"
 #include "core/RtlPanSetup.h"
 #include "core/ThemeManager.h"
 
@@ -117,8 +118,17 @@ RtlPanadapterDialog::RtlPanadapterDialog(const QString& radioModel, const QMap<Q
     m_ifMhz->setDecimals(6);
     m_ifMhz->setRange(0.1, 1700.0);
     m_ifMhz->setSuffix(tr(" MHz"));
-    m_ifMhz->setValue(was.ifHz > 0.0 ? was.ifHz / 1.0e6 : 10.7);
+    const auto known = rtl::knownIfOutput(radioModel);
+    m_ifMhz->setValue(was.ifHz > 0.0 ? was.ifHz / 1.0e6 : known ? known->ifHz / 1.0e6 : 10.7);
     add(ifForm, tr("IF frequency:"), m_ifMhz, tr("From the radio's manual or the instructions of the tap"));
+    if (known) {
+        auto* published = new QLabel((known->jack
+            ? tr("Published for the %1: %2 MHz, at the IF output on its back.")
+            : tr("Published for the %1: %2 MHz. It has no output for it: a tap has to be fitted inside."))
+                .arg(radioModel, QString::number(known->ifHz / 1.0e6)));
+        published->setWordWrap(true);
+        ifForm->addRow(QString(), published);
+    }
     m_ifLevel = new QDoubleSpinBox;
     m_ifLevel->setDecimals(1);
     m_ifLevel->setRange(-80.0, 80.0);

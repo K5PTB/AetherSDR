@@ -5,6 +5,7 @@
 //  - what is wired to the radio shows nothing while it transmits, an antenna goes on;
 //  - a dongle that stops is told, tried again, and never leaves its reader running.
 #include "RtlInjectedDevice.h"
+#include "core/RtlIfOutputs.h"
 #include "core/backends/rtl/RtlPanCapture.h"
 #include "core/backends/rtl/RtlPanFeed.h"
 
@@ -91,6 +92,15 @@ private slots:
         QVERIFY(std::abs(whole.lowMhz - 50.05) < 0.002 && std::abs(whole.highMhz - 50.95) < 0.002);
         // A spectrum from where the dongle was before is no picture of this view.
         QVERIFY(RtlPanFeed::acrossView(antenna(), v, carrierAt(0), 144.0e6, kRate, nullptr).isEmpty());
+    }
+
+    void publishedIfIsFoundByTheNameAServerGives()
+    {
+        QCOMPARE(knownIfOutput(QStringLiteral("IC-7100"))->ifHz, 124.487e6);
+        QCOMPARE(knownIfOutput(QStringLiteral("FT-DX3000"))->ifHz, 9.0e6);
+        QCOMPARE(knownIfOutput(QStringLiteral("K3"))->ifHz, 8.215e6);
+        QVERIFY(!knownIfOutput(QStringLiteral("K30")) && !knownIfOutput(QStringLiteral("X6200")) && !knownIfOutput({}));
+        for (const RtlIfOutput& known : kRtlIfOutputs) { QVERIFY(ifOutput(known.ifHz).valid()); }
     }
 
     // Whatever a coupler takes off on the way, or an IF output adds or takes.

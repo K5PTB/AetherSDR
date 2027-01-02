@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 367 touchpoint headers (273 core, 94 models) — 367/367 tagged, 0/367 converted.
+**Totals:** 368 touchpoint headers (274 core, 94 models) — 368/368 tagged, 0/368 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -161,6 +161,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/RemoteSession.h` | 1 | universal — isRemoteRadioSession(): whether a session is remote (WAN, routed, or a radio at a tailnet address), shared by the connection panel and RadioModel for the Radio Setup IP gate, network-quality thresholds, NTP gate, discovery socket and low-bandwidth default. Reads only RadioInfo's core-profile address and isRouted; no protocol message, no vendor ties. | unconverted |
 | `core/RfkitConnection.h` | 3 | peripheral(rfkit) — Direct HTTP/JSON REST client (default port 8080) for the RF-KIT amplifier — a standalone Ethernet accessory with no FlexRadio awareness at all, same precedent as core/AcomConnection.h, core/SpeConnection.h, core/VkampConnection.h and core/Kpa1500Connection.h. The Flex radio neither discovers it nor proxies its telemetry, so its REST API is the only control channel. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam. See docs/architecture/rfkit-amplifier-design.md. | unconverted |
 | `core/RfkitProtocol.h` | 1 | peripheral(rfkit) — Wire codec for the RF-KIT peripheral: JSON parsers for each REST endpoint (power, data, tuner, antennas, operate mode, operational interface, info), the request-body builders, and the per-field optional Status snapshot. Derived from the vendor's public RFKIT API documentation (OpenAPI 0.9.0), a clean-room input (Constitution Principle IV). Peripheral accessory wire, NOT behind the IRadioBackend radio seam. | unconverted |
+| `core/RtlIfOutputs.h` | 1 | universal — Published IF frequencies of radios that can be tapped, to start the RTL-SDR panadapter's settings with: a constant table, no device access and no wire. | unconverted |
 | `core/RtlPanSetup.h` | 1 | universal — Settings record of the RTL-SDR that gives another radio's panadapter its spectrum: header-only, no device access and no wire. The dialog edits it, and it crosses the seam as a map. | unconverted |
 | `core/RtlSdrDiscovery.h` | 1 | vendor(rtl) — RTL-SDR USB device discovery that emits the shared RadioInfo shape. Family-specific discovery belongs below the RTL backend seam. | unconverted |
 | `core/SatelliteElementsStore.h` | 1 | ui-support — Downloads and caches public orbit-element files for the SAT applet's pass list; no radio state | unconverted |

@@ -110,6 +110,7 @@ names the receiver, or says what is wrong, with an X that ends it.
   frequency, whether the IF is reversed, and how far from it the dial lies in each mode, and
   an adjustment of the level when the tap is weaker or stronger than the antenna. The picture
   waits while the radio transmits. **Not tried on a radio yet.**
+  `RtlIfOutputs.h` lists the published IF of a few radios, which the settings start with.
 - Nothing it hears is played, measured or decoded. Transmit is not affected: the operator listens
   on the radio. `RadioCapabilities::panSpectrumSource` offers the line and says what is on the pan;
   the adaptive receive filter does not run on it.
