@@ -18,12 +18,19 @@ struct RtlPanSetup {
         IfOutput,                  // the radio's IF: it stays there while the radio tunes
     };
 
+    enum class Hf {
+        Automatic,                 // by what the dongle says it is
+        Direct,                    // sampled at its second input, past the tuner: a V3
+        Tuner,                     // converted up to the tuner, by the driver: a V4
+    };
+
     QString serial;                // a USB dongle, or
     QString host;                  // an rtl_tcp server
     quint16 port = 1234;
     quint32 rateHz = 1'000'000;
     int gainDb = 24;
     int ppm = 0;
+    Hf hf = Hf::Automatic;         // below 24 MHz, where the tuner does not reach
     Tap tap = Tap::Antenna;
     // Coupler only: what it takes off on the way to the dongle, and the picture gets back.
     double couplerLossDb = 20.0;
@@ -54,6 +61,14 @@ struct RtlPanSetup {
     {
         return inverted != (flipAboveHz > 0.0 && dialHz >= flipAboveHz);
     }
+    // A V4 and its Lite say so over USB. rtl_tcp passes on the tuner only: the R828D is the V4's,
+    // the Lite has the one most dongles have.
+    [[nodiscard]] bool samplesHfDirectly(const QString& manufacturer, const QString& product, bool tunerIsR828D) const
+    {
+        if (hf != Hf::Automatic) { return hf == Hf::Direct; }
+        return !tunerIsR828D
+            && !(manufacturer == QLatin1String("RTLSDRBlog") && product.startsWith(QLatin1String("Blog V4")));
+    }
     // What the picture gets so that it shows the level at the radio's antenna.
     [[nodiscard]] double levelDb() const
     {
@@ -65,6 +80,8 @@ struct RtlPanSetup {
         for (auto it = ifOffsetHz.cbegin(); it != ifOffsetHz.cend(); ++it) { offsets.insert(it.key(), it.value()); }
         return {{QStringLiteral("serial"), serial}, {QStringLiteral("host"), host}, {QStringLiteral("port"), port},
                 {QStringLiteral("rateHz"), rateHz}, {QStringLiteral("gainDb"), gainDb}, {QStringLiteral("ppm"), ppm},
+                {QStringLiteral("hf"), hf == Hf::Direct ? QStringLiteral("direct")
+                                        : hf == Hf::Tuner ? QStringLiteral("tuner") : QStringLiteral("auto")},
                 {QStringLiteral("tap"), tap == Tap::IfOutput ? QStringLiteral("if")
                                          : tap == Tap::Coupler ? QStringLiteral("coupler") : QStringLiteral("antenna")},
                 {QStringLiteral("couplerLossDb"), couplerLossDb},
@@ -82,6 +99,8 @@ struct RtlPanSetup {
         s.rateHz = m.value(QStringLiteral("rateHz"), s.rateHz).toUInt();
         s.gainDb = m.value(QStringLiteral("gainDb"), s.gainDb).toInt();
         s.ppm = m.value(QStringLiteral("ppm")).toInt();
+        const QString hf = m.value(QStringLiteral("hf")).toString();
+        s.hf = hf == QLatin1String("direct") ? Hf::Direct : hf == QLatin1String("tuner") ? Hf::Tuner : Hf::Automatic;
         const QString tap = m.value(QStringLiteral("tap")).toString();
         s.tap = tap == QLatin1String("if") ? Tap::IfOutput : tap == QLatin1String("coupler") ? Tap::Coupler : Tap::Antenna;
         s.couplerLossDb = m.value(QStringLiteral("couplerLossDb"), s.couplerLossDb).toDouble();

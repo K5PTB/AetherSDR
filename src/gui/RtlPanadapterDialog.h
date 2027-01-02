@@ -37,6 +37,7 @@ private:
     QComboBox* m_width{nullptr};
     QSpinBox* m_gain{nullptr};
     QSpinBox* m_ppm{nullptr};
+    QComboBox* m_hf{nullptr};
     QComboBox* m_tap{nullptr};
     QWidget* m_couplerPage{nullptr};
     QDoubleSpinBox* m_couplerLoss{nullptr};

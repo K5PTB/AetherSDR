@@ -78,6 +78,7 @@ private:
     QTimer m_retryTimer;
     quint64 m_session = 0;                     // what a queued frame of an ended capture is told by
     std::optional<std::uint32_t> m_centerHz;
+    bool m_samplesHfDirectly = true;           // the dongle that is open
     std::unique_ptr<Capture> m_capture;
     std::unique_ptr<Dial> m_dial;
 };

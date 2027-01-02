@@ -163,6 +163,13 @@ void RtlPanFeed::openUsb()
                                "be using it.").arg(rc));
         return;
     }
+    char manufacturer[256] = {}, product[256] = {}, text[256] = {};
+    rtlsdr_get_usb_strings(handle, manufacturer, product, text);
+    m_samplesHfDirectly = m_setup.samplesHfDirectly(QString::fromUtf8(manufacturer).trimmed(),
+                                                    QString::fromUtf8(product).trimmed(),
+                                                    rtlsdr_get_tuner_type(handle) == RTLSDR_TUNER_R828D);
+    qCInfo(lcRtlPan) << "dongle" << manufacturer << product
+                     << (m_samplesHfDirectly ? "samples HF directly" : "takes HF through its tuner");
     std::vector<int> gains;
     if (const int count = rtlsdr_get_tuner_gains(handle, nullptr); count > 0 && count <= 256) {
         gains.resize(static_cast<std::size_t>(count));
@@ -180,6 +187,7 @@ void RtlPanFeed::openServer()
     connect(m_dial->get(), &RtlTcpDial::ready, this, [this] {
         const auto dial = std::move(m_dial);
         const tcp::Greeting greeting = (*dial)->greeting();
+        m_samplesHfDirectly = m_setup.samplesHfDirectly({}, {}, greeting.tuner == std::uint32_t(tcp::Tuner::R828D));
         RtlCaptureTransaction::Hardware first;
         first.gainTenths = nearestGain(tcp::tunerGainsTenths(greeting), m_setup.gainDb);
         begin(std::make_unique<Capture>(
@@ -219,7 +227,7 @@ void RtlPanFeed::retune()
     const bool first = !m_centerHz;
     m_centerHz = center;
     if (first) {
-        m_capture->setUp(m_setup.rateHz, m_setup.ppm, *center);
+        m_capture->setUp(m_setup.rateHz, m_setup.ppm, *center, m_samplesHfDirectly);
         m_capture->begin();
     } else {
         m_capture->tune(*center);

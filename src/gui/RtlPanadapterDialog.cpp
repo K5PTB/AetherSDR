@@ -93,12 +93,21 @@ RtlPanadapterDialog::RtlPanadapterDialog(const QString& radioModel, const QMap<Q
     m_gain->setRange(0, 50);
     m_gain->setSuffix(tr(" dB"));
     m_gain->setValue(was.gainDb);
-    add(form, tr("Gain:"), m_gain, tr("Less if strong signals appear where there are none. No effect below 24 MHz on most dongles."));
+    add(form, tr("Gain:"), m_gain, tr("Less if strong signals appear where there are none. No effect below 24 MHz on a V3."));
     m_ppm = new QSpinBox;
     m_ppm->setRange(-200, 200);
     m_ppm->setSuffix(tr(" ppm"));
     m_ppm->setValue(was.ppm);
     add(form, tr("Frequency correction:"), m_ppm, tr("Moves the picture until a known signal is where it belongs"));
+
+    m_hf = new QComboBox;
+    m_hf->addItem(tr("Automatic"), static_cast<int>(rtl::RtlPanSetup::Hf::Automatic));
+    m_hf->addItem(tr("Directly (V3)"), static_cast<int>(rtl::RtlPanSetup::Hf::Direct));
+    m_hf->addItem(tr("Through the tuner (V4, V4 Lite)"), static_cast<int>(rtl::RtlPanSetup::Hf::Tuner));
+    m_hf->setCurrentIndex(std::max(0, m_hf->findData(static_cast<int>(was.hf))));
+    add(form, tr("Below 24 MHz:"), m_hf,
+        tr("How the dongle receives HF. Choose it yourself if HF is silent: over the network a V4 Lite cannot be told "
+           "from other dongles."));
 
     m_tap = new QComboBox;
     m_tap->addItem(tr("Its own antenna"), static_cast<int>(Tap::Antenna));
@@ -243,6 +252,7 @@ QVariantMap RtlPanadapterDialog::setup() const
     s.rateHz = m_width->currentData().toUInt();
     s.gainDb = m_gain->value();
     s.ppm = m_ppm->value();
+    s.hf = static_cast<rtl::RtlPanSetup::Hf>(m_hf->currentData().toInt());
     s.tap = static_cast<Tap>(m_tap->currentData().toInt());
     s.couplerLossDb = m_couplerLoss->value();
     s.ifHz = m_ifMhz->value() * 1.0e6;

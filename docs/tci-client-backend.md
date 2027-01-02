@@ -116,7 +116,10 @@ names the receiver, or says what is wrong, with an X that ends it.
 - While the radio transmits the spectrum goes on. The waterfall does too, all of it, with **Show TX in
   Waterfall** on (Radio Setup > Transmit, kept for each radio), and waits with it off. TCI itself
   sends no spectrum of the transmission, so without a second receiver there is nothing to show.
-- Below 24 MHz the dongle samples its antenna input directly, which a V3 needs for HF.
+- Below 24 MHz, where the tuner does not reach, most dongles sample the antenna directly, which a V3
+  needs for HF. An RTL-SDR Blog V4 or V4 Lite must not: its driver converts up to the tuner. Both say
+  what they are over USB. Over `rtl_tcp` a V4 is known by its tuner and a Lite is not, so there is a
+  setting. **Not tried with a V4.**
 - `rtl_tcp` has no password and sends 16 bits for every sample: 4 Mbit/s for the narrowest view.
 - When the picture ends the pan is cleared. A receiver that had worked is tried again ten times.
 

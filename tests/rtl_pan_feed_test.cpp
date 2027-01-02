@@ -23,8 +23,10 @@ using Tap = RtlPanSetup::Tap;
 
 namespace AetherSDR::rtl {
 struct RtlPanFeedTestAccess {
-    static void start(RtlPanFeed& feed, const RtlPanSetup& setup, std::shared_ptr<DeviceState> state)
+    static void start(RtlPanFeed& feed, const RtlPanSetup& setup, std::shared_ptr<DeviceState> state,
+                      bool samplesHfDirectly = true)
     {
+        feed.m_samplesHfDirectly = samplesHfDirectly;
         feed.m_setup = setup;
         feed.m_chosen = true;
         state->holdReadback = false;
@@ -222,6 +224,35 @@ private slots:
         feed.stop();
         QVERIFY(state->destroyed);
         QVERIFY(feed.name().isEmpty() && feed.status().isEmpty() && !feed.live());
+    }
+
+    // The names are those the driver looks for (librtlsdr.c, rtlsdr_check_dongle_model).
+    void aV4TakesHfThroughItsTuner()
+    {
+        const QString blog = QStringLiteral("RTLSDRBlog");
+        RtlPanSetup s = antenna();
+        QVERIFY(s.samplesHfDirectly(blog, QStringLiteral("Blog V3"), false));
+        QVERIFY(s.samplesHfDirectly(QStringLiteral("Realtek"), QStringLiteral("RTL2838UHIDIR"), false));
+        QVERIFY(!s.samplesHfDirectly(blog, QStringLiteral("Blog V4"), true));
+        QVERIFY(!s.samplesHfDirectly(blog, QStringLiteral("Blog V4L"), false));
+        QVERIFY(!s.samplesHfDirectly({}, {}, true));                     // over rtl_tcp
+        s.hf = RtlPanSetup::Hf::Tuner;                                   // a Lite over rtl_tcp
+        QVERIFY(!s.samplesHfDirectly({}, {}, false));
+        QCOMPARE(RtlPanSetup::fromMap(s.toMap()), s);
+        s.hf = RtlPanSetup::Hf::Direct;
+        QVERIFY(s.samplesHfDirectly(blog, QStringLiteral("Blog V4"), true));
+        QCOMPARE(RtlPanSetup::fromMap(s.toMap()), s);
+
+        RtlPanFeed feed;
+        auto state = std::make_shared<DeviceState>();
+        feed.setView({50.313e6, 50.313e6, 48.0e3, QStringLiteral("USB")});
+        RtlPanFeedTestAccess::start(feed, antenna(), state, false);
+        QVERIFY(QTest::qWaitFor([&] { state->block(); return feed.live(); }, 10000));
+        QSignalSpy frames(&feed, &RtlPanFeed::frameReady);
+        feed.setView({14.074e6, 14.074e6, 48.0e3, QStringLiteral("USB")});
+        QVERIFY(QTest::qWaitFor([&] { state->block(); return frames.count() >= 1; }, 10000));
+        QVERIFY(state->hardware.centerHz < 15'000'000u);
+        QCOMPARE(state->hardware.directSampling, 0);
     }
 
     void aDongleThatRefusesIsToldAndOneThatWorkedIsTriedAgain()

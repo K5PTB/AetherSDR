@@ -42,8 +42,9 @@ public:
     OnEnded onEnded;
 
     // Before begin().
-    void setUp(std::uint32_t rateHz, int ppm, std::uint32_t centerHz)
+    void setUp(std::uint32_t rateHz, int ppm, std::uint32_t centerHz, bool samplesHfDirectly)
     {
+        m_samplesHfDirectly = samplesHfDirectly;
         m_target.sampleRateHz = rateHz;
         m_target.ppm = ppm;
         m_target.offsetTuning = 0;
@@ -75,8 +76,12 @@ public:
         }
         if (isRunning()) { qFatal("RtlPanFeed: the dongle's reader did not stop"); }
     }
-    // Below the tuner's range the dongle samples the antenna itself (its Q input).
-    static int directSamplingFor(std::uint32_t centerHz) { return centerHz < 24'000'000 ? 2 : 0; }
+    // Below the tuner's range most dongles sample the antenna itself (their Q input). On a V4
+    // that input is not connected; its driver converts up instead.
+    [[nodiscard]] int directSamplingFor(std::uint32_t centerHz) const
+    {
+        return m_samplesHfDirectly && centerHz < 24'000'000 ? 2 : 0;
+    }
 
 protected:
     void run() override
@@ -153,6 +158,7 @@ private:
     }
 
     std::unique_ptr<Device> m_device;
+    bool m_samplesHfDirectly = true;           // not changed once it runs
     std::mutex m_mutex;
     T::Hardware m_target;                      // under m_mutex
     std::atomic<bool> m_pending{false};
