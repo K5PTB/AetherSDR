@@ -129,11 +129,12 @@ QComboBox* makeCombo(const QStringList& options, int current = 0)
     return c;
 }
 
-// Qt draws an empty tick box in a table too dark to see on a dark theme. A light one keeps Qt's own.
-QString ft8TableCheckRules()
+// Qt draws an empty tick box in a table or list too dark to see on a dark theme. A light one keeps Qt's own.
+QString ft8ItemCheckRules()
 {
     return detail::canonColour(nullptr, "nested").lightness() < 128
-        ? canonItemCheckRules(QStringLiteral("QTableWidget")) : QString();
+        ? canonItemCheckRules(QStringLiteral("QTableWidget")) + canonItemCheckRules(QStringLiteral("QListWidget"))
+        : QString();
 }
 
 // A page: groups stacked in a scroll area.
@@ -318,7 +319,7 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& ra
     applyCanonSheet(bodyWidget(), [] {
         return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
                + ft8ConfigRules() + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules()
-               + ft8TableCheckRules();
+               + ft8ItemCheckRules();
     });
 
     auto* layout = new QVBoxLayout(bodyWidget());
