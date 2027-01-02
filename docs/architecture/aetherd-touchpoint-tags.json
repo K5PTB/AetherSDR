@@ -1924,6 +1924,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/RtlPanSetup.h": {
+  "tag": "universal",
+  "note": "Settings record of the RTL-SDR that gives another radio's panadapter its spectrum: header-only, no device access and no wire. The dialog edits it, and it crosses the seam as a map.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/SystemInfo.h": {
   "tag": "ui-support",
   "note": "Process-local per-thread CPU diagnostics and sampling math for the Runtime Monitor. Host observability plumbing, not radio state.",

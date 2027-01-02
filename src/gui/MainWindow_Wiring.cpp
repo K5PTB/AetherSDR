@@ -6753,6 +6753,8 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
             this, &MainWindow::clearKiwiSdrVirtualAntennaForSlice);
     connect(w, &VfoWidget::antennaChoiceRefused,
             this, &MainWindow::announceAntennaChoiceRefused);
+    connect(w, &VfoWidget::spectrumSourceRequested, this, &MainWindow::showRtlPanadapterDialog);
+    connect(w, &VfoWidget::spectrumSourceStopRequested, this, &MainWindow::stopRtlPanadapter);
     connect(s, &SliceModel::frequencyChanged, this, [this, s](double) {
         updateKiwiSdrVirtualTrackingForSlice(s);
     });
@@ -9332,6 +9334,8 @@ void MainWindow::onSpectrumReadyForAdaptiveFilter(quint32 streamId,
     // current passband and per-slice state untouched, so the fit resumes cleanly
     // on unkey instead of re-fitting from scratch.
     if (m_radioModel.isRadioTransmitting()) return;
+    // Another receiver's signals say nothing about the filter this radio needs.
+    if (m_radioModel.backendCapabilities().panSpectrumSource) return;
     if (!m_adaptiveFilterEngine)
         m_adaptiveFilterEngine = new AdaptiveFilterEngine(this);
 

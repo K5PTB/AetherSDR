@@ -111,6 +111,7 @@
 
 #include <QMainWindow>
 #include <QSplitter>
+#include <QMap>
 #include <QPointer>
 
 class QDialog;
@@ -169,6 +170,7 @@ class CanonStatusBar;
 class ConnectionPanel;
 class Ctr2ProxyModel;
 class FirmwareInstallDialog;
+class RtlPanadapterDialog;
 class TitleBar;
 class KiwiSdrManager;
 struct KiwiSdrAntennaProfile;
@@ -1376,6 +1378,15 @@ private:
     // A radio that sends no spectrum never delivers the first frame the connecting
     // overlay waits for: end it on connect and say on the pan why it stays empty.
     void syncNoSpectrumNotice(bool connected);
+    // An RTL-SDR's spectrum on the pan of a radio that has none (the TCI backend).
+    [[nodiscard]] bool rtlPanadapterOffered() const;
+    void showRtlPanadapterDialog();
+    void stopRtlPanadapter();
+    // The last picture of a receiver that is gone must not stand there as if it were live.
+    void clearEndedPanSpectrum(bool connected, const RadioCapabilities& caps);
+    bool m_borrowedSpectrumLive{false};
+    QPointer<RtlPanadapterDialog> m_rtlPanadapterDialog;
+    QMap<QString, QString> m_rtlDongles;       // USB ones plugged in now: serial, name
 
     // HL2 first-connect WDSP setup dialog (#5052). arm() is called from every
     // dspSetupProgress and only starts a delay; show() builds the window if the

@@ -1918,6 +1918,7 @@ set(GUI_SOURCES
     src/gui/FrequencyEntryParser.cpp
     src/gui/SliceColorManager.cpp
     src/gui/SliceLabel.cpp
+    src/gui/RtlPanadapterDialog.cpp
     src/gui/VfoWidget.cpp
     src/gui/VfoFlagGlass.cpp
     src/gui/PanMenuGlass.cpp
@@ -3793,6 +3794,7 @@ elseif(RTLSDR_FOUND AND RTL_FFTW3F_FOUND)
         src/core/backends/rtl/RtlSdrWorker.h
         src/core/backends/rtl/RtlSdrDdc.cpp
         src/core/backends/rtl/RtlSdrDdc.h
+        src/core/backends/rtl/RtlPanCapture.h
         src/core/backends/rtl/RtlTcpDevice.cpp
         src/core/backends/rtl/RtlTcpDevice.h
         src/core/backends/rtl/RtlTcpPacer.h
@@ -3831,6 +3833,8 @@ endif()
 target_sources(aethercore PRIVATE
     src/core/RtlSdrDiscovery.cpp    # RTL-SDR discovery — compiled unconditionally, stubbed internally when librtlsdr absent
     src/core/RtlSdrDiscovery.h
+    src/core/backends/rtl/RtlPanFeed.cpp   # a dongle's spectrum for a radio without one — stubbed likewise
+    src/core/backends/rtl/RtlPanFeed.h
     src/core/UlanziDialBackend.h    # header-only Q_OBJECT — listed so AUTOMOC mocs it in the engine
     src/core/UlanziChordDecoder.cpp # chord decode shared by all three backends (ulanzi_chord_decoder_test)
     src/core/UlanziChordDecoder.h

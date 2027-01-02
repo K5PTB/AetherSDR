@@ -1702,6 +1702,12 @@ void MainWindow::buildMenuBar()
     connect(kiwiAction, &QAction::triggered, this, [this] {
         openRadioSetupPage(QStringLiteral("Antennas"));
     });
+    auto* rtlPanAction = toolsMenu->addAction(tr("RTL-SDR Panadapter..."));
+    rtlPanAction->setObjectName(QStringLiteral("rtlPanadapterAction"));
+    rtlPanAction->setStatusTip(tr("For a radio that sends no spectrum"));
+    connect(rtlPanAction, &QAction::triggered, this, &MainWindow::showRtlPanadapterDialog);
+    connect(toolsMenu, &QMenu::aboutToShow, rtlPanAction,
+            [this, rtlPanAction] { rtlPanAction->setEnabled(rtlPanadapterOffered()); });
 
     toolsMenu->addSeparator();
     auto* labAction = toolsMenu->addAction(tr("AetherLab…"));

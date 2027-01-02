@@ -91,6 +91,35 @@ and other clients of the server still transmit. Only the button turns it on agai
 that asks AetherSDR for the TX slice is refused, and the switch is remembered for each radio over a
 reconnect and a restart.
 
+## An RTL-SDR on the panadapter (prototype)
+
+A TCI radio sends no spectrum, so a second receiver can give one. The gold line at the bottom of
+the VFO flag, **Add RTL-SDR for panadapter**, or **Tools > RTL-SDR Panadapter...**, opens the
+settings. They are kept for each radio model, as the server names it. Once it is chosen the line
+names the receiver, or says what is wrong, with an X that ends it.
+
+- **Which dongle:** one in this computer, or one that another computer shares with `rtl_tcp`. It
+  cannot be a radio tab of its own at the same time.
+- **On its own antenna** it is tuned to the radio's frequency, a little to the side so that its own
+  carrier is off the screen, and again only when the view leaves what it receives.
+- **On the radio's antenna through a directional coupler** it is tuned the same way. The settings
+  give the attenuation to the dongle, which is added to the levels on the pan. The picture waits while
+  the radio transmits, but that protects nothing: of 100 W, a 20 dB coupler can pass 1 W, and about
+  10 mW can destroy a dongle, so it needs a transmit/receive switch too. **Not tried on a radio.**
+- **On the radio's IF output** it stays at the IF while the radio tunes. The settings give the IF
+  frequency, whether the IF is reversed, and how far from it the dial lies in each mode. The picture
+  waits while the radio transmits. **Not tried on a radio yet.**
+- Nothing it hears is played, measured or decoded. Transmit is not affected: the operator listens
+  on the radio. `RadioCapabilities::panSpectrumSource` offers the line and says what is on the pan;
+  the adaptive receive filter does not run on it.
+- Below 24 MHz the dongle samples its antenna input directly, which a V3 needs for HF.
+- `rtl_tcp` has no password and sends 16 bits for every sample: 4 Mbit/s for the narrowest view.
+- When the picture ends the pan is cleared. A receiver that had worked is tried again ten times.
+
+`RtlPanFeed` does this. It reads the dongle with the device classes and the spectrum code of the
+RTL-SDR backend, on its own thread, and does not touch `RtlSdrBackend`. `RtlPanGeometry` is the
+arithmetic for both connections.
+
 ## Not there yet
 
 - **Spectrum.** TCI has it only as raw IQ, which neither server sends. The pan is empty
@@ -107,6 +136,7 @@ reconnect and a restart.
 
 ## Tests
 
-`tci_client_protocol_test` and `tci_client_backend_test`. Neither opens a socket: the greetings
+`tci_client_protocol_test` and `tci_client_backend_test`, and `rtl_pan_feed_test` for the RTL-SDR on the
+panadapter. None opens a socket or a dongle: the greetings
 of the two servers are fed in through an injected `TciTransport`. To try it without a radio:
 `tcid -m 1 --audio dummy`, then connect to `127.0.0.1:50002`.

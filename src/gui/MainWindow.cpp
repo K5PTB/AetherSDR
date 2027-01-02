@@ -7944,9 +7944,11 @@ void MainWindow::syncNoSpectrumNotice(bool connected)
     if (!m_panStack) {
         return;
     }
+    // Where the pan can borrow one, the line under the VFO flag says so instead.
+    const bool card = noSpectrum && !m_radioModel.backendCapabilities().panSpectrumSource;
     for (auto* applet : m_panStack->allApplets()) {
         if (applet && applet->spectrumWidget()) {
-            applet->spectrumWidget()->setNoSpectrumNotice(noSpectrum ? without->reason : QString());
+            applet->spectrumWidget()->setNoSpectrumNotice(card ? without->reason : QString());
         }
     }
 }
@@ -8311,6 +8313,8 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
     // fact about a connected radio, a text value rather than a control.
     m_radioManufacturer = connected ? caps.manufacturer : QString();
     refreshRadioIdentityLabels();
+
+    clearEndedPanSpectrum(connected, caps);
 
     // The compact status stack gives PA temperature priority whenever the
     // active backend declares it. Flex also publishes a PACURRENT meter, but

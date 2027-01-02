@@ -1,0 +1,80 @@
+#pragma once
+
+#include <QMap>
+#include <QString>
+#include <QVariantMap>
+
+#include <algorithm>
+#include <cmath>
+
+namespace AetherSDR::rtl {
+
+// An RTL-SDR that gives another radio's pan its spectrum: which dongle, and what it is
+// connected to.
+struct RtlPanSetup {
+    enum class Tap {
+        Antenna,                   // an antenna: it tunes where the radio tunes
+        Coupler,                   // the radio's antenna line, through a directional coupler: likewise
+        IfOutput,                  // the radio's IF: it stays there while the radio tunes
+    };
+
+    QString serial;                // a USB dongle, or
+    QString host;                  // an rtl_tcp server
+    quint16 port = 1234;
+    quint32 rateHz = 1'000'000;
+    int gainDb = 24;
+    int ppm = 0;
+    Tap tap = Tap::Antenna;
+    // Coupler only: what it takes off on the way to the dongle, and the picture gets back.
+    double couplerLossDb = 20.0;
+    // IfOutput only. The dial frequency arrives at ifHz + the offset of the mode; with
+    // `inverted` a higher frequency on the air is a lower one in the IF.
+    double ifHz = 0.0;
+    bool inverted = false;
+    QMap<QString, int> ifOffsetHz;
+
+    // Of the sample rate, each side of the middle; beyond it images fold in.
+    static constexpr double kUsable = 0.45;
+
+    bool operator==(const RtlPanSetup&) const = default;
+
+    [[nodiscard]] bool valid() const
+    {
+        return serial.isEmpty() != host.isEmpty() && port != 0 && rateHz >= 225'001 && rateHz <= 3'000'000
+            && std::abs(ppm) <= 1000 && std::abs(gainDb) <= 100
+            && (tap != Tap::Coupler || (std::isfinite(couplerLossDb) && couplerLossDb >= 0.0 && couplerLossDb <= 80.0))
+            && (tap != Tap::IfOutput || (std::isfinite(ifHz) && ifHz >= 100'000.0 && ifHz <= 1.7e9));
+    }
+    [[nodiscard]] QVariantMap toMap() const
+    {
+        QVariantMap offsets;
+        for (auto it = ifOffsetHz.cbegin(); it != ifOffsetHz.cend(); ++it) { offsets.insert(it.key(), it.value()); }
+        return {{QStringLiteral("serial"), serial}, {QStringLiteral("host"), host}, {QStringLiteral("port"), port},
+                {QStringLiteral("rateHz"), rateHz}, {QStringLiteral("gainDb"), gainDb}, {QStringLiteral("ppm"), ppm},
+                {QStringLiteral("tap"), tap == Tap::IfOutput ? QStringLiteral("if")
+                                         : tap == Tap::Coupler ? QStringLiteral("coupler") : QStringLiteral("antenna")},
+                {QStringLiteral("couplerLossDb"), couplerLossDb},
+                {QStringLiteral("ifHz"), ifHz}, {QStringLiteral("inverted"), inverted},
+                {QStringLiteral("ifOffsetHz"), offsets}};
+    }
+    static RtlPanSetup fromMap(const QVariantMap& m)
+    {
+        RtlPanSetup s;
+        s.serial = m.value(QStringLiteral("serial")).toString().trimmed();
+        s.host = m.value(QStringLiteral("host")).toString().trimmed();
+        s.port = static_cast<quint16>(std::clamp(m.value(QStringLiteral("port"), 1234).toInt(), 0, 65535));
+        s.rateHz = m.value(QStringLiteral("rateHz"), s.rateHz).toUInt();
+        s.gainDb = m.value(QStringLiteral("gainDb"), s.gainDb).toInt();
+        s.ppm = m.value(QStringLiteral("ppm")).toInt();
+        const QString tap = m.value(QStringLiteral("tap")).toString();
+        s.tap = tap == QLatin1String("if") ? Tap::IfOutput : tap == QLatin1String("coupler") ? Tap::Coupler : Tap::Antenna;
+        s.couplerLossDb = m.value(QStringLiteral("couplerLossDb"), s.couplerLossDb).toDouble();
+        s.ifHz = m.value(QStringLiteral("ifHz")).toDouble();
+        s.inverted = m.value(QStringLiteral("inverted")).toBool();
+        const QVariantMap offsets = m.value(QStringLiteral("ifOffsetHz")).toMap();
+        for (auto it = offsets.cbegin(); it != offsets.cend(); ++it) { s.ifOffsetHz.insert(it.key(), it.value().toInt()); }
+        return s;
+    }
+};
+
+}  // namespace AetherSDR::rtl

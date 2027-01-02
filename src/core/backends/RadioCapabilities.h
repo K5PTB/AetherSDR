@@ -410,6 +410,18 @@ struct PanWithoutSpectrum {
     QString reason;                // shown to the operator, translated
 };
 
+// Engaged by a radio without a spectrum whose pan can show that of a second receiver. It is a
+// guide to activity only: nothing measured in it may set the radio.
+struct PanSpectrumSource {
+    QString kind;                  // what can be added, as in "RTL-SDR"
+    QString name;                  // the chosen one; empty = none
+    bool live = false;             // its picture is on the pan
+    QString status;                // chosen and not live: why, in a few words, translated
+    QString detail;                // more about the chosen one, translated
+
+    bool operator==(const PanSpectrumSource&) const = default;
+};
+
 // Engaged by a one-slice radio whose TX button is AetherSDR's own transmit switch
 // (IRadioBackend::requestOperatorTxSwitch): off, the backend reports the slice as not the
 // TX slice and refuses every key from this client. The radio itself is not changed.
@@ -462,6 +474,8 @@ struct RadioCapabilities {
 
     // See PanWithoutSpectrum. Absent = spectrum frames will arrive.
     std::optional<PanWithoutSpectrum> panWithoutSpectrum;
+    // See PanSpectrumSource. Absent = the pan shows this radio's own spectrum or none.
+    std::optional<PanSpectrumSource> panSpectrumSource;
 
     // What this radio's panadapter span and vertical axis are made of, as two
     // per-feature records (#5262 M2). ABSENT MEANS "no backend has been read",

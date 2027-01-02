@@ -386,6 +386,10 @@ Q_SIGNALS:
     // pick was refused rather than offering invented ANT1/ANT2
     // (AntennaChoiceGate.h). MainWindow announces it.
     void antennaChoiceRefused(bool tx);
+    // The line under the flag of a radio without a spectrum (RadioCapabilities::panSpectrumSource):
+    // choose the receiver whose picture the pan shows, or end it.
+    void spectrumSourceRequested();
+    void spectrumSourceStopRequested();
     void autoSqlMarginDbChanged(int dB);
     // Emitted when the wheel tunes by step so MainWindow can apply the shared
     // tuning/reveal policy.
@@ -559,6 +563,13 @@ private:
     // Frequency / meter
     QLabel* m_freqLabel{nullptr};
     QLabel* m_captureStatusLabel{nullptr};
+    void buildSpectrumSourceRow();
+    void updateSpectrumSourceRow();
+    void fitSpectrumSourceText(const QString& offer);
+    int m_spectrumSourcePx{0};
+    QWidget* m_spectrumSourceRow{nullptr};
+    QPushButton* m_spectrumSourceBtn{nullptr};
+    QPushButton* m_spectrumSourceStopBtn{nullptr};
     QLineEdit* m_freqEdit{nullptr};
     QStackedWidget* m_freqStack{nullptr};
     QLabel* m_dbmLabel{nullptr};

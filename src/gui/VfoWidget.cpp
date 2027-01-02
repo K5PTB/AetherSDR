@@ -1789,6 +1789,9 @@ void VfoWidget::buildUI()
     buildTabContent();
     root->addWidget(m_tabStack);
 
+    buildSpectrumSourceRow();
+    root->addWidget(m_spectrumSourceRow);
+
     // Accessible names for VoiceOver / screen reader support (#870, #3288)
     const QStringList tabA11yNames = {
         tr("Audio settings"),
@@ -3618,6 +3621,98 @@ void VfoWidget::deactivateTabButton(int closedTab)
     }
 }
 
+void VfoWidget::buildSpectrumSourceRow()
+{
+    m_spectrumSourceRow = new QWidget;
+    m_spectrumSourceRow->setObjectName(QStringLiteral("spectrumSourceRow"));
+    m_spectrumSourceRow->setAttribute(Qt::WA_TranslucentBackground);
+    auto* row = new QHBoxLayout(m_spectrumSourceRow);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(2);
+
+    const auto button = [this, row](const char* name, int stretch) {
+        auto* b = new QPushButton;
+        b->setObjectName(QString::fromLatin1(name));
+        b->setFlat(true);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setFocusPolicy(Qt::TabFocus);
+        b->setAutoDefault(false);
+        row->addWidget(b, stretch);
+        return b;
+    };
+    m_spectrumSourceBtn = button("spectrumSourceButton", 1);
+    m_spectrumSourceBtn->setMinimumWidth(0);
+    m_spectrumSourceBtn->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_spectrumSourceStopBtn = button("spectrumSourceStopButton", 0);
+    m_spectrumSourceStopBtn->setText(QStringLiteral("\u2715"));
+    m_spectrumSourceStopBtn->setFixedWidth(18);
+    connect(m_spectrumSourceBtn, &QPushButton::clicked, this, [this] {
+        emit spectrumSourceRequested();
+    });
+    connect(m_spectrumSourceStopBtn, &QPushButton::clicked, this, &VfoWidget::spectrumSourceStopRequested);
+    m_spectrumSourceRow->hide();
+}
+
+// The largest text with which the offer still fits across the flag.
+void VfoWidget::fitSpectrumSourceText(const QString& offer)
+{
+    QFont font = m_spectrumSourceBtn->font();
+    font.setBold(true);
+    int px = 24;
+    for (; px > 10; --px) {
+        font.setPixelSize(px);
+        if (QFontMetrics(font).horizontalAdvance(offer) <= m_expandedWidth - 14) { break; }
+    }
+    if (px == m_spectrumSourcePx) { return; }
+    m_spectrumSourcePx = px;
+    for (QPushButton* b : {m_spectrumSourceBtn, m_spectrumSourceStopBtn}) {
+        b->setFixedHeight(px + 6);
+        AetherSDR::ThemeManager::instance().applyStyleSheet(b, QStringLiteral(
+            "QPushButton { color: {{color.vfoFlag.keyAmberInk}}; font-size: %1px; font-weight: bold; text-align: left;"
+            " background: transparent; border: none; padding: 0; margin: 0; }"
+            "QPushButton:hover, QPushButton:focus { color: {{color.vfoFlag.inkHot}}; }").arg(px));
+    }
+}
+
+void VfoWidget::updateSpectrumSourceRow()
+{
+    if (!m_spectrumSourceRow) { return; }      // still being built
+    std::optional<PanSpectrumSource> source;
+    if (m_radioModel && m_radioModel->isConnected()) {
+        source = m_radioModel->backendCapabilities().panSpectrumSource;
+    }
+    if (source) {
+        const QString offer = tr("Add %1 for panadapter").arg(source->kind);
+        fitSpectrumSourceText(offer);
+        const bool chosen = !source->name.isEmpty();
+        const QString text = !chosen ? offer
+            : QStringLiteral("%1: %2").arg(source->kind, source->live ? source->name : source->status);
+        QString tip = !chosen
+            ? tr("This radio sends no spectrum. Show that of a second receiver instead. Audio, tuning and transmit "
+                 "stay with your radio.")
+            : source->live ? tr("The spectrum comes from a second receiver. Audio, S-meter and transmit are your "
+                                "radio's: listen on the frequency before you transmit. Click to change it.")
+                           : QStringLiteral("%1: %2").arg(source->name, source->status);
+        if (chosen && !source->detail.isEmpty()) { tip += QLatin1Char(' ') + source->detail; }
+        if (chosen && source->live) { tip = source->name + QStringLiteral(". ") + tip; }
+        m_spectrumSourceStopBtn->setToolTip(tr("Disconnect this %1").arg(source->kind));
+        m_spectrumSourceStopBtn->setAccessibleName(tr("Disconnect the panadapter's %1").arg(source->kind));
+        const int room = m_expandedWidth - 12 - (chosen ? m_spectrumSourceStopBtn->width() + 2 : 0);
+        m_spectrumSourceBtn->ensurePolished();
+        m_spectrumSourceBtn->setText(m_spectrumSourceBtn->fontMetrics()
+            .elidedText(text, Qt::ElideRight, room).replace(QLatin1Char('&'), QStringLiteral("&&")));
+        m_spectrumSourceBtn->setToolTip(tip);
+        m_spectrumSourceBtn->setAccessibleName(text);
+        m_spectrumSourceBtn->setAccessibleDescription(tip);
+        m_spectrumSourceStopBtn->setVisible(chosen);
+    }
+    const bool show = source.has_value() && !m_collapsed;
+    if (m_spectrumSourceRow->isHidden() == show) {
+        m_spectrumSourceRow->setVisible(show);
+        relayoutToCurrentContent();
+    }
+}
+
 void VfoWidget::setCollapsed(bool collapsed)
 {
     if (m_collapsed == collapsed) return;
@@ -3743,6 +3838,7 @@ void VfoWidget::setCollapsed(bool collapsed)
         syncFromSlice();
     }
 
+    updateSpectrumSourceRow();                 // it may have come or gone meanwhile
     // Re-evaluate the extremes labels strip: hidden while collapsed, restored on
     // expand (it's a parent-child, not auto-managed by the loops above).
     pushSmartMtrOptions();
@@ -4310,6 +4406,7 @@ void VfoWidget::updateFrequencyGeometry()
     if (!m_collapsed) {
         setMinimumWidth(m_expandedWidth);
         setMaximumWidth(m_expandedWidth);
+        updateSpectrumSourceRow();
         relayoutToCurrentContent();
     }
 }
@@ -7925,6 +8022,7 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         disconnect(m_radioModel, &RadioModel::connectionStateChanged, this, &VfoWidget::updateCwAutoTuneControls);
         disconnect(m_radioModel, &RadioModel::capabilitiesChanged, this, &VfoWidget::updateCwAutoTuneControls);
         disconnect(m_radioModel, &RadioModel::cwAutoTuneIntentChanged, this, &VfoWidget::updateCwAutoTuneControls);
+        disconnect(m_radioModel, &RadioModel::connectionStateChanged, this, &VfoWidget::updateSpectrumSourceRow);
         disconnect(m_radioModel, &RadioModel::slotOccupancyChanged, this, &VfoWidget::updateCwAutoTuneControls);
         releaseTransmitFrequencyCheck();
         disconnect(m_radioModel, &RadioModel::connectionStateChanged, this, &VfoWidget::updateDspParameterResetControls);
@@ -7962,6 +8060,8 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         connect(m_radioModel, &RadioModel::connectionStateChanged, this, &VfoWidget::updateCwAutoTuneControls);
         connect(m_radioModel, &RadioModel::capabilitiesChanged, this, &VfoWidget::updateCwAutoTuneControls);
         connect(m_radioModel, &RadioModel::cwAutoTuneIntentChanged, this, &VfoWidget::updateCwAutoTuneControls);
+        connect(m_radioModel, &RadioModel::connectionStateChanged, this, &VfoWidget::updateSpectrumSourceRow);
+        connect(m_radioModel, &RadioModel::capabilitiesChanged, this, &VfoWidget::updateSpectrumSourceRow);
         connect(m_radioModel, &RadioModel::slotOccupancyChanged, this, &VfoWidget::updateCwAutoTuneControls);
         connect(m_radioModel, &RadioModel::connectionStateChanged,
                 this, &VfoWidget::updateDspParameterResetControls);
@@ -7974,6 +8074,7 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         connect(m_radioModel, &RadioModel::slotOccupancyChanged,
                 this, &VfoWidget::updateDspParameterResetControls);
     }
+    updateSpectrumSourceRow();
     updateDspParameterResetControls();
     m_receiveFilterControl = m_radioModel && m_radioModel->isConnected()
         ? m_radioModel->backendCapabilities().receiveFilterControl : std::nullopt;

@@ -2984,6 +2984,14 @@ if(AETHER_BACKEND_RTL)
     set_tests_properties(rtl_capture_worker_slow_device_test PROPERTIES
         TIMEOUT 60 ENVIRONMENT "AETHER_TEST_RTL_CALLBACK_DELAY_MS=30")
 
+    # A dongle beside another radio (RtlPanFeed): the injected device, no USB.
+    add_executable(rtl_pan_feed_test tests/rtl_pan_feed_test.cpp)
+    target_include_directories(rtl_pan_feed_test PRIVATE src tests)
+    target_link_libraries(rtl_pan_feed_test PRIVATE aethercore Qt6::Core Qt6::Test)
+    set_target_properties(rtl_pan_feed_test PROPERTIES AUTOMOC ON)
+    add_test(NAME rtl_pan_feed_test COMMAND rtl_pan_feed_test)
+    set_tests_properties(rtl_pan_feed_test PROPERTIES TIMEOUT 60)
+
     # Independent AX25/Bell202 CU8 fixture through actual RTL worker and model.
     # USB device operations are injected; no sockets, USB enumeration or RF.
     add_executable(rtl_aprs_receive_test tests/rtl_aprs_receive_test.cpp)
@@ -14415,6 +14423,38 @@ target_link_libraries(vfo_dsp_launcher_width_test PRIVATE
 add_test(NAME vfo_dsp_launcher_width_test
          COMMAND vfo_dsp_launcher_width_test)
 set_tests_properties(vfo_dsp_launcher_width_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The VFO flag's line that offers a second receiver for the panadapter of a radio without
+# a spectrum. Same socket-free build as the launcher-width test above.
+add_executable(vfo_spectrum_source_row_test
+    tests/vfo_spectrum_source_row_test.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
+    src/gui/FrequencyEntryParser.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
+    $<TARGET_OBJECTS:aether_test_slice_color_manager>
+    $<TARGET_OBJECTS:aether_test_slice_label>
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
+    src/gui/SmartMtrConfig.cpp
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
+)
+target_include_directories(vfo_spectrum_source_row_test PRIVATE src)
+target_link_libraries(vfo_spectrum_source_row_test PRIVATE
+    aethercore Qt6::Widgets Qt6::Test
+)
+add_test(NAME vfo_spectrum_source_row_test
+         COMMAND vfo_spectrum_source_row_test)
+set_tests_properties(vfo_spectrum_source_row_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The VFO DSP tab's RTTY Mark/Shift ◀ ▶ and label scroll stay inside the app's

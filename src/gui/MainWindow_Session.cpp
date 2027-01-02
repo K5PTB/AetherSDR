@@ -61,6 +61,7 @@
 #include "DaxIqApplet.h"
 #include "TciApplet.h"
 #include "PanadapterStack.h"
+#include "RtlPanadapterDialog.h"
 #include "PanSpanControlGate.h"
 #include "PanSliceTitle.h"
 #include "workspace/WorkspaceController.h"
@@ -90,6 +91,7 @@
 #include <QUrl>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include "core/LogManager.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -782,6 +784,13 @@ void MainWindow::wireDiscovery()
             m_connPanel, &ConnectionPanel::onRadioUpdated);
     connect(&m_rtlDiscovery, &RtlSdrDiscovery::radioLost,
             m_connPanel, &ConnectionPanel::onRadioLost);
+    const auto rtlSeen = [this](const RadioInfo& info) {
+        m_rtlDongles.insert(info.serial, info.name.isEmpty() ? info.model : info.name);
+    };
+    connect(&m_rtlDiscovery, &RtlSdrDiscovery::radioDiscovered, this, rtlSeen);
+    connect(&m_rtlDiscovery, &RtlSdrDiscovery::radioUpdated, this, rtlSeen);
+    connect(&m_rtlDiscovery, &RtlSdrDiscovery::radioLost, this,
+            [this](const QString& serial) { m_rtlDongles.remove(serial); });
     if (RtlSdrDiscovery::isAvailable()) {
         m_rtlDiscovery.start();
     }
@@ -4025,6 +4034,74 @@ void MainWindow::createPansSequentially(const QString& layoutId, int total,
         }, false);
     if (dispatched == AetherSDR::ReceiveDispatch::Unsupported && current()) {
         showPanadapterSliceCapacityMessage();
+    }
+}
+
+// {"models": {"<radio model>": <RtlPanSetup>}}: an IF output belongs to the kind of radio, and
+// one TCI address can have another radio behind it tomorrow.
+static constexpr auto kRtlPanadapterKey = "RtlPanadapter";
+
+static QString rtlPanadapterModel(const RadioCapabilities& caps)
+{
+    return caps.model.trimmed().isEmpty() ? QStringLiteral("TCI") : caps.model.trimmed();
+}
+
+bool MainWindow::rtlPanadapterOffered() const
+{
+    return m_radioModel.isConnected() && m_radioModel.backendCapabilities().panSpectrumSource.has_value();
+}
+
+void MainWindow::showRtlPanadapterDialog()
+{
+    if (!rtlPanadapterOffered()) {
+        return;
+    }
+    const RadioCapabilities caps = m_radioModel.backendCapabilities();
+    const QString model = rtlPanadapterModel(caps);
+    if (m_rtlPanadapterDialog) {
+        m_rtlPanadapterDialog->close();
+    }
+    const QJsonObject saved = QJsonDocument::fromJson(
+        AppSettings::instance().value(QString::fromLatin1(kRtlPanadapterKey)).toString().toUtf8()).object();
+    auto* dialog = new RtlPanadapterDialog(model, m_rtlDongles,
+        saved.value(QStringLiteral("models")).toObject().value(model).toObject().toVariantMap(), this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    m_rtlPanadapterDialog = dialog;
+    connect(dialog, &RtlPanadapterDialog::chosen, this, [this, model](const QVariantMap& setup) {
+        auto& settings = AppSettings::instance();
+        QJsonObject doc = QJsonDocument::fromJson(
+            settings.value(QString::fromLatin1(kRtlPanadapterKey)).toString().toUtf8()).object();
+        QJsonObject models = doc.value(QStringLiteral("models")).toObject();
+        models.insert(model, QJsonObject::fromVariantMap(setup));
+        doc.insert(QStringLiteral("models"), models);
+        settings.setValue(QString::fromLatin1(kRtlPanadapterKey),
+                          QString::fromUtf8(QJsonDocument(doc).toJson(QJsonDocument::Compact)));
+        settings.save();
+        // Another radio may have been connected while the dialog was open.
+        if (rtlPanadapterOffered() && rtlPanadapterModel(m_radioModel.backendCapabilities()) == model) {
+            m_radioModel.invokeBackendExtension(QStringLiteral("tci"), QStringLiteral("rtl.show"), 0, setup);
+        }
+    });
+    dialog->show();
+}
+
+void MainWindow::stopRtlPanadapter()
+{
+    m_radioModel.invokeBackendExtension(QStringLiteral("tci"), QStringLiteral("rtl.hide"), 0);
+}
+
+void MainWindow::clearEndedPanSpectrum(bool connected, const RadioCapabilities& caps)
+{
+    const bool live = connected && caps.panSpectrumSource && caps.panSpectrumSource->live;
+    const bool ended = m_borrowedSpectrumLive && !live;
+    m_borrowedSpectrumLive = live;
+    if (!ended || !m_panStack) {
+        return;
+    }
+    for (auto* applet : m_panStack->allApplets()) {
+        if (applet && applet->spectrumWidget()) {
+            applet->spectrumWidget()->clearDisplay();
+        }
     }
 }
 

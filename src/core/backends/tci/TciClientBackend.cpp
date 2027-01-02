@@ -107,6 +107,13 @@ TciClientBackend::TciClientBackend(QObject* parent, TciTransportFactory transpor
         connect(&timer, &QTimer::timeout, this, slot);
     };
     once(m_connectTimer, kConnectTimeoutMs, &TciClientBackend::onConnectTimeout);
+    m_rtl.onAir = [this] { return m_radioTx || m_txIntent || m_tuneIntent; };
+    connect(&m_rtl, &rtl::RtlPanFeed::changed, this, [this] {
+        if (m_connected) { emit capabilitiesChanged(); }
+    });
+    connect(&m_rtl, &rtl::RtlPanFeed::frameReady, this, [this](const QByteArray& bins, const SpectrumCoverage& coverage) {
+        if (m_connected) { emit spectrumFrameReady(0, bins, coverage); }
+    });
     once(m_filterFormWait, kFilterFormWaitMs, &TciClientBackend::flushFilterForNewMode);
     once(m_keyConfirm, kKeyConfirmMs, &TciClientBackend::onKeyConfirmTimeout);
     once(m_cwRefusalWait, kCwRefusalWaitMs, &TciClientBackend::onCwRefusalWait);
@@ -268,8 +275,23 @@ RadioCapabilities TciClientBackend::capabilities() const
     c.hasAgcThreshold = false;
     c.sliceAudioControl = SliceAudioControl{};  // requestSliceAudio() is not implemented
 
-    c.panWithoutSpectrum = PanWithoutSpectrum{
-        tr("The TCI server sends audio and settings only. Tuning, mode and audio work as usual.")};
+    c.extensionNamespaces << QStringLiteral("tci");
+    if (rtl::RtlPanFeed::available()) {
+        QString detail = m_rtl.detail();
+        if (m_rtl.live()) {
+            detail = m_rtl.setup().tap == rtl::RtlPanSetup::Tap::IfOutput
+                ? tr("It is connected to this radio's IF output.")
+                : m_rtl.setup().tap == rtl::RtlPanSetup::Tap::Coupler
+                ? tr("It is connected to this radio's antenna through a directional coupler.")
+                : tr("It has its own antenna, and shows what that one hears.");
+        }
+        c.panSpectrumSource = PanSpectrumSource{QStringLiteral("RTL-SDR"), m_rtl.name(), m_rtl.live(),
+                                                m_rtl.status(), detail};
+    }
+    if (!m_rtl.live()) {
+        c.panWithoutSpectrum = PanWithoutSpectrum{
+            tr("The TCI server sends audio and settings only. Tuning, mode and audio work as usual.")};
+    }
     c.squelchControl = RadioCapabilities::SquelchControl{(m_offered & kHasSquelch) != 0, (m_offered & kHasSquelchLevel) != 0};
     c.hasRadioDialLock = (m_offered & kHasLock) != 0;
     if (m_offered & kHasVolume) {
@@ -286,7 +308,7 @@ RadioCapabilities TciClientBackend::capabilities() const
     c.panDisplayControl = display;
     c.panViewHold = RadioCapabilities::PanViewHold{1.0};
     c.radioOwnsDbmScale = false;
-    c.panAmplitude = PanAmplitudeModel{/*calibratedDbm*/ false, /*binsAbsolute*/ false,
+    c.panAmplitude = PanAmplitudeModel{/*calibratedDbm*/ false, /*binsAbsolute*/ m_rtl.live(),
                                        /*clientPersistsDbmRange*/ false};
     ReceiveDspControl dsp;
     dsp.modes = offeredModes();
@@ -414,6 +436,7 @@ void TciClientBackend::teardown(const QString& reason)
     m_connected = false;
     m_phase = Phase::Idle;
     m_connectTimer.stop();
+    m_rtl.stop();
     clearRequests();
     if (m_link) {
         m_link->disconnect(this);
@@ -695,6 +718,7 @@ void TciClientBackend::onReceiverCommand(const Command& c)
         if (name.isEmpty() || name.size() > 16) { return; }
         m_server.mode = name;
         if (m_modeReq.asked() && m_modeReq.asked()->toLower() == name) { m_modeReq.confirm(); }
+        showWhereTheRadioIs();                 // in an IF, the dial's place depends on the mode
         if (m_modeReq.pending()) { return; }
         publishMode();
         if (m_filterForNewMode) {
@@ -782,6 +806,13 @@ QStringList TciClientBackend::offeredModes() const
     return out;
 }
 
+void TciClientBackend::showWhereTheRadioIs()
+{
+    if (!m_connected || !m_server.freq) { return; }
+    const auto dial = static_cast<double>(*m_server.freq);
+    m_rtl.setView({dial, m_viewCenterHz, viewWidthHz(), modeName()});
+}
+
 void TciClientBackend::publishPan()
 {
     if (!m_connected || !m_server.freq) { return; }
@@ -792,6 +823,7 @@ void TciClientBackend::publishPan()
         m_viewDialHz = dial;
         if (std::abs(dial - m_viewCenterHz) > viewWidthHz() / 2.0) { m_viewCenterHz = dial; }
     }
+    showWhereTheRadioIs();
     emit panCenterBandwidthChanged(panId(), m_viewCenterHz / 1.0e6, viewWidthHz() / 1.0e6);
 }
 
@@ -1652,8 +1684,30 @@ void TciClientBackend::onTuneReported(bool on)
     publishTune(on);
 }
 
-void TciClientBackend::invokeExtension(const QString& ns, const QString& verb, quint64 requestId, const QVariant&)
+void TciClientBackend::showRtl(const QVariantMap& setup, quint64 requestId)
 {
+    const rtl::RtlPanSetup chosen = rtl::RtlPanSetup::fromMap(setup);
+    if (!m_connected || !rtl::RtlPanFeed::available() || !chosen.valid()) {
+        const QString refusal = tr("The RTL-SDR for the panadapter is not set up.");
+        if (requestId != 0) { emit extensionError(requestId, refusal); }
+        emit configurationWarning(refusal);
+        return;
+    }
+    m_rtl.start(chosen);
+    if (requestId != 0) { emit extensionResult(requestId, true); }
+}
+
+void TciClientBackend::invokeExtension(const QString& ns, const QString& verb, quint64 requestId, const QVariant& arg)
+{
+    if (ns == QLatin1String("tci") && verb == QLatin1String("rtl.show")) {
+        showRtl(arg.toMap(), requestId);
+        return;
+    }
+    if (ns == QLatin1String("tci") && verb == QLatin1String("rtl.hide")) {
+        m_rtl.stop();
+        if (requestId != 0) { emit extensionResult(requestId, true); }
+        return;
+    }
     if (requestId != 0) { emit extensionError(requestId, QStringLiteral("tci: no extension '%1.%2'").arg(ns, verb)); }
 }
 

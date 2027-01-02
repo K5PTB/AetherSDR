@@ -1,0 +1,249 @@
+// An RTL-SDR that gives another radio's pan its spectrum (RtlPanFeed):
+//  - a signal is drawn at its frequency on the air, from an antenna and from an IF output,
+//    upright or reversed, in every mode's offset;
+//  - the dongle moves only when it has to, and its own carrier stays off the screen;
+//  - what is wired to the radio shows nothing while it transmits, an antenna goes on;
+//  - a dongle that stops is told, tried again, and never leaves its reader running.
+#include "RtlInjectedDevice.h"
+#include "core/backends/rtl/RtlPanCapture.h"
+#include "core/backends/rtl/RtlPanFeed.h"
+
+#include <QCoreApplication>
+#include <QSignalSpy>
+#include <QtTest>
+
+#include <cmath>
+#include <cstring>
+
+using namespace AetherSDR;
+using namespace AetherSDR::rtl;
+using AetherSDR::test::DeviceState;
+using AetherSDR::test::InjectedDevice;
+using Tap = RtlPanSetup::Tap;
+
+namespace AetherSDR::rtl {
+struct RtlPanFeedTestAccess {
+    static void start(RtlPanFeed& feed, const RtlPanSetup& setup, std::shared_ptr<DeviceState> state)
+    {
+        feed.m_setup = setup;
+        feed.m_chosen = true;
+        state->holdReadback = false;
+        feed.begin(std::make_unique<RtlPanFeed::Capture>(std::make_unique<InjectedDevice>(std::move(state)),
+                                                         RtlCaptureTransaction::Hardware{}));
+    }
+    static void frame(RtlPanFeed& feed, const QByteArray& bins, double centerHz, double rateHz)
+    {
+        feed.onFrame(bins, centerHz, rateHz);
+    }
+    static bool retrying(const RtlPanFeed& feed) { return feed.m_retryTimer.isActive(); }
+};
+}
+
+namespace {
+
+constexpr int kBins = 1000;
+constexpr double kRate = 1.0e6;                // 1 kHz a bin
+
+RtlPanSetup antenna()
+{
+    RtlPanSetup s;
+    s.serial = QStringLiteral("1");
+    return s;
+}
+RtlPanSetup ifOutput(double ifHz, bool inverted = false)
+{
+    RtlPanSetup s = antenna();
+    s.tap = Tap::IfOutput;
+    s.ifHz = ifHz;
+    s.inverted = inverted;
+    return s;
+}
+QByteArray carrierAt(double offsetHz)
+{
+    QVector<float> bins(kBins, -100.0f);
+    bins[kBins / 2 + static_cast<int>(std::lround(offsetHz / (kRate / kBins)))] = -20.0f;
+    return QByteArray(reinterpret_cast<const char*>(bins.constData()), bins.size() * 4);
+}
+// The frequency of the strongest bin across the view.
+double peakHz(const QByteArray& bins, const RtlPanView& v)
+{
+    const auto n = static_cast<int>(bins.size() / 4);
+    QVector<float> f(n);
+    std::memcpy(f.data(), bins.constData(), static_cast<std::size_t>(bins.size()));
+    const auto at = std::max_element(f.cbegin(), f.cend()) - f.cbegin();
+    return v.centerHz - v.widthHz / 2.0 + (static_cast<double>(at) + 0.5) * v.widthHz / n;
+}
+
+}  // namespace
+
+class RtlPanFeedTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void antennaShowsASignalWhereItIs()
+    {
+        const RtlPanView v{50.313e6, 50.313e6, 100.0e3, QStringLiteral("USB")};
+        SpectrumCoverage whole;
+        const auto seen = RtlPanFeed::acrossView(antenna(), v, carrierAt(-180.0e3), 50.500e6, kRate, &whole);
+        QCOMPARE(static_cast<int>(seen.size() / 4), 100);
+        QVERIFY(std::abs(peakHz(seen, v) - 50.320e6) <= 1000.0);
+        QVERIFY(whole.valid());
+        QVERIFY(std::abs(whole.lowMhz - 50.05) < 0.002 && std::abs(whole.highMhz - 50.95) < 0.002);
+        // A spectrum from where the dongle was before is no picture of this view.
+        QVERIFY(RtlPanFeed::acrossView(antenna(), v, carrierAt(0), 144.0e6, kRate, nullptr).isEmpty());
+    }
+
+    // The level at the radio's antenna, whatever the coupler took off on the way.
+    void couplerLossIsGivenBack()
+    {
+        RtlPanSetup s = antenna();
+        s.tap = Tap::Coupler;
+        s.couplerLossDb = 23.5;
+        QVERIFY(s.valid());
+        QCOMPARE(RtlPanSetup::fromMap(s.toMap()), s);
+        const RtlPanView v{14.074e6, 14.074e6, 100.0e3, QStringLiteral("USB")};
+        SpectrumCoverage whole;
+        const auto seen = RtlPanFeed::acrossView(s, v, carrierAt(-97.0e3), 14.174e6, kRate, &whole);
+        QVERIFY(std::abs(peakHz(seen, v) - 14.077e6) <= 1000.0);
+        const auto strongest = [](const QByteArray& bins) {
+            QVector<float> f(bins.size() / 4);
+            std::memcpy(f.data(), bins.constData(), static_cast<std::size_t>(bins.size()));
+            return *std::max_element(f.cbegin(), f.cend());
+        };
+        QCOMPARE(strongest(seen), 3.5f);       // -20 as the dongle has it
+        QCOMPARE(strongest(whole.bins), 3.5f);
+        s.couplerLossDb = -1.0;
+        QVERIFY(!s.valid());
+    }
+
+    void ifOutputPlacesASignalByTheDial()
+    {
+        // 3 kHz above the dial, which is at the IF plus the offset of the mode.
+        for (const bool inverted : {false, true}) {
+            RtlPanSetup s = ifOutput(10.7e6, inverted);
+            s.ifOffsetHz = {{QStringLiteral("USB"), 2000}, {QStringLiteral("LSB"), -2000}};
+            for (const auto& [mode, offset] : {std::pair{"USB", 2000.0}, {"DIGU", 2000.0}, {"LSB", -2000.0}, {"CW", 0.0}}) {
+                const RtlPanView v{14.074e6, 14.074e6, 40.0e3, QString::fromLatin1(mode)};
+                const double at = offset + (inverted ? -3000.0 : 3000.0);
+                // The dongle is 100 kHz above the IF.
+                const auto seen = RtlPanFeed::acrossView(s, v, carrierAt(at - 100.0e3), 10.8e6, kRate, nullptr);
+                QVERIFY(!seen.isEmpty());
+                QVERIFY2(std::abs(peakHz(seen, v) - 14.077e6) <= 1000.0, mode);
+            }
+        }
+    }
+
+    void dongleMovesOnlyWhenItMust()
+    {
+        RtlPanView v{50.313e6, 50.313e6, 48.0e3, QStringLiteral("USB")};
+        const auto at = RtlPanGeometry::tune(antenna(), v, {});
+        QVERIFY(at);
+        const auto clear = [&](std::uint32_t center) {
+            const double off = std::abs(center - v.centerHz);
+            return off >= 24.0e3 + RtlPanGeometry::kDcGuardHz && off + 24.0e3 <= 450.0e3;
+        };
+        QVERIFY(clear(*at));
+        v.dialHz = v.centerHz = 50.400e6;
+        QCOMPARE(RtlPanGeometry::tune(antenna(), v, at), at);
+        v.dialHz = v.centerHz = 52.525e6;
+        const auto moved = RtlPanGeometry::tune(antenna(), v, at);
+        QVERIFY(moved && moved != at && clear(*moved));
+
+        // On an IF output the radio does the tuning.
+        const auto parked = RtlPanGeometry::tune(ifOutput(10.7e6), v, {});
+        v.dialHz = v.centerHz = 7.074e6;
+        QCOMPARE(RtlPanGeometry::tune(ifOutput(10.7e6), v, parked), parked);
+        QVERIFY(std::abs(*parked - 10.7e6) < 450.0e3);
+
+        v.dialHz = v.centerHz = 2.4e9;
+        QVERIFY(!RtlPanGeometry::tune(antenna(), v, {}));
+    }
+
+    void setupSurvivesSaving()
+    {
+        RtlPanSetup s = ifOutput(8.215e6, true);
+        s.ifOffsetHz = {{QStringLiteral("CW"), -600}};
+        s.ppm = -3;
+        QCOMPARE(RtlPanSetup::fromMap(s.toMap()), s);
+        QVERIFY(s.valid());
+        s.ifHz = 0.0;
+        QVERIFY(!s.valid());
+        QVERIFY(!RtlPanSetup{}.valid());       // no receiver chosen
+    }
+
+    void transmitHidesWhatIsWiredToTheRadio()
+    {
+        for (const Tap tap : {Tap::Antenna, Tap::Coupler, Tap::IfOutput}) {
+            RtlPanFeed feed;
+            QSignalSpy frames(&feed, &RtlPanFeed::frameReady);
+            auto state = std::make_shared<DeviceState>();
+            feed.setView({14.074e6, 14.074e6, 40.0e3, QStringLiteral("USB")});
+            bool onAir = false;
+            feed.onAir = [&onAir] { return onAir; };
+            RtlPanSetup setup = ifOutput(14.074e6);
+            setup.tap = tap;
+            RtlPanFeedTestAccess::start(feed, setup, state);
+            const auto frame = [&feed] { RtlPanFeedTestAccess::frame(feed, carrierAt(0), 14.174e6, kRate); };
+            frame();
+            QCOMPARE(frames.count(), 1);
+            QVERIFY(feed.live());
+            onAir = true;
+            frame();
+            onAir = false;
+            frame();                           // the end of it is still on its way
+            QCOMPARE(frames.count(), tap == Tap::Antenna ? 3 : 1);
+            QTest::qWait(RtlPanFeed::kAfterTransmitMs + 50);
+            frame();
+            QCOMPARE(frames.count(), tap == Tap::Antenna ? 4 : 2);
+            feed.stop();
+            QVERIFY(state->destroyed);
+        }
+    }
+
+    void realSamplesBecomeFramesAndARetuneIsApplied()
+    {
+        RtlPanFeed feed;
+        QSignalSpy frames(&feed, &RtlPanFeed::frameReady);
+        auto state = std::make_shared<DeviceState>();
+        feed.setView({50.313e6, 50.313e6, 48.0e3, QStringLiteral("USB")});
+        RtlPanFeedTestAccess::start(feed, antenna(), state);
+        QVERIFY(QTest::qWaitFor([&] { state->block(); return frames.count() >= 2; }, 10000));
+        QVERIFY(feed.live());
+        QCOMPARE(state->hardware.sampleRateHz, 1'000'000u);
+        QCOMPARE(state->hardware.directSampling, 0);
+        const auto before = state->hardware.centerHz;
+
+        // Down to HF: another place, and the way a dongle without an upconverter hears it.
+        feed.setView({14.074e6, 14.074e6, 48.0e3, QStringLiteral("USB")});
+        frames.clear();
+        QVERIFY(QTest::qWaitFor([&] { state->block(); return frames.count() >= 1; }, 10000));
+        QVERIFY(state->hardware.centerHz != before && state->hardware.centerHz < 15'000'000u);
+        QCOMPARE(state->hardware.directSampling, 2);
+        feed.stop();
+        QVERIFY(state->destroyed);
+        QVERIFY(feed.name().isEmpty() && feed.status().isEmpty() && !feed.live());
+    }
+
+    void aDongleThatRefusesIsToldAndOneThatWorkedIsTriedAgain()
+    {
+        for (const bool worked : {false, true}) {
+            RtlPanFeed feed;
+            auto state = std::make_shared<DeviceState>();
+            feed.setView({50.313e6, 50.313e6, 48.0e3, QStringLiteral("USB")});
+            if (!worked) { state->failWriteAt = 1; }
+            RtlPanFeedTestAccess::start(feed, antenna(), state);
+            if (worked) {
+                QVERIFY(QTest::qWaitFor([&] { state->block(); return feed.live(); }, 10000));
+                state->failWriteAt = state->writes + 1;
+                feed.setView({144.2e6, 144.2e6, 48.0e3, QStringLiteral("USB")});
+            }
+            QTRY_VERIFY(state->destroyed);
+            QVERIFY(!feed.live());
+            QVERIFY(!feed.status().isEmpty() && !feed.detail().isEmpty());
+            QCOMPARE(RtlPanFeedTestAccess::retrying(feed), worked);
+        }
+    }
+};
+
+QTEST_GUILESS_MAIN(RtlPanFeedTest)
+#include "rtl_pan_feed_test.moc"

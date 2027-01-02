@@ -638,6 +638,22 @@ private slots:
         }
     }
 
+    // The dongle itself is rtl_pan_feed_test's; here, that the radio offers it and that a
+    // setup nobody finished starts nothing.
+    void aSecondReceiverIsOfferedForThePan()
+    {
+        if (!rtl::RtlPanFeed::available()) { QSKIP("built without librtlsdr"); }
+        Session r(kTcid);
+        QVERIFY(r.connectNow());
+        const PanSpectrumSource offered = *r.backend.capabilities().panSpectrumSource;
+        QVERIFY(!offered.kind.isEmpty() && offered.name.isEmpty() && !offered.live);
+        r.warnings.clear();
+        r.backend.invokeExtension(QStringLiteral("tci"), QStringLiteral("rtl.show"), 0, QVariantMap{});
+        QCOMPARE(r.warnings.count(), 1);
+        QCOMPARE(*r.backend.capabilities().panSpectrumSource, offered);
+        QVERIFY(r.sent().isEmpty());
+    }
+
     void lostServerIsAnErrorThenSilence()
     {
         Session r(kTcid, 300);
