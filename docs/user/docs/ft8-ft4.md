@@ -102,6 +102,8 @@ Set the power at the radio as for any digital mode, then use **Pwr** at the bott
 3. Set the **CQ:** box to **CQ: First** to answer the first station that calls you. With **CQ: None** you choose the caller yourself.
 4. Click **Call CQ**. It turns on **Enable TX**, which is red while transmit is enabled.
 
+One click is one contact. **Call CQ** stays lit while you call and through the contact, and goes dark as your last message starts: transmitting stops after it. Click again for the next contact. To stop earlier, click the lit button; a message on the air finishes.
+
 To call only some stations, choose or type a word in the field beside **Call CQ** first: `POTA` sends `CQ POTA`. It can be 1 to 4 letters or 3 digits. A new word joins the list, which you can edit on the **Transmit** page of the settings. The field is empty again when you close the window. It is off for a callsign such as `PJ4/K1ABC`, which leaves no room for one.
 
 The message goes out in your own time slots: the even ones or the odd ones. The **TX even** button shows which, and a click changes it to **TX odd**. **Hold TX** keeps your transmit offset where it is when you pick a station.
@@ -123,8 +125,10 @@ These buttons let a decode turn on **Enable TX** later. Nothing else does.
 | Button | What it waits for |
 |--------|-------------------|
 | **Reply** | A call to you from the station in **DX Call**, once |
-| **DX Call** | A CQ from the station in **DX Call** |
 | **Pounce** | A CQ, chosen as the **CQ:** box says |
+| **DX Call** | A CQ from the station in **DX Call** |
+
+**Pounce** stays lit through the contact it starts and goes dark as your last message starts. Click it while it is lit to stop.
 
 With **CQ: New Ones**, **Pounce** answers only a CQ colored as a new call on this band or a new DXCC entity. **Alt+B** chooses it and turns **Pounce** on or off, like **Best S+P** in WSJT-X. Without a log every station is new.
 
