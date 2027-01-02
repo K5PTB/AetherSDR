@@ -84,6 +84,18 @@ public:
         if (m_waterfallSetupResent || !commands.isEmpty()) {
             return fail("Kiwi family acquired Web-888 replay behavior");
         }
+
+        // No audio will ever come on a waterfall-only connection, so a row is what makes it
+        // Connected. With both streams a row must not: the audio is still awaited.
+        for (const bool only : {false, true}) {
+            cleanupSockets();
+            setWaterfallOnly(only);
+            m_state = State::Connecting;
+            handleWaterfallFrame(QByteArray("W/F ", 4) + QByteArray(12, '\0') + QByteArray(1024, '\x40'));
+            if ((m_state == State::Connected) != only) {
+                return fail("a waterfall row did not decide the state as the chosen streams require");
+            }
+        }
         return true;
     }
 

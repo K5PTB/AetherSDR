@@ -136,6 +136,9 @@ public slots:
     void setWaterfallRateOverride(int rate);
     void setAudioActive(bool active);
     void setDecodeAudioWhenInactive(bool decode);
+    // Before connecting: open the waterfall stream alone, so the receiver sends no audio.
+    // Connected then means that waterfall rows arrive.
+    void setWaterfallOnly(bool on) { m_waterfallOnly = on; }
     // C-QUAM AM stereo (#176): while on and the tracked mode is AM/SAM, the
     // Kiwi is asked for raw IQ (mod=iq) and decoded here by CquamDsp.
     void setCquamEnabled(bool enabled);
@@ -297,6 +300,7 @@ private:
     void handleSocketError(const QString& detail, bool transportEstablished);
     void handleStatusPreflightFinished(QNetworkReply* reply);
     void openWebSockets();
+    void openSoundSocket(const QString& soundUrl, const QString& origin);
     bool retryWithSecureWebSocket(bool transportEstablished);
 #endif
 
@@ -328,6 +332,7 @@ private:
     bool m_userDisconnecting{false};
     bool m_secureWebSocket{false};
     bool m_secureWebSocketRetryAttempted{false};
+    bool m_waterfallOnly{false};
     bool m_soundSocketConnected{false};
     bool m_waterfallSocketConnected{false};
     bool m_monitorMode{false};

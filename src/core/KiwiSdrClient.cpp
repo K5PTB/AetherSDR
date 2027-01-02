@@ -830,6 +830,77 @@ void KiwiSdrClient::openWebSockets()
     traceConnectionInfo(scheme, socketPort, sessionIdText, origin,
                         soundUrl, waterfallUrl);
 
+    if (!m_waterfallOnly) { openSoundSocket(soundUrl, origin); }
+
+    m_waterfallSocket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
+    connect(m_waterfallSocket, &QWebSocket::connected, this, [this]() {
+        m_waterfallSocketConnected = true;
+        sendWaterfallSetupCommands();
+        if (m_waterfallOnly) {
+            m_keepaliveTimer->start();
+            m_audioReadyTimer->start();
+        }
+    });
+    connect(m_waterfallSocket, &QWebSocket::textMessageReceived,
+            this, [this](const QString& text) {
+        handleTextMessage(StreamKind::Waterfall, text);
+    });
+    connect(m_waterfallSocket, &QWebSocket::binaryMessageReceived,
+            this, [this](const QByteArray& frame) {
+        handleBinaryMessage(StreamKind::Waterfall, frame);
+    });
+    connect(m_waterfallSocket, &QWebSocket::disconnected, this, [this]() {
+        const int closeCode = m_waterfallSocket
+            ? static_cast<int>(m_waterfallSocket->closeCode())
+            : -1;
+        const QString closeReason =
+            m_waterfallSocket ? m_waterfallSocket->closeReason() : QString();
+        qCInfo(lcKiwiSdr).noquote()
+            << "KiwiSDR W/F closed"
+            << QStringLiteral("endpoint=%1").arg(logEndpoint())
+            << "code=" << closeCode
+            << "reason=" << closeReason;
+        traceClose(StreamKind::Waterfall, closeCode, closeReason);
+        if (!m_userDisconnecting) {
+            if (m_monitorMode
+                || m_state == State::Waiting
+                || m_state == State::Camping
+                || m_state == State::Busy
+                || m_state == State::CampDisconnected) {
+                return;
+            }
+            if (retryWithSecureWebSocket(m_waterfallSocketConnected)) {
+                return;
+            }
+            const QString detail = tr("KiwiSDR waterfall connection closed.");
+            const bool wasConnected = m_state == State::Connected;
+            setState(State::Error, detail);
+            cleanupSockets();
+            if (wasConnected) {
+                emit recoverableDisconnect(detail);
+            }
+        }
+    });
+    connect(m_waterfallSocket, &QWebSocket::errorOccurred, this,
+            [this](QAbstractSocket::SocketError) {
+                const QString error = m_waterfallSocket
+                    ? m_waterfallSocket->errorString()
+                    : QString();
+                handleSocketError(error.isEmpty()
+                                      ? tr("KiwiSDR waterfall socket error.")
+                                      : tr("KiwiSDR waterfall socket error: %1")
+                                            .arg(error),
+                                  m_waterfallSocketConnected);
+            });
+    qCInfo(lcKiwiSdr).noquote()
+        << "KiwiSDR W/F URL"
+        << QStringLiteral("endpoint=%1").arg(logEndpoint())
+        << waterfallUrl;
+    m_waterfallSocket->open(kiwiWebSocketRequest(waterfallUrl, origin));
+}
+
+void KiwiSdrClient::openSoundSocket(const QString& soundUrl, const QString& origin)
+{
     m_soundSocket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
     connect(m_soundSocket, &QWebSocket::connected, this, [this]() {
         m_soundSocketConnected = true;
@@ -904,68 +975,6 @@ void KiwiSdrClient::openWebSockets()
         << QStringLiteral("endpoint=%1").arg(logEndpoint())
         << soundUrl;
     m_soundSocket->open(kiwiWebSocketRequest(soundUrl, origin));
-
-    m_waterfallSocket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
-    connect(m_waterfallSocket, &QWebSocket::connected, this, [this]() {
-        m_waterfallSocketConnected = true;
-        sendWaterfallSetupCommands();
-    });
-    connect(m_waterfallSocket, &QWebSocket::textMessageReceived,
-            this, [this](const QString& text) {
-        handleTextMessage(StreamKind::Waterfall, text);
-    });
-    connect(m_waterfallSocket, &QWebSocket::binaryMessageReceived,
-            this, [this](const QByteArray& frame) {
-        handleBinaryMessage(StreamKind::Waterfall, frame);
-    });
-    connect(m_waterfallSocket, &QWebSocket::disconnected, this, [this]() {
-        const int closeCode = m_waterfallSocket
-            ? static_cast<int>(m_waterfallSocket->closeCode())
-            : -1;
-        const QString closeReason =
-            m_waterfallSocket ? m_waterfallSocket->closeReason() : QString();
-        qCInfo(lcKiwiSdr).noquote()
-            << "KiwiSDR W/F closed"
-            << QStringLiteral("endpoint=%1").arg(logEndpoint())
-            << "code=" << closeCode
-            << "reason=" << closeReason;
-        traceClose(StreamKind::Waterfall, closeCode, closeReason);
-        if (!m_userDisconnecting) {
-            if (m_monitorMode
-                || m_state == State::Waiting
-                || m_state == State::Camping
-                || m_state == State::Busy
-                || m_state == State::CampDisconnected) {
-                return;
-            }
-            if (retryWithSecureWebSocket(m_waterfallSocketConnected)) {
-                return;
-            }
-            const QString detail = tr("KiwiSDR waterfall connection closed.");
-            const bool wasConnected = m_state == State::Connected;
-            setState(State::Error, detail);
-            cleanupSockets();
-            if (wasConnected) {
-                emit recoverableDisconnect(detail);
-            }
-        }
-    });
-    connect(m_waterfallSocket, &QWebSocket::errorOccurred, this,
-            [this](QAbstractSocket::SocketError) {
-                const QString error = m_waterfallSocket
-                    ? m_waterfallSocket->errorString()
-                    : QString();
-                handleSocketError(error.isEmpty()
-                                      ? tr("KiwiSDR waterfall socket error.")
-                                      : tr("KiwiSDR waterfall socket error: %1")
-                                            .arg(error),
-                                  m_waterfallSocketConnected);
-            });
-    qCInfo(lcKiwiSdr).noquote()
-        << "KiwiSDR W/F URL"
-        << QStringLiteral("endpoint=%1").arg(logEndpoint())
-        << waterfallUrl;
-    m_waterfallSocket->open(kiwiWebSocketRequest(waterfallUrl, origin));
 }
 #endif
 
@@ -2368,6 +2377,9 @@ void KiwiSdrClient::handleWaterfallFrame(const QByteArray& frame)
             frame, effectiveWaterfallZoomCap()).binsDbm;
     if (rawBins.isEmpty()) {
         return;
+    }
+    if (m_waterfallOnly) {
+        markSoundAudioReady();                 // no audio will come: this is the proof instead
     }
     if (updateWaterfallFftBins(rawBins.size())) {
         return;
