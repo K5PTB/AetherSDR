@@ -58,8 +58,9 @@ it; a server that has only the volume leaves the mute button greyed.
 ## Not there yet
 
 - **Spectrum.** TCI has it only as raw IQ, which neither server sends. The pan is empty
-  and says so (`RadioCapabilities::panWithoutSpectrum`). Zoom works on it (5 kHz to 4 MHz,
-  centred on the dial) as a view only, to click-tune along the band plan; nothing is sent.
+  and says so (`RadioCapabilities::panWithoutSpectrum`). It can be zoomed (5 kHz to 4 MHz)
+  and dragged, to click-tune along the band plan; nothing of that is sent. The view moves by
+  itself only when the radio is tuned outside it.
 - Transmit, and with it power, TUNE, CW text and split.
 - APF.
 - A level for NB, NR and ANF, and the manual notch's frequency: TCI 2.1 has only the

@@ -21,6 +21,7 @@ namespace {
 // A view with nothing behind it can be any width: from a few signals to the whole of a band.
 constexpr double kViewMinHz = 5000.0;
 constexpr double kViewMaxHz = 4.0e6;
+constexpr double kViewHighestHz = 1.0e12;      // a transverter's dial, and then some
 constexpr double kPanFloorDbm = -130.0;
 constexpr double kPanCeilingDbm = -30.0;
 
@@ -226,11 +227,12 @@ RadioCapabilities TciClientBackend::capabilities() const
         c.radioSetupControl = mute ? RadioSetupControl{{RadioSetupField::LineoutGain, RadioSetupField::LineoutMute}}
                                    : RadioSetupControl{{RadioSetupField::LineoutGain}};
     }
-    // Only the width of the client's own view (requestPanDisplay); nothing about it reaches the server.
+    // Only the client's own view (requestPanDisplay); nothing about it reaches the server.
     PanDisplayControl display;
     display.fields = {PanDisplayField::Geometry};
-    display.geometry = {PanGeometryComponent::Bandwidth};
+    display.geometry = {PanGeometryComponent::Center, PanGeometryComponent::Bandwidth};
     c.panDisplayControl = display;
+    c.panViewHold = RadioCapabilities::PanViewHold{1.0};
     c.radioOwnsDbmScale = false;
     c.panAmplitude = PanAmplitudeModel{/*calibratedDbm*/ false, /*binsAbsolute*/ false,
                                        /*clientPersistsDbmRange*/ false};
@@ -355,6 +357,7 @@ void TciClientBackend::teardown(const QString& reason)
         m_link.clear();
     }
     m_server = {};
+    m_viewCenterHz = m_viewDialHz = 0.0;       // the next session starts on its dial
     for (const Offset which : {Offset::Rit, Offset::Xit}) {
         OffsetState& o = offset(which);
         o.request.clear();
@@ -637,8 +640,24 @@ void TciClientBackend::publishPan()
 {
     if (!m_connected || !m_server.freq) { return; }
     const auto dial = static_cast<double>(*m_server.freq);
-    // Never below 0 Hz: a wide view on a low band is narrower until the dial moves up.
-    emit panCenterBandwidthChanged(panId(), dial / 1.0e6, std::min(m_viewHz, 2.0 * dial) / 1.0e6);
+    // The view is the operator's. It moves by itself only when the radio is tuned to where it
+    // does not reach, so that the dial can always be found again.
+    if (dial != m_viewDialHz) {
+        m_viewDialHz = dial;
+        if (std::abs(dial - m_viewCenterHz) > viewWidthHz() / 2.0) { m_viewCenterHz = dial; }
+    }
+    emit panCenterBandwidthChanged(panId(), m_viewCenterHz / 1.0e6, viewWidthHz() / 1.0e6);
+}
+
+double TciClientBackend::viewWidthHz() const
+{
+    // Never below 0 Hz: a wide view on a low band is narrower until it moves up.
+    return std::min(m_viewHz, 2.0 * m_viewCenterHz);
+}
+
+void TciClientBackend::moveView(double hz)
+{
+    if (std::isfinite(hz) && hz > 0.0) { m_viewCenterHz = std::clamp(hz, kViewMinHz / 2.0, kViewHighestHz); }
 }
 
 // Each of these is the undo of what the UI shows, so while a request is still open they say
@@ -852,18 +871,18 @@ ReceiveDispatch TciClientBackend::requestPanDisplay(const QString& pan, const QS
     if (!m_connected || pan != panId() || !request.valid() || (current && !current())) {
         return ReceiveDispatch::Unsupported;
     }
-    // A zoom at the pointer brings a centre too; the view stays on the dial.
-    if (const auto& width = std::get<PanGeometryRequest>(request.value).bandwidthMhz) {
-        m_viewHz = std::clamp(*width * 1.0e6, kViewMinHz, kViewMaxHz);
-    }
-    // After RadioModel's own optimistic write, which has the centre that was asked for.
+    const auto& geometry = std::get<PanGeometryRequest>(request.value);
+    if (geometry.bandwidthMhz) { m_viewHz = std::clamp(*geometry.bandwidthMhz * 1.0e6, kViewMinHz, kViewMaxHz); }
+    if (geometry.centerMhz) { moveView(*geometry.centerMhz * 1.0e6); }
+    // After RadioModel's own optimistic write, which has what was asked for, not what it became.
     QMetaObject::invokeMethod(this, [this] { publishPan(); }, Qt::QueuedConnection);
     return ReceiveDispatch::Dispatched;
 }
 
-void TciClientBackend::setPanCenter(const QString&, double, PanCenterIntent)
+void TciClientBackend::setPanCenter(const QString& pan, double hz, PanCenterIntent)
 {
-    // The pan is centred on the dial, and dragging it must not retune the radio.
+    if (!m_connected || pan != panId()) { return; }
+    moveView(hz);                              // the radio stays where it is
     publishPan();
 }
 

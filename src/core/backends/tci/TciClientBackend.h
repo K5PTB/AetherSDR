@@ -61,8 +61,8 @@ public:
     void setSliceMode(int sliceId, const QString& mode) override;
     void setSliceFilter(int sliceId, int lowHz, int highHz) override;
     void setSliceAgc(int sliceId, const QString& mode, int thresholdDb) override;
-    // The view of the empty pan is the client's own: a width zooms it, a centre is dropped (it
-    // stays on the dial), and neither is ever sent or retunes.
+    // The view of the empty pan is the client's own: a width zooms it and a centre moves it.
+    // Neither is ever sent or retunes.
     ReceiveDispatch requestPanDisplay(const QString& panId, const QString& clientHandle,
                                       const PanDisplayRequest& request,
                                       const RadioControlCompletion& completion = {},
@@ -96,6 +96,8 @@ private:
     // The server's value again, undoing what the UI showed. Nothing while a request for
     // that control is still open.
     void publishPan();
+    [[nodiscard]] double viewWidthHz() const;
+    void moveView(double hz);
     void publishFrequency();
     void publishMode();
     void publishAgc();
@@ -171,6 +173,8 @@ private:
     Phase m_phase = Phase::Idle;
     bool m_connected = false;
     double m_viewHz = 48000.0;                 // the empty pan's width; kept over a reconnect
+    double m_viewCenterHz = 0.0;
+    double m_viewDialHz = 0.0;                 // the dial the view was last checked against
     QPointer<TciClientLink> m_link;
     QTimer m_connectTimer;
     ServerState m_server;
