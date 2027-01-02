@@ -103,17 +103,18 @@ names the receiver, or says what is wrong, with an X that ends it.
 - **On its own antenna** it is tuned to the radio's frequency, a little to the side so that its own
   carrier is off the screen, and again only when the view leaves what it receives.
 - **On the radio's antenna through a directional coupler** it is tuned the same way. The settings
-  give the attenuation to the dongle, which is added to the levels on the pan. The picture waits while
-  the radio transmits, but that protects nothing: of 100 W, a 20 dB coupler can pass 1 W, and about
+  give the attenuation to the dongle, which is added to the levels on the pan. Of 100 W, a 20 dB coupler can pass 1 W, and about
   10 mW can destroy a dongle, so it needs a transmit/receive switch too. **Not tried on a radio.**
 - **On the radio's IF output** it stays at the IF while the radio tunes. The settings give the IF
   frequency, whether the IF is reversed, and how far from it the dial lies in each mode, and
-  an adjustment of the level when the tap is weaker or stronger than the antenna. The picture
-  waits while the radio transmits. **Not tried on a radio yet.**
+  an adjustment of the level when the tap is weaker or stronger than the antenna. **Not tried on a radio yet.**
   `RtlIfOutputs.h` lists the published IF of a few radios, which the settings start with.
 - Nothing it hears is played, measured or decoded. Transmit is not affected: the operator listens
   on the radio. `RadioCapabilities::panSpectrumSource` offers the line and says what is on the pan;
   the adaptive receive filter does not run on it.
+- While the radio transmits the spectrum goes on. The waterfall does too, all of it, with **Show TX in
+  Waterfall** on (Radio Setup > Transmit, kept for each radio), and waits with it off. TCI itself
+  sends no spectrum of the transmission, so without a second receiver there is nothing to show.
 - Below 24 MHz the dongle samples its antenna input directly, which a V3 needs for HF.
 - `rtl_tcp` has no password and sends 16 bits for every sample: 4 Mbit/s for the narrowest view.
 - When the picture ends the pan is cleared. A receiver that had worked is tried again ten times.
@@ -121,8 +122,8 @@ names the receiver, or says what is wrong, with an X that ends it.
 ### Protecting the dongle
 
 An RTL-SDR is made for signals far below a microwatt. About 10 mW (+10 dBm) at its input can destroy
-it; this is a rule of thumb, not a figure of its maker. Nothing AetherSDR does protects it: a picture
-that waits while the radio transmits is only a picture.
+it; this is a rule of thumb, not a figure of its maker. Nothing AetherSDR does protects it, also
+when the picture waits while the radio transmits.
 
 | Transmitter | Into the dongle through a 20 dB coupler |
 |---|---|

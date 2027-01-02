@@ -1237,6 +1237,10 @@ public:
     }
     void setTransmitting(bool tx);
     void setShowTxInWaterfall(bool on) { m_showTxInWaterfall = on; }
+    // The spectrum is a second receiver's (RadioCapabilities::panSpectrumSource), which hears
+    // the band on while the radio transmits. With "Show TX in Waterfall" on all of it goes on,
+    // not only what lies in the transmit filter; off, the waterfall waits.
+    void setSecondReceiverSpectrum(bool on) { m_secondReceiverSpectrum = on; }
     void setHasTxSlice(bool has) { m_hasTxSlice = has; }
     void setTxWaterfallSlice(double freqMhz, int filterLowHz, int filterHighHz,
                              bool xitOn, int xitFreq);
@@ -2526,6 +2530,7 @@ private:
     bool m_singleClickTune{false};
     QPoint m_clickPressPos;        // for single-click-to-tune drag threshold
     bool   m_spotClickConsumed{false}; // suppress release-to-tune after spot click (#530)
+    bool m_secondReceiverSpectrum{false};
     bool m_showTxInWaterfall{false};  // default matches radio default (off)
     bool m_hasTxSlice{false};  // true if this pan contains the TX slice
     bool m_txWaterfallSliceValid{false};

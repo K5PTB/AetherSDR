@@ -8314,7 +8314,7 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
     m_radioManufacturer = connected ? caps.manufacturer : QString();
     refreshRadioIdentityLabels();
 
-    clearEndedPanSpectrum(connected, caps);
+    syncPanSpectrumSource(connected, caps);
 
     // The compact status stack gives PA temperature priority whenever the
     // active backend declares it. Flex also publishes a PACURRENT meter, but

@@ -9219,7 +9219,8 @@ void SpectrumWidget::setTransmitting(bool tx)
         m_hasNativeWaterfall = false;  // wait for native tiles to resume
         m_wfPrevTimecode   = 0;
         m_wfPrevTimecodeMs = 0;
-        m_txEndMs = QDateTime::currentMSecsSinceEpoch(); // post-TX blanking (#2117)
+        // Post-TX blanking (#2117): this radio's receiver settles, a second one need not.
+        m_txEndMs = m_secondReceiverSpectrum && m_showTxInWaterfall ? 0 : QDateTime::currentMSecsSinceEpoch();
         resetWfBlankerState();                            // forget stale TX-era blanker rows
         // Drop the FFT trace's client-side EMA so the first clean RX frame is
         // taken raw instead of weighted against TX-contaminated history. During
@@ -9321,6 +9322,7 @@ bool SpectrumWidget::txWaterfallMaskRange(double& lowMhz, double& highMhz) const
 
 bool SpectrumWidget::txWaterfallAffectsThisPan() const
 {
+    if (m_secondReceiverSpectrum) { return !m_showTxInWaterfall; }
     double txLowMhz = 0.0;
     double txHighMhz = 0.0;
     if (!txWaterfallMaskRange(txLowMhz, txHighMhz))

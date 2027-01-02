@@ -18,8 +18,11 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QSize>
 #include <QString>
+#include <QVector>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -54,6 +57,10 @@ struct TxMaskTestAccess {
         }
         return -1;
     }
+    static QVector<float> trace(const SpectrumWidget& w) { return w.m_bins; }
+    // Without a window to draw in the widget never makes its waterfall.
+    static void makeWaterfall(SpectrumWidget& w) { w.resetCurrentWaterfallRowsForSize({800, 200}, {800, 400}); }
+    static int newestRow(const SpectrumWidget& w) { return w.m_wfWriteRow; }
     // Puts the widget in the state a held mouse button on a filter edge creates,
     // without synthesising the whole gesture: the guard reads exactly this.
     static void beginFilterDrag(SpectrumWidget& w)
@@ -209,6 +216,37 @@ int main(int argc, char** argv)
           "the other slice's overlay takes its echo during the drag");
     TxMaskTestAccess::endFilterDrag(*spectrum);
     QCoreApplication::processEvents();
+
+    // A second receiver's spectrum (RadioCapabilities::panSpectrumSource) hears the band on while
+    // the radio transmits: with "Show TX in Waterfall" all of it goes on, without it it waits.
+    TxMaskTestAccess::makeWaterfall(*spectrum);
+    const auto rowMovesIt = [spectrum](float level) {
+        const int before = TxMaskTestAccess::newestRow(*spectrum);
+        // Tile intensity, which is what this pan takes: near 0 is black.
+        QVector<float> row(1024, 0.0f);
+        std::fill(row.begin() + 900, row.end(), level);          // far from the transmit filter
+        spectrum->updateWaterfallRow(row, 14.025, 14.075, 0, true);
+        return before != TxMaskTestAccess::newestRow(*spectrum);
+    };
+    check(rowMovesIt(118.0f), "baseline: a row moves the waterfall while receiving");
+    spectrum->setSecondReceiverSpectrum(true);
+    spectrum->setShowTxInWaterfall(false);
+    spectrum->setTransmitting(true);
+    check(!rowMovesIt(120.0f), "second receiver: the waterfall waits while the radio transmits");
+    const auto lineMoves = [spectrum](float level) {
+        const QVector<float> before = TxMaskTestAccess::trace(*spectrum);
+        spectrum->updateSpectrum(QVector<float>(1024, level));
+        return before != TxMaskTestAccess::trace(*spectrum);
+    };
+    check(lineMoves(-90.0f), "second receiver: the spectrum line goes on, as a Flex's does");
+    spectrum->setShowTxInWaterfall(true);
+    check(rowMovesIt(122.0f), "second receiver: with the option on the whole row is drawn");
+    spectrum->setTransmitting(false);
+    check(rowMovesIt(124.0f), "second receiver: and there is no gap after the transmission");
+    spectrum->setSecondReceiverSpectrum(false);
+    spectrum->setTransmitting(true);
+    check(!rowMovesIt(126.0f), "the radio's own spectrum still keeps its native rows out");
+    spectrum->setTransmitting(false);
 
     std::printf(failures == 0 ? "PASSED\n" : "FAILED (%d failures)\n", failures);
 

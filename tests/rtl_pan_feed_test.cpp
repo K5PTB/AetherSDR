@@ -2,7 +2,6 @@
 //  - a signal is drawn at its frequency on the air, from an antenna and from an IF output,
 //    upright or reversed, in every mode's offset;
 //  - the dongle moves only when it has to, and its own carrier stays off the screen;
-//  - what is wired to the radio shows nothing while it transmits, an antenna goes on;
 //  - a dongle that stops is told, tried again, and never leaves its reader running.
 #include "RtlInjectedDevice.h"
 #include "core/RtlIfOutputs.h"
@@ -31,10 +30,6 @@ struct RtlPanFeedTestAccess {
         state->holdReadback = false;
         feed.begin(std::make_unique<RtlPanFeed::Capture>(std::make_unique<InjectedDevice>(std::move(state)),
                                                          RtlCaptureTransaction::Hardware{}));
-    }
-    static void frame(RtlPanFeed& feed, const QByteArray& bins, double centerHz, double rateHz)
-    {
-        feed.onFrame(bins, centerHz, rateHz);
     }
     static bool retrying(const RtlPanFeed& feed) { return feed.m_retryTimer.isActive(); }
 };
@@ -189,35 +184,6 @@ private slots:
         s.ifHz = 0.0;
         QVERIFY(!s.valid());
         QVERIFY(!RtlPanSetup{}.valid());       // no receiver chosen
-    }
-
-    void transmitHidesWhatIsWiredToTheRadio()
-    {
-        for (const Tap tap : {Tap::Antenna, Tap::Coupler, Tap::IfOutput}) {
-            RtlPanFeed feed;
-            QSignalSpy frames(&feed, &RtlPanFeed::frameReady);
-            auto state = std::make_shared<DeviceState>();
-            feed.setView({14.074e6, 14.074e6, 40.0e3, QStringLiteral("USB")});
-            bool onAir = false;
-            feed.onAir = [&onAir] { return onAir; };
-            RtlPanSetup setup = ifOutput(14.074e6);
-            setup.tap = tap;
-            RtlPanFeedTestAccess::start(feed, setup, state);
-            const auto frame = [&feed] { RtlPanFeedTestAccess::frame(feed, carrierAt(0), 14.174e6, kRate); };
-            frame();
-            QCOMPARE(frames.count(), 1);
-            QVERIFY(feed.live());
-            onAir = true;
-            frame();
-            onAir = false;
-            frame();                           // the end of it is still on its way
-            QCOMPARE(frames.count(), tap == Tap::Antenna ? 3 : 1);
-            QTest::qWait(RtlPanFeed::kAfterTransmitMs + 50);
-            frame();
-            QCOMPARE(frames.count(), tap == Tap::Antenna ? 4 : 2);
-            feed.stop();
-            QVERIFY(state->destroyed);
-        }
     }
 
     void realSamplesBecomeFramesAndARetuneIsApplied()

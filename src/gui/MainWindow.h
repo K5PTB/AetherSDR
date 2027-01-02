@@ -1382,8 +1382,9 @@ private:
     [[nodiscard]] bool rtlPanadapterOffered() const;
     void showRtlPanadapterDialog();
     void stopRtlPanadapter();
-    // The last picture of a receiver that is gone must not stand there as if it were live.
-    void clearEndedPanSpectrum(bool connected, const RadioCapabilities& caps);
+    // Tells the pans whose spectrum they show. The last picture of a receiver that is gone must
+    // not stand there as if it were live.
+    void syncPanSpectrumSource(bool connected, const RadioCapabilities& caps);
     bool m_borrowedSpectrumLive{false};
     QPointer<RtlPanadapterDialog> m_rtlPanadapterDialog;
     QMap<QString, QString> m_rtlDongles;       // USB ones plugged in now: serial, name

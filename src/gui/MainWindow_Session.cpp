@@ -4090,17 +4090,18 @@ void MainWindow::stopRtlPanadapter()
     m_radioModel.invokeBackendExtension(QStringLiteral("tci"), QStringLiteral("rtl.hide"), 0);
 }
 
-void MainWindow::clearEndedPanSpectrum(bool connected, const RadioCapabilities& caps)
+void MainWindow::syncPanSpectrumSource(bool connected, const RadioCapabilities& caps)
 {
     const bool live = connected && caps.panSpectrumSource && caps.panSpectrumSource->live;
     const bool ended = m_borrowedSpectrumLive && !live;
     m_borrowedSpectrumLive = live;
-    if (!ended || !m_panStack) {
+    if (!m_panStack) {
         return;
     }
     for (auto* applet : m_panStack->allApplets()) {
         if (applet && applet->spectrumWidget()) {
-            applet->spectrumWidget()->clearDisplay();
+            applet->spectrumWidget()->setSecondReceiverSpectrum(live);
+            if (ended) { applet->spectrumWidget()->clearDisplay(); }
         }
     }
 }

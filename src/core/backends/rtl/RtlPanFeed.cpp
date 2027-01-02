@@ -243,10 +243,6 @@ void RtlPanFeed::setView(const RtlPanView& view)
 
 void RtlPanFeed::onFrame(const QByteArray& frame, double centerHz, double rateHz)
 {
-    if (m_setup.tap != RtlPanSetup::Tap::Antenna) {
-        if (onAir && onAir()) { m_sinceAir.start(); }
-        if (m_sinceAir.isValid() && m_sinceAir.elapsed() < kAfterTransmitMs) { return; }
-    }
     SpectrumCoverage whole;
     const QByteArray bins = acrossView(m_setup, m_view, frame, centerHz, rateHz, &whole);
     if (bins.isEmpty()) { return; }            // on its way to the new frequency

@@ -2356,9 +2356,11 @@ void MainWindow::onSliceAdded(SliceModel* s)
     }
 
     // Sync show-TX-in-waterfall on first slice
-    if (auto* sw = spectrumForSlice(s))
+    if (auto* sw = spectrumForSlice(s)) {
         sw->setShowTxInWaterfall(
             m_radioModel.transmitModel().showTxInWaterfall());
+        sw->setSecondReceiverSpectrum(m_borrowedSpectrumLive);
+    }
     syncTxWaterfallSliceToSpectrums();
 
     // Per-client letter (#2606) — keep spectrum overlay synced so the

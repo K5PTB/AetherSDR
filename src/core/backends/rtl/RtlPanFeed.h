@@ -4,11 +4,9 @@
 #include "core/backends/rtl/RtlPanGeometry.h"
 
 #include <QByteArray>
-#include <QElapsedTimer>
 #include <QObject>
 #include <QTimer>
 
-#include <functional>
 #include <memory>
 
 namespace AetherSDR::rtl {
@@ -25,9 +23,6 @@ public:
     static constexpr int kFramesPerSecond = 15;
     static constexpr int kRetryMs = 5000;
     static constexpr int kMaxRetries = 10;
-    // An IF output and a coupler carry the transmitter's own signal; the picture waits this
-    // long after it.
-    static constexpr int kAfterTransmitMs = 300;
 
     explicit RtlPanFeed(QObject* parent = nullptr);
     ~RtlPanFeed() override;
@@ -38,8 +33,6 @@ public:
     void start(const RtlPanSetup& setup);
     void stop();
     void setView(const RtlPanView& view);
-    // Asked at every frame: whether the radio transmits, whoever keyed it.
-    std::function<bool()> onAir;
 
     [[nodiscard]] bool live() const { return m_live; }
     // Empty when none was chosen.
@@ -79,7 +72,6 @@ private:
     bool m_chosen = false;
     bool m_live = false;
     bool m_wasLive = false;
-    QElapsedTimer m_sinceAir;
     int m_retries = 0;
     QString m_status;
     QString m_detail;

@@ -107,7 +107,6 @@ TciClientBackend::TciClientBackend(QObject* parent, TciTransportFactory transpor
         connect(&timer, &QTimer::timeout, this, slot);
     };
     once(m_connectTimer, kConnectTimeoutMs, &TciClientBackend::onConnectTimeout);
-    m_rtl.onAir = [this] { return m_radioTx || m_txIntent || m_tuneIntent; };
     connect(&m_rtl, &rtl::RtlPanFeed::changed, this, [this] {
         if (m_connected) { emit capabilitiesChanged(); }
     });
@@ -306,6 +305,8 @@ RadioCapabilities TciClientBackend::capabilities() const
     display.fields = {PanDisplayField::Geometry};
     display.geometry = {PanGeometryComponent::Center, PanGeometryComponent::Bandwidth};
     c.panDisplayControl = display;
+    // No server keeps it, and a second receiver can go on while the radio transmits.
+    c.txWaterfallClientFlag = RadioCapabilities::TxWaterfallClientFlag{/*clientPersistsFlag*/ true};
     c.panViewHold = RadioCapabilities::PanViewHold{1.0};
     c.radioOwnsDbmScale = false;
     c.panAmplitude = PanAmplitudeModel{/*calibratedDbm*/ false, /*binsAbsolute*/ m_rtl.live(),
