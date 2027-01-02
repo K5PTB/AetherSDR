@@ -119,6 +119,13 @@ RtlPanadapterDialog::RtlPanadapterDialog(const QString& radioModel, const QMap<Q
     m_ifMhz->setSuffix(tr(" MHz"));
     m_ifMhz->setValue(was.ifHz > 0.0 ? was.ifHz / 1.0e6 : 10.7);
     add(ifForm, tr("IF frequency:"), m_ifMhz, tr("From the radio's manual or the instructions of the tap"));
+    m_ifLevel = new QDoubleSpinBox;
+    m_ifLevel->setDecimals(1);
+    m_ifLevel->setRange(-80.0, 80.0);
+    m_ifLevel->setSuffix(tr(" dB"));
+    m_ifLevel->setValue(was.ifLevelDb);
+    add(ifForm, tr("Level adjustment:"), m_ifLevel,
+        tr("Added to the levels on the panadapter: more when the IF output is weaker than the antenna, less when it is stronger"));
     m_inverted = new QCheckBox(tr("The IF is reversed"));
     m_inverted->setToolTip(tr("Turn this on if signals move the wrong way when you tune"));
     m_inverted->setAccessibleDescription(m_inverted->toolTip());
@@ -176,12 +183,14 @@ void RtlPanadapterDialog::refresh()
     const double milliwatts = 100'000.0 * std::pow(10.0, -m_couplerLoss->value() / 10.0);
     m_note->setText(tap == Tap::Coupler
         ? tr("A coupler alone does not protect the dongle. Of 100 W, up to %1 mW can reach it, and about 10 mW can "
-             "destroy it. Disconnect it while you transmit, with a transmit/receive switch. AetherSDR cannot do that.")
+             "destroy it. Disconnect it while you transmit, with a transmit/receive switch. AetherSDR cannot do that. "
+             "This connection has not been tested on a radio yet.")
               .arg(milliwatts, 0, 'f', milliwatts < 10.0 ? 1 : 0)
         : tap == Tap::IfOutput
-        ? tr("Connect it only to an output made for a receiver. The transmitter's power must never reach the dongle.")
+        ? tr("Connect it only to an output made for a receiver. The transmitter's power must never reach the dongle. "
+             "This connection has not been tested on a radio yet.")
         : tr("Keep its antenna well away from your transmitting antenna, or fit a receiver protector: a strong signal "
-             "can destroy the dongle."));
+             "can destroy the dongle. At another place, over the network, it is safest."));
     m_show->setEnabled(rtl::RtlPanSetup::fromMap(setup()).valid());
 }
 
@@ -207,6 +216,7 @@ QVariantMap RtlPanadapterDialog::setup() const
     s.tap = static_cast<Tap>(m_tap->currentData().toInt());
     s.couplerLossDb = m_couplerLoss->value();
     s.ifHz = m_ifMhz->value() * 1.0e6;
+    s.ifLevelDb = m_ifLevel->value();
     s.inverted = m_inverted->isChecked();
     for (auto it = m_offsets.cbegin(); it != m_offsets.cend(); ++it) {
         if (it.value()->value() != 0) { s.ifOffsetHz.insert(it.key(), it.value()->value()); }

@@ -42,6 +42,7 @@ private:
     QDoubleSpinBox* m_couplerLoss{nullptr};
     QWidget* m_ifPage{nullptr};
     QDoubleSpinBox* m_ifMhz{nullptr};
+    QDoubleSpinBox* m_ifLevel{nullptr};
     QCheckBox* m_inverted{nullptr};
     QMap<QString, QSpinBox*> m_offsets;
     QLabel* m_note{nullptr};

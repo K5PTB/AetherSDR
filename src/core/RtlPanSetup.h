@@ -31,6 +31,7 @@ struct RtlPanSetup {
     // `inverted` a higher frequency on the air is a lower one in the IF.
     double ifHz = 0.0;
     bool inverted = false;
+    double ifLevelDb = 0.0;        // added to the picture: the tap's own gain or loss, undone
     QMap<QString, int> ifOffsetHz;
 
     // Of the sample rate, each side of the middle; beyond it images fold in.
@@ -43,7 +44,13 @@ struct RtlPanSetup {
         return serial.isEmpty() != host.isEmpty() && port != 0 && rateHz >= 225'001 && rateHz <= 3'000'000
             && std::abs(ppm) <= 1000 && std::abs(gainDb) <= 100
             && (tap != Tap::Coupler || (std::isfinite(couplerLossDb) && couplerLossDb >= 0.0 && couplerLossDb <= 80.0))
-            && (tap != Tap::IfOutput || (std::isfinite(ifHz) && ifHz >= 100'000.0 && ifHz <= 1.7e9));
+            && (tap != Tap::IfOutput || (std::isfinite(ifHz) && ifHz >= 100'000.0 && ifHz <= 1.7e9
+                                         && std::isfinite(ifLevelDb) && std::abs(ifLevelDb) <= 80.0));
+    }
+    // What the picture gets so that it shows the level at the radio's antenna.
+    [[nodiscard]] double levelDb() const
+    {
+        return tap == Tap::Coupler ? couplerLossDb : tap == Tap::IfOutput ? ifLevelDb : 0.0;
     }
     [[nodiscard]] QVariantMap toMap() const
     {
@@ -55,6 +62,7 @@ struct RtlPanSetup {
                                          : tap == Tap::Coupler ? QStringLiteral("coupler") : QStringLiteral("antenna")},
                 {QStringLiteral("couplerLossDb"), couplerLossDb},
                 {QStringLiteral("ifHz"), ifHz}, {QStringLiteral("inverted"), inverted},
+                {QStringLiteral("ifLevelDb"), ifLevelDb},
                 {QStringLiteral("ifOffsetHz"), offsets}};
     }
     static RtlPanSetup fromMap(const QVariantMap& m)
@@ -71,6 +79,7 @@ struct RtlPanSetup {
         s.couplerLossDb = m.value(QStringLiteral("couplerLossDb"), s.couplerLossDb).toDouble();
         s.ifHz = m.value(QStringLiteral("ifHz")).toDouble();
         s.inverted = m.value(QStringLiteral("inverted")).toBool();
+        s.ifLevelDb = m.value(QStringLiteral("ifLevelDb")).toDouble();
         const QVariantMap offsets = m.value(QStringLiteral("ifOffsetHz")).toMap();
         for (auto it = offsets.cbegin(); it != offsets.cend(); ++it) { s.ifOffsetHz.insert(it.key(), it.value().toInt()); }
         return s;

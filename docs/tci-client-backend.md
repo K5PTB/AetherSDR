@@ -107,7 +107,8 @@ names the receiver, or says what is wrong, with an X that ends it.
   the radio transmits, but that protects nothing: of 100 W, a 20 dB coupler can pass 1 W, and about
   10 mW can destroy a dongle, so it needs a transmit/receive switch too. **Not tried on a radio.**
 - **On the radio's IF output** it stays at the IF while the radio tunes. The settings give the IF
-  frequency, whether the IF is reversed, and how far from it the dial lies in each mode. The picture
+  frequency, whether the IF is reversed, and how far from it the dial lies in each mode, and
+  an adjustment of the level when the tap is weaker or stronger than the antenna. The picture
   waits while the radio transmits. **Not tried on a radio yet.**
 - Nothing it hears is played, measured or decoded. Transmit is not affected: the operator listens
   on the radio. `RadioCapabilities::panSpectrumSource` offers the line and says what is on the pan;
@@ -115,6 +116,30 @@ names the receiver, or says what is wrong, with an X that ends it.
 - Below 24 MHz the dongle samples its antenna input directly, which a V3 needs for HF.
 - `rtl_tcp` has no password and sends 16 bits for every sample: 4 Mbit/s for the narrowest view.
 - When the picture ends the pan is cleared. A receiver that had worked is tried again ten times.
+
+### Protecting the dongle
+
+An RTL-SDR is made for signals far below a microwatt. About 10 mW (+10 dBm) at its input can destroy
+it; this is a rule of thumb, not a figure of its maker. Nothing AetherSDR does protects it: a picture
+that waits while the radio transmits is only a picture.
+
+| Transmitter | Into the dongle through a 20 dB coupler |
+|---|---|
+| 5 W | 50 mW |
+| 10 W | 100 mW |
+| 100 W | 1 W |
+
+- **A coupler** needs a transmit/receive switch that disconnects the dongle, worked by the radio's PTT
+  line. The table leaves out the coupler's directivity, which keeps most of this away from the dongle
+  only while the SWR is good and the plugs are the right way round.
+- **A splitter** in the antenna line is worse: it passes more, and few survive the transmitter.
+- **An antenna of its own** is a risk too when it is near. Between two antennas that are 20 to 30 dB
+  apart, 100 W brings 100 mW to 1 W. Keep them well apart, and put a receive limiter before the dongle.
+- **At another place, with `rtl_tcp`,** distance does the work.
+- **An IF output** must be one made for a receiver, behind the radio's own transmit/receive switch.
+- Try it first with the radio on a dummy load and at its lowest power.
+
+False signals all over the picture are overload, far below what does damage: turn the gain down.
 
 `RtlPanFeed` does this. It reads the dongle with the device classes and the spectrum code of the
 RTL-SDR backend, on its own thread, and does not touch `RtlSdrBackend`. `RtlPanGeometry` is the

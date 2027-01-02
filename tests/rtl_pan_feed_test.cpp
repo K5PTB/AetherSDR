@@ -93,8 +93,8 @@ private slots:
         QVERIFY(RtlPanFeed::acrossView(antenna(), v, carrierAt(0), 144.0e6, kRate, nullptr).isEmpty());
     }
 
-    // The level at the radio's antenna, whatever the coupler took off on the way.
-    void couplerLossIsGivenBack()
+    // Whatever a coupler takes off on the way, or an IF output adds or takes.
+    void levelIsThatOfTheAntenna()
     {
         RtlPanSetup s = antenna();
         s.tap = Tap::Coupler;
@@ -114,6 +114,16 @@ private slots:
         QCOMPARE(strongest(whole.bins), 3.5f);
         s.couplerLossDb = -1.0;
         QVERIFY(!s.valid());
+
+        // The IF output of a radio that amplifies. Each connection has its own figure.
+        s = ifOutput(10.7e6);
+        s.couplerLossDb = 40.0;
+        s.ifLevelDb = -12.0;
+        QVERIFY(s.valid());
+        QCOMPARE(RtlPanSetup::fromMap(s.toMap()), s);
+        QCOMPARE(strongest(RtlPanFeed::acrossView(s, v, carrierAt(3.0e3), 10.7e6, kRate, nullptr)), -32.0f);
+        s.tap = Tap::Antenna;
+        QCOMPARE(strongest(RtlPanFeed::acrossView(s, v, carrierAt(3.0e3), 14.074e6, kRate, nullptr)), -20.0f);
     }
 
     void ifOutputPlacesASignalByTheDial()

@@ -267,8 +267,8 @@ QByteArray RtlPanFeed::acrossView(const RtlPanSetup& setup, const RtlPanView& vi
     const auto skip = static_cast<qint64>(std::ceil((0.5 - RtlPanGeometry::kUsable) * static_cast<double>(count)));
     std::vector<float> row(static_cast<std::size_t>(count - 2 * skip));
     std::memcpy(row.data(), frame.constData() + skip * static_cast<qint64>(sizeof(float)), row.size() * sizeof(float));
-    if (setup.tap == RtlPanSetup::Tap::Coupler) {
-        for (float& level : row) { level += static_cast<float>(setup.couplerLossDb); }
+    if (const auto add = static_cast<float>(setup.levelDb()); add != 0.0f) {
+        for (float& level : row) { level += add; }
     }
     // The edges of the first and last bin; the middle of bin count/2 is the centre.
     double low = RtlPanGeometry::toAir(setup, view, centerHz + (static_cast<double>(skip - count / 2) - 0.5) * step);
