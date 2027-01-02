@@ -1702,6 +1702,12 @@ void MainWindow::buildMenuBar()
     connect(kiwiAction, &QAction::triggered, this, [this] {
         openRadioSetupPage(QStringLiteral("Antennas"));
     });
+    auto* kiwiPanMenu = toolsMenu->addMenu(tr("KiwiSDR Panadapter"));
+    kiwiPanMenu->setObjectName(QStringLiteral("kiwiPanadapterMenu"));
+    connect(toolsMenu, &QMenu::aboutToShow, kiwiPanMenu, [this, kiwiPanMenu] {
+        kiwiPanMenu->setEnabled(kiwiPanadapterOffered());
+        fillKiwiPanadapterMenu(kiwiPanMenu);
+    });
     auto* rtlPanAction = toolsMenu->addAction(tr("RTL-SDR Panadapter..."));
     rtlPanAction->setObjectName(QStringLiteral("rtlPanadapterAction"));
     rtlPanAction->setStatusTip(tr("For a radio that sends no spectrum"));

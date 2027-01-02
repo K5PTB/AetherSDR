@@ -113,6 +113,12 @@ TciClientBackend::TciClientBackend(QObject* parent, TciTransportFactory transpor
     connect(&m_rtl, &rtl::RtlPanFeed::frameReady, this, [this](const QByteArray& bins, const SpectrumCoverage& coverage) {
         if (m_connected) { emit spectrumFrameReady(0, bins, coverage); }
     });
+    connect(&m_kiwi, &KiwiPanFeed::changed, this, [this] {
+        if (m_connected) { emit capabilitiesChanged(); }
+    });
+    connect(&m_kiwi, &KiwiPanFeed::frameReady, this, [this](const QByteArray& bins, const SpectrumCoverage& coverage) {
+        if (m_connected) { emit spectrumFrameReady(0, bins, coverage); }
+    });
     once(m_filterFormWait, kFilterFormWaitMs, &TciClientBackend::flushFilterForNewMode);
     once(m_keyConfirm, kKeyConfirmMs, &TciClientBackend::onKeyConfirmTimeout);
     once(m_cwRefusalWait, kCwRefusalWaitMs, &TciClientBackend::onCwRefusalWait);
@@ -275,7 +281,7 @@ RadioCapabilities TciClientBackend::capabilities() const
     c.sliceAudioControl = SliceAudioControl{};  // requestSliceAudio() is not implemented
 
     c.extensionNamespaces << QStringLiteral("tci");
-    if (rtl::RtlPanFeed::available()) {
+    if (!m_rtl.name().isEmpty()) {
         QString detail = m_rtl.detail();
         if (m_rtl.live()) {
             detail = m_rtl.setup().tap == rtl::RtlPanSetup::Tap::IfOutput
@@ -286,8 +292,15 @@ RadioCapabilities TciClientBackend::capabilities() const
         }
         c.panSpectrumSource = PanSpectrumSource{QStringLiteral("RTL-SDR"), m_rtl.name(), m_rtl.live(),
                                                 m_rtl.status(), detail};
+    } else if (m_kiwi.live() || !m_kiwi.status().isEmpty()) {
+        c.panSpectrumSource = PanSpectrumSource{QStringLiteral("KiwiSDR"), m_kiwi.name(), m_kiwi.live(), m_kiwi.status(),
+                                                m_kiwi.live() ? tr("It shows what that receiver hears, not your antenna.")
+                                                              : m_kiwi.detail()};
+    } else {
+        c.panSpectrumSource = PanSpectrumSource{rtl::RtlPanFeed::available() ? tr("spectrum") : QStringLiteral("KiwiSDR"),
+                                                {}, false, {}, {}};
     }
-    if (!m_rtl.live()) {
+    if (!m_rtl.live() && !m_kiwi.live()) {
         c.panWithoutSpectrum = PanWithoutSpectrum{
             tr("The TCI server sends audio and settings only. Tuning, mode and audio work as usual.")};
     }
@@ -309,7 +322,7 @@ RadioCapabilities TciClientBackend::capabilities() const
     c.txWaterfallClientFlag = RadioCapabilities::TxWaterfallClientFlag{/*clientPersistsFlag*/ true};
     c.panViewHold = RadioCapabilities::PanViewHold{1.0};
     c.radioOwnsDbmScale = false;
-    c.panAmplitude = PanAmplitudeModel{/*calibratedDbm*/ false, /*binsAbsolute*/ m_rtl.live(),
+    c.panAmplitude = PanAmplitudeModel{/*calibratedDbm*/ false, /*binsAbsolute*/ m_rtl.live() || m_kiwi.live(),
                                        /*clientPersistsDbmRange*/ false};
     ReceiveDspControl dsp;
     dsp.modes = offeredModes();
@@ -438,6 +451,7 @@ void TciClientBackend::teardown(const QString& reason)
     m_phase = Phase::Idle;
     m_connectTimer.stop();
     m_rtl.stop();
+    m_kiwi.stop();
     clearRequests();
     if (m_link) {
         m_link->disconnect(this);
@@ -812,6 +826,7 @@ void TciClientBackend::showWhereTheRadioIs()
     if (!m_connected || !m_server.freq) { return; }
     const auto dial = static_cast<double>(*m_server.freq);
     m_rtl.setView({dial, m_viewCenterHz, viewWidthHz(), modeName()});
+    m_kiwi.setView(m_viewCenterHz, viewWidthHz());
 }
 
 void TciClientBackend::publishPan()
@@ -1694,12 +1709,45 @@ void TciClientBackend::showRtl(const QVariantMap& setup, quint64 requestId)
         emit configurationWarning(refusal);
         return;
     }
+    m_kiwi.stop();
     m_rtl.start(chosen);
+    if (requestId != 0) { emit extensionResult(requestId, true); }
+}
+
+void TciClientBackend::showKiwi(const QVariantMap& receiver, quint64 requestId)
+{
+    KiwiPanFeed::Receiver r;
+    r.name = receiver.value(QStringLiteral("name")).toString();
+    r.endpoint = receiver.value(QStringLiteral("endpoint")).toString();
+    r.password = receiver.value(QStringLiteral("password")).toString();
+    r.callsign = receiver.value(QStringLiteral("callsign")).toString();
+    if (receiver.value(QStringLiteral("web888")).toBool()) { r.family = KiwiSdrProtocol::KiwiSdrReceiverFamily::Web888; }
+
+    QString refusal;
+    if (!m_connected || r.endpoint.isEmpty()) {
+        refusal = tr("Connect to a TCI server and choose a KiwiSDR first.");
+    }
+    if (!refusal.isEmpty()) {
+        if (requestId != 0) { emit extensionError(requestId, refusal); }
+        emit configurationWarning(refusal);
+        return;
+    }
+    m_rtl.stop();
+    m_kiwi.start(r);
     if (requestId != 0) { emit extensionResult(requestId, true); }
 }
 
 void TciClientBackend::invokeExtension(const QString& ns, const QString& verb, quint64 requestId, const QVariant& arg)
 {
+    if (ns == QLatin1String("tci") && verb == QLatin1String("kiwi.show")) {
+        showKiwi(arg.toMap(), requestId);
+        return;
+    }
+    if (ns == QLatin1String("tci") && verb == QLatin1String("kiwi.hide")) {
+        m_kiwi.stop();
+        if (requestId != 0) { emit extensionResult(requestId, true); }
+        return;
+    }
     if (ns == QLatin1String("tci") && verb == QLatin1String("rtl.show")) {
         showRtl(arg.toMap(), requestId);
         return;

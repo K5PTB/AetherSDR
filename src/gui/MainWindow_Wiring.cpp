@@ -6755,8 +6755,9 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
             this, &MainWindow::clearKiwiSdrVirtualAntennaForSlice);
     connect(w, &VfoWidget::antennaChoiceRefused,
             this, &MainWindow::announceAntennaChoiceRefused);
-    connect(w, &VfoWidget::spectrumSourceRequested, this, &MainWindow::showRtlPanadapterDialog);
-    connect(w, &VfoWidget::spectrumSourceStopRequested, this, &MainWindow::stopRtlPanadapter);
+    connect(w, &VfoWidget::spectrumSourceRequested, this,
+            [this, w] { popUpPanSpectrumMenu(w->mapToGlobal(QPoint(0, w->height()))); });
+    connect(w, &VfoWidget::spectrumSourceStopRequested, this, &MainWindow::stopPanSpectrum);
     connect(s, &SliceModel::frequencyChanged, this, [this, s](double) {
         updateKiwiSdrVirtualTrackingForSlice(s);
     });

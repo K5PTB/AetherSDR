@@ -5,7 +5,9 @@
 //  - tuning reaches the radio, and never while the radio is on the air;
 //  - a lost server ends the session, and is told as a danger when the radio was on the air;
 //  - transmit: one start per key, never retried; an unkey is never gated; every way a
-//    transmission has to end, and every state in which none may start.
+//    transmission has to end, and every state in which none may start;
+//  - a KiwiSDR on the pan gives it a spectrum and nothing else: the slice, the meters and
+//    the server hear nothing of it, transmit works as ever, and it ends with the session.
 #include "TestSettingsProfile.h"
 #include "TxTestAuthority.h"
 #include "core/AppSettings.h"
@@ -19,6 +21,7 @@
 #include <QTimer>
 #include <QtTest>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace AetherSDR;
@@ -652,6 +655,87 @@ private slots:
         QCOMPARE(r.warnings.count(), 1);
         QCOMPARE(*r.backend.capabilities().panSpectrumSource, offered);
         QVERIFY(r.sent().isEmpty());
+    }
+
+    void kiwiRowIsPlacedByFrequency()
+    {
+        QVector<float> row(1000, -120.0f);                               // 14.0 to 14.1 MHz, 100 Hz a bin
+        row[740] = -60.0f;                                               // 14.07405 MHz
+        const auto seen = KiwiPanFeed::acrossView(row, 14.0, 14.1, 14.050, 14.098, 480);
+        QCOMPARE(seen.size(), 480);
+        const auto peak = std::max_element(seen.cbegin(), seen.cend());
+        QCOMPARE(static_cast<int>(peak - seen.cbegin()), 240);
+        QCOMPARE(*peak, -60.0f);
+        // Beside the row there is no data; a row for another band is no frame at all.
+        const auto edge = KiwiPanFeed::acrossView(row, 14.0, 14.1, 14.050, 14.150, 100);
+        QCOMPARE(edge.first(), -120.0f);
+        QCOMPARE(edge.last(), KiwiPanFeed::kNoDataDbm);
+        QVERIFY(KiwiPanFeed::acrossView(row, 14.0, 14.1, 7.0, 7.1, 100).isEmpty());
+    }
+
+    void kiwiGivesThePanASpectrumAndNothingElse()
+    {
+        Session r(kTcid);
+        QVERIFY(r.connectNow());
+        TxTestAuthority auth;
+        QSignalSpy frames(&r.backend, &IRadioBackend::spectrumFrameReady);
+        QVERIFY(r.backend.capabilities().panWithoutSpectrum);
+        QVERIFY(r.backend.capabilities().panSpectrumSource->name.isEmpty());
+        // The client's signals are raised here, before its first look at the network returns.
+        const auto show = [&r] {
+            r.backend.invokeExtension(QStringLiteral("tci"), QStringLiteral("kiwi.show"), 0,
+                                      QVariantMap{{QStringLiteral("name"), QStringLiteral("Near")},
+                                                  {QStringLiteral("endpoint"), QStringLiteral("127.0.0.1:1")}});
+            return r.backend.findChild<KiwiSdrClient*>();
+        };
+        r.slices.clear();
+        r.meters.clear();
+        auto* kiwi = show();
+        QVERIFY(kiwi);
+        QCOMPARE(r.backend.capabilities().panSpectrumSource->name, QStringLiteral("Near"));
+        QVERIFY(!r.backend.capabilities().panSpectrumSource->live);
+
+        emit kiwi->stateChanged(KiwiSdrClient::State::Connected, {});
+        emit kiwi->waterfallRowReady(QStringLiteral("0"), QVector<float>(1024, -100.0f), 14.0, 14.2, 1);
+        QCOMPARE(frames.count(), 1);
+        QVERIFY(r.backend.capabilities().panSpectrumSource->live);
+        QVERIFY(!r.backend.capabilities().panWithoutSpectrum);
+
+        // What the Kiwi measures goes nowhere.
+        KiwiSdrProtocol::MeterReading reading;
+        reading.valid = reading.hasDbm = true;
+        reading.dbm = -40.0f;
+        emit kiwi->meterReadingReady(reading);
+        QCOMPARE(r.meters.count(), 0);
+        QCOMPARE(r.slices.count(), 0);
+
+        // Transmit is the radio's: the operator hears the frequency there.
+        r.backend.setKeying(true, auth.operation);
+        QTRY_VERIFY(r.sent().contains(kKey));
+        QCOMPARE(r.failures.count(), 0);
+        r.backend.setKeying(false, auth.operation);
+        QTRY_VERIFY(r.sent().contains(kUnkey));
+
+        // Full: another user's view is not ours, so it ends, and says so until dismissed.
+        emit kiwi->stateChanged(KiwiSdrClient::State::Camping, {});
+        QVERIFY(r.backend.capabilities().panWithoutSpectrum);
+        QVERIFY(!r.backend.capabilities().panSpectrumSource->status.isEmpty());
+        QTRY_VERIFY(!r.backend.findChild<KiwiSdrClient*>());             // the ended one is gone
+        r.backend.invokeExtension(QStringLiteral("tci"), QStringLiteral("kiwi.hide"), 0);
+        QVERIFY(r.backend.capabilities().panSpectrumSource->name.isEmpty());
+    }
+
+    void kiwiEndsWithTheSession()
+    {
+        Session r(kTcid);
+        QVERIFY(r.connectNow());
+        r.backend.invokeExtension(QStringLiteral("tci"), QStringLiteral("kiwi.show"), 0,
+                                  QVariantMap{{QStringLiteral("name"), QStringLiteral("Near")},
+                                              {QStringLiteral("endpoint"), QStringLiteral("127.0.0.1:1")}});
+        QPointer<KiwiSdrClient> kiwi = r.backend.findChild<KiwiSdrClient*>();
+        QVERIFY(kiwi);
+        r.backend.disconnectRadio();
+        QTRY_VERIFY(!kiwi);
     }
 
     void lostServerIsAnErrorThenSilence()

@@ -152,6 +152,22 @@ False signals all over the picture are overload, far below what does damage: tur
 RTL-SDR backend, on its own thread, and does not touch `RtlSdrBackend`. `RtlPanGeometry` is the
 arithmetic for both connections.
 
+## A KiwiSDR on the panadapter (prototype)
+
+Instead of the RTL-SDR, the spectrum can be a KiwiSDR's or a Web-888's. The line under the VFO flag
+then says **Add spectrum for panadapter** and opens a list of both: the RTL-SDR's settings, and the
+saved KiwiSDRs with the one last used with this radio first. **Tools > KiwiSDR Panadapter** lists
+them too. One of the two is on at a time; choosing one ends the other.
+
+- `KiwiPanFeed` uses only the waterfall rows. The receiver's audio is not asked for
+  (`KiwiSdrClient::setWaterfallOnly`), which measured on two public receivers is a half to a third
+  of the data. Its S-meter, squelch and AGC go nowhere.
+- Transmit is not affected, so the rule for a pan whose receiver is a KiwiSDR
+  (`RadioModel::setPanTransmitInhibited`) does not apply: the operator hears the local radio.
+- It takes one user place at the receiver. A full receiver ends it; a lost one is tried again. It
+  ends with the session and is never started by itself.
+- Most KiwiSDRs stop at 30 MHz.
+
 ## Not there yet
 
 - **Spectrum.** TCI has it only as raw IQ, which neither server sends. The pan is empty

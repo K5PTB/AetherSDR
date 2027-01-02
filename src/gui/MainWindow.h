@@ -1382,6 +1382,12 @@ private:
     [[nodiscard]] bool rtlPanadapterOffered() const;
     void showRtlPanadapterDialog();
     void stopRtlPanadapter();
+    // A KiwiSDR instead, and the list of both that the line under the flag opens.
+    [[nodiscard]] bool kiwiPanadapterOffered() const;
+    void fillKiwiPanadapterMenu(QMenu* menu);
+    void popUpPanSpectrumMenu(const QPoint& globalPos);
+    void showKiwiPanadapter(const QString& profileId);
+    void stopPanSpectrum();
     // Tells the pans whose spectrum they show. The last picture of a receiver that is gone must
     // not stand there as if it were live.
     void syncPanSpectrumSource(bool connected, const RadioCapabilities& caps);

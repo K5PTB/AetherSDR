@@ -25,6 +25,9 @@
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
 
+#include <QAction>
+#include <QMenu>
+#include <QPoint>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMetaObject>
@@ -2471,6 +2474,100 @@ bool MainWindow::kiwiServesSlice(int sliceId) const
 {
     return m_kiwiSdrManager
         && !m_kiwiSdrManager->assignedProfileForSlice(sliceId).isEmpty();
+}
+
+// The KiwiSDR the operator last chose for this radio's pan: {"profile": id}.
+static constexpr auto kKiwiPanadapterFeature = "KiwiPanadapter";
+static constexpr int kKiwiPanadapterSchema = 1;
+
+bool MainWindow::kiwiPanadapterOffered() const
+{
+    return m_kiwiSdrManager && m_radioModel.isConnected()
+        && m_radioModel.backendCapabilities().panSpectrumSource.has_value();
+}
+
+void MainWindow::showKiwiPanadapter(const QString& profileId)
+{
+    if (!kiwiPanadapterOffered()) {
+        return;
+    }
+    const KiwiSdrAntennaProfile chosen = m_kiwiSdrManager->profile(profileId);
+    m_radioModel.invokeBackendExtension(
+        QStringLiteral("tci"), QStringLiteral("kiwi.show"), 0,
+        QVariantMap{{QStringLiteral("name"), m_kiwiSdrManager->displayName(profileId)},
+                    {QStringLiteral("endpoint"), chosen.endpoint},
+                    {QStringLiteral("password"), m_kiwiSdrManager->profilePassword(profileId)},
+                    {QStringLiteral("callsign"), m_radioModel.callsign()},
+                    {QStringLiteral("web888"),
+                     chosen.family == KiwiSdrProtocol::KiwiSdrReceiverFamily::Web888}});
+    const RadioSettingsScope scope = m_radioModel.settingsScope();
+    if (scope.isValid() && scope.hasRadioIdentity()) {
+        scope.setFeature(QString::fromLatin1(kKiwiPanadapterFeature), kKiwiPanadapterSchema,
+                         QJsonObject{{QStringLiteral("profile"), profileId}});
+    }
+}
+
+void MainWindow::fillKiwiPanadapterMenu(QMenu* menu)
+{
+    menu->clear();
+    if (!kiwiPanadapterOffered()) {
+        return;
+    }
+    const PanSpectrumSource source = *m_radioModel.backendCapabilities().panSpectrumSource;
+    const auto profiles = m_kiwiSdrManager->profiles();
+    const auto add = [this, menu](const QString& text, const QString& id) {
+        QAction* action = menu->addAction(QString(text).replace(QLatin1Char('&'), QStringLiteral("&&")));
+        connect(action, &QAction::triggered, this, [this, id] { showKiwiPanadapter(id); });
+        return action;
+    };
+    const RadioSettingsScope scope = m_radioModel.settingsScope();
+    int version = 0;
+    const QString last = scope.isValid() && scope.hasRadioIdentity()
+        ? scope.featureExact(QString::fromLatin1(kKiwiPanadapterFeature), &version)
+              .value(QStringLiteral("profile")).toString()
+        : QString();
+    if (source.name.isEmpty() && version == kKiwiPanadapterSchema && profiles.size() > 1) {
+        for (const KiwiSdrAntennaProfile& profile : profiles) {
+            if (profile.id == last) {
+                add(tr("Last used: %1").arg(m_kiwiSdrManager->displayName(last)), last);
+                menu->addSeparator();
+            }
+        }
+    }
+    for (const KiwiSdrAntennaProfile& profile : profiles) {
+        const QString name = m_kiwiSdrManager->displayName(profile.id);
+        QAction* action = add(name, profile.id);
+        action->setCheckable(true);
+        action->setChecked(source.kind == QLatin1String("KiwiSDR") && source.name == name);
+    }
+    menu->addSeparator();
+    if (!source.name.isEmpty()) {
+        connect(menu->addAction(tr("Stop")), &QAction::triggered, this, &MainWindow::stopPanSpectrum);
+    }
+    connect(menu->addAction(tr("Add or Browse KiwiSDRs...")), &QAction::triggered, this, [this] {
+        openRadioSetupPage(QStringLiteral("Antennas"));
+    });
+}
+
+void MainWindow::popUpPanSpectrumMenu(const QPoint& globalPos)
+{
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    fillKiwiPanadapterMenu(menu);
+    if (rtlPanadapterOffered()) {
+        auto* dongle = new QAction(tr("RTL-SDR..."), menu);
+        connect(dongle, &QAction::triggered, this, &MainWindow::showRtlPanadapterDialog);
+        QAction* const first = menu->actions().value(0);
+        menu->insertAction(first, dongle);
+        menu->insertSeparator(first);
+    }
+    menu->popup(globalPos);
+}
+
+void MainWindow::stopPanSpectrum()
+{
+    stopRtlPanadapter();
+    m_radioModel.invokeBackendExtension(QStringLiteral("tci"), QStringLiteral("kiwi.hide"), 0);
 }
 
 } // namespace AetherSDR

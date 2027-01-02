@@ -4048,7 +4048,8 @@ static QString rtlPanadapterModel(const RadioCapabilities& caps)
 
 bool MainWindow::rtlPanadapterOffered() const
 {
-    return m_radioModel.isConnected() && m_radioModel.backendCapabilities().panSpectrumSource.has_value();
+    return RtlSdrDiscovery::isAvailable() && m_radioModel.isConnected()
+        && m_radioModel.backendCapabilities().panSpectrumSource.has_value();
 }
 
 void MainWindow::showRtlPanadapterDialog()

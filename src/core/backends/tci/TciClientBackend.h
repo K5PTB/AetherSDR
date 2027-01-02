@@ -3,6 +3,7 @@
 #include "core/RadioSettingsScope.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/rtl/RtlPanFeed.h"
+#include "core/backends/tci/KiwiPanFeed.h"
 #include "core/backends/tci/TciClientProtocol.h"
 #include "core/backends/tci/TciControlRequest.h"
 #include "core/backends/tci/TciTransport.h"
@@ -134,7 +135,8 @@ public:
                      const TxCoordinator::Completion& completion = {}) override;
 
     // "tci": `rtl.show` with an RtlPanSetup draws an RTL-SDR's spectrum on the pan, `rtl.hide`
-    // ends it. Nothing of it reaches the server.
+    // ends it. `kiwi.show` {name, endpoint, password, callsign, web888} and `kiwi.hide` do the
+    // same with a KiwiSDR. Nothing of it reaches the server.
     void invokeExtension(const QString& ns, const QString& verb, quint64 requestId,
                          const QVariant& arg = {}) override;
 
@@ -167,6 +169,7 @@ private:
     void publishTunePower();
 
     void showRtl(const QVariantMap& setup, quint64 requestId);
+    void showKiwi(const QVariantMap& receiver, quint64 requestId);
     void rememberTxSwitch();
     bool onNoiseCommand(const Command& c);
     bool onOperatingCommand(const Command& c);
@@ -260,7 +263,8 @@ private:
     double m_viewHz = 48000.0;                 // the empty pan's width; kept over a reconnect
     double m_viewCenterHz = 0.0;
     double m_viewDialHz = 0.0;                 // the dial the view was last checked against
-    rtl::RtlPanFeed m_rtl{this};
+    rtl::RtlPanFeed m_rtl{this};               // one of these two at a time
+    KiwiPanFeed m_kiwi{panId(), this};
     QPointer<TciClientLink> m_link;
     QTimer m_connectTimer;
     ServerState m_server;
