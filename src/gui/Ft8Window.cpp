@@ -692,7 +692,7 @@ QSpinBox:disabled, QLineEdit:disabled { color: {{color.control.unavailable}}; }
     m_psk = new Ft8PskReporterSpotter(this);
     m_psk->setConfig(m_model->config().pskReporter);
     const QString version = QCoreApplication::applicationVersion();
-    m_psk->setProgramInfo(QStringLiteral("AetherSDR %1 FT8 (jt9)").arg(version.isEmpty() ? QStringLiteral("dev") : version));
+    m_psk->setProgramInfo(QStringLiteral("AetherSDR %1 FT8").arg(version.isEmpty() ? QStringLiteral("dev") : version));
     connect(m_psk, &Ft8PskReporterSpotter::error, this, &Ft8Window::showWarning);
 
     m_timer = new QTimer(this);

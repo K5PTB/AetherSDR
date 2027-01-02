@@ -22,7 +22,7 @@ constexpr int kMaxTcpPayload = 0xffff;
 struct Receiver {
     QString callsign;
     QString locator;
-    QString programInfo;   // the decoding software, e.g. "AetherSDR 26.12.2 FT8 (jt9)"
+    QString programInfo;   // the decoding software, e.g. "AetherSDR 26.12.2 FT8"
     QString antenna;
     QString rigInformation;
 };

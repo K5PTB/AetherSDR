@@ -174,12 +174,12 @@ Psk::Spot spot(const char* call, const char* grid, int snr, qint64 freq, qint64 
 }
 
 const Psk::Receiver kReceiver{QStringLiteral("K9XYZ"), QStringLiteral("EN61"),
-                              QStringLiteral("AetherSDR 26.12.2 FT8 (jt9)"), QStringLiteral("Vertical"),
+                              QStringLiteral("AetherSDR 26.12.2 FT8"), QStringLiteral("Vertical"),
                               QStringLiteral("N/A (AetherSDR)")};
 
 QByteArray expectedReceiverSet()
 {
-    QByteArray s = u16(0x50e2) + u16(0) + str("K9XYZ") + str("EN61") + str("AetherSDR 26.12.2 FT8 (jt9)")
+    QByteArray s = u16(0x50e2) + u16(0) + str("K9XYZ") + str("EN61") + str("AetherSDR 26.12.2 FT8")
                    + str("Vertical") + str("N/A (AetherSDR)");
     s += QByteArray((4 - s.size() % 4) % 4, '\0');
     s[2] = char(s.size() >> 8);
@@ -326,7 +326,7 @@ struct Fixture {
         });
         spotter.setClock([this] { return nowMs; });
         spotter.setObservationId(0x01020304);
-        spotter.setProgramInfo(QStringLiteral("AetherSDR test FT8 (jt9)"));
+        spotter.setProgramInfo(QStringLiteral("AetherSDR test FT8"));
         spotter.setLocalStation(QStringLiteral("K9XYZ"), QStringLiteral("EN61"), QStringLiteral("Vertical"), QStringLiteral("N/A (AetherSDR)"));
         spotter.setConfig(pointedAtLocalhost(receiver.localPort()));
         spotter.start();
