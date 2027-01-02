@@ -44,6 +44,7 @@ private:
     QDoubleSpinBox* m_ifMhz{nullptr};
     QDoubleSpinBox* m_ifLevel{nullptr};
     QCheckBox* m_inverted{nullptr};
+    QDoubleSpinBox* m_flipAbove{nullptr};
     QMap<QString, QSpinBox*> m_offsets;
     QLabel* m_note{nullptr};
     QPushButton* m_show{nullptr};

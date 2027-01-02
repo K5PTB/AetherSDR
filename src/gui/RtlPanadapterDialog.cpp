@@ -32,7 +32,17 @@ RtlPanadapterDialog::RtlPanadapterDialog(const QString& radioModel, const QMap<Q
                                          const QVariantMap& saved, QWidget* parent)
     : PersistentDialog(tr("RTL-SDR for the panadapter"), QStringLiteral("RtlPanadapterDialogGeometry"), parent)
 {
-    const rtl::RtlPanSetup was = rtl::RtlPanSetup::fromMap(saved);
+    rtl::RtlPanSetup was = rtl::RtlPanSetup::fromMap(saved);
+    const auto known = rtl::knownIfOutput(radioModel);
+    if (known && was.ifHz <= 0.0) {
+        was.ifHz = known->ifHz;
+        was.inverted = known->inverted;
+        was.flipAboveHz = known->flipAboveHz;
+        if (known->sidebandOffsetHz != 0) {
+            was.ifOffsetHz = {{QStringLiteral("USB"), known->sidebandOffsetHz},
+                              {QStringLiteral("LSB"), -known->sidebandOffsetHz}};
+        }
+    }
     auto* root = new QVBoxLayout(bodyWidget());
     auto* intro = new QLabel(tr("Shows an RTL-SDR's spectrum for %1. Audio, tuning and transmit stay with the radio.")
                                  .arg(radioModel));
@@ -118,13 +128,13 @@ RtlPanadapterDialog::RtlPanadapterDialog(const QString& radioModel, const QMap<Q
     m_ifMhz->setDecimals(6);
     m_ifMhz->setRange(0.1, 1700.0);
     m_ifMhz->setSuffix(tr(" MHz"));
-    const auto known = rtl::knownIfOutput(radioModel);
-    m_ifMhz->setValue(was.ifHz > 0.0 ? was.ifHz / 1.0e6 : known ? known->ifHz / 1.0e6 : 10.7);
+    m_ifMhz->setValue(was.ifHz > 0.0 ? was.ifHz / 1.0e6 : 10.7);
     add(ifForm, tr("IF frequency:"), m_ifMhz, tr("From the radio's manual or the instructions of the tap"));
     if (known) {
         auto* published = new QLabel((known->jack
-            ? tr("Published for the %1: %2 MHz, at the IF output on its back.")
-            : tr("Published for the %1: %2 MHz. It has no output for it: a tap has to be fitted inside."))
+            ? tr("The %1 has an IF output on its back, at %2 MHz. What is published about it is filled in below.")
+            : tr("The %1 has its IF at %2 MHz but no output for it: a tap has to be fitted inside. What is published "
+                 "about it is filled in below."))
                 .arg(radioModel, QString::number(known->ifHz / 1.0e6)));
         published->setWordWrap(true);
         ifForm->addRow(QString(), published);
@@ -141,6 +151,15 @@ RtlPanadapterDialog::RtlPanadapterDialog(const QString& radioModel, const QMap<Q
     m_inverted->setAccessibleDescription(m_inverted->toolTip());
     m_inverted->setChecked(was.inverted);
     ifForm->addRow(QString(), m_inverted);
+    m_flipAbove = new QDoubleSpinBox;
+    m_flipAbove->setDecimals(3);
+    m_flipAbove->setRange(0.0, 3000.0);
+    m_flipAbove->setSuffix(tr(" MHz"));
+    m_flipAbove->setSpecialValueText(tr("Never"));
+    m_flipAbove->setValue(was.flipAboveHz / 1.0e6);
+    add(ifForm, tr("The other way round from:"), m_flipAbove,
+        tr("Some radios reverse the IF on their highest bands only, or on all others: from this frequency up it is the "
+           "opposite of the setting above"));
     const QList<QPair<QString, QString>> modes{{QStringLiteral("USB"), tr("Offset in USB:")},
                                                {QStringLiteral("LSB"), tr("Offset in LSB:")},
                                                {QStringLiteral("CW"), tr("Offset in CW:")},
@@ -153,7 +172,8 @@ RtlPanadapterDialog::RtlPanadapterDialog(const QString& radioModel, const QMap<Q
         offset->setSingleStep(10);
         offset->setSuffix(tr(" Hz"));
         offset->setValue(was.ifOffsetHz.value(mode));
-        add(ifForm, label, offset, tr("How far from the IF frequency the dial frequency lies in this mode"));
+        add(ifForm, label, offset, tr("How far above the dial the frequency lies that arrives in the middle of the IF. Often 1500 Hz in USB and "
+                                 "-1500 Hz in LSB. Change it until a signal is drawn where you hear it."));
         m_offsets.insert(mode, offset);
     }
     root->addWidget(m_ifPage);
@@ -228,6 +248,7 @@ QVariantMap RtlPanadapterDialog::setup() const
     s.ifHz = m_ifMhz->value() * 1.0e6;
     s.ifLevelDb = m_ifLevel->value();
     s.inverted = m_inverted->isChecked();
+    s.flipAboveHz = m_flipAbove->value() * 1.0e6;
     for (auto it = m_offsets.cbegin(); it != m_offsets.cend(); ++it) {
         if (it.value()->value() != 0) { s.ifOffsetHz.insert(it.key(), it.value()->value()); }
     }

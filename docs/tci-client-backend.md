@@ -106,9 +106,10 @@ names the receiver, or says what is wrong, with an X that ends it.
   give the attenuation to the dongle, which is added to the levels on the pan. Of 100 W, a 20 dB coupler can pass 1 W, and about
   10 mW can destroy a dongle, so it needs a transmit/receive switch too. **Not tried on a radio.**
 - **On the radio's IF output** it stays at the IF while the radio tunes. The settings give the IF
-  frequency, whether the IF is reversed, and how far from it the dial lies in each mode, and
-  an adjustment of the level when the tap is weaker or stronger than the antenna. **Not tried on a radio yet.**
-  `RtlIfOutputs.h` lists the published IF of a few radios, which the settings start with.
+  frequency, whether the IF is reversed (a K3 is on 6 m, and is not on HF), how far above the dial the
+  middle of the IF lies in each mode, and an adjustment of the level when the tap is weaker or stronger than the antenna. **Not tried on a radio yet.**
+  `RtlIfOutputs.h` has what is published about a few radios, which the settings start with. A K3 also
+  moves its IF in CW with the width of the filter, which is not followed.
 - Nothing it hears is played, measured or decoded. Transmit is not affected: the operator listens
   on the radio. `RadioCapabilities::panSpectrumSource` offers the line and says what is on the pan;
   the adaptive receive filter does not run on it.
@@ -138,7 +139,8 @@ when the picture waits while the radio transmits.
 - **An antenna of its own** is a risk too when it is near. Between two antennas that are 20 to 30 dB
   apart, 100 W brings 100 mW to 1 W. Keep them well apart, and put a receive limiter before the dongle.
 - **At another place, with `rtl_tcp`,** distance does the work.
-- **An IF output** must be one made for a receiver, behind the radio's own transmit/receive switch.
+- **An IF output** must be one made for a receiver, or a tap with a buffer. It carries the transmitted
+  signal too, at a level that depends on the radio: about -30 dBm at one IC-7100 tap (KV5R).
 - Try it first with the radio on a dummy load and at its lowest power.
 
 False signals all over the picture are overload, far below what does damage: turn the gain down.

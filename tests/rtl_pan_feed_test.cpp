@@ -92,7 +92,8 @@ private slots:
     void publishedIfIsFoundByTheNameAServerGives()
     {
         QCOMPARE(knownIfOutput(QStringLiteral("IC-7100"))->ifHz, 124.487e6);
-        QCOMPARE(knownIfOutput(QStringLiteral("FT-DX3000"))->ifHz, 9.0e6);
+        QCOMPARE(knownIfOutput(QStringLiteral("FTDX-3000"))->ifHz, 9.0e6);
+        QCOMPARE(knownIfOutput(QStringLiteral("TS-850"))->ifHz, 8.83e6);
         QCOMPARE(knownIfOutput(QStringLiteral("K3"))->ifHz, 8.215e6);
         QVERIFY(!knownIfOutput(QStringLiteral("K30")) && !knownIfOutput(QStringLiteral("X6200")) && !knownIfOutput({}));
         for (const RtlIfOutput& known : kRtlIfOutputs) { QVERIFY(ifOutput(known.ifHz).valid()); }
@@ -133,18 +134,31 @@ private slots:
 
     void ifOutputPlacesASignalByTheDial()
     {
-        // 3 kHz above the dial, which is at the IF plus the offset of the mode.
+        // 3 kHz above the dial. In the middle of the IF is the dial plus the offset of the mode.
         for (const bool inverted : {false, true}) {
             RtlPanSetup s = ifOutput(10.7e6, inverted);
             s.ifOffsetHz = {{QStringLiteral("USB"), 2000}, {QStringLiteral("LSB"), -2000}};
             for (const auto& [mode, offset] : {std::pair{"USB", 2000.0}, {"DIGU", 2000.0}, {"LSB", -2000.0}, {"CW", 0.0}}) {
                 const RtlPanView v{14.074e6, 14.074e6, 40.0e3, QString::fromLatin1(mode)};
-                const double at = offset + (inverted ? -3000.0 : 3000.0);
+                const double at = (inverted ? -1.0 : 1.0) * (3000.0 - offset);
                 // The dongle is 100 kHz above the IF.
                 const auto seen = RtlPanFeed::acrossView(s, v, carrierAt(at - 100.0e3), 10.8e6, kRate, nullptr);
                 QVERIFY(!seen.isEmpty());
                 QVERIFY2(std::abs(peakHz(seen, v) - 14.077e6) <= 1000.0, mode);
             }
+        }
+    }
+
+    // As a K3: upright on HF, the other way round on 6 m.
+    void ifCanBeReversedOnSomeBandsOnly()
+    {
+        RtlPanSetup s = ifOutput(8.215e6);
+        s.flipAboveHz = 48.0e6;
+        QCOMPARE(RtlPanSetup::fromMap(s.toMap()), s);
+        for (const auto& [dial, at] : {std::pair{14.074e6, 5000.0}, {50.313e6, -5000.0}}) {
+            const RtlPanView v{dial, dial, 40.0e3, QStringLiteral("CW")};
+            const auto seen = RtlPanFeed::acrossView(s, v, carrierAt(at - 100.0e3), 8.315e6, kRate, nullptr);
+            QVERIFY(std::abs(peakHz(seen, v) - (dial + 5000.0)) <= 1000.0);
         }
     }
 

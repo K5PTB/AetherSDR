@@ -27,10 +27,12 @@ struct RtlPanSetup {
     Tap tap = Tap::Antenna;
     // Coupler only: what it takes off on the way to the dongle, and the picture gets back.
     double couplerLossDb = 20.0;
-    // IfOutput only. The dial frequency arrives at ifHz + the offset of the mode; with
-    // `inverted` a higher frequency on the air is a lower one in the IF.
+    // IfOutput only. What arrives at ifHz is the dial frequency + the offset of the mode, in Hz
+    // on the air. Inverted, a higher frequency on the air is a lower one in the IF; a radio can
+    // be the other way round from some frequency up.
     double ifHz = 0.0;
     bool inverted = false;
+    double flipAboveHz = 0.0;      // 0 = the same on every band
     double ifLevelDb = 0.0;        // added to the picture: the tap's own gain or loss, undone
     QMap<QString, int> ifOffsetHz;
 
@@ -45,7 +47,12 @@ struct RtlPanSetup {
             && std::abs(ppm) <= 1000 && std::abs(gainDb) <= 100
             && (tap != Tap::Coupler || (std::isfinite(couplerLossDb) && couplerLossDb >= 0.0 && couplerLossDb <= 80.0))
             && (tap != Tap::IfOutput || (std::isfinite(ifHz) && ifHz >= 100'000.0 && ifHz <= 1.7e9
-                                         && std::isfinite(ifLevelDb) && std::abs(ifLevelDb) <= 80.0));
+                                         && std::isfinite(ifLevelDb) && std::abs(ifLevelDb) <= 80.0
+                                         && std::isfinite(flipAboveHz) && flipAboveHz >= 0.0));
+    }
+    [[nodiscard]] bool invertedAt(double dialHz) const
+    {
+        return inverted != (flipAboveHz > 0.0 && dialHz >= flipAboveHz);
     }
     // What the picture gets so that it shows the level at the radio's antenna.
     [[nodiscard]] double levelDb() const
@@ -62,6 +69,7 @@ struct RtlPanSetup {
                                          : tap == Tap::Coupler ? QStringLiteral("coupler") : QStringLiteral("antenna")},
                 {QStringLiteral("couplerLossDb"), couplerLossDb},
                 {QStringLiteral("ifHz"), ifHz}, {QStringLiteral("inverted"), inverted},
+                {QStringLiteral("flipAboveHz"), flipAboveHz},
                 {QStringLiteral("ifLevelDb"), ifLevelDb},
                 {QStringLiteral("ifOffsetHz"), offsets}};
     }
@@ -79,6 +87,7 @@ struct RtlPanSetup {
         s.couplerLossDb = m.value(QStringLiteral("couplerLossDb"), s.couplerLossDb).toDouble();
         s.ifHz = m.value(QStringLiteral("ifHz")).toDouble();
         s.inverted = m.value(QStringLiteral("inverted")).toBool();
+        s.flipAboveHz = m.value(QStringLiteral("flipAboveHz")).toDouble();
         s.ifLevelDb = m.value(QStringLiteral("ifLevelDb")).toDouble();
         const QVariantMap offsets = m.value(QStringLiteral("ifOffsetHz")).toMap();
         for (auto it = offsets.cbegin(); it != offsets.cend(); ++it) { s.ifOffsetHz.insert(it.key(), it.value().toInt()); }

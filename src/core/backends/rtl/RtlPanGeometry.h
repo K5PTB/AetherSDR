@@ -35,15 +35,20 @@ struct RtlPanGeometry {
             || mode == QLatin1String("NFM") || mode == QLatin1String("WFM")) { return QStringLiteral("AM"); }
         return mode;
     }
+    // The frequency on the air that arrives in the middle of the IF.
+    static double atIf(const RtlPanSetup& s, const RtlPanView& v)
+    {
+        return v.dialHz + s.ifOffsetHz.value(offsetKey(v.mode));
+    }
     static double toDongle(const RtlPanSetup& s, const RtlPanView& v, double airHz)
     {
         if (s.tap != RtlPanSetup::Tap::IfOutput) { return airHz; }
-        return s.ifHz + s.ifOffsetHz.value(offsetKey(v.mode)) + (s.inverted ? -1.0 : 1.0) * (airHz - v.dialHz);
+        return s.ifHz + (s.invertedAt(v.dialHz) ? -1.0 : 1.0) * (airHz - atIf(s, v));
     }
     static double toAir(const RtlPanSetup& s, const RtlPanView& v, double dongleHz)
     {
         if (s.tap != RtlPanSetup::Tap::IfOutput) { return dongleHz; }
-        return v.dialHz + (s.inverted ? -1.0 : 1.0) * (dongleHz - s.ifHz - s.ifOffsetHz.value(offsetKey(v.mode)));
+        return atIf(s, v) + (s.invertedAt(v.dialHz) ? -1.0 : 1.0) * (dongleHz - s.ifHz);
     }
 
     // Where to tune the dongle for this view. `currentHz` is kept while it still serves:
